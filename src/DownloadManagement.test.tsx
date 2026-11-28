@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from './App'
-import { FakeAudio, fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, FakeMediaSession } from './test/fakes'
+import { FakeAudio, fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, webServices } from './test/fakes'
 import { chooseAction, chooseLibraryAction, openActions, openShowNotes } from './test/ui'
 
 // Managing downloads: what is stored on this device, how much room it takes,
@@ -57,7 +57,7 @@ async function setUp() {
 /** Opens the app, already signed in, at the library, as a fresh launch of it on this device would. */
 async function launch(data: FakeDataApi, device: FakeDevice) {
   const audio = new FakeAudio()
-  const services = { auth: fakeAuth(owner), data, audio, mediaSession: new FakeMediaSession(), device }
+  const services = webServices({ auth: fakeAuth(owner), data, audio, device })
   const { unmount } = render(<App services={services} />)
   await screen.findByRole('navigation', { name: 'Sections' })
   return { audio, user: userEvent.setup(), unmount }

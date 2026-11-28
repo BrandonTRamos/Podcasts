@@ -24,6 +24,7 @@ import {
   type QueueSnapshot,
   type SavedEpisodeState,
   type ScreenHold,
+  type Services,
   type SettledStaging,
   type SignInResult,
   type StagingState,
@@ -39,6 +40,7 @@ import {
 } from '../services'
 import { isInProgress, newestFirst } from '../episodes'
 import { createPlaybackLog, memoryText } from '../playbackLog'
+import { createWebPlayer } from '../player'
 import { wordMatcher } from '../../amplify/feeds/matchWords'
 
 const SESSION_KEY = 'fake-auth-session'
@@ -1349,4 +1351,25 @@ export class FakeDevice implements Device {
     for (const hold of this.#holds) hold.released = true
     this.#holds.clear()
   }
+}
+
+/**
+ * The web app's services, assembled as `main.tsx` does but over fakes: its
+ * real player, on a fake audio element and fake OS media controls. Pass in
+ * whichever fakes the test drives or looks at; it gets new ones of the rest.
+ */
+export function webServices({
+  auth,
+  data,
+  audio = new FakeAudio(),
+  mediaSession = new FakeMediaSession(),
+  device = new FakeDevice(),
+}: {
+  auth: AuthService
+  data: DataApi
+  audio?: FakeAudio
+  mediaSession?: FakeMediaSession
+  device?: FakeDevice
+}): Services {
+  return { auth, data, player: createWebPlayer(audio, mediaSession, device.playbackLog), device }
 }

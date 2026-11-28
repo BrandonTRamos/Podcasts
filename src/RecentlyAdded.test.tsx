@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
-import { FakeAudio, fakeAuth, fakeDataApi, FakeDevice, FakeMediaSession } from './test/fakes'
+import { fakeAuth, fakeDataApi, FakeDevice, webServices } from './test/fakes'
 import { chooseAction, openLibrary, openShowNotes } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
@@ -34,7 +34,7 @@ async function renderShow({ data = fakeDataApi(), sequelPlayed = false } = {}) {
   device.network.host(cafe.enclosureUrl, Uint8Array.from({ length: 1000 }, (_, i) => i % 251))
   const auth = fakeAuth(owner)
   await auth.signIn(owner.email, owner.password)
-  render(<App services={{ auth, data, audio: new FakeAudio(), mediaSession: new FakeMediaSession(), device }} />)
+  render(<App services={webServices({ auth, data, device })} />)
   const user = userEvent.setup()
   await openLibrary(user)
   await user.click(await screen.findByRole('button', { name: /The Example Show/ }))

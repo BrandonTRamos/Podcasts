@@ -11,7 +11,7 @@ import { readJson, writeJson } from './localCopy'
 import { MiniPlayer, NowPlayingScreen } from './NowPlaying'
 import { useOnline } from './online'
 import { useOpmlImport } from './opmlImport'
-import { type PlayableEpisode, type SaveProgress, type TakeNext, usePlayer } from './player'
+import { usePlayer } from './player'
 import { PodcastScreen, type PodcastView } from './PodcastScreen'
 import { PullToRefresh } from './PullToRefresh'
 import { QueueScreen } from './QueueScreen'
@@ -20,14 +20,16 @@ import { SettingsPill, SettingsScreen } from './SettingsScreen'
 import { type Tab, TabBar } from './TabBar'
 import { UpdateBanner } from './UpdateBanner'
 import type {
-  AudioElement,
   Category,
   DataApi,
   Device,
   DeviceStorage,
   Episode,
-  MediaSessionControls,
+  PlayableEpisode,
+  Player,
   Podcast,
+  SaveProgress,
+  TakeNext,
 } from './services'
 import type { Theme } from './theme'
 
@@ -137,8 +139,7 @@ type Screen =
 
 export function SignedInApp({
   data: backend,
-  audio,
-  mediaSession,
+  player,
   device,
   onSignOut,
   sessionExpired = false,
@@ -147,8 +148,7 @@ export function SignedInApp({
   onChooseTheme,
 }: {
   data: DataApi
-  audio: AudioElement
-  mediaSession: MediaSessionControls
+  player: Player
   device: Device
   onSignOut: () => Promise<void>
   /** The session has expired and can't be renewed: nothing syncs until the listener signs in again. */
@@ -220,15 +220,7 @@ export function SignedInApp({
   }, [listening, toPlayable])
   const downloads = useDownloads(device, backend)
   const queue = listening.queue()
-  const { player, state: playerState } = usePlayer(
-    audio,
-    mediaSession,
-    saveProgress,
-    takeNext,
-    downloads.localCopy,
-    queue.length > 0,
-    device.playbackLog,
-  )
+  const playerState = usePlayer(player, { saveProgress, takeNext, localCopyOf: downloads.localCopy }, queue.length > 0)
   const loaded = playerState.episode
 
   // The episode loaded when the app last closed is ready to play again, paused

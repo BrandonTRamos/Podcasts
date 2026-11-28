@@ -4,12 +4,12 @@
 
 **Blocked by:** None (can start immediately). It is web only and needs neither the pipeline nor the spike.
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] The app receives a player from its services and no longer sees an audio element or media-session controls
-- [ ] The web's player is built from the audio element and the media-session controls at the one place the web app's services are assembled
-- [ ] Everything the listener can see or do is unchanged: playback, speed and skip intervals remembered, lock-screen and keyboard controls, the playback log's lines
-- [ ] No screen checks which client it is running in
-- [ ] Every existing test asserts what it asserted before; only how a test builds its services changes
-- [ ] The shared fakes offer one way to build the web's services over the fake audio element and fake media session, and the tests use it
-- [ ] `npm run check` is green
+- [x] The app receives a player from its services and no longer sees an audio element or media-session controls
+- [x] The web's player is built from the audio element and the media-session controls at the one place the web app's services are assembled
+- [x] Everything the listener can see or do is unchanged: playback, speed and skip intervals remembered, lock-screen and keyboard controls, the playback log's lines
+- [x] No screen checks which client it is running in
+- [x] Every existing test asserts what it asserted before; only how a test builds its services changes
+- [x] The shared fakes offer one way to build the web's services over the fake audio element and fake media session, and the tests use it
+- [x] `npm run check` is green

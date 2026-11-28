@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { STALL_MS } from './downloads'
-import { FakeAudio, fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, FakeMediaSession } from './test/fakes'
+import { FakeAudio, fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, webServices } from './test/fakes'
 import { chooseAction, openActions, openLibrary, openShowNotes } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
@@ -46,7 +46,7 @@ async function setUp({ ranges = true }: { ranges?: boolean } = {}) {
 /** Launches the app on this device and opens the show's page from the library. */
 async function launch(data: FakeDataApi, device: FakeDevice) {
   const audio = new FakeAudio()
-  const services = { auth: fakeAuth(owner), data, audio, mediaSession: new FakeMediaSession(), device }
+  const services = webServices({ auth: fakeAuth(owner), data, audio, device })
   const { unmount } = render(<App services={services} />)
   const user = userEvent.setup()
   await openLibrary(user)

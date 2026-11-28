@@ -1,9 +1,10 @@
 /**
- * The client's boundary with the outside world: the backend, the browser's
- * audio element and the OS media controls. The UI depends only on these
- * interfaces; `amplifyServices.ts` implements auth and data against Cognito
- * and the data API, `main.tsx` passes a plain `<audio>` element and the
- * browser's media session, and tests substitute in-memory fakes.
+ * The client's boundary with the outside world: the backend, the player and
+ * the device. The UI depends only on these interfaces; `amplifyServices.ts`
+ * implements auth and data against Cognito and the data API, and `main.tsx`
+ * builds the web app's player (`player.ts`) on a plain `<audio>` element and
+ * the browser's media session. Tests build the same player on fakes of those
+ * two, and substitute in-memory fakes for the rest.
  */
 
 export interface User {
@@ -354,10 +355,138 @@ export interface DataApi {
   stageDownload(episodeId: string, observer: Observer<StagingState>): () => void
 }
 
+/** How many seconds each skip button moves by. */
+export interface SkipSeconds {
+  back: number
+  forward: number
+}
+
+export type SkipDirection = keyof SkipSeconds
+
+/** What the player needs to play an episode and show what is playing. */
+export interface PlayableEpisode {
+  id: string
+  podcastId: string
+  title: string
+  /** On the publisher's host. Streamed from there when there is no stored copy. */
+  enclosureUrl: string
+  /** From the feed; stands in until the file says how long it is. */
+  durationSeconds: number | null
+  podcastTitle: string | null
+  artworkUrl: string | null
+}
+
+export interface LoadedState {
+  episode: PlayableEpisode
+  playing: boolean
+  /** Seconds from the start. */
+  position: number
+  /** Seconds: the file's own length once known, the feed's until then, null if neither says. */
+  duration: number | null
+  /**
+   * Play was pressed (or the player is trying the file again) and the
+   * position has not moved yet: it is playing in name only, and shown as loading.
+   */
+  loading: boolean
+  /** The publisher's file failed to load, or stopped loading part way. */
+  failed: boolean
+  /** The playback rate: 1 is normal speed. */
+  speed: number
+  skip: SkipSeconds
+}
+
+/** The speed and skips are the listener's choice for every episode, so they stay when none is loaded. */
+export type PlayerState = { episode: null; speed: number; skip: SkipSeconds } | LoadedState
+
+/** Where the listener has got to in an episode; `played` is set once it reaches the end. */
+export type Progress = { positionSeconds: number; played?: true }
+
+/** Where the player keeps the listener's place. */
+export type SaveProgress = (episode: PlayableEpisode, progress: Progress) => void
+
 /**
- * The parts of a plain HTML audio element the player uses. Playback goes
- * through an `<audio>` element, never the Web Audio API, which iOS suspends
- * in the background.
+ * Takes the next episode off the queue, with where to start it, or returns
+ * null if nothing is queued. Called as an episode ends, so it must answer at
+ * once: iOS throttles scripts while the screen is locked, and awaiting
+ * anything there can stall the queue.
+ */
+export type TakeNext = () => { episode: PlayableEpisode; startAt: number } | null
+
+/**
+ * A URL to play the episode's copy stored on this device from, or null when
+ * it has none. Must answer at once, for the same reason as `TakeNext`.
+ */
+export type LocalCopyOf = (episodeId: string) => string | null
+
+/** What the player asks of the app it serves. */
+export interface PlayerApp {
+  saveProgress: SaveProgress
+  takeNext: TakeNext
+  localCopyOf: LocalCopyOf
+}
+
+/**
+ * Plays one episode at a time, on whichever client this is: its stored copy
+ * when it has one, and its stream from the publisher otherwise. It saves the
+ * listener's place as it goes, moves on through the queue by itself, and
+ * answers to the OS media controls (lock screen, headphone and Bluetooth
+ * buttons). The speed and skips last chosen on this device are kept for the
+ * next launch. There is one for the app's whole lifetime.
+ */
+export interface Player {
+  /**
+   * Serves the app from now on, through what it is given here; until then
+   * nothing is to be asked of the player. Takes up whatever else the player
+   * works with: the OS media controls, the app going to the background and
+   * coming back, and the network. Returns a function that stops the player,
+   * as `stop` does, and lets go of it all; it can then be connected again.
+   */
+  connect(app: PlayerApp): () => void
+  getState(): PlayerState
+  /** Calls the listener whenever the state changes. Returns a function that stops it. */
+  subscribe(listener: () => void): () => void
+  /**
+   * Plays this episode from `startAt` seconds (the start by default),
+   * replacing whatever was loaded. The episode already loaded carries on from
+   * where it is, unless it failed.
+   */
+  play(episode: PlayableEpisode, startAt?: number): void
+  /**
+   * Loads this episode's file, paused at `startAt` seconds, so that it starts
+   * within a moment when played. Played, it plays on as loaded, unless a
+   * stored copy has turned up since: that is loaded instead, at the same
+   * place. Seeking moves where it will start. A file that fails before it is
+   * played shows no failure and saves nothing: it is loaded again when played.
+   * Does nothing if an episode is already loaded.
+   */
+  cue(episode: PlayableEpisode, startAt: number): void
+  resume(): void
+  pause(): void
+  seekTo(seconds: number): void
+  skipBack(): void
+  skipForward(): void
+  /** Moves on to the next queued episode, keeping the place in this one. Does nothing if none is queued. */
+  skipToNext(): void
+  /** Told whether anything is queued: the OS media controls offer their next button only while something is. */
+  offerNext(hasNext: boolean): void
+  /** Plays this and every later episode at this speed (1 is normal), starting now, next launch included. Snapped to the slider's steps and range. */
+  setSpeed(speed: number): void
+  /** Makes this skip move by this many seconds from now on, next launch included. Ignores anything that is not a whole, positive number. */
+  setSkip(direction: SkipDirection, seconds: number): void
+  /**
+   * A position for this episode was saved elsewhere (another device). If it is
+   * the episode loaded, it is paused, and the position differs from what this
+   * player last saved, moves there so that playing on carries on from it.
+   */
+  adoptSavedPosition(episodeId: string, seconds: number): void
+  /** Pauses, unloads the file and forgets the episode. */
+  stop(): void
+}
+
+/**
+ * The parts of a plain HTML audio element the web app's player uses. Playback
+ * goes through an `<audio>` element, never the Web Audio API, which iOS
+ * suspends in the background.
  */
 export interface AudioElement extends EventTarget {
   src: string
@@ -528,8 +657,6 @@ export interface Device {
 export interface Services {
   auth: AuthService
   data: DataApi
-  /** The one audio element the app plays through, for its whole lifetime. */
-  audio: AudioElement
-  mediaSession: MediaSessionControls
+  player: Player
   device: Device
 }

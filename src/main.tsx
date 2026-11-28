@@ -6,6 +6,7 @@ import { App } from './App'
 import { browserDevice } from './device'
 import { browserMediaSession, claimPlaybackAudioSession } from './mediaSession'
 import { recordLastRun, recordPlayback } from './playbackLog'
+import { createWebPlayer } from './player'
 import { dismissSplash } from './splash'
 import './index.css'
 
@@ -41,8 +42,7 @@ if (outputs) {
       <App
         services={{
           ...amplifyServices(),
-          audio,
-          mediaSession: browserMediaSession(device.playbackLog),
+          player: createWebPlayer(audio, browserMediaSession(device.playbackLog), device.playbackLog),
           device,
         }}
       />

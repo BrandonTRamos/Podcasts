@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { KEEP_PLACE_MS } from './keptPlace'
 import { PLAY_ON_GRACE_MS, RETRY_DELAYS_MS, SETTLED_SECONDS, STALE_PAUSE_MS, STUCK_MS } from './player'
-import { FakeAudio, fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, FakeMediaSession } from './test/fakes'
+import { FakeAudio, fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, FakeMediaSession, webServices } from './test/fakes'
 import { openLibrary } from './test/ui'
 
 // What the app does while it is in the background (another app in front, or
@@ -38,7 +38,7 @@ async function launch(data: FakeDataApi, device: FakeDevice) {
   const audio = new FakeAudio()
   const mediaSession = new FakeMediaSession()
   const container = document.body.appendChild(document.createElement('div'))
-  const { unmount } = render(<App services={{ auth: fakeAuth(owner), data, audio, mediaSession, device }} />, { container })
+  const { unmount } = render(<App services={webServices({ auth: fakeAuth(owner), data, audio, mediaSession, device })} />, { container })
   await waitFor(() => expect(container).not.toBeEmptyDOMElement())
   await act(async () => {})
   const ui = within(container)

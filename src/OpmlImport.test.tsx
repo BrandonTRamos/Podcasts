@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { FEED_DEADLINE_MS } from './opmlImport'
-import { FakeAudio, fakeAuth, fakeDataApi, FakeDevice, FakeMediaSession } from './test/fakes'
+import { fakeAuth, fakeDataApi, webServices } from './test/fakes'
 import { openLibrary } from './test/ui'
 
 // Importing an OPML file: bringing every subscription over from another podcast app.
@@ -13,7 +13,7 @@ const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 async function renderSignedIn(data: ReturnType<typeof fakeDataApi>) {
   const auth = fakeAuth(owner)
   await auth.signIn(owner.email, owner.password)
-  render(<App services={{ auth, data, audio: new FakeAudio(), mediaSession: new FakeMediaSession(), device: new FakeDevice() }} />)
+  render(<App services={webServices({ auth, data })} />)
   const user = userEvent.setup()
   await openLibrary(user)
   return { user }
@@ -120,7 +120,7 @@ describe('importing an OPML file', () => {
       data.publishFeed(feed(1).feedUrl, { title: 'Show 1' })
       const auth = fakeAuth(owner)
       await auth.signIn(owner.email, owner.password)
-      render(<App services={{ auth, data, audio: new FakeAudio(), mediaSession: new FakeMediaSession(), device: new FakeDevice() }} />)
+      render(<App services={webServices({ auth, data })} />)
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
       await openLibrary(user)
 

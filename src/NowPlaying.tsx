@@ -4,8 +4,8 @@ import { formatClock } from './format'
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, InfoIcon, PauseIcon, PlayIcon, QueueIcon, SkipBackIcon, SkipForwardIcon } from './Icons'
 import { Artwork } from './LibraryScreen'
 import { useLongPress } from './longPress'
-import { type LoadedState, type Player, MAX_SPEED, MIN_SPEED, SKIP_CHOICES, type SkipDirection, SPEED_STEP } from './player'
-import type { DataApi } from './services'
+import { MAX_SPEED, MIN_SPEED, SKIP_CHOICES, SPEED_STEP } from './player'
+import type { DataApi, LoadedState, Player, SkipDirection } from './services'
 
 /** Stays at the foot of every screen but now playing while an episode is loaded. */
 export function MiniPlayer({ state, player, onOpen }: { state: LoadedState; player: Player; onOpen: () => void }) {
