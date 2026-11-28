@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
-import { FakeAudio, fakeAuth, fakeDataApi, FakeDevice, FakeMediaSession, fakeWebServices } from './test/fakes'
+import { fakeAuth, fakeDataApi, FakeDevice, fakeWebServices } from './test/fakes'
 import { openLibrary } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
@@ -12,7 +12,7 @@ const otherUrl = 'https://feeds.other.example.com/other.xml'
 async function renderSignedIn(data: ReturnType<typeof fakeDataApi>, device = new FakeDevice()) {
   const auth = fakeAuth(owner)
   await auth.signIn(owner.email, owner.password)
-  render(<App services={fakeWebServices({ auth, data, audio: new FakeAudio(), mediaSession: new FakeMediaSession(), device })} />)
+  render(<App services={fakeWebServices({ auth, data, device })} />)
   const user = userEvent.setup()
   await openLibrary(user)
   return user

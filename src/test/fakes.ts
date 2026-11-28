@@ -42,6 +42,7 @@ import {
 import { createWebDownloads } from '../downloads'
 import { isInProgress, newestFirst } from '../episodes'
 import { createPlaybackLog, memoryText } from '../playbackLog'
+import { createWebPlayer } from '../player'
 import { wordMatcher } from '../../amplify/feeds/matchWords'
 
 const SESSION_KEY = 'fake-auth-session'
@@ -1355,9 +1356,30 @@ export class FakeDevice implements BrowserDevice {
 }
 
 /**
- * The web app's services, assembled over these fakes as `main.tsx` does over
- * the real ones. They last one launch: build them again for a relaunch.
+ * The web app's services, assembled over fakes as `main.tsx` does over the
+ * real ones: its own player, on a fake audio element and fake OS media
+ * controls, and its own downloads, on a fake device. Pass in whichever fakes
+ * the test drives or looks at; it gets new ones of the rest. The services
+ * last one launch: build them again for a relaunch.
  */
-export function fakeWebServices(fakes: Omit<Services, 'device' | 'downloads'> & { device: BrowserDevice }): Services {
-  return { ...fakes, downloads: createWebDownloads(fakes.device, fakes.data) }
+export function fakeWebServices({
+  auth,
+  data,
+  audio = new FakeAudio(),
+  mediaSession = new FakeMediaSession(),
+  device = new FakeDevice(),
+}: {
+  auth: AuthService
+  data: DataApi
+  audio?: AudioElement
+  mediaSession?: MediaSessionControls
+  device?: BrowserDevice
+}): Services {
+  return {
+    auth,
+    data,
+    player: createWebPlayer(audio, mediaSession, device.playbackLog),
+    device,
+    downloads: createWebDownloads(device, data),
+  }
 }

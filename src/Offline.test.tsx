@@ -2,7 +2,7 @@ import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
-import { FakeAudio, fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, FakeMediaSession, fakeWebServices } from './test/fakes'
+import { FakeAudio, fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeWebServices } from './test/fakes'
 import { chooseAction, openLibrary } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
@@ -50,7 +50,7 @@ function launch(data: Data, device: FakeDevice) {
   const auth = fakeAuth(owner, { device })
   const container = document.body.appendChild(document.createElement('div'))
   const { unmount } = render(
-    <App services={fakeWebServices({ auth, data, audio, mediaSession: new FakeMediaSession(), device })} />,
+    <App services={fakeWebServices({ auth, data, audio, device })} />,
     { container },
   )
   const ui = within(container)
@@ -218,6 +218,35 @@ describe('opening TinCan with no network', () => {
 
     expect(await app.ui.findByRole('heading', { name: 'Latest episodes' })).toBeInTheDocument()
     await waitFor(() => expect(data.savedState(firstId)).toMatchObject({ played: true }))
+  })
+
+  it('has the episode that was playing ready after signing in again, and saves its place as soon as it plays on', async () => {
+    const { data, firstId } = await backendWithShow()
+    const device = new FakeDevice()
+    const before = await prepareForFlight(data, device)
+    before.unmount()
+    before.auth.expireSession({ renewable: false })
+    goOffline(data, device)
+    const app = launch(data, device)
+    await app.openShow()
+    await app.tap(first.title)
+    act(() => app.audio.loadMetadata(2700))
+    act(() => app.audio.progressTo(100))
+    goOnline(data, device)
+    const notice = await app.ui.findByRole('status', { name: 'Session expired' })
+    await app.user.click(within(notice).getByRole('button', { name: 'Sign in' }))
+    expect(app.audio.paused).toBe(true)
+
+    await app.user.type(app.ui.getByLabelText('Email'), owner.email)
+    await app.user.type(app.ui.getByLabelText('Password'), owner.password)
+    await app.user.click(app.ui.getByRole('button', { name: 'Sign in' }))
+    const miniPlayer = await app.ui.findByRole('region', { name: 'Mini player' })
+    expect(miniPlayer).toHaveTextContent(first.title)
+    await app.user.click(within(miniPlayer).getByRole('button', { name: 'Play' }))
+    act(() => app.audio.loadMetadata(2700))
+    act(() => app.audio.progressTo(101))
+
+    await waitFor(() => expect(data.savedState(firstId)).toMatchObject({ positionSeconds: 101 }))
   })
 })
 

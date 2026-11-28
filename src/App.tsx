@@ -81,8 +81,7 @@ export function App({ services }: { services: Services }) {
   return (
     <SignedInApp
       data={data}
-      audio={services.audio}
-      mediaSession={services.mediaSession}
+      player={services.player}
       device={device}
       downloads={services.downloads}
       sessionExpired={session.status === 'expired'}

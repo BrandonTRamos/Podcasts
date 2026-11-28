@@ -7,6 +7,7 @@ import { browserDevice } from './device'
 import { createWebDownloads } from './downloads'
 import { browserMediaSession, claimPlaybackAudioSession } from './mediaSession'
 import { recordLastRun, recordPlayback } from './playbackLog'
+import { createWebPlayer } from './player'
 import { dismissSplash } from './splash'
 import './index.css'
 
@@ -43,8 +44,7 @@ if (outputs) {
       <App
         services={{
           ...backend,
-          audio,
-          mediaSession: browserMediaSession(device.playbackLog),
+          player: createWebPlayer(audio, browserMediaSession(device.playbackLog), device.playbackLog),
           device,
           downloads: createWebDownloads(device, backend.data),
         }}

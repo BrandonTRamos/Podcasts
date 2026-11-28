@@ -43,7 +43,7 @@ async function renderShow({ artworkUrl = show.artworkUrl }: { artworkUrl?: strin
   await openLibrary(user)
   await user.click(await screen.findByRole('button', { name: /The Example Show/ }))
   await screen.findByRole('list', { name: 'Episodes' })
-  return { audio, mediaSession, device, user }
+  return { audio, data, mediaSession, device, user }
 }
 
 function miniPlayer() {
@@ -142,6 +142,30 @@ describe('what the OS media controls show', () => {
     expect(mediaSession.playbackState).toBe('none')
     expect(mediaSession.positionState).toBeNull()
     expect(mediaSession.actions()).toEqual([])
+  })
+
+  it('shows, controls and saves playback again after signing out and back in', async () => {
+    const { audio, data, mediaSession, user } = await renderShow()
+    await user.click(screen.getByRole('button', { name: first.title }))
+    await user.click(screen.getByRole('button', { name: 'Back to library' }))
+    await chooseLibraryAction(user, 'Sign out')
+
+    await user.type(await screen.findByLabelText('Email'), owner.email)
+    await user.type(screen.getByLabelText('Password'), owner.password)
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    await openLibrary(user)
+    expect(screen.queryByRole('region', { name: 'Mini player' })).not.toBeInTheDocument()
+    expect(audio.paused).toBe(true)
+    await user.click(await screen.findByRole('button', { name: /The Example Show/ }))
+    await user.click(await screen.findByRole('button', { name: second.title }))
+    expect(mediaSession.metadata).toMatchObject({ title: second.title })
+    act(() => audio.loadMetadata(3723))
+    act(() => audio.progressTo(75))
+    act(() => mediaSession.press('pause'))
+
+    expect(audio.paused).toBe(true)
+    expect(within(miniPlayer()).getByRole('button', { name: 'Play' })).toBeInTheDocument()
+    expect(data.stateWrites().at(-1)).toEqual({ positionSeconds: 75 })
   })
 })
 
