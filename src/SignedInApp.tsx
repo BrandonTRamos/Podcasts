@@ -30,9 +30,9 @@ import type {
   Player,
   Podcast,
   SaveProgress,
-  TakeNext,
 } from './services'
 import type { Theme } from './theme'
+import { tellUpcoming } from './upcoming'
 
 /** Where the episode last loaded in the player is kept, for the next launch to have it ready. */
 const LAST_EPISODE_KEY = 'lastEpisode'
@@ -199,32 +199,30 @@ export function SignedInApp({
     },
     [listening, device.storage],
   )
-  // Read when the player moves on by itself, which is outside any render.
-  const podcastsRef = useRef(podcasts)
-  useEffect(() => {
-    podcastsRef.current = podcasts
-  }, [podcasts])
-  const toPlayable = useCallback((episode: Episode): PlayableEpisode => {
-    const podcast = findPodcast(podcastsRef.current, episode.podcastId)
-    return {
-      id: episode.id,
-      podcastId: episode.podcastId,
-      title: episode.title,
-      enclosureUrl: episode.enclosureUrl,
-      durationSeconds: episode.durationSeconds,
-      podcastTitle: podcast?.title ?? null,
-      artworkUrl: podcast?.artworkUrl ?? null,
-    }
-  }, [])
-  const takeNext = useCallback<TakeNext>(() => {
-    const episode = listening.takeNext()
-    if (!episode) return null
-    return { episode: toPlayable(episode), startAt: resumePosition(listening.get(episode.id)) ?? 0 }
-  }, [listening, toPlayable])
+  const toPlayable = useCallback(
+    (episode: Episode): PlayableEpisode => {
+      const podcast = findPodcast(podcasts, episode.podcastId)
+      return {
+        id: episode.id,
+        podcastId: episode.podcastId,
+        title: episode.title,
+        enclosureUrl: episode.enclosureUrl,
+        durationSeconds: episode.durationSeconds,
+        podcastTitle: podcast?.title ?? null,
+        artworkUrl: podcast?.artworkUrl ?? null,
+      }
+    },
+    [podcasts],
+  )
   useDownloads(downloads)
-  const queue = listening.queue()
-  const playerState = usePlayer(player, { saveProgress, takeNext, localCopyOf: downloads.localCopy }, queue.length > 0)
+  const playerState = usePlayer(player, {
+    saveProgress,
+    takenFromQueue: listening.dequeue,
+    localCopyOf: downloads.localCopy,
+  })
   const loaded = playerState.episode
+  // After `usePlayer`, which connects the player: disconnecting it empties what it was told.
+  useEffect(() => tellUpcoming(player, listening, downloads, toPlayable), [player, listening, downloads, toPlayable])
 
   // The episode loaded when the app last closed is ready to play again, paused
   // where the listener left it, its file already loaded so it starts at once.
@@ -242,7 +240,7 @@ export function SignedInApp({
   useEffect(() => keepPlace(player, device.storage), [player, device.storage])
 
   // The queue is kept current for as long as the app is open, so the player
-  // can move on to an episode queued on another device without fetching it then.
+  // is told of an episode queued on another device in time to move on to it.
   useEffect(() => listening.watchQueue(), [listening])
 
   // Keep the loaded episode's state current wherever the listener is, so a
@@ -371,8 +369,7 @@ export function SignedInApp({
     if (!device.isOnline()) throw new Error('Offline')
     listening.refresh()
     setRefreshed({ of: backend, data: { ...backend } })
-    const current = podcastsRef.current
-    const podcastIds = current.status === 'loaded' ? current.items.map((podcast) => podcast.id) : []
+    const podcastIds = podcasts.status === 'loaded' ? podcasts.items.map((podcast) => podcast.id) : []
     const asked = await Promise.allSettled(podcastIds.map((podcastId) => backend.refreshPodcast(podcastId)))
     if (asked.some((result) => result.status === 'rejected')) throw new Error('Some podcasts could not be refreshed')
   }
@@ -445,7 +442,7 @@ export function SignedInApp({
   } else if (screen.name === 'queue') {
     content = (
       <QueueScreen
-        queue={queue}
+        queue={listening.queue()}
         status={listening.queueStatus()}
         podcastTitleOf={(podcastId) => podcastById(podcastId)?.title}
         onPlay={playEpisode}

@@ -405,24 +405,27 @@ export type Progress = { positionSeconds: number; played?: true }
 /** Where the player keeps the listener's place. */
 export type SaveProgress = (episode: PlayableEpisode, progress: Progress) => void
 
-/**
- * Takes the next episode off the queue, with where to start it, or returns
- * null if nothing is queued. Called as an episode ends, so it must answer at
- * once: iOS throttles scripts while the screen is locked, and awaiting
- * anything there can stall the queue.
- */
-export type TakeNext = () => { episode: PlayableEpisode; startAt: number } | null
+/** An episode in the upcoming queue, with all it takes to play it: nothing more is asked of the app then. */
+export interface UpcomingEpisode {
+  episode: PlayableEpisode
+  /** Where to start it, in seconds. */
+  startAt: number
+  /** A URL to play its copy stored on this device from, or null when it has none and is streamed. */
+  localCopy: string | null
+}
 
 /**
  * A URL to play the episode's copy stored on this device from, or null when
- * it has none. Must answer at once, for the same reason as `TakeNext`.
+ * it has none. Asked for any episode but one taken from the upcoming queue,
+ * and for that one too if its file is loaded again. Must answer at once.
  */
 export type LocalCopyOf = (episodeId: string) => string | null
 
-/** What the player asks of the app it serves. */
+/** What the player asks of the app it serves, and tells it. */
 export interface PlayerApp {
   saveProgress: SaveProgress
-  takeNext: TakeNext
+  /** The player has taken this episode from the upcoming queue, to play it or to pass it over: it leaves the queue. */
+  takenFromQueue(episodeId: string): void
   localCopyOf: LocalCopyOf
 }
 
@@ -468,8 +471,16 @@ export interface Player {
   skipForward(): void
   /** Moves on to the next queued episode, keeping the place in this one. Does nothing if none is queued. */
   skipToNext(): void
-  /** Told whether anything is queued: the OS media controls offer their next button only while something is. */
-  offerNext(hasNext: boolean): void
+  /**
+   * Told the upcoming queue, in the order it is to play, in place of what it
+   * was told before: once connected, then whenever it changes. When an
+   * episode ends, or on `skipToNext`, the player takes the first of what it
+   * was last told, passing over the episode loaded, and asks the app for
+   * nothing: the app may be hidden, or paused altogether. The OS media
+   * controls offer their next button exactly while this is not empty.
+   * Disconnecting empties it.
+   */
+  setUpcoming(upcoming: readonly UpcomingEpisode[]): void
   /** Plays this and every later episode at this speed (1 is normal), starting now, next launch included. Snapped to the slider's steps and range. */
   setSpeed(speed: number): void
   /** Makes this skip move by this many seconds from now on, next launch included. Ignores anything that is not a whole, positive number. */
@@ -670,7 +681,7 @@ export interface DownloadsService {
   get(episodeId: string): DownloadState
   /**
    * A URL to play the episode's stored copy from, or null when it has none.
-   * Answers at once, so the player can move on to it the moment an episode ends.
+   * Answers at once, so that playing never waits on it.
    */
   localCopy(episodeId: string): string | null
   /** Downloads the episode, or resumes its download. Does nothing if it is downloading or downloaded. */
@@ -690,9 +701,9 @@ export interface DownloadsService {
    * since launch. Returns a function that stops it.
    */
   watchDevice(): () => void
-  /** Calls the listener whenever a download's state changes. Returns a function that stops it. */
+  /** Calls the listener whenever a download's state or stored copy changes, at once. Returns a function that stops it. */
   subscribe(listener: () => void): () => void
-  /** Changes whenever a download's state does. */
+  /** Changes whenever a download's state or stored copy does. */
   getVersion(): number
 }
 

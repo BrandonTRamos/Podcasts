@@ -135,11 +135,15 @@ export function createWebDownloads(device: BrowserDevice, stager: DownloadStager
   /** Changes to the screen hold, one after another. */
   let holding = Promise.resolve()
 
+  function changed() {
+    version++
+    listeners.forEach((listener) => listener())
+  }
+
   function set(episodeId: string, state: DownloadState) {
     if (state.status === 'none') states.delete(episodeId)
     else states.set(episodeId, state)
-    version++
-    listeners.forEach((listener) => listener())
+    changed()
   }
 
   /** Records the download, so the next launch can tell if its file has gone. */
@@ -264,7 +268,9 @@ export function createWebDownloads(device: BrowserDevice, stager: DownloadStager
    * file can't be deleted, what is left is found again as at launch.
    */
   async function discard(episodeId: string) {
-    copies.delete(episodeId)
+    // Said at once, though its state changes only once its files have gone: the
+    // player would otherwise go on holding the copy as one to play.
+    if (copies.delete(episodeId)) changed()
     links.delete(episodeId)
     interrupted.delete(episodeId)
     try {
@@ -482,7 +488,10 @@ export function createWebDownloads(device: BrowserDevice, stager: DownloadStager
     const name = fileName(episodeId)
     const url = copies.get(episodeId) ?? (await device.files.playbackUrl(name))
     if (!url) return null
-    copies.set(episodeId, url)
+    if (copies.get(episodeId) !== url) {
+      copies.set(episodeId, url)
+      changed()
+    }
     return { status: 'downloaded', bytes: (await device.files.size(name)) ?? 0 }
   }
 
