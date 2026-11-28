@@ -1,8 +1,7 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { build } from 'vite'
+import { readBuild } from './buildClient.ts'
 
 // What each client's build leaves on disk, from the real Vite config: the web
 // app's is what Amplify Hosting serves, the iPhone app's is what its shell bundles.
@@ -17,19 +16,13 @@ interface Built {
   scripts: string
 }
 
-async function buildClient(mode: string): Promise<Built> {
-  const outDir = mkdtempSync(join(tmpdir(), 'tincan-build-'))
-  built.push(outDir)
-  await build({ mode, logLevel: 'error', build: { outDir, emptyOutDir: true } })
+function readClient(outDir: string): Built {
   const files = readdirSync(outDir, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) => join(entry.parentPath, entry.name).slice(outDir.length + 1))
   const read = (name: string) => readFileSync(join(outDir, name), 'utf8')
   return { files, page: read('index.html'), scripts: files.filter((name) => name.endsWith('.js')).map(read).join('\n') }
 }
-
-const built: string[] = []
-afterAll(() => built.forEach((dir) => rmSync(dir, { recursive: true, force: true })))
 
 // Vitest sets NODE_ENV to "test", which would build the app in development mode.
 const nodeEnv = process.env.NODE_ENV
@@ -38,7 +31,7 @@ afterAll(() => void (process.env.NODE_ENV = nodeEnv))
 
 describe('the iPhone app', () => {
   let iphone: Built
-  beforeAll(async () => void (iphone = await buildClient('iphone')), 60_000)
+  beforeAll(async () => void (iphone = await readBuild('iphone', readClient)), 60_000)
 
   it('is the same app: its page, scripts, styles and loading screen', () => {
     expect(iphone.page).toContain('id="root"')
@@ -70,7 +63,7 @@ describe('the iPhone app', () => {
 
 describe('the web app', () => {
   let web: Built
-  beforeAll(async () => void (web = await buildClient('production')), 60_000)
+  beforeAll(async () => void (web = await readBuild('production', readClient)), 60_000)
 
   it('keeps its service worker, home-screen pieces and watch for a new version', () => {
     expect(web.files).toEqual(

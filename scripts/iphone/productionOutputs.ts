@@ -1,6 +1,6 @@
 import { parseAst, type ESTree } from 'vite'
 
-/** `amplify_outputs.json`: which backend the app talks to. Public: every visitor to the site is served it. */
+/** `amplify_outputs.json`: which backend the app talks to. Public: every visitor to the web app is served it. */
 export interface Outputs {
   auth: { user_pool_id: string; [key: string]: unknown }
   data: { url: string; model_introspection: object; [key: string]: unknown }
@@ -35,7 +35,7 @@ export function outputsIn(script: string): Outputs {
   throw new Error('No backend configuration (amplify_outputs.json) found in the script')
 }
 
-export function isOutputs(value: unknown): value is Outputs {
+function isOutputs(value: unknown): value is Outputs {
   const { auth, data } = (value ?? {}) as { auth?: Partial<Outputs['auth']>; data?: Partial<Outputs['data']> }
   return !!auth?.user_pool_id && !!data?.url && !!data.model_introspection
 }

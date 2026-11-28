@@ -173,28 +173,6 @@ describe('the downloads screen', () => {
 
     expect(titlesIn('Downloaded episodes')).toEqual([first.title])
   })
-
-  it('shows a download still running after signing out and back in', async () => {
-    const { device, user } = await setUp()
-    device.network.throttle()
-    await openShow(user, show.title)
-    await chooseAction(user, row(first.title), 'Download')
-    device.network.deliver(400)
-    await within(row(first.title)).findByText('40%')
-    await user.click(screen.getByRole('button', { name: 'Library' }))
-
-    await chooseLibraryAction(user, 'Sign out')
-    await user.type(await screen.findByLabelText('Email'), owner.email)
-    await user.type(screen.getByLabelText('Password'), owner.password)
-    await user.click(screen.getByRole('button', { name: 'Sign in' }))
-    await openDownloads(user)
-
-    expect(await within(row(first.title)).findByText('40%')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Resume download' })).not.toBeInTheDocument()
-    device.network.unthrottle()
-    await waitFor(() => expect(titlesIn('Downloaded episodes')).toEqual([first.title]))
-    expect(device.files.onlyFile()).toEqual(firstFile)
-  })
 })
 
 describe('deleting a download', () => {

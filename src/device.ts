@@ -1,3 +1,4 @@
+import { IS_IPHONE_APP } from './client'
 import { createFileClient } from './opfsFiles'
 import { createPlaybackLog, localStorageText } from './playbackLog'
 import type { BrowserDevice, DeviceFiles, DeviceStorage, ScreenHold } from './services'
@@ -32,7 +33,7 @@ export function browserDevice(): BrowserDevice {
     },
     reload: () => window.location.reload(),
     // The iPhone app is updated by TestFlight, and its page is never deployed over.
-    watchForNewVersion: import.meta.env.MODE === 'iphone' ? () => () => {} : watchForNewVersion,
+    watchForNewVersion: IS_IPHONE_APP ? () => () => {} : watchForNewVersion,
   }
 }
 
