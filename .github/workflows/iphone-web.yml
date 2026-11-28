@@ -12,7 +12,7 @@ on:
         type: boolean
         default: false
       this-commit:
-        description: With production, also wait until production is this commit
+        description: With production, also wait until production is this commit, its backend included
         type: boolean
         default: false
 
@@ -28,6 +28,8 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+          # The wait for this commit finds the deployed one in the history (0 is all of it).
+          fetch-depth: ${{ !inputs.this-commit && 1 || 0 }}
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version-file: .nvmrc
