@@ -15,6 +15,11 @@
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
 		9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9582B6822FE993A50072D4E8 /* SceneDelegate.swift */; };
+		83E5157139CF4074A7C2555E /* AudioRecords.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E71E2659C6C43C5A69F64DE /* AudioRecords.swift */; };
+		DEDBA9CE51C84260867BC7CC /* QueuePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 262870D930D64DCD9D9C72E6 /* QueuePlayer.swift */; };
+		0DC82E168AA041B4B8110086 /* AudioPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5042292547924297ABB9D288 /* AudioPlugin.swift */; };
+		03985509227741DA8E179C8B /* AudioSpikePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = D516BD15AD7D432491E104E2 /* AudioSpikePlugin.swift */; };
+		9ED8E0009FF24D5EB849801B /* TinCanViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8325A8CA4088476A8F571638 /* TinCanViewController.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -28,6 +33,11 @@
 		50B271D01FEDC1A000F3C39B /* public */ = {isa = PBXFileReference; lastKnownFileType = folder; path = public; sourceTree = "<group>"; };
 		9582B6822FE993A50072D4E8 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
+		5E71E2659C6C43C5A69F64DE /* AudioRecords.swift */ = {isa = PBXFileReference; name = "AudioRecords.swift"; path = "AudioRecords.swift"; sourceTree = "<group>"; fileEncoding = 4; lastKnownFileType = sourcecode.swift; explicitFileType = undefined; includeInIndex = 0; };
+		262870D930D64DCD9D9C72E6 /* QueuePlayer.swift */ = {isa = PBXFileReference; name = "QueuePlayer.swift"; path = "QueuePlayer.swift"; sourceTree = "<group>"; fileEncoding = 4; lastKnownFileType = sourcecode.swift; explicitFileType = undefined; includeInIndex = 0; };
+		5042292547924297ABB9D288 /* AudioPlugin.swift */ = {isa = PBXFileReference; name = "AudioPlugin.swift"; path = "AudioPlugin.swift"; sourceTree = "<group>"; fileEncoding = 4; lastKnownFileType = sourcecode.swift; explicitFileType = undefined; includeInIndex = 0; };
+		D516BD15AD7D432491E104E2 /* AudioSpikePlugin.swift */ = {isa = PBXFileReference; name = "AudioSpikePlugin.swift"; path = "AudioSpikePlugin.swift"; sourceTree = "<group>"; fileEncoding = 4; lastKnownFileType = sourcecode.swift; explicitFileType = undefined; includeInIndex = 0; };
+		8325A8CA4088476A8F571638 /* TinCanViewController.swift */ = {isa = PBXFileReference; name = "TinCanViewController.swift"; path = "TinCanViewController.swift"; sourceTree = "<group>"; fileEncoding = 4; lastKnownFileType = sourcecode.swift; explicitFileType = undefined; includeInIndex = 0; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -70,6 +80,11 @@
 				504EC3131FED79650016851F /* Info.plist */,
 				2FAD9762203C412B000D30F8 /* config.xml */,
 				50B271D01FEDC1A000F3C39B /* public */,
+				5E71E2659C6C43C5A69F64DE /* AudioRecords.swift */,
+				262870D930D64DCD9D9C72E6 /* QueuePlayer.swift */,
+				5042292547924297ABB9D288 /* AudioPlugin.swift */,
+				D516BD15AD7D432491E104E2 /* AudioSpikePlugin.swift */,
+				8325A8CA4088476A8F571638 /* TinCanViewController.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -103,8 +118,8 @@
 		504EC2FC1FED79650016851F /* Project object */ = {
 			isa = PBXProject;
 			attributes = {
-				LastSwiftUpdateCheck = 0920;
-				LastUpgradeCheck = 0920;
+				LastSwiftUpdateCheck = 920;
+				LastUpgradeCheck = 920;
 				TargetAttributes = {
 					504EC3031FED79650016851F = {
 						CreatedOnToolsVersion = 9.2;
@@ -156,6 +171,11 @@
 			files = (
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
+				83E5157139CF4074A7C2555E /* AudioRecords.swift in Sources */,
+				DEDBA9CE51C84260867BC7CC /* QueuePlayer.swift in Sources */,
+				0DC82E168AA041B4B8110086 /* AudioPlugin.swift in Sources */,
+				03985509227741DA8E179C8B /* AudioSpikePlugin.swift in Sources */,
+				9ED8E0009FF24D5EB849801B /* TinCanViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
