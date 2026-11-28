@@ -4,7 +4,9 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
+
+**Where the code is:** branch `ticket/02-native-audio-spike`, draft pull request #76. It is not on `main` until the owner has run the checks on the iPhone and given the verdict. What is left is the owner's, so don't build it again.
 
 **Human steps:** the owner installs the build, runs each check on the iPhone and reports what happened. Stop and say exactly what to do for each check.
 
