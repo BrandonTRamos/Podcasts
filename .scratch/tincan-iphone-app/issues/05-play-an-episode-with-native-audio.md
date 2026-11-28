@@ -2,7 +2,7 @@
 
 **What to build:** On the iPhone app, tapping an episode streams it through native audio, and every control in the app works on it. It keeps playing with the phone locked. This is the first real slice: it brings in the native bridge, the iPhone's player, and the Swift audio plugin grown from the spike. The queue, the lock screen, interruptions and recording while locked come in later tickets. (Spec: Seams, Player, Native audio; stories 20, 21, 25 to 32.)
 
-**Blocked by:** 03
+**Blocked by:** 02, 03
 
 **Status:** ready-for-agent
 
