@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { STAGING_TIMEOUT_MS } from './downloads'
-import { FakeAudio, fakeAuth, fakeDataApi, FakeDevice, FakeMediaSession } from './test/fakes'
+import { FakeAudio, fakeAuth, fakeDataApi, FakeDevice, fakeWebServices } from './test/fakes'
 import { chooseAction, openLibrary } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
@@ -35,7 +35,7 @@ async function setUp() {
   const audio = new FakeAudio()
   const auth = fakeAuth(owner)
   await auth.signIn(owner.email, owner.password)
-  render(<App services={{ auth: fakeAuth(owner), data, audio, mediaSession: new FakeMediaSession(), device }} />)
+  render(<App services={fakeWebServices({ auth: fakeAuth(owner), data, audio, device })} />)
   const user = userEvent.setup()
   await openLibrary(user)
   await user.click(await screen.findByRole('button', { name: /The Example Show/ }))

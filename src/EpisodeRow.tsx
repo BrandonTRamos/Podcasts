@@ -1,11 +1,10 @@
 import { DownloadControl, DownloadedBadge } from './DownloadControl'
-import type { DownloadState } from './downloads'
 import { formatDate, formatDuration } from './format'
 import { InfoIcon, PauseIcon, PlayIcon } from './Icons'
 import { Artwork } from './LibraryScreen'
 import type { QueuePlace } from './listening'
 import { MoreActions } from './MoreActions'
-import type { Episode, EpisodeState } from './services'
+import type { DownloadState, Episode, EpisodeState } from './services'
 
 /** What a listener can do with an episode in a list. */
 export interface EpisodeActions {

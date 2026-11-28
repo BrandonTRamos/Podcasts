@@ -4,12 +4,12 @@
 
 **Blocked by:** None (can start immediately). It is web only and needs neither the pipeline nor the spike.
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] The app receives a downloads service from its services and no longer builds one from the device's files and network
-- [ ] The service covers what the screens need: start, progress, cancel, resume, remove, what is stored and how much space it takes, and the stored copy to play
-- [ ] The web's downloads service is built at the one place the web app's services are assembled
-- [ ] Everything the listener can see or do is unchanged: downloading, progress, the badge, the downloads screen, removal, the fallback for blocked hosts, offline playback
-- [ ] No screen checks which client it is running in
-- [ ] Every existing test asserts what it asserted before; only how a test builds its services changes
-- [ ] `npm run check` is green
+- [x] The app receives a downloads service from its services and no longer builds one from the device's files and network
+- [x] The service covers what the screens need: start, progress, cancel, resume, remove, what is stored and how much space it takes, and the stored copy to play
+- [x] The web's downloads service is built at the one place the web app's services are assembled
+- [x] Everything the listener can see or do is unchanged: downloading, progress, the badge, the downloads screen, removal, the fallback for blocked hosts, offline playback
+- [x] No screen checks which client it is running in
+- [x] Every existing test asserts what it asserted before; only how a test builds its services changes
+- [x] `npm run check` is green
