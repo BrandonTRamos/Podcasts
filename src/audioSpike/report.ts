@@ -17,6 +17,17 @@ export interface NativeRecord {
   /** With `ended`: the item that played to its end. */
   ended?: string
   error?: string
+  /** With `seek`: the place asked for. With `seeked`: whether the player says that it got there. */
+  to?: number
+  finished?: boolean
+}
+
+/** Asking for another place in the item, in seconds. */
+export interface Jump {
+  asked: number
+  /** Null if the player never answered. */
+  arrived: number | null
+  failed: boolean
 }
 
 /** From one moment to another, in milliseconds since 1970. */
@@ -28,12 +39,22 @@ export interface Stretch {
 export interface ItemStart {
   item: string
   startedAt: number
+  /** Where in the item it started, in seconds. */
+  position: number
   /** The item before it played to its end, and nothing asked for this one to start. */
   byItself: boolean
   app: string
   locked: boolean
   /** Milliseconds without sound since the item before it; null for the first. */
   silenceBefore: number | null
+}
+
+/** Whether the first sound came before the owner first locked the phone or left the app, while away, or after. */
+export interface FirstStart {
+  /** `away` is with the phone locked or the app in the background; `back` is on returning, or unlocking. */
+  when: 'before' | 'away' | 'back' | 'never' | 'unclear'
+  /** Why it is unclear; empty when it isn't. */
+  why: string
 }
 
 export interface Speed {
@@ -45,31 +66,71 @@ export interface Speed {
   measured: number
 }
 
-/** A time the app was in the background, and what JavaScript wrote then. */
-export interface Background extends Stretch {
+export interface Unlock {
+  at: number
+  /** Null if it was not locked again in this check. */
+  lockedAgain: number | null
+}
+
+/** A time the app was in the background. */
+interface TimeInBackground extends Stretch {
+  /** How it ended: the app came back, the app stopped running, or the records of this check end. */
+  end: 'back' | 'ended' | 'records end'
+}
+
+/** What JavaScript wrote in that time. */
+export interface Background extends TimeInBackground {
   timestamps: number
-  /** Milliseconds from going to the background to the last timestamp before the first gap. */
+  /** Milliseconds from going to the background to the last timestamp before the first break. */
   ranFor: number
   gaps: Stretch[]
+  /** How many gaps ended with the same page running again before this time did. */
+  pauses: number
+  /** The last timestamp, if JavaScript did not run again before this time ended. */
+  stoppedAt: number | null
+  /** Milliseconds between most timestamps, if well over `BEAT_MS`: it ran slowly. */
+  every: number | null
+  /** How many times its page loaded again: JavaScript started afresh, and did not carry on. */
+  pageLoads: number
+  /** False if the app had been opened again, but not the test screen, which writes the timestamps. */
+  screenOpen: boolean
+}
+
+/** From the last record of one run of the app to the first of the next. Nothing records who ended the first. */
+export interface Relaunch extends Stretch {
+  /** The last record about the player in the run that ended; null if there is none in this check. */
+  player: { at: number; status: NonNullable<NativeRecord['status']> } | null
+}
+
+export interface PageLoad {
+  at: number
+  /** It is the first since the app was opened again. If not, iOS ended the page, or the owner opened it again. */
+  relaunched: boolean
 }
 
 export interface Check {
   label: string
   from: number
   /** From native records alone, as is everything here but `background`. */
+  jumps: Jump[]
   items: ItemStart[]
+  start: FirstStart
   /**
    * The longest the audio played with the phone locked; null if it never did.
    * It may hold silences of up to `TICK_MS`, each of them in `silences`.
    */
   longestLocked: Stretch | null
+  /** Each time the phone was unlocked, the one that ends the check included. */
+  unlocks: Unlock[]
   /** Every silence of over a second between its first sound and its last, pauses included. */
   silences: Stretch[]
   speeds: Speed[]
   /** Where native code should have been recording, as it was playing or trying to, and did not. */
   recordGaps: Stretch[]
-  /** Each time the app was opened again: from the last record before it. iOS or the owner had ended the app. */
-  relaunches: Stretch[]
+  /** Each time the app was opened again. */
+  relaunches: Relaunch[]
+  /** Each time the test screen's page loaded after the check had started. */
+  pageLoads: PageLoad[]
   /** Every record but the regular ones, in order. */
   events: NativeRecord[]
   /** Native records that can't be read. */
@@ -84,6 +145,13 @@ export const BEAT_MS = 5_000
 
 /** This many regular records or timestamps missed in a row, and half of one for lateness, is a gap. */
 const GAP = 2.5
+/** JavaScript's timestamps this far apart or less are not a gap. */
+export const GAP_MS = GAP * BEAT_MS
+
+/** A start this close to locking the phone or leaving the app can't be told from one on the other side of it. */
+const LEAVING_MS = 1000
+/** What happens this soon before the app is back may be iOS starting it again. */
+const RETURNING_MS = 5000
 
 /** Two records in a row of one item, the player saying at the first that it was playing. */
 interface Pair {
@@ -106,32 +174,60 @@ export function readChecks(nativeText: string, javaScriptText: string): Check[] 
     if (record?.what === 'check') checks.push([])
     checks.at(-1)?.push(record)
   }
-  const beats = javaScriptText
-    .split('\n')
-    .filter((line) => line.includes(' beat '))
-    .map((line) => Number(line.split(' ')[0]))
-  return checks.map((lines) => {
+  const written = (what: string) =>
+    javaScriptText
+      .split('\n')
+      .filter((line) => line.includes(` ${what} `))
+      .map((line) => Number(line.split(' ')[0]))
+  const beats = written('beat')
+  const loads = written('launch')
+  return checks.map((lines, i) => {
     const records = lines.filter((record) => record !== null)
     // Until its own queue is set, what plays is left from the check before.
     const own = records.slice(Math.max(0, records.findIndex((record) => record.what === 'queue')))
     const pairs = playingPairs(own)
     const played = pairs.filter(moved)
+    const unlocks = phoneUnlocks(records)
+    const relaunches = records.flatMap((_, i) => (otherRun(records, i) ? [relaunch(records, i)] : []))
+    const next = checks[i + 1]?.[0]?.at ?? Infinity
+    const ownLoads = loads.filter((at) => at >= records[0].at && at < next)
     return {
       label: records[0].label ?? '',
       from: records[0].at,
+      jumps: jumps(own),
       items: itemStarts(own, played),
-      longestLocked: longest(played.filter(({ from, to }) => from.locked && to.locked)),
+      start: firstStart(records, own, pairs, played),
+      longestLocked: longest(
+        played.filter(({ from, to }) => from.locked && to.locked),
+        unlocks,
+      ),
+      unlocks,
       silences: silences(own, played),
       speeds: speeds(pairs),
       recordGaps: recordGaps(own),
-      relaunches: records.flatMap((record, i) =>
-        record.what === 'launch' && i > 0 ? [{ from: records[i - 1].at, to: record.at }] : [],
-      ),
+      relaunches,
+      pageLoads: ownLoads.map((at, i) => ({
+        at,
+        relaunched: relaunches.some(({ to }) => to <= at && to > (ownLoads[i - 1] ?? 0)),
+      })),
       events: records.filter((record) => record.what !== 'tick'),
       unreadable: lines.length - records.length,
-      background: backgrounds(records).map((stretch) => withTimestamps(stretch, beats)),
+      background: backgrounds(records).map((time) => {
+        const opened = relaunches.findLast(({ to }) => to <= time.from)?.to
+        const screenOpen = opened === undefined || ownLoads.some((at) => at >= opened && at < time.to)
+        return { ...withTimestamps(time, beats, ownLoads), screenOpen }
+      }),
     }
   })
+}
+
+/** The record is the first of another run of the app, whether or not it is of its launch. */
+const otherRun = (records: NativeRecord[], i: number) => i > 0 && records[i].run !== records[i - 1].run
+
+function relaunch(records: NativeRecord[], i: number): Relaunch {
+  const last = records[i - 1]
+  const player = records.slice(0, i).findLast((record) => record.run === last.run && record.status)
+  return { from: last.at, to: records[i].at, player: player?.status ? { at: player.at, status: player.status } : null }
 }
 
 function parse(line: string): NativeRecord | null {
@@ -170,16 +266,41 @@ function moved(pair: Pair): boolean {
   return audioSeconds(pair) > 0 && audioSeconds(pair) >= expected / 2 - 2
 }
 
-/** The longest run of playing without a break, where a break is more than one record's wait. */
-function longest(played: Pair[]): Stretch | null {
+/**
+ * The longest run of playing without a break, where a break is more than one
+ * record's wait, the phone being unlocked, or another run of the app.
+ */
+function longest(played: Pair[], unlocks: Unlock[]): Stretch | null {
   let best: Stretch | null = null
   let current: Stretch | null = null
+  let run = ''
   for (const { from, to } of played) {
-    if (current && from.at - current.to <= TICK_MS) current.to = to.at
+    const unlockedSince = (since: number) => unlocks.some(({ at }) => at >= since && at <= to.at)
+    if (unlockedSince(from.at)) continue
+    if (current && from.run === run && from.at - current.to <= TICK_MS && !unlockedSince(current.to)) current.to = to.at
     else current = { from: from.at, to: to.at }
+    run = from.run
     if (!best || current.to - current.from > best.to - best.from) best = current
   }
   return best
+}
+
+/** From iOS's reports, and from the player's records in case iOS missed one. */
+function phoneUnlocks(records: NativeRecord[]): Unlock[] {
+  const unlocks: Unlock[] = []
+  let lockedAt: number | null = null
+  for (const { at, what, locked } of records) {
+    // iOS reports the lock just before it takes hold, so a record soon after can still say otherwise.
+    if (what === 'unlocked' || (locked === false && lockedAt !== null && at - lockedAt >= TICK_MS)) {
+      unlocks.push({ at, lockedAgain: null })
+      lockedAt = null
+    } else if ((what === 'locked' || locked) && lockedAt === null) {
+      const last = unlocks.at(-1)
+      if (last) last.lockedAgain ??= at
+      lockedAt = at
+    }
+  }
+  return unlocks
 }
 
 function itemStarts(records: NativeRecord[], played: Pair[]): ItemStart[] {
@@ -192,6 +313,7 @@ function itemStarts(records: NativeRecord[], played: Pair[]): ItemStart[] {
       starts.push({
         item: next.item,
         startedAt: next.from.at,
+        position: next.from.position ?? 0,
         byItself: ended >= 0 && !since.slice(ended).some((record) => record.what === 'play' || record.what === 'queue'),
         app: next.from.app ?? '',
         locked: next.from.locked ?? false,
@@ -201,6 +323,70 @@ function itemStarts(records: NativeRecord[], played: Pair[]): ItemStart[] {
     before = next
   }
   return starts
+}
+
+/** Landing within half a minute is near enough for any check. */
+function jumps(records: NativeRecord[]): Jump[] {
+  return records.flatMap((record, i) => {
+    if (record.what !== 'seek') return []
+    const answer = records.slice(i + 1).find(({ what }) => what === 'seek' || what === 'seeked')
+    const arrived = answer?.what === 'seeked' ? (answer.position ?? null) : null
+    const asked = record.to ?? 0
+    return [{ asked, arrived, failed: !answer?.finished || arrived === null || Math.abs(arrived - asked) > 30 }]
+  })
+}
+
+/** The first time away, by when the app and the phone's lock changed. */
+function firstTimeAway(records: NativeRecord[]) {
+  // Locking makes the app inactive, then puts it in the background. iOS
+  // reports the lock itself last, some seconds late. Anything else that makes
+  // the app inactive, such as Control Center, ends with it active again.
+  let inactive: number | null = null
+  let gone: NativeRecord | null = null
+  for (const record of records) {
+    if (gone) {
+      if (['foreground', 'active', 'unlocked'].includes(record.what)) return { inactive, gone, back: record.at }
+    } else if (record.what === 'inactive') inactive ??= record.at
+    else if (record.what === 'active') inactive = null
+    else if (record.what === 'background' || record.what === 'locked') gone = record
+  }
+  return { inactive, gone, back: null }
+}
+
+/**
+ * Goes by the times of the records, not by the `app` and `locked` in them:
+ * those are from when a record was written, which can be after what it records.
+ */
+function firstStart(records: NativeRecord[], own: NativeRecord[], pairs: Pair[], played: Pair[]): FirstStart {
+  const unclear = (why: string): FirstStart => ({ when: 'unclear', why })
+  const { inactive, gone, back } = firstTimeAway(records)
+  const told = own.find((record) => record.what === 'play')
+  // The player may have moved a little before it can be said to have played.
+  const first = pairs.find((pair) => audioSeconds(pair) > 0)
+  if (!told) return unclear('native code was not told to play')
+
+  if (!first || !played.length) {
+    if (first) return unclear('the player moved too little to tell')
+    if (!gone) return unclear('nothing played, but nothing says that the phone was locked')
+    return told.at >= gone.at ? unclear('native code was told to play only once away') : { when: 'never', why: '' }
+  }
+
+  const whenAt = (at: number): FirstStart['when'] => {
+    if (back !== null && at >= back) return 'back'
+    if (gone && at >= gone.at + LEAVING_MS) return 'away'
+    // With only a late report of the lock, nothing before it can be placed.
+    const left = inactive ?? (gone?.what === 'locked' ? -Infinity : gone?.at)
+    return left === undefined || at < left - LEAVING_MS ? 'before' : 'unclear'
+  }
+  const when = whenAt(played[0].from.at)
+  if (when === 'unclear') return unclear('it started too close to the phone being locked or the app being left')
+  if (whenAt(first.from.at) !== when) return unclear('the player moved a little before then, and not enough to tell')
+  if (when === 'back' && gone && told.at >= gone.at) return unclear('native code was told to play only once away')
+  const playedAway = played
+    .filter(({ to }) => back === null || to.at <= back)
+    .reduce((total, { from, to }) => total + to.at - from.at, 0)
+  if (when === 'away' && playedAway < RETURNING_MS) return unclear('it played for too little of the time away')
+  return { when, why: '' }
 }
 
 /**
@@ -252,28 +438,53 @@ function recordGaps(records: NativeRecord[]): Stretch[] {
   return gaps
 }
 
-/** Each time the app went to the background, until it came back, was ended, or the records stop. */
-function backgrounds(records: NativeRecord[]): Stretch[] {
-  const stretches: Stretch[] = []
+/** Each time the app went to the background, until it came back, stopped running, or the records stop. */
+function backgrounds(records: NativeRecord[]): TimeInBackground[] {
+  const times: TimeInBackground[] = []
   let from: number | null = null
   records.forEach((record, i) => {
-    const ended = record.what === 'launch'
-    if (from !== null && (ended || record.what === 'foreground' || i === records.length - 1)) {
-      stretches.push({ from, to: ended ? records[i - 1].at : record.at })
+    const ended = otherRun(records, i)
+    const back = record.what === 'foreground'
+    if (from !== null && (ended || back || i === records.length - 1)) {
+      times.push({ from, to: ended ? records[i - 1].at : record.at, end: ended ? 'ended' : back ? 'back' : 'records end' })
       from = null
     }
     if (record.what === 'background') from = record.at
   })
-  return stretches
+  return times
 }
 
-function withTimestamps({ from, to }: Stretch, beats: number[]): Background {
-  const during = beats.filter((at) => at >= from && at < to)
-  const gaps: Stretch[] = []
-  let last = beats.findLast((at) => at < from) ?? from
-  for (const at of [...during, to]) {
-    if (at - last > GAP * BEAT_MS) gaps.push({ from: last, to: at })
-    last = at
+function withTimestamps(time: TimeInBackground, beats: number[], allLoads: number[]): Omit<Background, 'screenOpen'> {
+  const { from, to, end } = time
+  let during = beats.filter((at) => at >= from && at < to)
+  let loads = allLoads.filter((at) => at >= from && at < to)
+  const before = beats.findLast((at) => at < from) ?? from
+  if (end === 'back') {
+    // JavaScript can start again a moment before iOS says that the app is back.
+    const returning = during.findIndex((at) => at > to - RETURNING_MS)
+    if (returning >= 0 && during[returning] - (during[returning - 1] ?? before) > GAP_MS) {
+      during = during.slice(0, returning)
+      loads = loads.filter((at) => at <= to - RETURNING_MS)
+    }
   }
-  return { from, to, timestamps: during.length, ranFor: Math.max(0, (gaps[0]?.from ?? to) - from), gaps }
+  const beforeLoad = loads.length ? (beats.findLast((at) => at < loads[0]) ?? from) : to
+  const gaps: Stretch[] = []
+  let last = before
+  for (const at of [...during, to]) {
+    if (at - last > GAP_MS) gaps.push({ from: last, to: at })
+    if (at < to) last = at
+  }
+  const usual = during.slice(1).map((at, i) => at - during[i]).sort((a, b) => a - b)
+  const median = usual[Math.floor(usual.length / 2)] ?? 0
+  const every = usual.length >= 3 && median >= 1.5 * BEAT_MS ? median : null
+  return {
+    ...time,
+    timestamps: during.length,
+    ranFor: Math.max(0, Math.min(gaps[0]?.from ?? to, beforeLoad) - from),
+    gaps,
+    pauses: gaps.filter((gap) => gap.to < to && !loads.some((at) => at > gap.from && at <= gap.to)).length,
+    stoppedAt: to - last > GAP * (every ?? BEAT_MS) ? last : null,
+    every,
+    pageLoads: loads.length,
+  }
 }
