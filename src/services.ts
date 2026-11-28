@@ -399,11 +399,11 @@ export interface LoadedState {
 /** The speed and skips are the listener's choice for every episode, so they stay when none is loaded. */
 export type PlayerState = { episode: null; speed: number; skip: SkipSeconds } | LoadedState
 
-/** Where the listener has got to in an episode; `played` is set once it reaches the end. */
-export type Progress = { positionSeconds: number; played?: true }
+/** What playing changes of an episode's listening state; `played` is set once it reaches the end. */
+export type PlayedTo = { positionSeconds: number; played?: true }
 
-/** Where the player keeps the listener's place. */
-export type SaveProgress = (episode: PlayableEpisode, progress: Progress) => void
+/** Saves what playing has changed of an episode's listening state. */
+export type SaveListeningState = (episode: PlayableEpisode, playedTo: PlayedTo) => void
 
 /** An episode in the upcoming queue, with all it takes to play it: nothing more is asked of the app then. */
 export interface UpcomingEpisode {
@@ -423,7 +423,7 @@ export type LocalCopyOf = (episodeId: string) => string | null
 
 /** What the player asks of the app it serves, and tells it. */
 export interface PlayerApp {
-  saveProgress: SaveProgress
+  saveListeningState: SaveListeningState
   /** The player has taken this episode from the upcoming queue, to play it or to pass it over: it leaves the queue. */
   takenFromQueue(episodeId: string): void
   localCopyOf: LocalCopyOf

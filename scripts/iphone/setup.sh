@@ -270,9 +270,13 @@ print(f"  The profile is good until {profile['ExpirationDate']:%Y-%m-%d}.")
 PY
 }
 
+# Whether the environment is there and limited to chosen branches.
+limited_to_chosen_branches() {
+  [[ "$(gh api "repos/$REPO/environments/$ENVIRONMENT" --jq '.deployment_branch_policy.custom_branch_policies')" == true ]]
+}
 # The environment's branch limits, one "type name" a line, sorted. Fails if it isn't limited to chosen branches.
 branch_limits() {
-  [[ "$(gh api "repos/$REPO/environments/$ENVIRONMENT" --jq '.deployment_branch_policy.custom_branch_policies')" == true ]] || return 1
+  limited_to_chosen_branches || return 1
   gh api "repos/$REPO/environments/$ENVIRONMENT/deployment-branch-policies" --paginate \
     --jq '.branch_policies[] | "\(.type) \(.name)"' | sort
 }
@@ -439,7 +443,7 @@ stage "GitHub: the environment that holds the secrets"
 say "Makes the $ENVIRONMENT environment in $REPO, for these branches only:"
 for branch in "${BRANCHES[@]}"; do note "  $branch"; done
 done_or_stop "Make it, or check it if it is there?"
-if [[ "$(gh api "repos/$REPO/environments/$ENVIRONMENT" --jq '.deployment_branch_policy.custom_branch_policies' 2>/dev/null)" != true ]]; then
+if ! limited_to_chosen_branches 2>/dev/null; then
   # Limited from the start: with no branch chosen yet, no branch may use it.
   gh api -X PUT "repos/$REPO/environments/$ENVIRONMENT" --input - >/dev/null \
     <<< '{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}' ||
