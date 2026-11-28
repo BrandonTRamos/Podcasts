@@ -14,7 +14,7 @@ import {
   type Progress,
   type SaveProgress,
   type SkipSeconds,
-  type TakeNext,
+  type UpcomingEpisode,
 } from './services'
 
 /** How far each skip moves until the listener picks otherwise. */
@@ -67,8 +67,10 @@ export function toSpeedStep(speed: number): number {
  * when another episode replaces it, when told the app is going to the
  * background, and while playing at most once every `SAVE_INTERVAL_MS`.
  *
- * When an episode plays to the end, it takes the next from the queue and
- * plays that, setting its source within the `ended` event itself.
+ * When an episode plays to the end, it takes the next from the upcoming queue
+ * and plays that, setting its source within the `ended` event itself: iOS
+ * throttles scripts while the screen is locked, and awaiting anything there
+ * can stall the queue.
  *
  * A loaded file played again (after a pause) whose position has not moved
  * `STUCK_MS` later is loaded afresh at that position and played, once. On an
@@ -109,7 +111,7 @@ export function toSpeedStep(speed: number): number {
  * the playback log which episode is loaded, by its ID, so that every line
  * names it without the log reading the element.
  */
-interface PlayerEngine extends Omit<Player, 'connect' | 'offerNext'> {
+interface PlayerEngine extends Omit<Player, 'connect' | 'setUpcoming'> {
   /**
    * The app has gone to the background (true) or come back (false). Going
    * there saves the position, if it has moved since it was last saved, as iOS
@@ -127,7 +129,8 @@ function createPlayerEngine(
   audio: AudioElement,
   saveProgress: SaveProgress,
   initialSpeed: number,
-  takeNext: TakeNext,
+  /** Takes the first episode from the upcoming queue, or returns null if it is empty. */
+  takeNext: () => UpcomingEpisode | null,
   localCopyOf: LocalCopyOf,
   initialSkip: SkipSeconds = DEFAULT_SKIP,
   /** Told, in a line, when the player steps in to rescue playback, or when nobody asked for a pause. */
@@ -268,9 +271,9 @@ function createPlayerEngine(
     },
     ended: () => {
       save({ positionSeconds: audio.currentTime, played: true })
-      // Straight away, with nothing awaited: see `TakeNext`.
+      // Straight away, with nothing awaited.
       const next = takeNextOther()
-      if (next) load(next.episode, next.startAt)
+      if (next) loadNext(next)
     },
     canplay: () => tryWhileWaiting(),
     timeupdate: () => {
@@ -463,29 +466,41 @@ function createPlayerEngine(
     stuckTimer = null
   }
 
-  /** The next queued episode other than the one loaded, which, if queued too, leaves the queue. */
+  /** The next upcoming episode other than the one loaded, which, if queued too, leaves the queue. */
   function takeNextOther() {
     let next = takeNext()
     while (next && next.episode.id === state.episode?.id) next = takeNext()
     return next
   }
 
+  /** Loads an episode taken from the upcoming queue, and starts it, from all that came with it. */
+  function loadNext({ episode, startAt, localCopy }: UpcomingEpisode) {
+    load(episode, startAt, false, localCopy)
+  }
+
   /**
    * Loads the episode in place of whatever is loaded, and starts it. A
    * `recovery` is the player loading again an episode that had got going.
    */
-  function load(episode: PlayableEpisode, startAt: number, recovery = false) {
-    loadFile(episode, startAt, 'auto', recovery)
+  function load(episode: PlayableEpisode, startAt: number, recovery = false, localCopy = localCopyOf(episode.id)) {
+    loadFile(episode, startAt, 'auto', recovery, localCopy)
     if (!recovery) lastSaveAt = Date.now()
     attemptPlay()
   }
 
   /**
-   * Points the element at the episode's file, paused at `startAt` seconds, in
-   * place of whatever is loaded, forgetting all the player knew of the file
-   * before. A `recovery` keeps the tries made and the position last saved.
+   * Points the element at the episode's stored copy if it has one, and its
+   * stream otherwise, paused at `startAt` seconds, in place of whatever is
+   * loaded, forgetting all the player knew of the file before. A `recovery`
+   * keeps the tries made and the position last saved.
    */
-  function loadFile(episode: PlayableEpisode, startAt: number, preload: AudioElement['preload'], recovery: boolean) {
+  function loadFile(
+    episode: PlayableEpisode,
+    startAt: number,
+    preload: AudioElement['preload'],
+    recovery: boolean,
+    localCopy: string | null,
+  ) {
     loadCount++
     stopWatchingForStuck()
     stopRetrying()
@@ -508,15 +523,10 @@ function createPlayerEngine(
     // A recovery starts where the episode had got to, which may be past what was last saved.
     if (!recovery) savedPosition = start
     audio.preload = preload
-    setSource(episode)
+    source = localCopy ?? episode.enclosureUrl
+    audio.src = source
     applySpeed()
     startFrom(start)
-  }
-
-  /** Points the element at the episode's stored copy if there is one, and its stream otherwise. */
-  function setSource(episode: PlayableEpisode) {
-    source = localCopyOf(episode.id) ?? episode.enclosureUrl
-    audio.src = source
   }
 
   /** Has the file just loaded start this far in, once the browser lets it. */
@@ -582,7 +592,7 @@ function createPlayerEngine(
     cue(episode, startAt) {
       if (state.episode) return
       // Only so much as to know the file: the rest waits until it is played.
-      loadFile(episode, startAt, 'metadata', false)
+      loadFile(episode, startAt, 'metadata', false, localCopyOf(episode.id))
       primed = true
     },
 
@@ -620,7 +630,10 @@ function createPlayerEngine(
 
     skipToNext() {
       const next = takeNextOther()
-      if (next) play(next.episode, next.startAt)
+      if (!next) return
+      // The element is about to be reused, as in `play`.
+      save()
+      loadNext(next)
     },
 
     setSpeed(requested) {
@@ -739,18 +752,37 @@ function storeSkip(skip: SkipSeconds) {
  */
 export function createWebPlayer(audio: AudioElement, mediaSession: MediaSessionControls, log: PlaybackLog): Player {
   let app: PlayerApp | null = null
+  /** What it was last told of the upcoming queue, less what it has taken since. */
+  let upcoming: readonly UpcomingEpisode[] = []
   /** Takes the OS controls' next button away again, while it is offered. */
   let withdrawNext: (() => void) | null = null
   const { inBackground, retryNow, ...engine } = createPlayerEngine(
     audio,
     (episode, progress) => app?.saveProgress(episode, progress),
     storedSpeed(),
-    () => app?.takeNext() ?? null,
+    takeNext,
     (episodeId) => app?.localCopyOf(episodeId) ?? null,
     storedSkip(),
     (line) => log.record(`player ${line}`),
     (episodeId) => log.loaded(episodeId),
   )
+
+  /** Keeps the upcoming queue, and has the OS controls offer their next button exactly while it is not empty. */
+  function setUpcoming(next: readonly UpcomingEpisode[]) {
+    upcoming = next
+    if ((upcoming.length > 0) === (withdrawNext !== null)) return
+    withdrawNext?.()
+    withdrawNext = upcoming.length > 0 ? offerNextTrack(mediaSession, player) : null
+  }
+
+  function takeNext(): UpcomingEpisode | null {
+    if (upcoming.length === 0) return null
+    const [next, ...rest] = upcoming
+    // Dropped here first: told of it, the app may say what the queue is now before it returns.
+    setUpcoming(rest)
+    app?.takenFromQueue(next.episode.id)
+    return next
+  }
 
   /** Tells the engine of the page showing and hiding, and of the network. Returns a function that stops it. */
   function watchPage() {
@@ -778,17 +810,13 @@ export function createWebPlayer(audio: AudioElement, mediaSession: MediaSessionC
         // Stopped while the app and the OS controls can still be told of it.
         engine.stop()
         disconnectMediaSession()
-        player.offerNext(false)
+        setUpcoming([])
         stopWatchingPage()
         app = null
       }
     },
 
-    offerNext(hasNext) {
-      if (hasNext === (withdrawNext !== null)) return
-      withdrawNext?.()
-      withdrawNext = hasNext ? offerNextTrack(mediaSession, player) : null
-    },
+    setUpcoming,
 
     setSpeed(speed) {
       engine.setSpeed(speed)
@@ -805,19 +833,17 @@ export function createWebPlayer(audio: AudioElement, mediaSession: MediaSessionC
 
 /**
  * Connects the app to its player for the life of the calling component.
- * `app` is taken once, so later values are ignored. `hasNext` says whether
- * anything is queued.
+ * `app` is taken once, so later values are ignored.
  *
  * The state returned stands still while the app is hidden, but for changes
  * other than the position moving on: nothing is drawn then, and rendering the
  * app several times a second behind a locked screen only costs battery.
  */
-export function usePlayer(player: Player, app: PlayerApp, hasNext: boolean): PlayerState {
+export function usePlayer(player: Player, app: PlayerApp): PlayerState {
   const [connecting] = useState(app)
   const shown = useMemo(() => stateWhileVisible(player), [player])
   const state = useSyncExternalStore(shown.subscribe, shown.getState)
   useEffect(() => player.connect(connecting), [player, connecting])
-  useEffect(() => player.offerNext(hasNext), [player, hasNext])
   return state
 }
 
