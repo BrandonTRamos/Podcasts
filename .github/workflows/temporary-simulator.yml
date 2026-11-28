@@ -1,0 +1,32 @@
+# TEMPORARY, for ticket 02: tries native audio in a simulator. Removed before review.
+# Uses no secrets and no environment. A simulator can't show what a locked phone does.
+name: TEMPORARY simulator
+on:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: temporary-simulator-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  web:
+    uses: ./.github/workflows/iphone-web.yml
+  simulator:
+    needs: web
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: iphone-web
+          path: ios/App/App
+      - run: .github/temporary-simulator/run.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: simulator-shots
+          path: ${{ runner.temp }}/simulator/shots
+          retention-days: 1
