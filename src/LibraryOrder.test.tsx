@@ -5,7 +5,7 @@ import { App } from './App'
 import { inListOrder, placementsFor } from './categories'
 import { HOLD_MS } from './holdToDrag'
 import type { Podcast } from './services'
-import { fakeAuth, fakeDataApi, FakeDevice, webServices } from './test/fakes'
+import { fakeAuth, fakeDataApi, FakeDevice, fakeWebServices } from './test/fakes'
 import { openLibrary } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
@@ -65,7 +65,7 @@ async function launch(data: ReturnType<typeof fakeDataApi>) {
   const device = new FakeDevice()
   const auth = fakeAuth(owner, { device })
   await auth.signIn(owner.email, owner.password)
-  render(<App services={webServices({ auth, data, device })} />)
+  render(<App services={fakeWebServices({ auth, data, device })} />)
   const user = userEvent.setup()
   await openLibrary(user)
   return { user }

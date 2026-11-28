@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import type { DataApi } from './services'
-import { FakeAudio, fakeAuth, fakeDataApi, webServices } from './test/fakes'
+import { FakeAudio, fakeAuth, fakeDataApi, fakeWebServices } from './test/fakes'
 import { chooseAction, openLibrary } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
@@ -45,7 +45,7 @@ async function openShowOn(data: DataApi) {
   await auth.signIn(owner.email, owner.password)
   const audio = new FakeAudio()
   const container = document.body.appendChild(document.createElement('div'))
-  render(<App services={webServices({ auth, data, audio })} />, { container })
+  render(<App services={fakeWebServices({ auth, data, audio })} />, { container })
   const ui = within(container)
   const user = userEvent.setup()
   await openLibrary(user, ui)

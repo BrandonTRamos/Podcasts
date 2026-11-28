@@ -1,6 +1,7 @@
 import {
   type AudioElement,
   type AuthService,
+  type BrowserDevice,
   type DataApi,
   type Device,
   type DeviceFiles,
@@ -38,6 +39,7 @@ import {
   HAVE_NOTHING,
   LATEST_EPISODES_LIMIT,
 } from '../services'
+import { createWebDownloads } from '../downloads'
 import { isInProgress, newestFirst } from '../episodes'
 import { createPlaybackLog, memoryText } from '../playbackLog'
 import { createWebPlayer } from '../player'
@@ -1255,10 +1257,10 @@ export class FakeDeviceStorage implements DeviceStorage {
 /**
  * Stands in for the device: its file storage and small records, the network,
  * the screen's wake lock and the browser's storage persistence. Rendering a
- * fresh `<App>` with the same instance is a relaunch on the same device:
- * files and records stay.
+ * fresh `<App>` with new services over the same instance is a relaunch on the
+ * same device: files and records stay.
  */
-export class FakeDevice implements Device {
+export class FakeDevice implements BrowserDevice {
   readonly files = new FakeDeviceFiles()
   readonly storage = new FakeDeviceStorage()
   readonly playbackLog = createPlaybackLog(memoryText())
@@ -1354,11 +1356,13 @@ export class FakeDevice implements Device {
 }
 
 /**
- * The web app's services, assembled as `main.tsx` does but over fakes: its
- * real player, on a fake audio element and fake OS media controls. Pass in
- * whichever fakes the test drives or looks at; it gets new ones of the rest.
+ * The web app's services, assembled over fakes as `main.tsx` does over the
+ * real ones: its own player, on a fake audio element and fake OS media
+ * controls, and its own downloads, on a fake device. Pass in whichever fakes
+ * the test drives or looks at; it gets new ones of the rest. The services
+ * last one launch: build them again for a relaunch.
  */
-export function webServices({
+export function fakeWebServices({
   auth,
   data,
   audio = new FakeAudio(),
@@ -1367,9 +1371,15 @@ export function webServices({
 }: {
   auth: AuthService
   data: DataApi
-  audio?: FakeAudio
-  mediaSession?: FakeMediaSession
-  device?: FakeDevice
+  audio?: AudioElement
+  mediaSession?: MediaSessionControls
+  device?: BrowserDevice
 }): Services {
-  return { auth, data, player: createWebPlayer(audio, mediaSession, device.playbackLog), device }
+  return {
+    auth,
+    data,
+    player: createWebPlayer(audio, mediaSession, device.playbackLog),
+    device,
+    downloads: createWebDownloads(device, data),
+  }
 }

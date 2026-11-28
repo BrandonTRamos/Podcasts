@@ -240,7 +240,7 @@ Each ticket names the tickets that block it. The next ticket is the lowest-numbe
 | 02 Native audio spike | 01 |
 | 03 Services hand the app a player | none |
 | 04 The player is told the upcoming queue | 03 |
-| 05 Play an episode with native audio | 03 |
+| 05 Play an episode with native audio | 02, 03 |
 | 06 Native lines in the playback log | 05 |
 | 07 Lock-screen controls | 05 |
 | 08 Interruptions and lost output | 05, 06 |

@@ -4,7 +4,7 @@ import indexHtml from '../index.html?raw'
 import iconSvg from '../public/icon.svg?raw'
 import { App } from './App'
 import { SPLASH_MIN_MS } from './splash'
-import { fakeAuth, fakeDataApi, webServices } from './test/fakes'
+import { fakeAuth, fakeDataApi, fakeWebServices } from './test/fakes'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 
@@ -23,7 +23,7 @@ function openPage(): HTMLElement {
 
 function startApp(auth = fakeAuth(owner)) {
   render(
-    <App services={webServices({ auth, data: fakeDataApi() })} />,
+    <App services={fakeWebServices({ auth, data: fakeDataApi() })} />,
   )
 }
 

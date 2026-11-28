@@ -2,7 +2,7 @@ import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from './App'
-import { FakeAudio, fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, webServices } from './test/fakes'
+import { FakeAudio, fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeWebServices } from './test/fakes'
 import hostileShowNotes from './test/fixtures/hostile-show-notes.html?raw'
 import { chooseAction, openLibrary, openShowNotes } from './test/ui'
 
@@ -33,7 +33,7 @@ async function renderShow(
   const auth = fakeAuth(owner)
   await auth.signIn(owner.email, owner.password)
   const audio = new FakeAudio()
-  render(<App services={webServices({ auth, data, audio, device })} />)
+  render(<App services={fakeWebServices({ auth, data, audio, device })} />)
   const user = userEvent.setup()
   await openLibrary(user)
   await user.click(await screen.findByRole('button', { name: /The Example Show/ }))
@@ -438,7 +438,7 @@ describe('the episode screen’s place in the app', () => {
     data.ingest(podcastId, [{ ...episode, showNotes: 'Plain notes.' }])
     const auth = fakeAuth(owner)
     await auth.signIn(owner.email, owner.password)
-    render(<App services={webServices({ auth, data })} />)
+    render(<App services={fakeWebServices({ auth, data })} />)
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Latest' }))
     const list = await screen.findByRole('list', { name: 'Latest episodes' })

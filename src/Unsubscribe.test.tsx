@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from './App'
-import { FakeAudio, fakeAuth, fakeDataApi, webServices } from './test/fakes'
+import { FakeAudio, fakeAuth, fakeDataApi, fakeWebServices } from './test/fakes'
 import { chooseAction, openLibrary } from './test/ui'
 
 // Unsubscribing: a show leaves the library, with its episodes and the listener's place in them.
@@ -35,7 +35,7 @@ async function renderSignedIn(data: ReturnType<typeof fakeDataApi>) {
   const auth = fakeAuth(owner)
   await auth.signIn(owner.email, owner.password)
   const audio = new FakeAudio()
-  render(<App services={webServices({ auth, data, audio })} />)
+  render(<App services={fakeWebServices({ auth, data, audio })} />)
   const user = userEvent.setup()
   await openLibrary(user)
   return { audio, user }

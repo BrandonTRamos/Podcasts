@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
 import { App } from './App'
 import type { DataApi } from './services'
-import { FakeAudio, fakeAuth, fakeDataApi, FakeMediaSession, webServices } from './test/fakes'
+import { FakeAudio, fakeAuth, fakeDataApi, FakeMediaSession, fakeWebServices } from './test/fakes'
 import { chooseAction, openLibrary } from './test/ui'
 
 // The queue: episodes lined up to play one after another, the same on every device.
@@ -48,7 +48,7 @@ async function openShowOn(data: DataApi) {
   const audio = new FakeAudio()
   const mediaSession = new FakeMediaSession()
   const container = document.body.appendChild(document.createElement('div'))
-  render(<App services={webServices({ auth, data, audio, mediaSession })} />, { container })
+  render(<App services={fakeWebServices({ auth, data, audio, mediaSession })} />, { container })
   const ui = within(container)
   const user = userEvent.setup()
   await openLibrary(user, ui)

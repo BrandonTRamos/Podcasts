@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
-import { fakeAuth, fakeDataApi, FakeDevice, webServices } from './test/fakes'
+import { fakeAuth, fakeDataApi, FakeDevice, fakeWebServices } from './test/fakes'
 import { chooseLibraryAction } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
@@ -12,7 +12,7 @@ async function launch(device = new FakeDevice()) {
   const auth = fakeAuth(owner, { device })
   await auth.signIn(owner.email, owner.password)
   const view = render(
-    <App services={webServices({ auth, data: fakeDataApi(), device })} />,
+    <App services={fakeWebServices({ auth, data: fakeDataApi(), device })} />,
   )
   await screen.findByRole('navigation', { name: 'Sections' })
   return { user: userEvent.setup(), device, unmount: view.unmount }

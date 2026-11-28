@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { LONG_PRESS_MS } from './longPress'
 import { PLAY_ON_GRACE_MS, STUCK_MS } from './player'
-import { FakeAudio, fakeAuth, type FakeDataApi, fakeDataApi, webServices } from './test/fakes'
+import { FakeAudio, fakeAuth, type FakeDataApi, fakeDataApi, fakeWebServices } from './test/fakes'
 import { chooseLibraryAction, openLibrary } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
@@ -39,7 +39,7 @@ async function renderShow() {
 /** Launches the app and opens the show's page from the library. */
 async function launch(data: FakeDataApi) {
   const audio = new FakeAudio()
-  const services = webServices({ auth: fakeAuth(owner), data, audio })
+  const services = fakeWebServices({ auth: fakeAuth(owner), data, audio })
   const { unmount } = render(<App services={services} />)
   const user = userEvent.setup()
   await openLibrary(user)

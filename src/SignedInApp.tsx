@@ -24,6 +24,7 @@ import type {
   DataApi,
   Device,
   DeviceStorage,
+  DownloadsService,
   Episode,
   PlayableEpisode,
   Player,
@@ -141,6 +142,7 @@ export function SignedInApp({
   data: backend,
   player,
   device,
+  downloads,
   onSignOut,
   sessionExpired = false,
   onSignIn,
@@ -150,6 +152,7 @@ export function SignedInApp({
   data: DataApi
   player: Player
   device: Device
+  downloads: DownloadsService
   onSignOut: () => Promise<void>
   /** The session has expired and can't be renewed: nothing syncs until the listener signs in again. */
   sessionExpired?: boolean
@@ -218,7 +221,7 @@ export function SignedInApp({
     if (!episode) return null
     return { episode: toPlayable(episode), startAt: resumePosition(listening.get(episode.id)) ?? 0 }
   }, [listening, toPlayable])
-  const downloads = useDownloads(device, backend)
+  useDownloads(downloads)
   const queue = listening.queue()
   const playerState = usePlayer(player, { saveProgress, takeNext, localCopyOf: downloads.localCopy }, queue.length > 0)
   const loaded = playerState.episode

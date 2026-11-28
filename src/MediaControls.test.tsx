@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { STUCK_MS } from './player'
-import { FakeAudio, fakeAuth, fakeDataApi, FakeDevice, FakeMediaSession, webServices } from './test/fakes'
+import { FakeAudio, fakeAuth, fakeDataApi, FakeDevice, FakeMediaSession, fakeWebServices } from './test/fakes'
 import { chooseLibraryAction, openLibrary } from './test/ui'
 
 // The OS media controls: the lock screen, notification centre, and headphone
@@ -38,7 +38,7 @@ async function renderShow({ artworkUrl = show.artworkUrl }: { artworkUrl?: strin
   const auth = fakeAuth(owner)
   await auth.signIn(owner.email, owner.password)
   const device = new FakeDevice()
-  render(<App services={webServices({ auth, data, audio, mediaSession, device })} />)
+  render(<App services={fakeWebServices({ auth, data, audio, mediaSession, device })} />)
   const user = userEvent.setup()
   await openLibrary(user)
   await user.click(await screen.findByRole('button', { name: /The Example Show/ }))

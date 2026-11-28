@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
-import { FakeAudio, fakeAuth, fakeDataApi, webServices } from './test/fakes'
+import { FakeAudio, fakeAuth, fakeDataApi, fakeWebServices } from './test/fakes'
 import { chooseAction, openLibrary } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
@@ -16,7 +16,7 @@ async function renderSignedIn(data: ReturnType<typeof fakeDataApi>, userOptions?
   const auth = fakeAuth(owner)
   await auth.signIn(owner.email, owner.password)
   const audio = new FakeAudio()
-  render(<App services={webServices({ auth, data, audio })} />)
+  render(<App services={fakeWebServices({ auth, data, audio })} />)
   const user = userEvent.setup(userOptions)
   await openLibrary(user)
   return { audio, user }
