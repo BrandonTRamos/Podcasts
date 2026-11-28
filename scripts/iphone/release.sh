@@ -118,11 +118,11 @@ PLIST
 
 upload() {
   need API_KEY API_KEY_ID API_ISSUER_ID
-  local keys="$WORK/keys"
-  mkdir -p "$keys"
-  printf '%s\n' "$API_KEY" > "$keys/AuthKey_$API_KEY_ID.p8"
-  API_PRIVATE_KEYS_DIR="$keys" xcrun altool --upload-app --type ios --file "$WORK/export/App.ipa" \
-    --apiKey "$API_KEY_ID" --apiIssuer "$API_ISSUER_ID"
+  local key="$WORK/AuthKey_$API_KEY_ID.p8"
+  printf '%s\n' "$API_KEY" > "$key"
+  # The options are those `xcrun altool --help` lists in Xcode 27.1.
+  xcrun altool --upload-app -f "$WORK/export/App.ipa" \
+    --api-key "$API_KEY_ID" --api-issuer "$API_ISSUER_ID" --p8-file-path "$key"
   echo 'Uploaded. TestFlight offers it once Apple has processed it.'
 }
 

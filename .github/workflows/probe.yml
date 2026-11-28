@@ -5,82 +5,36 @@ on:
 permissions:
   contents: read
 jobs:
-  live:
-    uses: ./.github/workflows/iphone-web.yml
-    with:
-      production: true
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: shellcheck --version | head -2; shellcheck -S warning scripts/iphone/*.sh
   mac:
-    needs: live
     runs-on: xcode-27
-    timeout-minutes: 40
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: iphone-web
-          path: ios/App/App
-      - name: Tools
+      - name: Sign with a throwaway certificate whose authority this runner trusts
         run: |
-          xcodebuild -version; swift --version; openssl version
-          echo ---altool; xcrun altool --help 2>&1 | head -260 || true
-          echo ---export; xcodebuild -help 2>&1 | sed -n '/Available keys for -exportOptionsPlist/,$p' | head -110
-          echo ---wwdr; security find-certificate -a -c "Apple Worldwide Developer Relations" -Z | grep -E "SHA-1|alis|labl" || true
-      - name: Signing settings reach only the app
-        if: always()
-        run: |
-          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -destination generic/platform=iOS -showBuildSettings TINCAN_TEAM_ID=FAKETEAM01 TINCAN_PROVISIONING_PROFILE=fake-uuid CURRENT_PROJECT_VERSION=12.1 2>/dev/null | grep -E "^ +(DEVELOPMENT_TEAM|PROVISIONING_PROFILE_SPECIFIER|CODE_SIGN_IDENTITY|CODE_SIGN_STYLE|CURRENT_PROJECT_VERSION|TARGETED_DEVICE_FAMILY|IPHONEOS_DEPLOYMENT_TARGET) ="
-      - name: Keychain, with a throwaway self-signed certificate
-        if: always()
-        run: |
-          cd "$RUNNER_TEMP"; mkdir probe; cd probe
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/probe"; cd "$RUNNER_TEMP/probe"
           openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 90 -subj "/CN=Probe CA/OU=G3" 2>/dev/null
-          openssl req -newkey rsa:2048 -nodes -keyout k.pem -out c.csr -subj "/CN=TinCan builds" 2>/dev/null
-          printf 'extendedKeyUsage=critical,codeSigning\nkeyUsage=critical,digitalSignature\n' > ext
-          openssl x509 -req -in c.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 20 -extfile ext -subj "/CN=Apple Distribution: Probe (FAKETEAM01)" -out c.pem || openssl x509 -req -in c.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 20 -extfile ext -out c.pem
-          openssl pkcs12 -export -inkey k.pem -in c.pem -certfile ca.pem -name 'TinCan builds' -passout pass:probe -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 -out old.p12
-          openssl pkcs12 -export -inkey k.pem -in c.pem -certfile ca.pem -passout pass:probe -out new.p12
-          echo "== modern p12"; security create-keychain -p '' "$PWD/t.keychain-db"; security import new.p12 -k "$PWD/t.keychain-db" -f pkcs12 -P probe && echo MODERN-OK || echo MODERN-FAILS; security delete-keychain "$PWD/t.keychain-db" || true
-          echo "== release.sh certificate"
+          openssl req -newkey rsa:2048 -nodes -keyout k.pem -out c.csr -subj "/CN=Apple Distribution: Probe (FAKETEAM01)" 2>/dev/null
+          printf 'basicConstraints=critical,CA:FALSE\nextendedKeyUsage=critical,codeSigning\nkeyUsage=critical,digitalSignature\n' > ext
+          openssl x509 -req -in c.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 60 -extfile ext -out c.pem 2>/dev/null
+          openssl pkcs12 -export -inkey k.pem -in c.pem -certfile ca.pem -name 'TinCan builds' -passout pass:probe -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 -out cert.p12
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain ca.pem
           cd "$GITHUB_WORKSPACE"
-          CERTIFICATE_P12=$(base64 < "$RUNNER_TEMP/probe/old.p12") CERTIFICATE_PASSWORD=probe scripts/iphone/release.sh certificate
+          CERTIFICATE_P12=$(base64 < "$RUNNER_TEMP/probe/cert.p12") CERTIFICATE_PASSWORD=probe scripts/iphone/release.sh certificate
           echo 'int main(){return 0;}' > "$RUNNER_TEMP/probe/m.c"; clang -o "$RUNNER_TEMP/probe/m" "$RUNNER_TEMP/probe/m.c"
-          id=$(security find-identity -p codesigning "$RUNNER_TEMP/iphone-release/signing.keychain-db" | sed -n 's/.*) \([0-9A-F]\{40\}\) ".*/\1/p' | head -1)
-          codesign -f -s "$id" --keychain "$RUNNER_TEMP/iphone-release/signing.keychain-db" "$RUNNER_TEMP/probe/m" && echo CODESIGN-OK
-          echo "== release.sh profile, with a made-up profile"
-          echo '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>UUID</key><string>00000000-fake</string><key>Name</key><string>Fake profile name</string><key>TeamName</key><string>Fake team name</string><key>TeamIdentifier</key><array><string>FAKETEAM01</string></array><key>ExpirationDate</key><date>2030-01-01T00:00:00Z</date><key>Entitlements</key><dict><key>application-identifier</key><string>FAKETEAM01.com.brandontramos.tincan</string></dict></dict></plist>' > "$RUNNER_TEMP/probe/p.plist"
-          cd "$RUNNER_TEMP/probe"; openssl cms -sign -nodetach -binary -outform DER -signer c.pem -inkey k.pem -in p.plist -out p.mobileprovision
-          cd "$GITHUB_WORKSPACE"
-          PROVISIONING_PROFILE=$(base64 < "$RUNNER_TEMP/probe/p.mobileprovision") scripts/iphone/release.sh profile
-          echo "== archive up to signing (expected to fail: the profile is made up)"
-          BUILD_NUMBER=1.1 scripts/iphone/release.sh archive 2>&1 | tail -15 || true
-          echo "== clean"; scripts/iphone/release.sh clean; security list-keychains -d user; ls "$RUNNER_TEMP"
-  sim:
-    needs: live
-    runs-on: xcode-27
-    timeout-minutes: 14
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: iphone-web
-          path: ios/App/App
-      - name: Open the app on a simulator
-        run: |
-          set -x
-          xcodebuild build -quiet -project ios/App/App.xcodeproj -scheme App -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/sim" CODE_SIGNING_ALLOWED=NO
-          udid=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print([x["udid"] for r in sorted(d) if "iOS-27" in r for x in d[r] if x["name"] in ("iPhone 18 Pro","iPhone 17")][-1])')
-          xcrun simctl boot "$udid"; xcrun simctl bootstatus "$udid" -b | tail -1
-          xcrun simctl install "$udid" "$RUNNER_TEMP/sim/Build/Products/Release-iphonesimulator/App.app"
-          xcrun simctl launch "$udid" com.brandontramos.tincan
-          sleep 20; xcrun simctl io "$udid" screenshot "$RUNNER_TEMP/app.png"
-          xcrun simctl terminate "$udid" com.brandontramos.tincan; sleep 3; xcrun simctl io "$udid" screenshot "$RUNNER_TEMP/home.png"
-      - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: screenshots
-          path: ${{ runner.temp }}/*.png
-          retention-days: 1
+          # Found by name through the search list, as xcodebuild finds it.
+          codesign -f -s "Apple Distribution" "$RUNNER_TEMP/probe/m"
+          codesign --verify --verbose "$RUNNER_TEMP/probe/m"
+          echo CODESIGN-OK
+          scripts/iphone/release.sh clean
+          security list-keychains -d user

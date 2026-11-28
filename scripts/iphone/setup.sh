@@ -472,8 +472,8 @@ openssl x509 -inform DER -in "$KEEP/distribution.cer" -out "$KEEP/distribution.p
 openssl verify -partial_chain -trusted "$KEEP/apple.pem" "$KEEP/distribution.pem" >/dev/null 2>&1 ||
   stop "Apple's $issuer certificate did not sign yours."
 password=$(openssl rand -hex 24)
-# macOS can't read the encryption OpenSSL 3 uses unless told otherwise. The random
-# password, not the encryption, is what protects the file.
+# The older encryption is the one every macOS can read, and is what was tested on
+# the runner. The random password, not the encryption, is what protects the file.
 P12_PASSWORD="$password" openssl pkcs12 -export -inkey "$KEEP/distribution.key" -in "$KEEP/distribution.pem" \
   -certfile "$KEEP/apple.pem" -name 'TinCan builds' -passout env:P12_PASSWORD \
   -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 -out "$KEEP/distribution.p12"
