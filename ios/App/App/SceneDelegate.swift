@@ -11,6 +11,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // Info.plist as well, iOS makes a second controller on every launch
         // (https://github.com/ionic-team/capacitor/issues/8723).
         window = UIWindow(windowScene: windowScene)
+        let deliberateMistake: Int = "not a number"
         window?.rootViewController = CAPBridgeViewController()
         window?.makeKeyAndVisible()
 
