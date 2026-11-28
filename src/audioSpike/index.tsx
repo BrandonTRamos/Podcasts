@@ -2,7 +2,8 @@
  * Ticket 02's test screen, which only the iPhone build has. To remove it,
  * keeping the player: delete this folder, undo its lines in `main.tsx` and
  * `clientBuilds.test.ts`, delete `AudioSpikePlugin.swift` and its lines in
- * `project.pbxproj`, and stop registering it in `TinCanViewController.swift`.
+ * `project.pbxproj`, stop registering it in `TinCanViewController.swift`, and
+ * delete the README's "Temporary" paragraph.
  */
 import { Amplify } from 'aws-amplify'
 import type { Root } from 'react-dom/client'
