@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:iphone": "tsc -b && vite build --mode iphone",
+    "sync:iphone": "npm run build:iphone && cap sync ios",
     "preview": "vite preview",
     "sandbox": "ampx sandbox",
     "lint": "oxlint --deny-warnings",
@@ -19,6 +21,7 @@
     "@aws-sdk/client-s3": "^3.1169.0",
     "@aws-sdk/lib-storage": "^3.1169.0",
     "@aws-sdk/s3-request-presigner": "^3.1169.0",
+    "@capacitor/core": "^8.6.3",
     "aws-amplify": "^6.22.2",
     "fast-xml-parser": "^5.11.2",
     "react": "^19.3.1",
@@ -27,6 +30,8 @@
   "devDependencies": {
     "@aws-amplify/backend": "^1.25.1",
     "@aws-amplify/backend-cli": "^1.10.0",
+    "@capacitor/cli": "^8.6.3",
+    "@capacitor/ios": "^8.6.3",
     "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.10",

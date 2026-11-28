@@ -1,0 +1,13 @@
+{
+  "appId": "com.brandontramos.tincan",
+  "appName": "TinCan",
+  "webDir": "dist-iphone",
+  "backgroundColor": "#1f3a5f",
+  "experimental": {
+    "ios": {
+      "spm": {
+        "swiftToolsVersion": "6.4"
+      }
+    }
+  }
+}

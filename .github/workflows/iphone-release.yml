@@ -1,0 +1,85 @@
+# Signs the iPhone app and uploads it to TestFlight (README, "iPhone app").
+#
+# Never add a pull_request trigger: this names the environment that holds the
+# Apple signing secrets. Those who can start it can already push to this repo.
+#
+# GitHub creates an environment that a job names but that does not exist, with
+# no protection. So no job here starts until the repository variable
+# IPHONE_RELEASE_READY is "true". scripts/iphone/setup.sh sets it last, once the
+# environment has its branch limits and its secrets.
+name: iPhone release
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    # TestFlight builds expire after 90 days. Twice a month, so a few can fail.
+    - cron: '23 9 1,15 * *'
+  # From main or a ticket/* branch (each job's `if`, and the environment's own limit).
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: iphone-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    name: Web code
+    if: >-
+      vars.IPHONE_RELEASE_READY == 'true' &&
+      (github.ref == 'refs/heads/main' ||
+      (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/ticket/')))
+    permissions:
+      contents: read
+    uses: ./.github/workflows/iphone-web.yml
+    with:
+      production: true
+      # A ticket branch is never deployed, so there is nothing to wait for.
+      this-commit: ${{ github.ref == 'refs/heads/main' }}
+
+  release:
+    name: Sign and upload
+    needs: web
+    if: >-
+      vars.IPHONE_RELEASE_READY == 'true' &&
+      (github.ref == 'refs/heads/main' ||
+      (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/ticket/')))
+    runs-on: xcode-27
+    timeout-minutes: 60
+    environment: iphone-release
+    permissions:
+      contents: read
+    # No npm and no bundler from here on: this job only compiles and signs.
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: iphone-web
+          path: ios/App/App
+      - name: Certificate
+        run: scripts/iphone/release.sh certificate
+        env:
+          CERTIFICATE_P12: ${{ secrets.IPHONE_CERTIFICATE_P12 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.IPHONE_CERTIFICATE_PASSWORD }}
+      - name: Provisioning profile
+        run: scripts/iphone/release.sh profile
+        env:
+          PROVISIONING_PROFILE: ${{ secrets.IPHONE_PROVISIONING_PROFILE }}
+      - name: Build and sign
+        run: scripts/iphone/release.sh archive
+        env:
+          # Unique and rising, re-runs included, so App Store Connect takes every upload.
+          BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
+      - name: Upload to TestFlight
+        run: scripts/iphone/release.sh upload
+        env:
+          API_KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+          API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      - name: Remove the signing files
+        if: always()
+        run: scripts/iphone/release.sh clean

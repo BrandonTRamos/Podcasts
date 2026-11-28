@@ -10,6 +10,7 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+dist-iphone
 *.local
 
 # Editor directories and files
@@ -27,3 +28,24 @@ dist-ssr
 .amplify
 amplify_outputs*
 amplifyconfiguration*
+
+# Apple: signing keys, certificates, profiles and signed builds. The repo is
+# public: none of these, nor any account identifier, is ever committed.
+*.p8
+*.p12
+*.pfx
+*.pem
+*.key
+*.cer
+*.crt
+*.csr
+*.certSigningRequest
+*.mobileprovision
+*.provisionprofile
+*.keychain
+*.keychain-db
+*.ipa
+*.xcarchive
+*.dSYM
+*.dSYM.zip
+ExportOptions.plist

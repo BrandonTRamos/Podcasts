@@ -1,6 +1,6 @@
 # TinCan
 
-A single-user podcast web app. React + TypeScript client (Vite), AWS Amplify Gen 2 backend (Cognito, AppSync + DynamoDB). See `.scratch/tincan-podcast-app/spec.md`.
+A single-user podcast player: a web app, and an iPhone app around the same code. React + TypeScript client (Vite), AWS Amplify Gen 2 backend (Cognito, AppSync + DynamoDB). See `.scratch/tincan-podcast-app/spec.md`.
 
 **Live:** https://main.d1s9jkcv1hp6j9.amplifyapp.com (production, AWS Amplify Hosting app `TinCan`, id `d1s9jkcv1hp6j9`, us-east-1)
 
@@ -68,10 +68,11 @@ npm run test:watch  # tests in watch mode
 
 ## Tests
 
-Two seams, one per deployable, run as two Vitest projects (`vitest.config.ts`):
+Two seams, one per deployable, and the builds themselves, run as three Vitest projects (`vitest.config.ts`):
 
 - **client** (`src/**/*.test.{ts,tsx}`, jsdom): renders `<App>` and drives it as a user would with Testing Library. The UI reaches the backend, the player, downloads and the device only through the `Services` interface in `src/services.ts`. In production `src/main.tsx` assembles the services: `amplifyServices()` for the backend, the web's player (`createWebPlayer` in `src/player.ts`) on a plain `<audio>` element and the browser's media session, and the web's downloads (`createWebDownloads` in `src/downloads.ts`) over the browser's file storage and `fetch`. Tests assemble them with `fakeWebServices` (`src/test/fakes.ts`): in-memory fakes of the backend and the device, with the real player on a fake audio element and fake OS media controls, and the real downloads over the fake device. Build the services again for each relaunch a test makes.
 - **backend** (`amplify/**/*.test.ts`, node): invokes function handlers with an event. Real network access is refused by `amplify/test/setup.ts`. Tests fake outbound HTTP with `fakeHttp` and the data store with `fakeFeedStore` (both in `amplify/test/fakes.ts`; the fake store also plays the request table's stream), and use fixture feeds from `amplify/test/fixtures/`. The fake HTTP answers conditional requests with 304 as a real server would. The download stager's tests use `amplify/test/stagingFakes.ts` instead: a fake audio host that streams files made only as they are read, a fake staging store and a fake bucket. Handlers are built by factories in `amplify/feeds/`, `amplify/directory/` and `amplify/downloads/` that take the store (and, for the stager, the bucket); `amplify/functions/*/handler.ts` wires in the real ones (`amplifyFeedStore.ts` and `amplifyStagingStore.ts`, the AppSync data API; `s3StagingBucket.ts`, S3).
+- **builds** (`scripts/**/*.test.ts`, node): runs the real Vite build of each client and checks what it leaves on disk. Also builds scripts around a made-up backend configuration, and checks that it can be read back out of them.
 
 `amplify/alerts/alerts.test.ts` (backend project) synthesizes the alerts into a CloudFormation template with the CDK's `Template` assertions and checks the budget, the alarms and the email subscription; it deploys nothing.
 
@@ -138,6 +139,71 @@ There is one environment: `main` is production. Development uses the sandbox abo
   Build logs: AWS console → Amplify → TinCan → `main` → Deployments.
 
 No secrets or personal details live in the repo; the alert address is an Amplify environment variable (see Alerts). Amplify reaches GitHub through its GitHub App, and builds run as the IAM role `AmplifyBackendDeploy-TinCan` (AWS managed policy `AmplifyBackendDeployFullAccess`).
+
+## iPhone app
+
+The iPhone app is the same web code inside a native shell ([Capacitor](https://capacitorjs.com)), in `ios/`. Its web code is bundled, not loaded from the live site. GitHub's macOS runners build it, and TestFlight delivers it, so no Mac is needed. Spec: `.scratch/tincan-iphone-app/spec.md`.
+
+```sh
+npm run build:iphone   # the web code for the shell, into dist-iphone/
+npm run sync:iphone    # the same, then copied into ios/ (works on Linux)
+```
+
+- `build:iphone` is `vite build --mode iphone`. It leaves out the service worker, the home-screen install pieces and the new-version banner. `npm run build`, the web app's build, is unaffected.
+- Sync writes `ios/App/CapApp-SPM/Package.swift`, which is committed: run `npm run sync:iphone` and commit the result after changing a Capacitor package or the minimum iOS version. Pull requests fail if it is out of date. The rest of what sync writes is git-ignored.
+- After adding an npm package with `npm install <package>`, run `npm run postinstall`, then check `npm ci` works. Naming a package makes npm drop lockfile entries that `npm ci`, CI and the Amplify deploy need, after the repair on install has already run.
+
+### Builds
+
+| Workflow | Runs on | Does |
+| --- | --- | --- |
+| `iphone.yml` | every pull request | Compiles the app unsigned, and checks its name, bundle ID, device, minimum iOS, icon and contents. Uses no secrets and no environment. |
+| `iphone-release.yml` | push to `main`; the 1st and 15th of each month; by hand, from `main` or a `ticket/*` branch | Signs the app and uploads it to TestFlight. |
+| `iphone-web.yml` | called by both | Builds and syncs the web code on Linux, and hands the result over. |
+
+- **Runner**: `xcode-27`. The images named after macOS (`macos-26` and older) stop at Xcode 26, which can't build for iOS 27. It uses the image's default Xcode, so a scheduled build doesn't fail when an older one is removed.
+- **Secrets** are in the `iphone-release` environment, which only `main` and `ticket/*` can use. Only the signing job names it. That job runs no npm, and each step is given only the secrets it uses. Logs are public, so what names the Apple account is masked in them. Never add a `pull_request` trigger to `iphone-release.yml`, or name the environment or a secret in the other two.
+- **The switch**: signed builds are skipped, not failed, unless the repository variable `IPHONE_RELEASE_READY` is `true`. GitHub creates an environment that a job names but that doesn't exist, unprotected, so the variable is set only once the environment is complete. To turn signed builds off: `gh variable set IPHONE_RELEASE_READY --body false`. Turn them off before deleting or renaming the environment.
+- **By hand**: Actions → iPhone release → Run workflow, then choose the branch. GitHub shows that button only once the workflow file is on `main`. A ticket branch must contain the file too.
+- **Build number**: `<run number>.<attempt>`, so every upload is accepted, re-runs included. It comes from the workflow's own count: renaming or replacing `iphone-release.yml` would start it again from 1. If you do that, raise `MARKETING_VERSION` in the Xcode project too.
+- **Production's configuration** (`amplify_outputs.json`) is made by the Amplify deploy and not committed. It holds no secrets: every visitor to the site is served it. So `scripts/iphone/fetchProductionOutputs.ts` reads it back out of the live site's script, without running that script, and needs no AWS access. On `main` it first waits (up to 40 minutes) until building the web app from this commit, with that configuration, gives exactly the page the site serves. That shows that the configuration is whole, and that Amplify has deployed this commit's backend. If the deploy fails, so does the iPhone build. So does the build of a `[skip-cd]` push that changes the web app, since it is never deployed. One that changes only documents is fine. A ticket branch is never deployed, so its build uses production's current configuration without the wait. A signed build without the configuration fails. A pull request's build doesn't need it, and the app it makes is never installed.
+- **Expiry**: a TestFlight build lasts 90 days, and the schedule makes a new one twice a month. **GitHub turns the schedule off after 60 days with no activity in a public repository**. The last build from before then still lasts up to 90 days. If that happens, re-enable it: Actions → iPhone release → Enable workflow, or `gh workflow enable iphone-release.yml`, then run it by hand.
+
+### Setting up signed builds
+
+These steps are done by hand, once. They need an active Apple Developer Program membership, `gh` signed in as the repo's owner, and OpenSSL. The script walks through all of them, checks what it is given, and can be run again:
+
+```sh
+scripts/iphone/setup.sh
+```
+
+1. Accept any pending agreement, at developer.apple.com and in App Store Connect.
+2. Register the bundle ID `com.brandontramos.tincan`.
+3. Create the app record.
+4. Create a team App Store Connect API key with the **Developer** role, the narrowest that can upload builds. Apple allows its file to be downloaded only once.
+5. Create the Apple Distribution certificate. With no Mac, `openssl` makes the private key and the signing request, and Apple's portal turns the request into the certificate.
+6. Create the App Store Connect provisioning profile.
+7. Create a TestFlight internal group with automatic distribution, and add yourself. Install TestFlight on the iPhone.
+8. The script creates the `iphone-release` environment, limited to `main` and `ticket/*`, and reads the limits back.
+9. The script puts the six secrets in it: `IPHONE_CERTIFICATE_P12`, `IPHONE_CERTIFICATE_PASSWORD`, `IPHONE_PROVISIONING_PROFILE`, `APP_STORE_CONNECT_KEY`, `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`.
+10. Last, the script checks the limits and secrets again and sets `IPHONE_RELEASE_READY` to `true`.
+
+The script keeps the private key, the certificate, the profile and the API key in `~/.config/tincan-iphone/`, readable only by you. **Back that folder up somewhere private. Never copy it into the repo.** `.gitignore` covers these kinds of file, as a safety net.
+
+`ITSAppUsesNonExemptEncryption` is `false` in `Info.plist`, so TestFlight doesn't ask about encryption for each build. That declares that the app uses only exempt encryption, such as HTTPS. Change it if that stops being true.
+
+### Renewing
+
+| What | Lasts | When it runs out |
+| --- | --- | --- |
+| Signing certificate | Until the date the script shows, normally a year | New builds can't be signed. |
+| Provisioning profile | Until the date the script shows. It stops working when its certificate does. | New builds can't be signed. |
+| API key | Until it is revoked | Builds can't be uploaded. |
+| Apple membership | A year | No uploads, and TestFlight stops. |
+
+From 30 days before the certificate expires, each signed build shows a warning. To renew it, the profile or both, run `scripts/iphone/setup.sh` again. It keeps whatever is good for another 30 days and walks through replacing the rest. A new certificate always needs a new profile. The old key and certificate are moved into a `replaced-…` folder. If Apple won't add a second certificate, revoke the old one first. Then start a build by hand to check the result.
+
+To replace the API key (lost, leaked or revoked): revoke it in App Store Connect → Users and Access → Integrations, run the script again, and give it the new file, key ID and issuer ID.
 
 ## Alerts
 
