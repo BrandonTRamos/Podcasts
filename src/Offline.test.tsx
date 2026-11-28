@@ -2,7 +2,7 @@ import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
-import { FakeAudio, fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, FakeMediaSession } from './test/fakes'
+import { FakeAudio, fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, FakeMediaSession, fakeWebServices } from './test/fakes'
 import { chooseAction, openLibrary } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
@@ -50,7 +50,7 @@ function launch(data: Data, device: FakeDevice) {
   const auth = fakeAuth(owner, { device })
   const container = document.body.appendChild(document.createElement('div'))
   const { unmount } = render(
-    <App services={{ auth, data, audio, mediaSession: new FakeMediaSession(), device }} />,
+    <App services={fakeWebServices({ auth, data, audio, mediaSession: new FakeMediaSession(), device })} />,
     { container },
   )
   const ui = within(container)

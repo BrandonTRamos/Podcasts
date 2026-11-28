@@ -84,6 +84,7 @@ export function App({ services }: { services: Services }) {
       audio={services.audio}
       mediaSession={services.mediaSession}
       device={device}
+      downloads={services.downloads}
       sessionExpired={session.status === 'expired'}
       onSignIn={() => setSession({ status: 'signedOut' })}
       theme={theme}

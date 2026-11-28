@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { amplifyServices } from './amplifyServices'
 import { App } from './App'
 import { browserDevice } from './device'
+import { createWebDownloads } from './downloads'
 import { browserMediaSession, claimPlaybackAudioSession } from './mediaSession'
 import { recordLastRun, recordPlayback } from './playbackLog'
 import { dismissSplash } from './splash'
@@ -36,14 +37,16 @@ if (outputs) {
   // Before this launch logs anything, as it reads the last line the run before left.
   recordLastRun(device.playbackLog, device.storage)
   recordPlayback(device.playbackLog, audio)
+  const backend = amplifyServices()
   root.render(
     <StrictMode>
       <App
         services={{
-          ...amplifyServices(),
+          ...backend,
           audio,
           mediaSession: browserMediaSession(device.playbackLog),
           device,
+          downloads: createWebDownloads(device, backend.data),
         }}
       />
     </StrictMode>,

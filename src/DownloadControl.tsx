@@ -1,5 +1,6 @@
-import { type DownloadFailure, type DownloadState, percentOf } from './downloads'
+import { percentOf } from './downloads'
 import { formatSize } from './format'
+import type { DownloadFailure, DownloadState } from './services'
 
 const failureMessages: Record<DownloadFailure, string> = {
   unavailable: 'This episode couldn’t be downloaded: its publisher’s host didn’t send the file.',

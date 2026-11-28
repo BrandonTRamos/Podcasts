@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react'
 import { DownloadControl } from './DownloadControl'
-import type { DownloadState } from './downloads'
 import { EpisodeMeta, UnavailableOffline } from './EpisodeRow'
 import { ChevronLeftIcon, PlayIcon } from './Icons'
 import { type ListeningStore, useEpisodeStates } from './listening'
-import type { DataApi, Episode } from './services'
+import type { DataApi, DownloadState, Episode } from './services'
 import { ShowNotes, type ShowNotesState } from './ShowNotes'
 
 /** One episode: its title, podcast, date and duration, buttons to play and download it, and its show notes. */
