@@ -4,7 +4,7 @@
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Human steps:** in Apple's developer and App Store Connect portals: accept any pending agreements, register the bundle ID, create the app record, create the App Store Connect API key, create the signing certificate and profile, add the owner as an internal tester. On the phone: install TestFlight and the build. In GitHub: create the `iphone-release` environment and put the secrets in it. Stop and say exactly what is needed at each. A script that walks the owner through them is welcome.
 
@@ -24,7 +24,7 @@
 
 ### 2026-11-28: everything that does not need the Apple account
 
-The owner's Apple membership is pending, so nothing exists in Apple's portals, and no GitHub environment, secret or variable has been made. The status stays `ready-for-agent` until the owner steps below are done. Ticked criteria were shown to be met. The rest are open, and why is below.
+The owner's Apple membership is pending, so nothing exists in Apple's portals, and no GitHub environment, secret or variable has been made. Only the owner steps below are left, so the status is `ready-for-human` until they are done. Ticked criteria were shown to be met. The rest are open, and why is below.
 
 **Measured**
 
@@ -32,8 +32,8 @@ The owner's Apple membership is pending, so nothing exists in Apple's portals, a
 - **Clean build time**: 31 s and 36 s for `xcodebuild` (unsigned, Release, empty build folder, `xcode-27` runner, Xcode 27.1), in two runs. From the workflow run being created to the compile job finishing, including the Linux job: 105 s and 113 s.
 - **Unsigned build**: compiles on GitHub's macOS runner. The app it makes is checked there: name TinCan, bundle ID, iPhone only, minimum iOS 27.0, the icon, the web code, and no service worker or web app manifest.
 - **A compile failure goes red**: a deliberate Swift error (commit 49461b0, reverted in 763ec89) failed the check with exit code 65. Its log named the file, line and mistake.
-- **Web build unchanged**: all 10 files of `npm run build` are byte for byte what they were before this ticket, and, after merging, what the integration branch builds. No existing package changed version in the lockfile, and `npm ci` leaves it unchanged. The Amplify deploy itself has not run with this change: that happens on merge to `main`.
-- **Configuration**: an Ubuntu runner rebuilt this branch's web app, then still the same as production's, with the configuration read from the live site. The page came out byte for byte the same as the live one. Here, so did the script. The wait works too: a pull request's merged code, which differed from production, kept waiting and never matched. With the site unreachable, the script fails and writes no file. It won't replace an `amplify_outputs.json` that is already there.
+- **Web build unchanged**: all 10 files of `npm run build` are byte for byte what they were before this ticket, and, after merging, what the integration branch builds. No existing package changed version in the lockfile, and `npm ci` leaves it unchanged. The deploy now also publishes `deployed-commit.txt` beside them (next section). The Amplify deploy itself has not run with this change: that happens on merge to `main`.
+- **Configuration**: an Ubuntu runner rebuilt this branch's web app, then still the same as production's, with the configuration read from the live web app. The page came out byte for byte the same as the live one. Here, so did the script. The page check worked too: a pull request's merged code, which differed from production, kept waiting and never matched. A review then found that this check alone passes too soon after a backend-only push (next section). With the web app unreachable, the script fails and writes no file. It won't replace an `amplify_outputs.json` that is already there.
 - **In a simulator** (iOS 27, unsigned Release build, production's configuration): the app opens to TinCan's sign-in screen. The home screen shows the tin-can icon and the name TinCan. Nobody signed in. This is not the iPhone.
 - **Signing steps on the runner**, through `release.sh`, with a throwaway certificate and a made-up profile, not Apple's:
   - The certificate imports, and `codesign` uses its key without a prompt. The signature verifies once the runner trusts the throwaway authority. The first try failed with `errSecInternalComponent` because it did not.
@@ -47,7 +47,7 @@ The owner's Apple membership is pending, so nothing exists in Apple's portals, a
 
 - **Runner**: `xcode-27`, generally available since 2026-10-15. The `macos-26` image stops at the iOS 26.5 SDK.
 - **Capacitor 8.6.3** with Swift Package Manager. iOS 27 as the minimum needs Swift tools 6.4, which is set in `capacitor.config.json`. The storyboard of Capacitor's template is removed, because with it iOS makes a second web view controller on each launch (Capacitor issue 8723).
-- **Production's configuration**: read back out of the live site's script, which already serves all of it to every visitor. This needs no AWS access, and the script is parsed, not run. On `main`, a signed build first waits until building the web app from its own commit gives exactly the live page. That shows the configuration was read whole, and that Amplify has deployed that commit. A signed build without the configuration fails. Not used: AWS credentials for `ampx generate outputs` (more access than needed), a copy kept in GitHub (it goes stale, silently, when the data model changes), and publishing the file from the deploy (it changes what the web app serves).
+- **Production's configuration**: read back out of the live web app's script, which already serves all of it to every visitor. This needs no AWS access, and the script is parsed, not run. On `main`, a signed build first waits until production is shown to be its commit, backend included (next section). A signed build without the configuration fails. Not used: AWS credentials for `ampx generate outputs` (more access than needed), a copy kept in GitHub (it goes stale, silently, when the data model changes), and publishing the file from the deploy (it changes what the web app serves).
 - **Signed job**: skipped until the repository variable `IPHONE_RELEASE_READY` is `true`. The setup script sets that last, after reading back from GitHub the environment's branch limits and the names of all six secrets. Pull requests use separate workflow files, which name no secret and no environment. Workflow tokens can only read the repo's contents. Only the signing job gets secrets, each step gets only its own, and that job runs no npm.
 - **Build number**: `<run number>.<attempt>`, so re-runs are accepted too.
 - **Encryption**: `ITSAppUsesNonExemptEncryption` is `false`, so TestFlight doesn't ask about each build. The owner should confirm that: the app uses only HTTPS and standard sign-in.
@@ -66,15 +66,57 @@ The owner's Apple membership is pending, so nothing exists in Apple's portals, a
 - The triggers of the signed workflow: push, schedule and by hand. None can run before the workflow is on `main`.
 - **The schedule has a gap.** It makes a build twice a month, but GitHub turns off schedules in a public repo after 60 days with no activity. The last build from before then works for up to 90 days more. After that the owner has to turn the schedule back on (README, "Builds"). Story 5 asks for this to need no remembering, so it is not fully met. Keeping the schedule alive automatically was not added: whether GitHub allows that was not established.
 
-**Known differences in this build, as the spec expects**: playback is still the web player. Background audio is not turned on (ticket 02 does that), so audio is expected to stop when the phone locks. The download fallback for blocked hosts will not work in the shell, because the staging bucket accepts only the website's address, and the backend must not change.
+**Known differences in this build, as the spec expects**: playback is still the web player. Background audio is not turned on (ticket 02 does that), so audio is expected to stop when the phone locks. The download fallback for blocked hosts will not work in the shell, because the staging bucket accepts only the web app's address, and the backend must not change.
 
 **Owner steps left, in this order**
 
 1. Wait until the Apple Developer Program membership is active.
-2. Merge the iPhone work to `main`. The signed jobs are skipped, not red, because the variable is not set. Wait for the Amplify deploy to finish, and check that the website still works. (GitHub offers "Run workflow" only once the workflow is on `main`. Merging first gives step 5 something to start.)
+2. Merge the iPhone work to `main`. The signed jobs are skipped, not red, because the variable is not set. Wait for the Amplify deploy to finish, and check that the web app still works. Then check the deploy marker, as below. (GitHub offers "Run workflow" only once the workflow is on `main`. Merging first gives step 5 something to start.)
 3. On your own computer, with `gh` signed in as the repo's owner, update `main` and run `scripts/iphone/setup.sh`. It walks through, in order: agreements, the bundle ID, the app record, the API key (Developer role), the certificate, the provisioning profile, and the TestFlight group with yourself in it. Then it creates the `iphone-release` environment with its limits, adds the secrets, and lastly turns signed builds on.
 4. Back up `~/.config/tincan-iphone/` somewhere private. Install TestFlight on the iPhone, signed in with the same Apple account.
 5. GitHub → Actions → iPhone release → Run workflow → branch `main`. Note when it starts, and when the build can be installed.
 6. Accept the TestFlight invitation, install TinCan, open it, sign in, and check that the library shows.
 7. Start one from a `ticket/*` branch that contains the workflow, and check that it uploads too. Check that the next push to `main` uploads a build by itself. After the next 1st or 15th, check that the scheduled build ran.
-8. Record the times and results here, tick what is left, and set the status to `done`.
+8. After the first later push to `main` that changes only the backend, check that its release waits for the Amplify deploy, then builds. Do the same for the first `[skip-cd]` push that changes only documents: its release should build without a deploy.
+9. Record the times and results here, tick what is left, and set the status to `done`.
+
+**The deploy marker, in step 2.** Once the deploy has finished, run this in an up-to-date `main`:
+
+```sh
+curl -si https://main.d1s9jkcv1hp6j9.amplifyapp.com/deployed-commit.txt
+git rev-parse origin/main
+curl -s https://main.d1s9jkcv1hp6j9.amplifyapp.com/ | sha256sum
+```
+
+The first should answer `200` with one line: the commit the second prints, then the hash the third prints. (If a `[skip-cd]` push came after the deploy, the commit is the one before it.) If it doesn't, don't turn signed builds on. They would fail after 40 minutes, saying why. The web app is not affected. Check it again after the next deploy, to see that the CDN shows the new line and not the old one.
+
+### 2026-11-28: review fix, waiting for the backend too
+
+**What was wrong**: the wait compared only the page. A backend-only push doesn't change the web build, so the old page matched at once, before Amplify had deployed the new backend. A signed build could then bundle outdated configuration.
+
+**Now** (README, "Builds"; `scripts/iphone/deployed.ts`): after its backend deploy and web build, `amplify.yml` writes `deployed-commit.txt` beside the page, with the commit and the page's SHA-256. A build on `main` needs all three of these:
+
+- The backend's inputs are the same at that commit, at this one and at every commit between. So a docs-only `[skip-cd]` push needs no deploy. A backend change that was later undone still counts, because a deploy in between may have left the backend changed.
+- The live page has the hash in the marker.
+- Building the web app from this commit, with that configuration, gives exactly that page, as before.
+
+**Why the hash**: the CDN ignores the query string. A request for a live file with a new query got the copy cached a second before. So a fresh answer can't be forced, and a new marker could be read beside an old page. The hash ties the page, and so its configuration, to the deploy that wrote the marker.
+
+**Why git gives the commit**: AWS documents `AWS_COMMIT_ID` as `HEAD` when a deploy is run again.
+
+**Measured here**: the script in a throwaway clone, against a local stand-in for production, with real web builds and `amplify.yml`'s own command. Only the address and the waiting times were changed.
+
+| Case | Result |
+| --- | --- |
+| The deployed commit | Passes |
+| A backend-only push, not deployed | Waits, then fails and leaves no file |
+| The same push, once deployed | Passes, with the new configuration |
+| A documents-only push, never deployed | Passes |
+| A new marker with an old page | Refused |
+| No marker, with the web app's page served with a 404, as production does | Refused |
+| A checkout without its history | Fails at once |
+| A ticket branch's build, without the wait | Works as before |
+
+The tests also cover a change made and undone, a merge that undoes one, production ahead of this commit or on another line of history, a merged docs branch, other inputs such as the lockfile, and malformed markers. They check that the marker command never fails the deploy, even outside a git repository or with nowhere to write, and that the list of inputs covers every file in this repo that the backend bundles. `npm run build` gives the same files with and without the one flag that now marks the iPhone build.
+
+**Only provable after merge**: that Amplify's build has git and `sha256sum` when it writes the marker, that it publishes the file, and that its CDN shows the new one after each deploy. The last matters most after a rollback (README, "Rollbacks"). Also that the workflow's checkout has the whole history. Steps 2, 5, 7 and 8 check these, apart from the CDN after a rollback.

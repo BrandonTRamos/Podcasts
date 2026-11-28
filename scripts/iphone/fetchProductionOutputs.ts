@@ -1,67 +1,54 @@
-// Writes amplify_outputs.json for a signed iPhone build, from what the live site
-// serves every visitor, so it needs no AWS credentials. Fails, writing nothing,
-// when the site can't be read or holds no configuration, or the file is already
-// here.
+// Writes amplify_outputs.json for a signed iPhone build, from what the live web
+// app serves every visitor, so it needs no AWS credentials. Fails, writing
+// nothing, when the web app can't be read or holds no configuration, or the
+// file is already here.
 //
 //   node scripts/iphone/fetchProductionOutputs.ts [--this-commit]
 //
-// --this-commit also waits until the live site is this checkout, deployed: until
-// building the web app here, with the configuration found, gives exactly the
-// page the site serves (scripts and styles are named by their contents). That
-// shows the configuration was read back whole, and that Amplify Hosting has
-// deployed this commit's backend.
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+// --this-commit also waits until what the web app serves shows that production,
+// its backend included, is this commit, or differs from it in nothing deployed
+// (see deployed.ts). It needs a checkout with its history.
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { build } from 'vite'
-import { outputsIn } from './productionOutputs.ts'
+import { readBuild } from './buildClient.ts'
+import { livePage, outputsOfThisCommit, requireHistory } from './deployed.ts'
+import type { Outputs } from './productionOutputs.ts'
 
-const SITE = 'https://main.d1s9jkcv1hp6j9.amplifyapp.com'
+const WEB_APP = 'https://main.d1s9jkcv1hp6j9.amplifyapp.com'
 const OUTPUTS = 'amplify_outputs.json'
 /** A deploy runs the checks, then the backend, then the frontend. */
 const WAIT_MS = 40 * 60_000
 const RETRY_MS = 30_000
 
 async function get(path: string): Promise<string> {
-  const response = await fetch(new URL(path, SITE), { cache: 'no-store', signal: AbortSignal.timeout(30_000) })
+  const response = await fetch(new URL(path, WEB_APP), { cache: 'no-store', signal: AbortSignal.timeout(30_000) })
   if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`)
   return response.text()
 }
 
-/** Writes the live site's configuration, and gives back its page. */
-async function writeLiveOutputs(): Promise<string> {
-  const page = await get('/')
-  const script = /<script type="module"[^>]* src="(\/assets\/[^"]+\.js)"/.exec(page)?.[1]
-  if (!script) throw new Error('The live page loads no script')
-  const outputs = outputsIn(await get(script))
-  writeFileSync(OUTPUTS, JSON.stringify(outputs, null, 2))
-  return page
-}
+const writeOutputs = (outputs: Outputs) => writeFileSync(OUTPUTS, JSON.stringify(outputs, null, 2))
 
-async function webPageBuiltHere(): Promise<string> {
-  const outDir = mkdtempSync(join(tmpdir(), 'tincan-web-'))
-  try {
-    await build({ logLevel: 'error', build: { outDir, emptyOutDir: true } })
-    return readFileSync(join(outDir, 'index.html'), 'utf8')
-  } finally {
-    rmSync(outDir, { recursive: true, force: true })
-  }
+/** The page of the web app built here, which takes its configuration from the file. */
+function pageBuiltWith(outputs: Outputs): Promise<string> {
+  writeOutputs(outputs)
+  return readBuild('production', (outDir) => readFileSync(join(outDir, 'index.html'), 'utf8'))
 }
 
 async function waitForThisCommit() {
+  requireHistory('.')
   const deadline = Date.now() + WAIT_MS
   for (;;) {
-    let problem = 'The live site is not this commit'
+    let problem: string
     try {
-      const livePage = await writeLiveOutputs()
-      if (livePage === (await webPageBuiltHere())) return
+      writeOutputs(await outputsOfThisCommit({ repo: '.', get, pageBuiltWith }))
+      return
     } catch (error) {
-      problem = String(error)
+      problem = error instanceof Error ? error.message : String(error)
     }
     // Never left behind for a later step to build with.
     rmSync(OUTPUTS, { force: true })
-    if (Date.now() > deadline) throw new Error(`${problem}, and the wait is over. Has Amplify Hosting deployed it?`)
+    if (Date.now() > deadline) throw new Error(`${problem}. The wait is over. Has Amplify Hosting deployed this commit?`)
     console.log(`${problem}. Trying again in ${RETRY_MS / 1000} seconds.`)
     await sleep(RETRY_MS)
   }
@@ -72,8 +59,8 @@ if (existsSync(OUTPUTS)) throw new Error(`${OUTPUTS} is already here, and would 
 
 if (process.argv.includes('--this-commit')) {
   await waitForThisCommit()
-  console.log(`The live site is this commit. Wrote ${OUTPUTS}.`)
+  console.log(`Production is this commit, or differs from it in nothing deployed. Wrote ${OUTPUTS}.`)
 } else {
-  await writeLiveOutputs()
-  console.log(`Wrote ${OUTPUTS} from the live site.`)
+  writeOutputs((await livePage(get)).outputs)
+  console.log(`Wrote ${OUTPUTS} from the live web app.`)
 }

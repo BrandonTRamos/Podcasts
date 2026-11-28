@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { build, type Rolldown } from 'vite'
 import { outputsIn } from './productionOutputs.ts'
 
-// The backend's configuration, read back out of a script the site serves. Each
+// The backend's configuration, read back out of a script the web app serves. Each
 // script here is really built, importing the file as src/main.tsx does, so the
 // tests hold for whatever form the bundler gives it.
 

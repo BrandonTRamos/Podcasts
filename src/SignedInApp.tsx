@@ -29,7 +29,7 @@ import type {
   PlayableEpisode,
   Player,
   Podcast,
-  SaveProgress,
+  SaveListeningState,
 } from './services'
 import type { Theme } from './theme'
 import { tellUpcoming } from './upcoming'
@@ -142,7 +142,7 @@ export function SignedInApp({
   data: backend,
   player,
   device,
-  downloads,
+  downloads: downloadsService,
   onSignOut,
   sessionExpired = false,
   onSignIn,
@@ -191,7 +191,7 @@ export function SignedInApp({
   const online = useOnline(device)
   // Here rather than on the library, so an import carries on while the listener goes elsewhere.
   const opmlImport = useOpmlImport(backend)
-  const saveProgress = useCallback<SaveProgress>(
+  const saveListeningState = useCallback<SaveListeningState>(
     (episode, { positionSeconds, played }) => {
       listening.update(episode.id, episode.podcastId, played ? { positionSeconds, played } : { positionSeconds })
       // Saved properly now, so the place kept meanwhile is behind it.
@@ -214,9 +214,9 @@ export function SignedInApp({
     },
     [podcasts],
   )
-  useDownloads(downloads)
+  const downloads = useDownloads(downloadsService)
   const playerState = usePlayer(player, {
-    saveProgress,
+    saveListeningState,
     takenFromQueue: listening.dequeue,
     localCopyOf: downloads.localCopy,
   })

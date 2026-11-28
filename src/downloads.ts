@@ -1,8 +1,9 @@
-import { useEffect, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { readJson, writeJson } from './localCopy'
 import type {
   BrowserDevice,
   DataApi,
+  Downloads,
   DownloadsService,
   DownloadState,
   Episode,
@@ -92,6 +93,11 @@ export const isDownloadRecord = (key: string) => key.startsWith(RECORD_PREFIX)
 /** What prepares temporary copies of episodes whose hosts block direct download: the backend. */
 export type DownloadStager = Pick<DataApi, 'stageDownload'>
 
+/** The web's downloads service: each opening is a download manager of its own. */
+export function createWebDownloads(device: BrowserDevice, stager: DownloadStager): DownloadsService {
+  return { open: () => createDownloadManager(device, stager) }
+}
+
 /**
  * The web's downloads: files fetched by the page and stored in the browser's
  * file storage. A file is written as it arrives and never held whole in
@@ -104,15 +110,15 @@ export type DownloadStager = Pick<DataApi, 'stageDownload'>
  * backend prepares a temporary copy, which is then downloaded in the same
  * way. The link to it is kept for resuming while it works.
  *
- * Each download is recorded, with its episode, apart from the files; at
- * launch the records are checked against the files, and a download whose file
- * has gone counts as lost until it is downloaded again or dismissed.
+ * Each download is recorded, with its episode, apart from the files; once
+ * opened, the records are checked against the files, and a download whose
+ * file has gone counts as lost until it is downloaded again or dismissed.
  *
  * While watching the device it keeps the screen on as downloads run, and
- * resumes those interrupted since launch when the app returns to the
+ * resumes those interrupted since it was opened when the app returns to the
  * foreground or the network comes back.
  */
-export function createWebDownloads(device: BrowserDevice, stager: DownloadStager): DownloadsService {
+function createDownloadManager(device: BrowserDevice, stager: DownloadStager): Downloads {
   const { storage } = device
   /** Every episode's download other than those with none, in the order they were first known. */
   const states = new Map<string, DownloadState>()
@@ -625,8 +631,14 @@ function decode(name: string): string | null {
   }
 }
 
-/** Keeps the downloads going for the life of the calling component, re-rendering it as they change. */
-export function useDownloads(downloads: DownloadsService) {
+/**
+ * Opens the downloads for the life of the calling component, re-rendering it
+ * as they change. Opened while first rendering, not in an effect, so that
+ * stored copies can be found before effects load an episode to play.
+ */
+export function useDownloads(service: DownloadsService): Downloads {
+  const [downloads] = useState(() => service.open())
   useSyncExternalStore(downloads.subscribe, downloads.getVersion)
   useEffect(() => downloads.watchDevice(), [downloads])
+  return downloads
 }

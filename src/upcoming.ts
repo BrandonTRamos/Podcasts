@@ -1,5 +1,5 @@
 import { type ListeningStore, resumePosition } from './listening'
-import type { DownloadsService, Episode, PlayableEpisode, Player, UpcomingEpisode } from './services'
+import type { Downloads, Episode, PlayableEpisode, Player, UpcomingEpisode } from './services'
 
 /**
  * Tells the player the upcoming queue now, and again whenever it changes: an
@@ -14,7 +14,7 @@ import type { DownloadsService, Episode, PlayableEpisode, Player, UpcomingEpisod
 export function tellUpcoming(
   player: Pick<Player, 'setUpcoming'>,
   listening: Pick<ListeningStore, 'queue' | 'get' | 'subscribe'>,
-  downloads: Pick<DownloadsService, 'localCopy' | 'subscribe'>,
+  downloads: Pick<Downloads, 'localCopy' | 'subscribe'>,
   toPlayable: (episode: Episode) => PlayableEpisode,
 ): () => void {
   /** The queue as last told. Most changes to either store leave it as it was. */
