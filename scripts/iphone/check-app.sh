@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks a built App.app, on macOS: that it is TinCan, for iPhone only, from
-# iOS 27, with the icon and the web code in it and no service worker.
+# iOS 27, with the icon, background audio and the web code, and no service worker.
 #
 #   scripts/iphone/check-app.sh path/to/App.app
 set -euo pipefail
