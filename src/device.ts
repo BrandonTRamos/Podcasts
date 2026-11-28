@@ -31,7 +31,8 @@ export function browserDevice(): Device {
       return (await navigator.storage.persisted()) || navigator.storage.persist()
     },
     reload: () => window.location.reload(),
-    watchForNewVersion,
+    // The iPhone app is updated by TestFlight, and its page is never deployed over.
+    watchForNewVersion: import.meta.env.MODE === 'iphone' ? () => () => {} : watchForNewVersion,
   }
 }
 

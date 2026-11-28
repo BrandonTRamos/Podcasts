@@ -20,7 +20,8 @@ const outputs = Object.values(
 const root = createRoot(document.getElementById('root')!)
 
 // Keeps the app shell on the device, so TinCan opens with no network (see appShell.ts).
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+// The iPhone app opens from its own files, and its build has no worker (see vite.config.ts).
+if (import.meta.env.PROD && import.meta.env.MODE !== 'iphone' && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js').catch(() => {
       // Without it the app still works online; it just can't open offline.

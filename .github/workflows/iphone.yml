@@ -1,0 +1,44 @@
+# Compiles the iPhone app, unsigned, on every pull request. Code from anyone's
+# fork runs here, so nothing here or in what it calls may name a secret or an
+# environment. Signed builds are iphone-release.yml, which pull requests can't start.
+name: iPhone
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iphone-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    name: Web code
+    uses: ./.github/workflows/iphone-web.yml
+
+  compile:
+    name: Compile (unsigned)
+    needs: web
+    # The images named for macOS stop at Xcode 26, which can't build for iOS 27.
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: iphone-web
+          path: ios/App/App
+      - name: Compile
+        run: |
+          xcodebuild -version
+          time xcodebuild build \
+            -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -destination generic/platform=iOS \
+            -derivedDataPath "$RUNNER_TEMP/build" \
+            CODE_SIGNING_ALLOWED=NO
+      - name: The app is what it should be
+        run: scripts/iphone/check-app.sh "$RUNNER_TEMP/build/Build/Products/Release-iphoneos/App.app"
