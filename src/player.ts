@@ -747,8 +747,8 @@ function storeSkip(skip: SkipSeconds) {
  * The web app's player: the player engine on this audio element, shown on and
  * controlled from the OS media controls. While connected, it is told whenever
  * the app goes to the background or comes back, and when the network does.
- * The speed and skips start as last chosen on this device, and are kept on it
- * as they are chosen.
+ * The speed and skips are read as last chosen on this device each time it is
+ * connected, and are kept on it as they are chosen.
  */
 export function createWebPlayer(audio: AudioElement, mediaSession: MediaSessionControls, log: PlaybackLog): Player {
   let app: PlayerApp | null = null
@@ -802,8 +802,13 @@ export function createWebPlayer(audio: AudioElement, mediaSession: MediaSessionC
   const player: Player = {
     ...engine,
 
-    connect(connecting) {
-      app = connecting
+    connect(connectingApp) {
+      app = connectingApp
+      // They may have been chosen in another tab since the player last looked.
+      const skip = storedSkip()
+      engine.setSpeed(storedSpeed())
+      engine.setSkip('back', skip.back)
+      engine.setSkip('forward', skip.forward)
       const disconnectMediaSession = connectMediaSession(mediaSession, player)
       const stopWatchingPage = watchPage()
       return () => {
@@ -840,10 +845,10 @@ export function createWebPlayer(audio: AudioElement, mediaSession: MediaSessionC
  * app several times a second behind a locked screen only costs battery.
  */
 export function usePlayer(player: Player, app: PlayerApp): PlayerState {
-  const [connecting] = useState(app)
+  const [firstApp] = useState(app)
   const shown = useMemo(() => stateWhileVisible(player), [player])
   const state = useSyncExternalStore(shown.subscribe, shown.getState)
-  useEffect(() => player.connect(connecting), [player, connecting])
+  useEffect(() => player.connect(firstApp), [player, firstApp])
   return state
 }
 

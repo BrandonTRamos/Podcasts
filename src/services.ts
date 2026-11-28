@@ -442,8 +442,9 @@ export interface Player {
    * Serves the app from now on, through what it is given here; until then
    * nothing is to be asked of the player. Takes up whatever else the player
    * works with: the OS media controls, the app going to the background and
-   * coming back, and the network. Returns a function that stops the player,
-   * as `stop` does, and lets go of it all; it can then be connected again.
+   * coming back, and the network. Starts from the speed and skips last chosen
+   * on this device. Returns a function that stops the player, as `stop` does,
+   * and lets go of it all; it can then be connected again.
    */
   connect(app: PlayerApp): () => void
   getState(): PlayerState
@@ -674,10 +675,9 @@ export interface StoredDownload {
 /**
  * Episodes' files kept on this device, keyed by episode, for the player to
  * use in place of streaming. Which episodes are downloaded is this device's
- * own state. The service lasts as long as the app is open, so its downloads
- * carry on through signing out and back in.
+ * own state.
  */
-export interface DownloadsService {
+export interface Downloads {
   get(episodeId: string): DownloadState
   /**
    * A URL to play the episode's stored copy from, or null when it has none.
@@ -698,13 +698,24 @@ export interface DownloadsService {
   /**
    * While the app is open to the listener: does what keeps downloads going as
    * the app comes and goes and the network does, resuming those interrupted
-   * since launch. Returns a function that stops it.
+   * since they were opened. Returns a function that stops it.
    */
   watchDevice(): () => void
   /** Calls the listener whenever a download's state or stored copy changes, at once. Returns a function that stops it. */
   subscribe(listener: () => void): () => void
   /** Changes whenever a download's state or stored copy does. */
   getVersion(): number
+}
+
+/** Where the app gets its downloads from. There is one for the app's whole lifetime. */
+export interface DownloadsService {
+  /**
+   * Opens the downloads afresh, as the app does each time the listener is
+   * signed in: they start from what is stored on this device, looked for from
+   * now on, and know nothing else of what came before. A download still
+   * running from an earlier opening carries on unseen by this one.
+   */
+  open(): Downloads
 }
 
 /**

@@ -142,7 +142,7 @@ export function SignedInApp({
   data: backend,
   player,
   device,
-  downloads,
+  downloads: downloadsService,
   onSignOut,
   sessionExpired = false,
   onSignIn,
@@ -214,7 +214,7 @@ export function SignedInApp({
     },
     [podcasts],
   )
-  useDownloads(downloads)
+  const downloads = useDownloads(downloadsService)
   const playerState = usePlayer(player, {
     saveProgress,
     takenFromQueue: listening.dequeue,
