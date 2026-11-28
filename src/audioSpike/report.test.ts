@@ -204,6 +204,24 @@ describe('the native records of a check', () => {
     expect(check.items).toHaveLength(1)
   })
 
+  it('leave out what was still playing from the check before', () => {
+    const [, check] = readChecks(
+      line(0, 'check', { label: 'First' }) +
+        playing(0, 60, 'second', 0) +
+        line(61, 'check', { label: 'Stored file' }) +
+        line(61, 'speed', { item: 'second', position: 61, rate: 3, status: 'playing' }) +
+        line(61.5, 'rate', { item: 'second', position: 62.5, rate: 3, status: 'playing' }) +
+        line(62, 'queue', { items: ['stored'], item: 'stored', position: 0, rate: 0, status: 'paused' }) +
+        playing(63, 123, 'stored', 0, { rate: 3 }),
+      '',
+    )
+
+    expect(check.items.map(({ item, silenceBefore }) => [item, silenceBefore])).toEqual([['stored', null]])
+    expect(check.speeds.map(({ item }) => item)).toEqual(['stored'])
+    expect(check.silences).toEqual([])
+    expect(check.events.map(({ what }) => what)).toEqual(['check', 'speed', 'rate', 'queue'])
+  })
+
   it('are kept apart by check', () => {
     const checks = readChecks(
       line(0, 'launch') +

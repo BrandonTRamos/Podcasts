@@ -89,7 +89,7 @@ const GAP = 2.5
 interface Pair {
   item: string
   from: NativeRecord
-  /** Where `from` is among the check's records. */
+  /** Where `from` is among the check's records, from its queue being set. */
   index: number
   to: NativeRecord
 }
@@ -112,16 +112,18 @@ export function readChecks(nativeText: string, javaScriptText: string): Check[] 
     .map((line) => Number(line.split(' ')[0]))
   return checks.map((lines) => {
     const records = lines.filter((record) => record !== null)
-    const pairs = playingPairs(records)
+    // Until its own queue is set, what plays is left from the check before.
+    const own = records.slice(Math.max(0, records.findIndex((record) => record.what === 'queue')))
+    const pairs = playingPairs(own)
     const played = pairs.filter(moved)
     return {
       label: records[0].label ?? '',
       from: records[0].at,
-      items: itemStarts(records, played),
+      items: itemStarts(own, played),
       longestLocked: longest(played.filter(({ from, to }) => from.locked && to.locked)),
-      silences: silences(records, played),
+      silences: silences(own, played),
       speeds: speeds(pairs),
-      recordGaps: recordGaps(records),
+      recordGaps: recordGaps(own),
       relaunches: records.flatMap((record, i) =>
         record.what === 'launch' && i > 0 ? [{ from: records[i - 1].at, to: record.at }] : [],
       ),
