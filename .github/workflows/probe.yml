@@ -9,7 +9,20 @@ jobs:
     uses: ./.github/workflows/iphone-web.yml
     with:
       production: true
-      this-commit: true
+  match:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # The branch alone: its web code is production's. Merged with its base, it isn't.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .nvmrc
+      - run: npm ci
+      - run: node --version; time timeout 120 node scripts/iphone/fetchProductionOutputs.ts --this-commit
   mac:
     needs: live
     runs-on: xcode-27
@@ -36,9 +49,12 @@ jobs:
         if: always()
         run: |
           cd "$RUNNER_TEMP"; mkdir probe; cd probe
-          openssl req -x509 -newkey rsa:2048 -nodes -keyout k.pem -out c.pem -days 90 -subj "/CN=Apple Distribution: Probe (FAKETEAM01)" -addext extendedKeyUsage=critical,codeSigning -addext keyUsage=critical,digitalSignature 2>/dev/null
-          openssl pkcs12 -export -inkey k.pem -in c.pem -passout pass:probe -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 -out old.p12
-          openssl pkcs12 -export -inkey k.pem -in c.pem -passout pass:probe -out new.p12
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 90 -subj "/CN=Probe CA/OU=G3" 2>/dev/null
+          openssl req -newkey rsa:2048 -nodes -keyout k.pem -out c.csr -subj "/CN=TinCan builds" 2>/dev/null
+          printf 'extendedKeyUsage=critical,codeSigning\nkeyUsage=critical,digitalSignature\n' > ext
+          openssl x509 -req -in c.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 20 -extfile ext -subj "/CN=Apple Distribution: Probe (FAKETEAM01)" -out c.pem || openssl x509 -req -in c.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 20 -extfile ext -out c.pem
+          openssl pkcs12 -export -inkey k.pem -in c.pem -certfile ca.pem -name 'TinCan builds' -passout pass:probe -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 -out old.p12
+          openssl pkcs12 -export -inkey k.pem -in c.pem -certfile ca.pem -passout pass:probe -out new.p12
           echo "== modern p12"; security create-keychain -p '' "$PWD/t.keychain-db"; security import new.p12 -k "$PWD/t.keychain-db" -f pkcs12 -P probe && echo MODERN-OK || echo MODERN-FAILS; security delete-keychain "$PWD/t.keychain-db" || true
           echo "== release.sh certificate"
           cd "$GITHUB_WORKSPACE"
