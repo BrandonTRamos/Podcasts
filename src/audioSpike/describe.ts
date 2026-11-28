@@ -3,6 +3,7 @@ import { BEAT_MS, type Check, type NativeRecord, type Stretch } from './report'
 
 const clock = (at: number) => new Date(at).toLocaleTimeString(undefined, { hourCycle: 'h23' })
 const length = ({ from, to }: Stretch) => formatClock((to - from) / 1000)
+const seconds = ({ from, to }: Stretch) => `${((to - from) / 1000).toFixed(1)} s`
 const span = (stretch: Stretch) => `${clock(stretch.from)} to ${clock(stretch.to)} (${length(stretch)})`
 const byLength = (a: Stretch, b: Stretch) => b.to - b.from - (a.to - a.from)
 
@@ -24,6 +25,7 @@ export function describeCheck(check: Check): string[] {
       ? `Longest playback with the phone locked: ${length(check.longestLocked)}, ${span(check.longestLocked)}`
       : 'Longest playback with the phone locked: none',
   )
+  for (const silence of check.silences) lines.push(`Silence or pause: ${seconds(silence)}, ${span(silence)}`)
   for (const { item, asked, seconds, measured } of check.speeds) {
     lines.push(`${item} at ${asked}x: measured ${measured}x over ${seconds} s`)
   }

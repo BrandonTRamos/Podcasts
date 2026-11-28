@@ -98,6 +98,34 @@ describe('the native records of a check', () => {
     expect(check.recordGaps).toEqual([{ from: s(60), to: s(300) }])
   })
 
+  it('list each silence of over a second between its first sound and its last, short ones too', () => {
+    const paused = { item: 'a', position: 60, rate: 0, status: 'paused', ...locked }
+    const [check] = readChecks(
+      line(0, 'check', { label: 'An hour locked' }) +
+        playing(0, 60, 'a', 0) +
+        line(60, 'status', paused) +
+        playing(65, 125, 'a', 60) +
+        line(125, 'status', { ...paused, position: 120 }),
+      '',
+    )
+
+    expect(check.silences).toEqual([{ from: s(60), to: s(65) }])
+    expect(check.longestLocked).toEqual({ from: s(0), to: s(125) })
+  })
+
+  it('count the first item as playing until it ended, not until the last regular record before that', () => {
+    const [check] = readChecks(
+      line(0, 'check', { label: 'An hour locked' }) +
+        playing(0, 60, 'a', 0) +
+        line(68, 'ended', { ended: 'a', item: 'b', position: 0, rate: 1, status: 'playing', ...locked }) +
+        playing(68.5, 128.5, 'b', 0),
+      '',
+    )
+
+    expect(check.silences).toEqual([])
+    expect(check.items[1].silenceBefore).toBe(500)
+  })
+
   it('have no longest locked playback when the phone was never locked', () => {
     const [check] = readChecks(
       line(0, 'check', { label: 'Stored file' }) + playing(0, 60, 'a', 0, { app: 'active', locked: false }),

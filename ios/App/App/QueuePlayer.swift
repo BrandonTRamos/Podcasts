@@ -166,7 +166,10 @@ final class QueuePlayer {
         guard let id = id(of: playerItem) else { return }
         switch playerItem.status {
         case .readyToPlay:
-            record("ready", at: at, ["ready": id])
+            // Without these, Apple promises only 1x to 2x.
+            record("ready", at: at, [
+                "ready": id, "above2x": playerItem.canPlayFastForward, "below1x": playerItem.canPlaySlowForward
+            ])
             showNowPlaying()
         case .failed:
             failed("item failed", playerItem.error, at: at, ["failed": id])

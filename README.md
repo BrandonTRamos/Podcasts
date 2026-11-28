@@ -153,11 +153,22 @@ npm run sync:iphone    # the same, then copied into ios/ (works on Linux)
 - Sync writes `ios/App/CapApp-SPM/Package.swift`, which is committed: run `npm run sync:iphone` and commit the result after changing a Capacitor package or the minimum iOS version. Pull requests fail if it is out of date. The rest of what sync writes is git-ignored.
 - After adding an npm package with `npm install <package>`, run `npm run postinstall`, then check `npm ci` works. Naming a package makes npm drop lockfile entries that `npm ci`, CI and the Amplify deploy need, after the repair on install has already run.
 
+### Native code
+
+The Swift is in `ios/App/App/`, and only the cloud builds compile it.
+
+- `QueuePlayer.swift` plays a queue with Apple's queue player and moves on by itself. `AudioPlugin.swift` lets JavaScript call it. The app may play in the background (`UIBackgroundModes` in `Info.plist`).
+- `AudioRecords.swift` writes what the app and the player do, as it happens, to a file on the phone. JavaScript never writes to that file. Nothing limits its size yet.
+- `TinCanViewController.swift` registers the plugins. Capacitor does not find ones in the app by itself.
+- A new Swift file is compiled only once `ios/App/App.xcodeproj/project.pbxproj` lists it, in four places. Copy what it has for `QueuePlayer.swift`, with new IDs.
+
+**Temporary**: the iPhone app has an **Audio test** button, which opens the test screen for ticket 02. The owner's steps are in `.scratch/tincan-iphone-app/issues/02-native-audio-spike.md`, and how to remove it is in `src/audioSpike/index.tsx`. The web app has none of it.
+
 ### Builds
 
 | Workflow | Runs on | Does |
 | --- | --- | --- |
-| `iphone.yml` | every pull request | Compiles the app unsigned, and checks its name, bundle ID, device, minimum iOS, icon and contents. Uses no secrets and no environment. |
+| `iphone.yml` | every pull request | Compiles the app unsigned, and checks its name, bundle ID, device, minimum iOS, icon, background audio and contents. Uses no secrets and no environment. |
 | `iphone-release.yml` | push to `main`; the 1st and 15th of each month; by hand, from `main` or a `ticket/*` branch | Signs the app and uploads it to TestFlight. |
 | `iphone-web.yml` | called by both | Builds and syncs the web code on Linux, and hands the result over. |
 

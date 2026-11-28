@@ -58,8 +58,13 @@ export interface Check {
   from: number
   /** From native records alone, as is everything here but `background`. */
   items: ItemStart[]
-  /** The longest the audio played with the phone locked; null if it never did. */
+  /**
+   * The longest the audio played with the phone locked; null if it never did.
+   * It may hold silences of up to `TICK_MS`, each of them in `silences`.
+   */
   longestLocked: Stretch | null
+  /** Every silence of over a second between its first sound and its last, pauses included. */
+  silences: Stretch[]
   speeds: Speed[]
   /** Where native code should have been recording, as it was playing or trying to, and did not. */
   recordGaps: Stretch[]
@@ -114,6 +119,7 @@ export function readChecks(nativeText: string, javaScriptText: string): Check[] 
       from: records[0].at,
       items: itemStarts(records, played),
       longestLocked: longest(played.filter(({ from, to }) => from.locked && to.locked)),
+      silences: silences(records, played),
       speeds: speeds(pairs),
       recordGaps: recordGaps(records),
       relaunches: records.flatMap((record, i) =>
@@ -187,12 +193,28 @@ function itemStarts(records: NativeRecord[], played: Pair[]): ItemStart[] {
         byItself: ended >= 0 && !since.slice(ended).some((record) => record.what === 'play' || record.what === 'queue'),
         app: next.from.app ?? '',
         locked: next.from.locked ?? false,
-        silenceBefore: before ? next.from.at - (since[ended] ?? before.to).at : null,
+        silenceBefore: before ? next.from.at - soundEnded(records, before, next) : null,
       })
     }
     before = next
   }
   return starts
+}
+
+/**
+ * When the sound stopped after a pair. The last regular record of an item
+ * comes up to `TICK_MS` before it ends, so its end is when it stopped.
+ */
+function soundEnded(records: NativeRecord[], before: Pair, next: Pair): number {
+  const ended = records.slice(before.index, next.index + 1).find((record) => record.ended === before.item)
+  return ended && before.to.status === 'playing' && ended.at - before.to.at <= 1.5 * TICK_MS ? ended.at : before.to.at
+}
+
+function silences(records: NativeRecord[], played: Pair[]): Stretch[] {
+  return played
+    .slice(1)
+    .map((next, i) => ({ from: soundEnded(records, played[i], next), to: next.from.at }))
+    .filter(({ from, to }) => to - from > 1000)
 }
 
 function speeds(pairs: Pair[]): Speed[] {
