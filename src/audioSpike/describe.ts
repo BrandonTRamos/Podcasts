@@ -46,7 +46,7 @@ const FIRST_START = {
 
 /** What a check showed, a fact a line. */
 export function describeCheck(check: Check): string[] {
-  const lines = [`Started ${new Date(check.from).toLocaleString(undefined, { hourCycle: 'h23' })}`]
+  const lines = [`Started ${new Date(check.from).toLocaleString(undefined, { hourCycle: 'h23' })}, on build ${check.build ?? 'unknown'}`]
 
   for (const { asked, arrived, failed } of check.jumps) {
     const got = arrived === null ? 'the player did not answer' : `got to ${formatClock(arrived)}`
@@ -79,12 +79,12 @@ export function describeCheck(check: Check): string[] {
     lines.push(`${item} at ${asked}x: measured ${measured}x over ${seconds} s`)
   }
   for (const gap of check.recordGaps) lines.push(`No native records while it should have played: ${span(gap)}`)
-  for (const { from, to, player } of check.relaunches) {
+  for (const { from, to, player, build } of check.relaunches) {
     const last = player
       ? `At the player’s last record (${clock(player.at)}) it ${PLAYER[player.status]}`
       : 'There is no record of the player in this check before then'
     lines.push(
-      `The app STOPPED RUNNING: last record ${clock(from)}, opened again ${clock(to)}. ${last}. ` +
+      `The app STOPPED RUNNING: last record ${clock(from)}, opened again ${clock(to)} (build ${build ?? 'unknown'}). ${last}. ` +
         'The records can’t tell whether iOS or you ended it',
     )
   }

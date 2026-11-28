@@ -158,7 +158,7 @@ npm run sync:iphone    # the same, then copied into ios/ (works on Linux)
 The Swift is in `ios/App/App/`, and only the cloud builds compile it.
 
 - `QueuePlayer.swift` plays a queue with Apple's queue player and moves on by itself. `AudioPlugin.swift` lets JavaScript call it. The app may play in the background (`UIBackgroundModes` in `Info.plist`).
-- `AudioRecords.swift` writes what the app and the player do, as it happens, to a file on the phone. JavaScript never writes to that file. Nothing limits its size yet.
+- `AudioRecords.swift` writes what the app and the player do, as it happens, to a file on the phone. JavaScript can't write records of its own, but the test screen gives the name of each check to record, and can clear the file (`AudioSpikePlugin.swift`). Normal use adds to the file too: each launch, and each time the app's state changes or the phone locks or unlocks. Nothing limits its size yet.
 - `TinCanViewController.swift` registers the plugins. Capacitor does not find ones in the app by itself.
 - A new Swift file is compiled only once `ios/App/App.xcodeproj/project.pbxproj` lists it, in four places. Copy what it has for `QueuePlayer.swift`, with new IDs.
 

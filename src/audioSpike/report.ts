@@ -12,6 +12,8 @@ export interface NativeRecord {
   rate?: number
   app?: string
   locked?: boolean
+  /** With `launch`: the installed build's number. */
+  build?: string
   /** With `check`: which check the owner started. */
   label?: string
   /** With `ended`: the item that played to its end. */
@@ -100,6 +102,8 @@ export interface Background extends TimeInBackground {
 export interface Relaunch extends Stretch {
   /** The last record about the player in the run that ended; null if there is none in this check. */
   player: { at: number; status: NonNullable<NativeRecord['status']> } | null
+  /** The build it was opened again as, if known. */
+  build: string | undefined
 }
 
 export interface PageLoad {
@@ -111,6 +115,8 @@ export interface PageLoad {
 export interface Check {
   label: string
   from: number
+  /** The build that ran it, if its launch is still in the records. */
+  build: string | undefined
   /** From native records alone, as is everything here but `background`. */
   jumps: Jump[]
   items: ItemStart[]
@@ -138,7 +144,7 @@ export interface Check {
   background: Background[]
 }
 
-/** How often native code records what is playing (`AudioRecords.swift` says the same). */
+/** How often native code records what is playing (`QueuePlayer.swift` says the same). */
 export const TICK_MS = 10_000
 /** How often JavaScript writes a timestamp. */
 export const BEAT_MS = 5_000
@@ -169,8 +175,10 @@ interface Pair {
  */
 export function readChecks(nativeText: string, javaScriptText: string): Check[] {
   const checks: (NativeRecord | null)[][] = []
+  const builds = new Map<string, string | undefined>()
   for (const line of nativeText.split('\n').filter(Boolean)) {
     const record = parse(line)
+    if (record?.what === 'launch') builds.set(record.run, record.build)
     if (record?.what === 'check') checks.push([])
     checks.at(-1)?.push(record)
   }
@@ -188,12 +196,13 @@ export function readChecks(nativeText: string, javaScriptText: string): Check[] 
     const pairs = playingPairs(own)
     const played = pairs.filter(moved)
     const unlocks = phoneUnlocks(records)
-    const relaunches = records.flatMap((_, i) => (otherRun(records, i) ? [relaunch(records, i)] : []))
+    const relaunches = records.flatMap((_, i) => (otherRun(records, i) ? [{ ...relaunch(records, i), build: builds.get(records[i].run) }] : []))
     const next = checks[i + 1]?.[0]?.at ?? Infinity
     const ownLoads = loads.filter((at) => at >= records[0].at && at < next)
     return {
       label: records[0].label ?? '',
       from: records[0].at,
+      build: builds.get(records[0].run),
       jumps: jumps(own),
       items: itemStarts(own, played),
       start: firstStart(records, own, pairs, played),
@@ -224,7 +233,7 @@ export function readChecks(nativeText: string, javaScriptText: string): Check[] 
 /** The record is the first of another run of the app, whether or not it is of its launch. */
 const otherRun = (records: NativeRecord[], i: number) => i > 0 && records[i].run !== records[i - 1].run
 
-function relaunch(records: NativeRecord[], i: number): Relaunch {
+function relaunch(records: NativeRecord[], i: number): Omit<Relaunch, 'build'> {
   const last = records[i - 1]
   const player = records.slice(0, i).findLast((record) => record.run === last.run && record.status)
   return { from: last.at, to: records[i].at, player: player?.status ? { at: player.at, status: player.status } : null }
@@ -364,6 +373,9 @@ function firstStart(records: NativeRecord[], own: NativeRecord[], pairs: Pair[],
   // The player may have moved a little before it can be said to have played.
   const first = pairs.find((pair) => audioSeconds(pair) > 0)
   if (!told) return unclear('native code was not told to play')
+  const until = played[0]?.from.at ?? back ?? Infinity
+  const pressed = own.filter(({ what, at }) => (what === 'play' || what === 'pause') && at <= until)
+  if (pressed.some((record) => record !== told)) return unclear('play or pause was pressed again first')
 
   if (!first || !played.length) {
     if (first) return unclear('the player moved too little to tell')

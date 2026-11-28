@@ -258,6 +258,21 @@ describe('the native records of a check', () => {
     expect(check.events.map(({ what }) => what)).toEqual(['check', 'speed', 'rate', 'queue'])
   })
 
+  it('show which build ran the check, and which one it was opened again as', () => {
+    const r2 = (text: string) => text.replaceAll('"r1"', '"r2"')
+    const [check, next] = readChecks(
+      line(0, 'launch', { build: '12.1' }) +
+        line(1, 'check', { label: 'First' }) +
+        r2(line(90, 'launch', { build: '13.1' }) + line(100, 'check', { label: 'Second' })),
+      '',
+    )
+
+    expect([check.build, next.build]).toEqual(['12.1', '13.1'])
+    expect(describeCheck(check)[0]).toContain('build 12.1')
+    expect(describeCheck(check).find((each) => each.startsWith('The app STOPPED RUNNING'))).toContain('(build 13.1)')
+    expect(describeCheck(readChecks(line(0, 'check'), '')[0])[0]).toContain('build unknown')
+  })
+
   it('are kept apart by check', () => {
     const checks = readChecks(
       line(0, 'launch') +
@@ -328,6 +343,15 @@ describe('play, then lock at once', () => {
     expect(start(toldOnReturning + playing(73, 133, 'a', 0))).toBe('unclear')
     expect(start(pressed)).toBe('unclear')
     expect(start(pressed + line(1, 'inactive') + playing(3, 63, 'a', 0))).toBe('unclear')
+  })
+
+  it('says it is unclear when play or pause was pressed again before it started, or while it did not', () => {
+    const remote = (what: string) => line(20, what, { by: 'remote', item: 'a', position: 0, status: 'waiting' })
+
+    expect(start(pressed + left + remote('play') + playing(21, 61, 'a', 0) + back)).toBe('unclear')
+    expect(start(pressed + left + remote('pause') + back)).toBe('unclear')
+    expect(start(pressed + left + back + line(75, 'pause', { by: 'app' }))).toBe('never')
+    expect(start(pressed + left + playing(4, 64, 'a', 0) + line(65, 'pause', { by: 'app' }) + back)).toBe('away')
   })
 
   it('does not take the app being inactive for a moment, then active again, for the lock', () => {
