@@ -4,7 +4,8 @@ import { BEAT_MS, type Check, type NativeRecord, type Stretch } from './report'
 const clock = (at: number) => new Date(at).toLocaleTimeString(undefined, { hourCycle: 'h23' })
 const length = ({ from, to }: Stretch) => formatClock((to - from) / 1000)
 const seconds = ({ from, to }: Stretch) => `${((to - from) / 1000).toFixed(1)} s`
-const span = (stretch: Stretch) => `${clock(stretch.from)} to ${clock(stretch.to)} (${length(stretch)})`
+const times = ({ from, to }: Stretch) => `${clock(from)} to ${clock(to)}`
+const span = (stretch: Stretch) => `${times(stretch)} (${length(stretch)})`
 const byLength = (a: Stretch, b: Stretch) => b.to - b.from - (a.to - a.from)
 
 /** Gaps listed for each time in the background, longest first. The rest are in the copied timestamps. */
@@ -22,10 +23,10 @@ export function describeCheck(check: Check): string[] {
   }
   lines.push(
     check.longestLocked
-      ? `Longest playback with the phone locked: ${length(check.longestLocked)}, ${span(check.longestLocked)}`
+      ? `Longest playback with the phone locked: ${length(check.longestLocked)} (${times(check.longestLocked)})`
       : 'Longest playback with the phone locked: none',
   )
-  for (const silence of check.silences) lines.push(`Silence or pause: ${seconds(silence)}, ${span(silence)}`)
+  for (const silence of check.silences) lines.push(`Silence or pause: ${seconds(silence)} (${times(silence)})`)
   for (const { item, asked, seconds, measured } of check.speeds) {
     lines.push(`${item} at ${asked}x: measured ${measured}x over ${seconds} s`)
   }
