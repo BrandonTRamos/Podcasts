@@ -176,24 +176,26 @@ final class QueuePlayer {
     }
 
     private func observeItems() {
-        observe(.AVPlayerItemDidPlayToEndTime) { player, notification, at in
+        observe(AVPlayerItem.didPlayToEndTimeNotification) { player, notification, at in
             guard let id = player.id(of: notification.object) else { return }
             player.record("ended", at: at, ["ended": id])
         }
-        observe(.AVPlayerItemFailedToPlayToEndTime) { player, notification, at in
+        observe(AVPlayerItem.failedToPlayToEndTimeNotification) { player, notification, at in
             guard let id = player.id(of: notification.object) else { return }
             let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
             player.failed("did not play to the end", error, at: at, ["failed": id])
         }
-        observe(.AVPlayerItemPlaybackStalled) { player, notification, at in
+        observe(AVPlayerItem.playbackStalledNotification) { player, notification, at in
             guard let id = player.id(of: notification.object) else { return }
             player.record("stalled", at: at, ["stalled": id])
         }
-        observe(.AVPlayerItemNewErrorLogEntry) { player, notification, at in
-            guard let playerItem = notification.object as? AVPlayerItem, let id = player.id(of: playerItem),
-                  let entry = playerItem.errorLog()?.events.last else { return }
-            let error = "\(entry.errorDomain) \(entry.errorStatusCode) \(entry.errorComment ?? "")"
-            player.record("network error", at: at, ["of": id, "error": error])
+        observe(AVPlayerItem.newErrorLogEntryNotification) { player, notification, at in
+            guard let playerItem = notification.object as? AVPlayerItem, let id = player.id(of: playerItem) else { return }
+            playerItem.fetchErrorLog { [weak player] log in
+                guard let entry = log?.events.last else { return }
+                let error = "\(entry.errorDomain) \(entry.errorStatusCode) \(entry.errorComment ?? "")"
+                DispatchQueue.main.async { player?.record("network error", at: at, ["of": id, "error": error]) }
+            }
         }
     }
 
@@ -222,14 +224,21 @@ final class QueuePlayer {
     }
 
     private func observeSession() {
-        observe(AVAudioSession.interruptionNotification) { player, notification, at in
-            let info = notification.userInfo
-            let type = info?[AVAudioSessionInterruptionTypeKey] as? UInt
-            player.record("interruption", at: at, [
-                "type": type == AVAudioSession.InterruptionType.began.rawValue ? "began" : "ended",
-                "options": info?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0,
-                "why": info?[AVAudioSessionInterruptionReasonKey] as? UInt ?? 0
-            ])
+        // From iOS 27 these take the place of the notifications of interruptions beginning and ending.
+        observe(AVAudioSession.didBecomeActiveNotification) { player, _, at in
+            player.record("session active", at: at)
+        }
+        observe(AVAudioSession.didBecomeInactiveNotification) { player, notification, at in
+            let context = notification.userInfo?[AVAudioSession.deactivationContextKey]
+                as? AVAudioSession.DeactivationContext
+            var details: [String: Any] = ["by": context.map { $0.source == .app ? "app" : "iOS" } ?? "unknown"]
+            if let reason = context?.interruptionContext?.reason { details["why"] = reason.rawValue }
+            player.record("session inactive", at: at, details)
+        }
+        observe(AVAudioSession.resumptionRecommendationNotification) { player, notification, at in
+            let context = notification.userInfo?[AVAudioSession.resumptionContextKey]
+                as? AVAudioSession.ResumptionContext
+            player.record("iOS on resuming", at: at, ["shouldResume": context?.recommendation == .shouldResume])
         }
         observe(AVAudioSession.routeChangeNotification) { player, notification, at in
             let reason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt

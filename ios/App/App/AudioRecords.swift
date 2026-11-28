@@ -5,9 +5,10 @@ import UIKit
 ///
 /// Each record is on the phone's storage before `write` returns, so it survives
 /// iOS ending the app. The file can be written while the phone is locked.
-final class AudioRecords {
+final class AudioRecords: @unchecked Sendable {
     static let shared = AudioRecords()
 
+    /// All that can change is used on this queue alone, but `observers`, set once.
     private let queue = DispatchQueue(label: "com.brandontramos.tincan.audio-records")
     private let file = URL.applicationSupportDirectory.appending(path: "audio-records.jsonl")
     /// Tells one run of the app from another.
