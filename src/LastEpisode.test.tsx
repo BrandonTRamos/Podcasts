@@ -2,7 +2,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from './App'
-import { FakeAudio, fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, FakeMediaSession } from './test/fakes'
+import { FakeAudio, fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, FakeMediaSession, fakeWebServices } from './test/fakes'
 import { chooseLibraryAction, openLibrary } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
@@ -28,7 +28,7 @@ async function setUp() {
 /** Launches the app on the device and opens the library. */
 async function launch(data: FakeDataApi, device: FakeDevice, audio = new FakeAudio()) {
   const mediaSession = new FakeMediaSession()
-  const { unmount } = render(<App services={{ auth: fakeAuth(owner), data, audio, mediaSession, device }} />)
+  const { unmount } = render(<App services={fakeWebServices({ auth: fakeAuth(owner), data, audio, mediaSession, device })} />)
   const user = userEvent.setup()
   await openLibrary(user)
   await act(async () => {})

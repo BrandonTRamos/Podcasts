@@ -1,6 +1,7 @@
 import {
   type AudioElement,
   type AuthService,
+  type BrowserDevice,
   type DataApi,
   type Device,
   type DeviceFiles,
@@ -24,6 +25,7 @@ import {
   type QueueSnapshot,
   type SavedEpisodeState,
   type ScreenHold,
+  type Services,
   type SettledStaging,
   type SignInResult,
   type StagingState,
@@ -37,6 +39,7 @@ import {
   HAVE_NOTHING,
   LATEST_EPISODES_LIMIT,
 } from '../services'
+import { createWebDownloads } from '../downloads'
 import { isInProgress, newestFirst } from '../episodes'
 import { createPlaybackLog, memoryText } from '../playbackLog'
 import { wordMatcher } from '../../amplify/feeds/matchWords'
@@ -1253,10 +1256,10 @@ export class FakeDeviceStorage implements DeviceStorage {
 /**
  * Stands in for the device: its file storage and small records, the network,
  * the screen's wake lock and the browser's storage persistence. Rendering a
- * fresh `<App>` with the same instance is a relaunch on the same device:
- * files and records stay.
+ * fresh `<App>` with new services over the same instance is a relaunch on the
+ * same device: files and records stay.
  */
-export class FakeDevice implements Device {
+export class FakeDevice implements BrowserDevice {
   readonly files = new FakeDeviceFiles()
   readonly storage = new FakeDeviceStorage()
   readonly playbackLog = createPlaybackLog(memoryText())
@@ -1349,4 +1352,12 @@ export class FakeDevice implements Device {
     for (const hold of this.#holds) hold.released = true
     this.#holds.clear()
   }
+}
+
+/**
+ * The web app's services, assembled over these fakes as `main.tsx` does over
+ * the real ones. They last one launch: build them again for a relaunch.
+ */
+export function fakeWebServices(fakes: Omit<Services, 'device' | 'downloads'> & { device: BrowserDevice }): Services {
+  return { ...fakes, downloads: createWebDownloads(fakes.device, fakes.data) }
 }

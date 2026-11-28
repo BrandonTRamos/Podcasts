@@ -1,42 +1,15 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import { readJson, writeJson } from './localCopy'
-import type { DataApi, Device, Episode, ScreenHold, SettledStaging } from './services'
-
-/** Why a download stopped short, other than being interrupted. */
-export type DownloadFailure =
-  /** The publisher's host answered, but not with the file. */
-  | 'unavailable'
-  /** The device has no room left for it. */
-  | 'noSpace'
-  /** The host blocks direct download, and the backend couldn't prepare a copy to download instead. */
-  | 'notPrepared'
-  /** Anything else: storage misbehaved, or the host sent more than it said it would. */
-  | 'other'
-
-/** An episode's download, as this device knows it. */
-export type DownloadState =
-  | { status: 'none' }
-  /**
-   * `bytes` are stored so far, of `total` if the host said how many there are.
-   * `preparing` while the backend makes a copy to download from, as the host
-   * blocks direct download.
-   */
-  | { status: 'downloading'; bytes: number; total: number | null; preparing?: boolean }
-  /** Stopped part way, with `bytes` stored, to resume from there. */
-  | { status: 'interrupted'; bytes: number; total: number | null }
-  /** The whole file, of `bytes`, is stored and its size checked. */
-  | { status: 'downloaded'; bytes: number }
-  /** It was downloaded, but its file has gone since: the OS cleared it, most likely to free space. */
-  | { status: 'lost' }
-  | { status: 'failed'; reason: DownloadFailure }
-
-/** An episode this device holds something of, or has lost the download of. */
-export interface StoredDownload {
-  episodeId: string
-  /** The episode as it was when downloaded; null for a file stored before episodes were recorded with it. */
-  episode: Episode | null
-  state: Extract<DownloadState, { status: 'downloading' | 'interrupted' | 'downloaded' | 'lost' }>
-}
+import type {
+  BrowserDevice,
+  DataApi,
+  DownloadsService,
+  DownloadState,
+  Episode,
+  ScreenHold,
+  SettledStaging,
+  StoredDownload,
+} from './services'
 
 /** Whether the device holds something of the download, or has lost it: what the downloads screen lists. */
 export function isStored(state: DownloadState): state is StoredDownload['state'] {
@@ -51,55 +24,6 @@ export function isStored(state: DownloadState): state is StoredDownload['state']
 /** How much room a download takes on the device. */
 export function storedBytes(state: DownloadState): number {
   return isStored(state) && state.status !== 'lost' ? state.bytes : 0
-}
-
-/**
- * The download manager: stores episodes' files on this device, keyed by
- * episode, for the player to use in place of streaming. A file is written as
- * it arrives and never held whole in memory. A download that stops part way
- * keeps what it fetched and resumes from there with a range request; one
- * whose host can't send part of a file starts again. An episode counts as
- * downloaded only once its whole file is stored and its size matches what the
- * host said it would send.
- *
- * When the publisher's host doesn't let a web page download its files, the
- * backend prepares a temporary copy, which is then downloaded in the same
- * way. The link to it is kept for resuming while it works.
- *
- * Which episodes are downloaded is this device's own state. Each download is
- * recorded, with its episode, apart from the files; at launch the records
- * are checked against the files, and a download whose file has gone counts
- * as lost until it is downloaded again or dismissed.
- */
-export interface DownloadManager {
-  get(episodeId: string): DownloadState
-  /**
-   * A URL to play the episode's stored copy from, or null when it has none.
-   * Answers at once, so the player can choose its source within the audio
-   * element's `ended` event.
-   */
-  localCopy(episodeId: string): string | null
-  /** Downloads the episode, or resumes its download. Does nothing if it is downloading or downloaded. */
-  download(episode: Episode): void
-  /** Every episode this device holds something of, or has lost the download of, oldest download first. */
-  list(): StoredDownload[]
-  /**
-   * Deletes what is stored of the episode, cancelling its download if it is
-   * running, and forgets the download, lost or not. Resolves once done.
-   */
-  remove(episodeId: string): Promise<void>
-  /** Removes the downloads of every episode of the podcast, as `remove` does. */
-  removePodcast(podcastId: string): Promise<void>
-  /**
-   * While the app is open: keeps the screen on while downloads run, and
-   * resumes those interrupted since launch when the app returns to the
-   * foreground or the network comes back. Returns a function that stops it.
-   */
-  watchDevice(): () => void
-  /** Calls the listener whenever a download's state changes. Returns a function that stops it. */
-  subscribe(listener: () => void): () => void
-  /** Changes whenever a download's state does. */
-  getVersion(): number
 }
 
 /**
@@ -168,7 +92,27 @@ export const isDownloadRecord = (key: string) => key.startsWith(RECORD_PREFIX)
 /** What prepares temporary copies of episodes whose hosts block direct download: the backend. */
 export type DownloadStager = Pick<DataApi, 'stageDownload'>
 
-export function createDownloadManager(device: Device, stager: DownloadStager): DownloadManager {
+/**
+ * The web's downloads: files fetched by the page and stored in the browser's
+ * file storage. A file is written as it arrives and never held whole in
+ * memory. A download that stops part way keeps what it fetched and resumes
+ * from there with a range request; one whose host can't send part of a file
+ * starts again. An episode counts as downloaded only once its whole file is
+ * stored and its size matches what the host said it would send.
+ *
+ * When the publisher's host doesn't let a web page download its files, the
+ * backend prepares a temporary copy, which is then downloaded in the same
+ * way. The link to it is kept for resuming while it works.
+ *
+ * Each download is recorded, with its episode, apart from the files; at
+ * launch the records are checked against the files, and a download whose file
+ * has gone counts as lost until it is downloaded again or dismissed.
+ *
+ * While watching the device it keeps the screen on as downloads run, and
+ * resumes those interrupted since launch when the app returns to the
+ * foreground or the network comes back.
+ */
+export function createWebDownloads(device: BrowserDevice, stager: DownloadStager): DownloadsService {
   const { storage } = device
   /** Every episode's download other than those with none, in the order they were first known. */
   const states = new Map<string, DownloadState>()
@@ -672,10 +616,8 @@ function decode(name: string): string | null {
   }
 }
 
-/** A download manager for this device, for the life of the calling component, re-rendering it as downloads change. */
-export function useDownloads(device: Device, stager: DownloadStager): DownloadManager {
-  const [downloads] = useState(() => createDownloadManager(device, stager))
+/** Keeps the downloads going for the life of the calling component, re-rendering it as they change. */
+export function useDownloads(downloads: DownloadsService) {
   useSyncExternalStore(downloads.subscribe, downloads.getVersion)
   useEffect(() => downloads.watchDevice(), [downloads])
-  return downloads
 }

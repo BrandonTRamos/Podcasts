@@ -2,14 +2,14 @@ import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from './App'
-import { FakeAudio, fakeAuth, fakeDataApi, FakeDevice, FakeMediaSession } from './test/fakes'
+import { FakeAudio, fakeAuth, fakeDataApi, FakeDevice, FakeMediaSession, fakeWebServices } from './test/fakes'
 import { chooseLibraryAction, openLibrary } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 
 function renderApp(auth = fakeAuth(owner), device = new FakeDevice()) {
   const { unmount } = render(
-    <App services={{ auth, data: fakeDataApi(), audio: new FakeAudio(), mediaSession: new FakeMediaSession(), device }} />,
+    <App services={fakeWebServices({ auth, data: fakeDataApi(), audio: new FakeAudio(), mediaSession: new FakeMediaSession(), device })} />,
   )
   return { unmount, user: userEvent.setup() }
 }
@@ -25,7 +25,7 @@ describe('a new version', () => {
     const auth = fakeAuth(owner)
     await auth.signIn(owner.email, owner.password)
     const device = new FakeDevice()
-    render(<App services={{ auth, data: fakeDataApi(), audio: new FakeAudio(), mediaSession: new FakeMediaSession(), device }} />)
+    render(<App services={fakeWebServices({ auth, data: fakeDataApi(), audio: new FakeAudio(), mediaSession: new FakeMediaSession(), device })} />)
     await screen.findByRole('main')
     expect(screen.queryByText('A new version is available.')).not.toBeInTheDocument()
 

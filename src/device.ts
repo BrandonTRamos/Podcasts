@@ -1,13 +1,13 @@
 import { createFileClient } from './opfsFiles'
 import { createPlaybackLog, localStorageText } from './playbackLog'
-import type { Device, DeviceFiles, DeviceStorage, ScreenHold } from './services'
+import type { BrowserDevice, DeviceFiles, DeviceStorage, ScreenHold } from './services'
 
 /**
  * The browser's own facilities: the Origin Private File System, local
  * storage, `fetch` and the browser's view of the network, the screen wake
  * lock and storage persistence.
  */
-export function browserDevice(): Device {
+export function browserDevice(): BrowserDevice {
   return {
     files: originPrivateFiles(),
     storage: localStorageRecords('tincan.device.'),

@@ -25,6 +25,7 @@ import type {
   DataApi,
   Device,
   DeviceStorage,
+  DownloadsService,
   Episode,
   MediaSessionControls,
   Podcast,
@@ -140,6 +141,7 @@ export function SignedInApp({
   audio,
   mediaSession,
   device,
+  downloads,
   onSignOut,
   sessionExpired = false,
   onSignIn,
@@ -150,6 +152,7 @@ export function SignedInApp({
   audio: AudioElement
   mediaSession: MediaSessionControls
   device: Device
+  downloads: DownloadsService
   onSignOut: () => Promise<void>
   /** The session has expired and can't be renewed: nothing syncs until the listener signs in again. */
   sessionExpired?: boolean
@@ -218,7 +221,7 @@ export function SignedInApp({
     if (!episode) return null
     return { episode: toPlayable(episode), startAt: resumePosition(listening.get(episode.id)) ?? 0 }
   }, [listening, toPlayable])
-  const downloads = useDownloads(device, backend)
+  useDownloads(downloads)
   const queue = listening.queue()
   const { player, state: playerState } = usePlayer(
     audio,
