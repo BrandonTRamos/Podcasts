@@ -55,8 +55,9 @@ The plugin and the test screen are built, but **nothing has run on a phone**: th
 | 4 | 7788c48 | More session records, and the merged branch | 53 s | 131 s | Compiled, no warnings |
 | 5 | 7788c48 | The same, for a simulator | 60 s | 130 s | Compiled, then run |
 | 6 | d1bd364 | The owner's checks written down. No Swift changed | 60 s | 138 s | Compiled, no warnings in the Swift |
+| 7 | 49d27db | Review fixes to the report and the owner's checks. No Swift changed | 37 s | 115 s | Compiled, no warnings in the Swift |
 
-The review fixes after build 6 changed no Swift. Pushing them makes build 7, and a commit can't hold its own build's time, so it and the time of that push are in the pull request's description. Count any later push too, and record when it was pushed there, and each signed build the owner starts (step 2). Each simulator run took 11 to 13 minutes in all, mostly starting the simulator. Push to running on the phone is not measured.
+Pushing the rest of the review fixes makes build 8. No Swift changed there either. A commit can't hold its own build's time, so it and the time of that push are in the pull request's description. Count any later push too, and record when it was pushed there, and each signed build the owner starts (step 2). Each simulator run took 11 to 13 minutes in all, mostly starting the simulator. Push to running on the phone is not measured.
 
 **Shown so far**
 
@@ -69,7 +70,7 @@ The review fixes after build 6 changed no Swift. Pushing them makes build 7, and
   - The second run found that a check's results included the last moments of the check before it. That was fixed afterwards, with a test. The Swift has not changed since that run. Only the results code, comments and documents have. The simulator runs did not use the report as it is now: its changes since are covered by the tests alone.
 - **Web build unchanged**: all 10 files of `npm run build` are byte for byte what the integration branch builds, with and without a made-up configuration. `import()` behind the build's mode does that. A plain import of Capacitor, or using `IS_IPHONE_APP` for that check, did not. A test checks that the web build has no test screen or Capacitor code.
 - **Removing the test screen**: following the steps in `src/audioSpike/index.tsx` on a copy left a web build identical to before, and passed lint and the type check. The Swift left after that was not compiled.
-- **Tests**: `npm run check` (768 tests) and `npm run build` pass here on the merged code. Repeating all the tests here, two existing tests timed out together in 2 of about 30 full runs, with this computer under heavy load: "saves at most once every 60 seconds during continuous playback" and "keeps the order through many moves into the same gap". This ticket doesn't change either. Their files passed 8 of 8 runs on their own, and passed in every CI run.
+- **Tests**: `npm run check` (771 tests) and `npm run build` pass here on the merged code. Repeating all the tests here, two existing tests timed out together in 2 of about 30 full runs, with this computer under heavy load: "saves at most once every 60 seconds during continuous playback" and "keeps the order through many moves into the same gap". This ticket doesn't change either. Their files passed 8 of 8 runs on their own, and passed in every CI run.
 
 **A simulator does not answer any of the questions.** It doesn't lock or suspend an app as a phone does, so its gaps in JavaScript's timestamps say nothing about question 3. A tone can't show how speech sounds.
 
@@ -78,7 +79,7 @@ The review fixes after build 6 changed no Swift. Pushing them makes build 7, and
 - Everything on a phone: questions 1 to 3, sound, starting an item just as the phone locks, and the lock screen's title with its play and pause buttons. The simulator could not be locked.
 - Real episodes: addresses that redirect, MP3 files, choosing from the list of episodes while signed in, and how each kind is stored. iOS is expected to refuse plain `http` addresses.
 - The audio session on a phone. In the simulator, iOS sent none of its new notifications when the session was activated. So native code also records its own activation, and the older interruption notification. What a phone sends will be in the records.
-- How long after locking iOS reports it. Until then, the records say "phone not locked". So the first sound is compared with the app going inactive and to the background too. A start within a second of those is UNCLEAR. That second, and the 5 seconds allowed around returning, are estimates, not measurements.
+- How long after locking iOS reports it. Until then, the records say "phone not locked". So the first sound is compared with the app going inactive and to the background too. A start within a second of those is UNCLEAR. An item that did not start counts as a failure only after at least 30 seconds away. That second, those 30, and the 5 allowed around returning are estimates, not measurements.
 - Whether iOS ends the web process while the phone is locked.
 - The signed build (ticket 01 is waiting for the Apple account).
 
@@ -146,7 +147,7 @@ Nothing here needs a Mac or a code change. Allow about two and a half hours, one
 19. Unlock, return to TinCan, **wait 30 seconds**, and tap **Refresh**. Any sooner, and an item that starts only now can still read NEVER. **Record** the whole line that starts "First sound". Go by that, not by "app" or "phone locked" in the events:
    - **WHILE AWAY**: it started with the phone locked, or the app in the background. The check worked. If "Silence or pause" lines follow, **record** those too.
    - **ONLY ON RETURNING**: it did not start until you unlocked the phone or came back. That is a real failure, not a reason to try again. **Record** it.
-   - **NEVER**: it did not start. If Errors is 0, that is a real failure too. **Record** it. If not, **record** the errors, then try once more with another new item, as the address may be the cause. **Record** both.
+   - **NEVER**: it did not start, though you were away long enough and came back. If Errors is 0, that is a real failure too. **Record** it. If not, **record** the errors, then try once more with another new item, as the address may be the cause. **Record** both.
    - **BEFORE**: it started before you locked the phone, so this didn't test it.
    - **UNCLEAR**: the records can't settle it, or the check wasn't run as meant. The line says why. It is neither a pass nor a failure. **Record** it.
 

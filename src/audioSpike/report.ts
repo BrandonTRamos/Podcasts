@@ -158,6 +158,8 @@ export const GAP_MS = GAP * BEAT_MS
 const LEAVING_MS = 1000
 /** What happens this soon before the app is back may be iOS starting it again. */
 const RETURNING_MS = 5000
+/** Not starting in a shorter time away than this says little: it may still have been loading. */
+const AWAY_MS = 30_000
 
 /** Two records in a row of one item, the player saying at the first that it was playing. */
 interface Pair {
@@ -368,7 +370,8 @@ function firstTimeAway(records: NativeRecord[]) {
  */
 function firstStart(records: NativeRecord[], own: NativeRecord[], pairs: Pair[], played: Pair[]): FirstStart {
   const unclear = (why: string): FirstStart => ({ when: 'unclear', why })
-  const { inactive, gone, back } = firstTimeAway(records)
+  // Another run of the app has nothing of this one's to play.
+  const { inactive, gone, back } = firstTimeAway(records.filter(({ run }) => run === records[0].run))
   const told = own.find((record) => record.what === 'play')
   // The player may have moved a little before it can be said to have played.
   const first = pairs.find((pair) => audioSeconds(pair) > 0)
@@ -377,11 +380,14 @@ function firstStart(records: NativeRecord[], own: NativeRecord[], pairs: Pair[],
   const pressed = own.filter(({ what, at }) => (what === 'play' || what === 'pause') && at <= until)
   if (pressed.some((record) => record !== told)) return unclear('play or pause was pressed again first')
 
-  if (!first || !played.length) {
-    if (first) return unclear('the player moved too little to tell')
+  const notStarted = (when: 'back' | 'never'): FirstStart => {
     if (!gone) return unclear('nothing played, but nothing says that the phone was locked')
-    return told.at >= gone.at ? unclear('native code was told to play only once away') : { when: 'never', why: '' }
+    if (back === null) return unclear('nothing played, but nothing says that the app came back before it stopped running')
+    if (told.at >= gone.at) return unclear('native code was told to play only once away')
+    if (back - gone.at < AWAY_MS) return unclear('the phone was unlocked, or the app was back, too soon')
+    return { when, why: '' }
   }
+  if (!played.length) return first ? unclear('the player moved too little to tell') : notStarted('never')
 
   const whenAt = (at: number): FirstStart['when'] => {
     if (back !== null && at >= back) return 'back'
@@ -392,8 +398,8 @@ function firstStart(records: NativeRecord[], own: NativeRecord[], pairs: Pair[],
   }
   const when = whenAt(played[0].from.at)
   if (when === 'unclear') return unclear('it started too close to the phone being locked or the app being left')
-  if (whenAt(first.from.at) !== when) return unclear('the player moved a little before then, and not enough to tell')
-  if (when === 'back' && gone && told.at >= gone.at) return unclear('native code was told to play only once away')
+  if (first && whenAt(first.from.at) !== when) return unclear('the player moved a little before then, and not enough to tell')
+  if (when === 'back') return notStarted('back')
   const playedAway = played
     .filter(({ to }) => back === null || to.at <= back)
     .reduce((total, { from, to }) => total + to.at - from.at, 0)

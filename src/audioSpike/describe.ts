@@ -22,8 +22,8 @@ const BACKGROUND_END = {
 }
 
 /** How JavaScript ran in a time in the background. */
-function describeRunning({ end, timestamps, ranFor, pauses, stoppedAt, every, pageLoads }: Background): string {
-  if (timestamps === 0) return 'JavaScript did NOT run'
+function describeRunning({ end, timestamps, gaps, ranFor, pauses, stoppedAt, every, pageLoads }: Background): string {
+  if (timestamps === 0) return gaps.length ? 'JavaScript did NOT run' : 'too short to say whether JavaScript ran'
   const stopped = stoppedAt === null ? [] : [`STOPPED: it last ran at ${clock(stoppedAt)}`]
   const loaded = pageLoads ? [`its PAGE LOADED AGAIN (${counted(pageLoads, 'time')})`] : []
   if (every !== null) {

@@ -354,6 +354,22 @@ describe('play, then lock at once', () => {
     expect(start(pressed + left + playing(4, 64, 'a', 0) + line(65, 'pause', { by: 'app' }) + back)).toBe('away')
   })
 
+  it('says it is unclear when the app stopped running before it was back, whatever happened after that', () => {
+    const r2 = (text: string) => text.replaceAll('"r1"', '"r2"')
+    const later = r2(line(90, 'launch') + line(91, 'foreground') + line(150, 'background') + line(300, 'foreground'))
+
+    expect(start(pressed + later)).toBe('unclear')
+    expect(start(pressed + left + later)).toBe('unclear')
+  })
+
+  it('says it is unclear when the time away was too short for not starting in it to mean much', () => {
+    const soon = line(10, 'unlocked') + line(11, 'foreground')
+
+    expect(start(pressed + left + soon)).toBe('unclear')
+    expect(start(pressed + left + soon + playing(12, 72, 'a', 0))).toBe('unclear')
+    expect(start(pressed + left + playing(3, 3, 'a', 0) + playing(9, 69, 'a', 6) + line(10, 'foreground'))).toBe('away')
+  })
+
   it('does not take the app being inactive for a moment, then active again, for the lock', () => {
     const glance = line(1, 'inactive') + line(2, 'active')
     expect(start(pressed + glance + playing(5, 25, 'a', 0) + line(30, 'inactive') + line(31, 'background'))).toBe('before')
@@ -657,6 +673,12 @@ describe('the JavaScript timestamps of a check', () => {
 
     it('never running', () => {
       expect(look(beats(0, 5) + beats(3812, 3820)).said).toContain('JavaScript did NOT run')
+    })
+
+    it('a time too short for a timestamp to be missed', () => {
+      const brief = line(0, 'check') + line(11, 'background') + line(14, 'foreground')
+      const said = describeCheck(readChecks(brief, beats(0, 10) + beats(15, 20))[0])
+      expect(said.find((each) => each.startsWith('In the background'))).toContain('too short to say whether JavaScript ran')
     })
 
     it('and say how many gaps are not listed', () => {
