@@ -73,6 +73,7 @@ final class QueuePlayer {
         guard current != nil else { return }
         do {
             try AVAudioSession.sharedInstance().setActive(true)
+            record("session activated")
         } catch {
             failed("session not activated", error)
             return
@@ -227,7 +228,9 @@ final class QueuePlayer {
     }
 
     private func observeSession() {
-        // From iOS 27 these take the place of the notifications of interruptions beginning and ending.
+        // From iOS 27 the next three take the place of the one after them. All
+        // are recorded, as a simulator sent none of the three when the session
+        // was activated, and what a phone sends is not known yet.
         observe(AVAudioSession.didBecomeActiveNotification) { player, _, at in
             player.record("session active", at: at)
         }
@@ -242,6 +245,15 @@ final class QueuePlayer {
             let context = notification.userInfo?[AVAudioSession.resumptionContextKey]
                 as? AVAudioSession.ResumptionContext
             player.record("iOS on resuming", at: at, ["shouldResume": context?.recommendation == .shouldResume])
+        }
+        observe(AVAudioSession.interruptionNotification) { player, notification, at in
+            let info = notification.userInfo
+            player.record("interruption", at: at, [
+                // 1 is beginning, and 0 is ending.
+                "type": info?[AVAudioSessionInterruptionTypeKey] as? UInt ?? 0,
+                // 1 is that playback should resume.
+                "options": info?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            ])
         }
         observe(AVAudioSession.routeChangeNotification) { player, notification, at in
             let reason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt

@@ -23,7 +23,7 @@ cp "$here/autopilot.js" ios/App/App/public/autopilot.js
 sed -i '' 's#</body>#<script src="/autopilot.js"></script></body>#' ios/App/App/public/index.html
 grep -c autopilot ios/App/App/public/index.html
 
-time xcodebuild build -quiet -project ios/App/App.xcodeproj -scheme App -configuration Release \
+TIMEFORMAT="xcodebuild took %R s"; time xcodebuild build -quiet -project ios/App/App.xcodeproj -scheme App -configuration Release \
   -destination 'generic/platform=iOS Simulator' -derivedDataPath "$work/build" CODE_SIGNING_ALLOWED=NO
 app=$work/build/Build/Products/Release-iphonesimulator/App.app
 
@@ -36,7 +36,6 @@ found = [(runtime, d["udid"], d["name"]) for runtime in devices if "iOS-27" in r
 print(sorted(found)[0][1])')
 xcrun simctl boot "$device"
 xcrun simctl bootstatus "$device" -b >/dev/null
-open -a Simulator --args -CurrentDeviceUDID "$device" || true
 xcrun simctl install "$device" "$app"
 id=com.brandontramos.tincan
 xcrun simctl launch "$device" "$id"
@@ -65,21 +64,15 @@ xcrun simctl launch "$device" com.apple.Preferences
 wait_for 60 '"ended":"first"'
 sleep 45
 xcrun simctl io "$device" screenshot "$shots/2-in-background.png"
-# Best effort: lock the simulator, for a picture of the lock screen.
-osascript -e 'tell application "Simulator" to activate' -e 'delay 2' \
-  -e 'tell application "System Events" to keystroke "l" using command down' || true
-sleep 12
-xcrun simctl io "$device" screenshot "$shots/3-locked.png" || true
-osascript -e 'tell application "System Events" to keystroke "h" using {command down, shift down}' || true
-sleep 3
 xcrun simctl launch "$device" "$id"
 wait_for 60 '"label":"Stored file"'
 sleep 10
 xcrun simctl io "$device" screenshot "$shots/4-stored.png"
 wait_for 60 '"label":"Play and lock at once"'
 sleep 25
-echo "=== The app is ended now: $(date -u +%T)"
+echo "=== Ending the app: $(date -u +%T)"
 xcrun simctl terminate "$device" "$id"
+echo "=== Ended: $(date -u +%T)"
 sleep 3
 xcrun simctl launch "$device" "$id"
 sleep 20

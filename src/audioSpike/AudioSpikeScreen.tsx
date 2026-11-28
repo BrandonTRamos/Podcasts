@@ -137,7 +137,7 @@ export function AudioSpikeScreen({
   }
 
   return (
-    <main className="settings">
+    <main className="settings" style={{ paddingTop: 'calc(env(safe-area-inset-top) + 1rem)' }}>
       <div className="tray">
         <h1>Audio test</h1>
         <p className="settings-hint">

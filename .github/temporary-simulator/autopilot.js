@@ -24,6 +24,7 @@ void (async () => {
   if (localStorage.getItem('autopilot') === 'relaunched') {
     await wait(6000)
     await click('Copy everything')
+    document.querySelector('#audio-spike-results').scrollIntoView()
     return
   }
   localStorage.setItem('autopilot', 'relaunched')
