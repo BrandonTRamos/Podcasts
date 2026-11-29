@@ -190,10 +190,15 @@ final class DownloadStore {
         // could be what a record that can't be made out is of.
         let recorded = Set(all.map(\.name))
         var found: [Download] = []
+        var spared: Set<String> = []
         for name in Set(files.filter { $0.isAudio && !recorded.contains($0.download) }.map(\.download)).sorted() {
-            guard !records.hasUnknown, let copy = try records.copy(of: name), copy.isRemoved != true,
-                  !(all + found).contains(where: { $0.wanted.episode == copy.wanted.episode }) else { continue }
-            found.append(copy)
+            guard !records.hasUnknown, let copy = try records.copy(of: name), copy.isRemoved != true else { continue }
+            if let other = (all + found).first(where: { $0.wanted.episode == copy.wanted.episode }) {
+                // The episode is being downloaded under another name. Until that is stored, this may be all there is.
+                if storedFile(of: other) == nil { spared.insert(name) }
+            } else {
+                found.append(copy)
+            }
         }
         if !found.isEmpty {
             all += found
@@ -219,7 +224,7 @@ final class DownloadStore {
         }
 
         let mayBeMissing = try records.mayBeMissing()
-        let leftOver = files.filter { !names.contains($0.download) }
+        let leftOver = files.filter { !names.contains($0.download) && !spared.contains($0.download) }
         let dealtWith = mayBeMissing ? leftOver : leftOver.filter { (try? delete($0.url)) != nil }
         if !dealtWith.isEmpty {
             let bytes = dealtWith.reduce(0) { $0 + $1.size }

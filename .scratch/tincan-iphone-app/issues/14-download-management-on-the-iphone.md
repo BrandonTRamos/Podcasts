@@ -25,7 +25,7 @@
 
 ### 2026-11-29: built, waiting for the phone
 
-Everything that can be done without the phone is done. On GitHub's runners, the app compiles with no Swift warnings and all 210 Swift tests pass, 24 of them new. **No phone has run any of this, and ticket 13's phone check hasn't been done either.** What deletes a file, how damaged records are recovered, the check at launch and the log's new lines are in `docs/iphone/downloads.md`.
+Everything that can be done without the phone is done. On GitHub's runners, the app compiles with no Swift warnings and all 211 Swift tests pass, 25 of them new. **No phone has run any of this, and ticket 13's phone check hasn't been done either.** What deletes a file, how damaged records are recovered, the check at launch and the log's new lines are in `docs/iphone/downloads.md`.
 
 **Not ticked**: everything that depends on what iOS really does, also where the app's half is tested over the fake. That is the list and its sizes (iOS gives the progress), cancelling, the space coming back, a download that finished while the app wasn't running, resuming after a force-quit, the log lines, and the phone check. **The badge and unsubscribing are ticked on their tests alone**: whole-app tests over the fake, and Swift tests of finding a missing file and of deleting real files. `Downloader.swift`, which joins the two halves and writes the log lines, is only compiled.
 

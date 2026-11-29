@@ -626,6 +626,26 @@ final class DownloadStoreTests: XCTestCase {
         XCTAssertNotNil(store.copy(of: "one"))
     }
 
+    func testAudioWithItsOwnRecordIsLeftOverOnlyOnceItsEpisodesOtherDownloadIsStored() throws {
+        _ = try finish(try start())
+        let earlier = try download().name
+        try changeRecords { $0.removeAll() }
+        // Without the check, so that it is downloaded under another name.
+        store = DownloadStore(in: folder)
+        let task = try start()
+        XCTAssertNotEqual(try download().name, earlier)
+
+        launch()
+        XCTAssertEqual(findings, [])
+        XCTAssertEqual(try endings(earlier), ["mp3", "record"])
+
+        XCTAssertEqual(try finish(task), .stored(bytes: 1000))
+        launch()
+        guard case .deleted(files: 2, _) = findings.first else { return XCTFail("\(findings)") }
+        XCTAssertEqual(try endings(earlier), [])
+        XCTAssertNotNil(store.copy(of: "one"))
+    }
+
     func testAFileThatWasStoredButNotRecordedIsTakenUpAtTheNextLaunch() throws {
         let task = try start("one")
         _ = try finish(task)
