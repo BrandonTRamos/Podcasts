@@ -120,3 +120,15 @@ The first should answer `200` with one line: the commit the second prints, then 
 The tests also cover a change made and undone, a merge that undoes one, production ahead of this commit or on another line of history, a merged docs branch, other inputs such as the lockfile, and malformed markers. They check that the marker command never fails the deploy, even outside a git repository or with nowhere to write, and that the list of inputs covers every file in this repo that the backend bundles. `npm run build` gives the same files with and without the one flag that now marks the iPhone build.
 
 **Only provable after merge**: that Amplify's build has git and `sha256sum` when it writes the marker, that it publishes the file, and that its CDN shows the new one after each deploy. The last matters most after a rollback (README, "Rollbacks"). Also that the workflow's checkout has the whole history. Steps 2, 5, 7 and 8 check these, apart from the CDN after a rollback.
+
+### 2026-11-29: the setup script refused a good certificate
+
+The owner did stages 1 to 9 of `scripts/iphone/setup.sh`. Stage 10 then stopped with "Apple's G3 certificate did not sign yours", before it saved any secrets.
+
+**Cause**: it did sign it. An Apple Distribution certificate has two critical extensions of Apple's own (`1.2.840.113635.100.6.1.4` and `.7`). OpenSSL doesn't know them, so `openssl verify` failed with error 34, "unhandled critical extension". The script hid the reason.
+
+**Fix**: `-ignore_critical`, on that check only. With OpenSSL 3.0.13, it accepts the real certificate. It refuses the same certificate with a changed signature, with a date after it expires, against Apple's G4 certificate, and against a forged certificate with G3's name and key identifier. Making the `.p12` from the real files, the step after the check, works too.
+
+**Also found**: if no browser is open, `xdg-open` can start one and wait for it to close, which holds up the script. Open the browser first. That part is the wizard's library, so it is unchanged.
+
+**The app's name** in App Store Connect is "TinCan Podcasts BR", because "TinCan" was taken. On the home screen it is still "TinCan".
