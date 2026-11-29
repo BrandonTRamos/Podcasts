@@ -86,7 +86,7 @@ final class Run {
 }
 
 func pair(_ title: String, _ atEnd: AVPlayer.ActionAtItemEnd, _ next: String, seekFirst: Double? = nil, seekReady: Double? = nil,
-          first: String = "/fast/cbr-15.mp3", for seconds: Double = 24, rate: Float = 1) -> Run {
+          first: String = "/fast/cbr-15.mp3", for seconds: Double = 24, rate: Float = 1, byHand: Bool = false) -> Run {
     let run = Run(title, atEnd: atEnd)
     let a = item(first), b = item(next)
     run.watch(a, "A")
@@ -105,81 +105,28 @@ func pair(_ title: String, _ atEnd: AVPlayer.ActionAtItemEnd, _ next: String, se
     run.player.defaultRate = rate
     run.player.play()
     run.player.insert(b, after: a)
+    let token = NotificationCenter.default.addObserver(
+        forName: AVPlayerItem.didPlayToEndTimeNotification, object: a, queue: nil
+    ) { _ in
+        guard byHand else { return }
+        DispatchQueue.main.async {
+            run.player.advanceToNextItem()
+            run.show("moved on by hand")
+            log("B is \(b.status.rawValue), at \(b.currentTime().seconds)")
+            run.player.play()
+        }
+    }
+    defer { NotificationCenter.default.removeObserver(token) }
     wait(seconds)
     return run
 }
 
-pair("1 B loaded ahead", .pause, "/fast/cbr-600.mp3").finish()
-pair("2 B loaded ahead", .advance, "/fast/cbr-600.mp3").finish()
-pair("3 B moved before it is added", .advance, "/fast/cbr-600.mp3", seekFirst: 300).finish()
-pair("4 B moved once ready", .advance, "/fast/cbr-600.mp3", seekReady: 300).finish()
-pair("5 B moved before it is added, then slow to load", .advance, "/slow20/cbr-600.mp3", seekFirst: 300, for: 75).finish()
-pair("6 VBR B moved before it is added", .advance, "/fast/vbr-600.mp3", seekFirst: 300).finish()
-pair("7 B is missing", .advance, "/missing/cbr-600.mp3").finish()
-pair("8 B is missing", .pause, "/missing/cbr-600.mp3").finish()
-pair("9 B loaded ahead, at 3x", .advance, "/fast/cbr-600.mp3", seekReady: 300, first: "/fast/cbr-60.mp3", for: 28, rate: 3).finish()
 
-do {
-    let run = pair("10 B moved once ready, then moved on to by hand at the end", .pause, "/fast/cbr-600.mp3", seekReady: 300, for: 18)
-    run.show("before")
-    run.player.advanceToNextItem()
-    run.show("after advanceToNextItem")
-    wait(2)
-    run.show("2 s later")
-    run.player.play()
-    wait(2)
-    run.finish()
-}
-do {
-    let run = pair("11 moved on by hand while playing, B ready", .pause, "/fast/cbr-600.mp3", seekReady: 300, for: 5)
-    run.player.advanceToNextItem()
-    run.show("after advanceToNextItem")
-    wait(2)
-    run.finish()
-}
-do {
-    let run = pair("12 paused, moved on by hand, B ready", .advance, "/fast/cbr-600.mp3", seekReady: 300, for: 5)
-    run.player.pause()
-    run.player.advanceToNextItem()
-    run.show("after advanceToNextItem")
-    wait(2)
-    run.show("2 s later")
-    run.player.play()
-    wait(1)
-    run.finish()
-}
-do {
-    let run = pair("13 the next one swapped", .advance, "/fast/cbr-600.mp3", seekReady: 300, for: 5)
-    let old = run.player.items()[1]
-    let c = item("/fast/cbr-500.mp3")
-    run.watch(c, "C") { c in
-        c.seek(to: time(200), toleranceBefore: .zero, toleranceAfter: .zero) { log("   C seek done \($0), at \(c.currentTime().seconds)") }
-    }
-    run.player.remove(old)
-    run.show("after remove")
-    log("can insert: \(run.player.canInsert(c, after: run.player.currentItem))")
-    run.player.insert(c, after: run.player.currentItem)
-    run.show("after insert")
-    wait(16)
-    run.finish()
-}
-do {
-    let run = pair("14 pause, and advance only once B is ready", .pause, "/fast/cbr-600.mp3", seekReady: 300, for: 5)
-    run.player.actionAtItemEnd = .advance
-    wait(16)
-    run.finish()
-}
-do {
-    let run = Run("15 A alone", atEnd: .advance)
-    let a = item("/fast/cbr-5.mp3")
-    run.watch(a, "A")
-    run.player.insert(a, after: nil)
-    run.player.play()
-    wait(8)
-    run.finish()
-}
-do {
-    let run = pair("16 B starts past its end", .advance, "/fast/cbr-20.mp3", seekReady: 40, for: 22)
-    run.finish()
-}
-pair("17 A's file is shorter than its length says", .pause, "/fast/cbr-600.mp3", first: "/fast/vbr-20.mp3", for: 30).finish()
+pair("21 steady, B moved before it is added, by hand", .pause, "/steady/cbr-600.mp3", seekFirst: 300, byHand: true).finish()
+pair("22 steady, B moved before it is added", .advance, "/steady/cbr-600.mp3", seekFirst: 300).finish()
+pair("23 3x, B moved before it is added", .advance, "/fast/cbr-600.mp3", seekFirst: 300, first: "/fast/cbr-60.mp3", for: 28, rate: 3).finish()
+pair("24 3x, B moved before it is added, by hand", .pause, "/fast/cbr-600.mp3", seekFirst: 300, first: "/fast/cbr-60.mp3", for: 28, rate: 3, byHand: true).finish()
+pair("25 slow, B moved before it is added", .advance, "/slow8/cbr-600.mp3", seekFirst: 300, for: 45).finish()
+pair("26 slow, B moved before it is added, by hand", .pause, "/slow8/cbr-600.mp3", seekFirst: 300, for: 45, byHand: true).finish()
+pair("27 A is cut off, B ahead", .advance, "/fast/cbr-600.mp3", seekFirst: 300, first: "/cut/cbr-60.mp3", for: 45).finish()
+pair("28 A is cut off, B ahead", .pause, "/fast/cbr-600.mp3", seekFirst: 300, first: "/cut/cbr-61.mp3", for: 45).finish()
