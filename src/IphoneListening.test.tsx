@@ -10,7 +10,7 @@ import {
   fakeIphoneServices,
   FakeNativeBridge,
 } from './test/fakes'
-import { openLibrary } from './test/ui'
+import { chooseLibraryAction, openLibrary } from './test/ui'
 
 // The listening changes that the iPhone's native code stores on the phone, so
 // that they outlast JavaScript being stopped and the app being ended. The app
@@ -176,6 +176,102 @@ describe('a change that native code stored while JavaScript was stopped', () => 
 
     await waitFor(() => expect(phone.data.savedState(phone.firstId)).toMatchObject({ positionSeconds: 900 }))
     await waitFor(() => expect(next.native.changes.stored).toEqual([]))
+  })
+})
+
+describe('a stored change', () => {
+  it('taken again, by a page loaded before it was removed, does no harm', async () => {
+    const phone = await setUp()
+    const app = await launchAndPlay(phone)
+    phone.data.holdSaves()
+    await act(async () => app.player.pause())
+    phone.native.endPage()
+    app.unmount()
+
+    const next = await launch(phone)
+    act(() => phone.data.releaseSaves())
+
+    await waitFor(() => expect(phone.native.changes.stored).toEqual([]))
+    expect(phone.data.savedState(phone.firstId)).toMatchObject({ positionSeconds: 100 })
+    expect(next.audio.loaded).toMatchObject({ status: 'paused', position: 100 })
+  })
+
+  it('is removed at a later try if the first one fails', async () => {
+    const phone = await setUp()
+    const app = await launchAndPlay(phone)
+    phone.native.changes.refuseRemoving = true
+    await act(async () => app.player.pause())
+    await waitFor(() => expect(phone.data.savedState(phone.firstId)).toMatchObject({ positionSeconds: 100 }))
+    expect(phone.native.changes.stored).toHaveLength(1)
+    const writes = phone.data.stateWrites().length
+
+    phone.native.changes.refuseRemoving = false
+    await setVisibility(phone, 'hidden')
+
+    await waitFor(() => expect(phone.native.changes.stored).toEqual([]))
+    expect(phone.data.stateWrites()).toHaveLength(writes)
+  })
+
+  it('of a kind that this version doesn’t know stays on the phone', async () => {
+    const phone = await setUp()
+    const unknown = { kind: 'from a later version', at: at('08:00'), episodeId: phone.firstId, podcastId: phone.podcastId }
+    phone.native.changes.store(unknown as never)
+    phone.native.changes.store({ kind: 'position', at: at('08:30'), episodeId: phone.secondId, podcastId: phone.podcastId, position: 60 })
+
+    await launch(phone)
+
+    await waitFor(() => expect(phone.data.savedState(phone.secondId)).toMatchObject({ positionSeconds: 60 }))
+    await waitFor(() => expect(phone.native.changes.stored).toEqual([expect.objectContaining(unknown)]))
+    expect(phone.data.savedState(phone.firstId)).toBeUndefined()
+  })
+
+  it('that could not be stored is in the playback log', async () => {
+    const phone = await setUp()
+    phone.native.changes.problem = 'NSCocoaErrorDomain 640'
+
+    await launch(phone)
+
+    expect(phone.device.playbackLog.lines().join('\n')).toContain('stored changes: NSCocoaErrorDomain 640')
+  })
+
+  it('is forgotten on signing out, wherever native audio had got to', async () => {
+    const phone = await setUp()
+    const app = await launchAndPlay(phone)
+    act(() => app.audio.playTo(160))
+    await openLibrary(app.user)
+
+    await chooseLibraryAction(app.user, 'Sign out')
+    await screen.findByRole('heading', { name: 'Sign in to TinCan' })
+    await act(async () => {})
+
+    expect(app.audio.loaded).toBeNull()
+    expect(phone.native.changes.stored).toEqual([])
+    expect(phone.data.stateWrites()).toEqual([])
+    expect(phone.device.storage.keys()).not.toContain('unsynced')
+  })
+
+  it('to a podcast unsubscribed from is forgotten, and others are kept', async () => {
+    const phone = await setUp()
+    const { unsubscribe } = phone.data
+    let finish = () => {}
+    phone.data.unsubscribe = async (podcastId) => {
+      await new Promise<void>((resolve) => (finish = resolve))
+      await unsubscribe(podcastId)
+    }
+    const app = await launchAndPlay(phone)
+    act(() => app.audio.playTo(160))
+    const other = { kind: 'position', at: at('08:00'), episodeId: 'other episode', podcastId: 'other podcast', position: 60 } as const
+    phone.native.changes.store(other)
+
+    await app.user.click(screen.getByRole('button', { name: 'Unsubscribe' }))
+    await app.user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Unsubscribe' }))
+
+    // Sent while the backend removes the podcast, it could be left behind there.
+    await waitFor(() => expect(phone.data.savedState('other episode')).toMatchObject({ positionSeconds: 60 }))
+    await act(async () => finish())
+    await waitFor(() => expect(phone.native.changes.stored).toEqual([]))
+    expect(phone.data.savedState(phone.firstId)).toBeUndefined()
+    expect(phone.data.stateWrites()).toEqual([{ positionSeconds: 60 }])
   })
 })
 

@@ -83,6 +83,10 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
   let knownPlace: number | null = null
   /** The stored changes that this app has been given, by their IDs. */
   let taken = new Set<string>()
+  /** Those of them, and of any app before it, that the backend has answered: they are to be removed from the phone. */
+  const answered = new Set<string>()
+  /** How many times changes have been forgotten. What was read before one may still have them. */
+  let timesForgotten = 0
   /** Runs out when an episode that had played has been silent for long enough to show as loading. */
   let graceTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -204,6 +208,7 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
    */
   async function takeChanges() {
     const to = app
+    const forgotten = timesForgotten
     if (!to) return
     let stored: StoredChanges
     try {
@@ -213,15 +218,28 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
       return
     }
     if (app !== to) return
+    if (stored.problem) log.record(`stored changes: ${stored.problem}`)
+    if (timesForgotten !== forgotten) return takeChanges()
+    removeChanges(stored.changes.map(({ id }) => id).filter((id) => answered.has(id)))
     for (const change of stored.changes) {
-      if (taken.has(change.id)) continue
+      // A later version of the app, since replaced by this one, may have stored kinds that this one doesn't know.
+      if (taken.has(change.id) || change.kind !== 'position') continue
       taken.add(change.id)
       if (change.episodeId === state.episode?.id) knownPlace = change.position
       const episode = { id: change.episodeId, podcastId: change.podcastId }
       to.saveListeningState(episode, { positionSeconds: change.position }, new Date(change.at).toISOString())
-      void to.whenSaved(change.episodeId).then(() => changes.remove({ ids: [change.id] }))
+      void to.whenSaved(change.episodeId).then(() => {
+        answered.add(change.id)
+        removeChanges([change.id])
+      })
     }
     adopt()
+  }
+
+  /** Removes changes from the phone. Any that can't be are removed when they are next read. */
+  function removeChanges(ids: string[]) {
+    if (ids.length === 0) return
+    changes.remove({ ids }).catch((error: unknown) => log.record(`stored changes not removed: ${reason(error)}`))
   }
 
   /** Moves a paused episode to its place as the app has it, if that has come from elsewhere. */
@@ -403,5 +421,17 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
 
     adoptSavedPosition: () => whenJoined(() => void takeChanges()),
     stop: () => whenJoined(stop),
+    forgetChanges(podcastId) {
+      timesForgotten++
+      if (podcastId === undefined) {
+        // Even if it has not been joined yet, so this page doesn't know of anything loaded.
+        forget()
+        void send('stop', audio.stop)
+      }
+      // After any stop, which stores where the episode got to.
+      changes
+        .forget({ podcastId })
+        .catch((error: unknown) => log.record(`stored changes not forgotten: ${reason(error)}`))
+    },
   }
 }

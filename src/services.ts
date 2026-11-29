@@ -519,6 +519,12 @@ export interface Player {
   adoptSavedPosition(episodeId: string, seconds: number): void
   /** Pauses, unloads the file and forgets the episode. */
   stop(): void
+  /**
+   * Forgets any listening changes that the player still holds: those to this
+   * podcast's episodes, as it is unsubscribed from, or, as the listener signs
+   * out, all of them. It then stops too, and so makes no more.
+   */
+  forgetChanges(podcastId?: string): void
 }
 
 /**

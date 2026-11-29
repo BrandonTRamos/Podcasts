@@ -6,6 +6,10 @@ type NewChange = StoredChange extends infer Change ? (Change extends StoredChang
 export class FakeNativeChanges {
   /** What is stored, oldest first. */
   stored: StoredChange[] = []
+  /** Removing changes fails, as with no room to write to. */
+  refuseRemoving = false
+  /** Told to the next page that reads the changes. */
+  problem: string | undefined
   #made = 0
 
   /** Native code stores a change. */
@@ -19,8 +23,17 @@ export class FakeNativeChanges {
   forPage(page: { open: boolean }): NativeChanges {
     const answer = async <T>(act: () => T): Promise<T> => (page.open ? act() : new Promise<T>(() => {}))
     return {
-      read: () => answer(() => ({ changes: this.stored.map((change) => ({ ...change })) })),
-      remove: ({ ids }) => answer(() => void (this.stored = this.stored.filter(({ id }) => !ids.includes(id)))),
+      read: () =>
+        answer(() => {
+          const { problem } = this
+          this.problem = undefined
+          return { changes: this.stored.map((change) => ({ ...change })), problem }
+        }),
+      remove: ({ ids }) =>
+        answer(() => {
+          if (this.refuseRemoving) throw new Error('Not removed')
+          this.stored = this.stored.filter(({ id }) => !ids.includes(id))
+        }),
       forget: ({ podcastId }) =>
         answer(() => {
           this.stored = podcastId === undefined ? [] : this.stored.filter((change) => change.podcastId !== podcastId)

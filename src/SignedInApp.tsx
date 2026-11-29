@@ -313,6 +313,7 @@ export function SignedInApp({
    */
   async function unsubscribe(podcastId: string) {
     if (player.getState().episode?.podcastId === podcastId) stopPlayer()
+    player.forgetChanges(podcastId)
     await data.unsubscribe(podcastId)
     listening.forgetPodcast(podcastId)
     void downloads.removePodcast(podcastId)

@@ -111,7 +111,7 @@ export function toSpeedStep(speed: number): number {
  * the playback log which episode is loaded, by its ID, so that every line
  * names it without the log reading the element.
  */
-interface PlayerEngine extends Omit<Player, 'keepsPlace' | 'connect' | 'setUpcoming'> {
+interface PlayerEngine extends Omit<Player, 'keepsPlace' | 'connect' | 'setUpcoming' | 'forgetChanges'> {
   /**
    * The app has gone to the background (true) or come back (false). Going
    * there saves the position, if it has moved since it was last saved, as iOS
@@ -829,6 +829,8 @@ export function createWebPlayer(audio: AudioElement, mediaSession: MediaSessionC
     },
 
     setUpcoming,
+    // It holds none: it gives the app each as it is made.
+    forgetChanges() {},
 
     setSpeed(speed) {
       engine.setSpeed(speed)
