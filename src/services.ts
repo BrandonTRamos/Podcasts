@@ -16,6 +16,9 @@ export interface User {
 
 export type SignInResult = { ok: true; user: User } | { ok: false; message: string }
 
+/** `ok` is false if this device still has the session, and the listener is still signed in. */
+export type SignOutResult = { ok: boolean }
+
 /** The session stored on this device, as far as can be told. */
 export type StoredSession =
   | { status: 'signedIn'; user: User }
@@ -30,7 +33,7 @@ export interface AuthService {
   /** The session stored on this device. Needs no network unless it has expired. */
   storedSession(): Promise<StoredSession>
   signIn(email: string, password: string): Promise<SignInResult>
-  signOut(): Promise<void>
+  signOut(): Promise<SignOutResult>
 }
 
 /** Why the latest refresh of a podcast's feed failed. */

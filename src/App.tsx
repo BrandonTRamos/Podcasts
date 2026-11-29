@@ -89,17 +89,21 @@ export function App({ services }: { services: Services }) {
       theme={theme}
       onChooseTheme={chooseTheme}
       onSignOut={async () => {
+        let signedOut = true
         try {
-          await auth.signOut()
+          signedOut = (await auth.signOut()).ok
         } finally {
           // Signing out removes access from this device: what it keeps of the
           // library goes too, with changes not yet synced. Downloads stay, as
           // their files do, and so do the records that name them, and the
           // theme, which is the device's own.
-          player.forgetChanges()
-          forgetLibrary(device.storage, (key) => isDownloadRecord(key) || key === THEME_KEY)
-          setSession({ status: 'signedOut' })
+          if (signedOut) {
+            player.forgetChanges()
+            forgetLibrary(device.storage, (key) => isDownloadRecord(key) || key === THEME_KEY)
+            setSession({ status: 'signedOut' })
+          }
         }
+        return signedOut
       }}
     />
   )

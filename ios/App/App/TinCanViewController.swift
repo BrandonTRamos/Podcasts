@@ -7,5 +7,6 @@ class TinCanViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(ChangesPlugin())
         bridge?.registerPluginInstance(DownloadsPlugin())
         bridge?.registerPluginInstance(PlaybackLogPlugin())
+        bridge?.registerPluginInstance(TokensPlugin())
     }
 }

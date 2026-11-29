@@ -1,6 +1,6 @@
 # iPhone app: notes for agents
 
-What tickets 01, 02, 05 to 10 and 13 found out that the code doesn't show. Read what your ticket needs before you start. How the app is built and released is in the main README ("iPhone app"), and the choice of a shell is in ADR 2.
+What tickets 01, 02, 05 to 10, 13 and 15 found out that the code doesn't show. Read what your ticket needs before you start. How the app is built and released is in the main README ("iPhone app"), and the choice of a shell is in ADR 2.
 
 - [capacitor-and-swift.md](capacitor-and-swift.md): versions, the lockfile trap, sync, local Swift plugins, **adding to the native bridge**, **Swift unit tests**, npm plugins, and how the shell differs as a page.
 - [builds-and-signing.md](builds-and-signing.md): runners, signing, upload, GitHub's rules and production's configuration.
@@ -8,6 +8,7 @@ What tickets 01, 02, 05 to 10 and 13 found out that the code doesn't show. Read 
 - [interruptions.md](interruptions.md): **interruptions and lost output**, what Apple says and what is still a guess, how to read the log after a call or an alarm, and what happens **as one episode ends and the next starts**.
 - [listening-changes.md](listening-changes.md): **the changes stored on the phone**, how they reach the backend, their file's format and how to add to it, what ticket 11 needs, and **the queue in native code**: how it moves on, why Apple's player doesn't by itself, and what `AVQueuePlayer` did on a Mac.
 - [downloads.md](downloads.md): **why we wrote our own**, what iOS does and doesn't promise, what is kept on the phone, how the player picks a stored copy, how to read a download in the log, and **what ticket 14 needs**.
+- [sign-in.md](sign-in.md): **how long a session can last**, where the tokens are kept, why a keychain that can't be read isn't being signed out, how they were moved from web storage, signing out, and **keeping tokens out of logs**.
 - [playback-log.md](playback-log.md): **how to write a line from Swift**, how to read the log, how the last run ended, and what iOS does and doesn't say of that.
 - [phone-checks.md](phone-checks.md): how to get a ticket's build onto the owner's iPhone, and how to run a check with them.
 

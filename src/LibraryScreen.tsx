@@ -60,9 +60,11 @@ export function LibraryScreen({
   opmlImport: ImportState
   onImportOpml: (file: File) => void
   onOpenPodcast: (podcastId: string) => void
-  onSignOut: () => Promise<void>
+  /** Whether it has been done. */
+  onSignOut: () => Promise<boolean>
 }) {
   const [adding, setAdding] = useState(false)
+  const [signOutFailed, setSignOutFailed] = useState(false)
   const [editing, setEditing] = useState<{ action: 'create' } | { action: 'rename'; category: Category } | null>(null)
   const [deleting, setDeleting] = useState<Category | null>(null)
   // Without its categories the library shows as one list, as it is when there are none.
@@ -129,7 +131,7 @@ export function LibraryScreen({
             <button type="button" onClick={() => opmlFile.current?.click()} disabled={importing}>
               Import OPML file
             </button>
-            <button type="button" onClick={() => void onSignOut()}>
+            <button type="button" onClick={() => void onSignOut().then((done) => setSignOutFailed(!done))}>
               Sign out
             </button>
           </MoreActions>
@@ -148,6 +150,9 @@ export function LibraryScreen({
           ))}
         </div>
       </div>
+      {signOutFailed && (
+        <p role="alert">Couldn’t sign out. Your sign-in may still be on this device. Try again.</p>
+      )}
       {adding && (
         <AddPodcastDialog
           data={data}
