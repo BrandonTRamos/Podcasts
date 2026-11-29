@@ -24,8 +24,11 @@ export interface IphoneDownloads extends DownloadsService {
  * iOS carries on by itself after a dropped connection. If it gives up, the
  * download is interrupted. It is then resumed from what iOS kept: at once,
  * if it got further than it ever had, as it may well get further again, and
- * otherwise when the app comes back or the network does. Only an open app
- * does that, as iOS puts off what is started in the background.
+ * otherwise when the app is next opened or the network returns. If what iOS
+ * kept proves to be no use, it starts again at once, from nothing. Opening
+ * the app also resumes those cut off by closing it, once iOS has had time to
+ * report on them. Only an open app does any of this, as iOS puts off what is
+ * started in the background.
  *
  * A file comes straight from its host, whichever that is: the rule that makes
  * some block the web app is the browser's alone.
@@ -35,7 +38,7 @@ export function createIphoneDownloads(
   device: Pick<Device, 'storage' | 'playbackLog' | 'isOnline' | 'watchConnectivity'>,
 ): IphoneDownloads {
   const log = device.playbackLog
-  let reported: NativeDownloadsState = { version: -1, downloads: [] }
+  let reported: NativeDownloadsState = { version: -1, settled: false, downloads: [] }
   /** Being started: what native code reports of these may be from before it was asked. */
   const starting = new Map<string, { episode: Episode; state: DownloadState }>()
   /** Why each that could not be started wasn't. */
@@ -47,6 +50,8 @@ export function createIphoneDownloads(
   const listeners = new Set<() => void>()
   let version = 0
   let watching = false
+  /** The app has been opened, or the network has returned, and what was interrupted is still to be resumed. */
+  let toResume = false
   /** The last reading failed. Only the first in a row is worth a line. */
   let readingFails = false
 
@@ -72,13 +77,16 @@ export function createIphoneDownloads(
     const before = reported
     reported = state
     changed()
-    if (!canStart() || !device.isOnline()) return
-    for (const { episode, status, bytes } of state.downloads) {
-      if (status !== 'interrupted' || find(episode.id, before)?.status !== 'downloading') continue
-      if (bytes <= (furthest.get(episode.id) ?? 0)) continue
-      furthest.set(episode.id, bytes)
-      download(episode)
+    if (canStart() && device.isOnline()) {
+      for (const { episode, status, bytes, startAgain } of state.downloads) {
+        if (status !== 'interrupted' || find(episode.id, before)?.status !== 'downloading') continue
+        const most = furthest.get(episode.id) ?? 0
+        if (!startAgain && bytes <= most) continue
+        furthest.set(episode.id, Math.max(bytes, most))
+        resume(episode)
+      }
     }
+    resumeOnceSettled()
   }
 
   const canStart = () => watching && document.visibilityState === 'visible'
@@ -87,7 +95,11 @@ export function createIphoneDownloads(
     return native.read().then(
       (state) => {
         readingFails = false
+        // Only now: what was reported before may have been settled for the last time that the app was opened.
+        toResume = true
         take(state)
+        // It may have been out of date, and then nothing was done with it.
+        resumeOnceSettled()
       },
       (error: unknown) => {
         if (!readingFails) log.record(`downloads not read: ${refusal(error)}`)
@@ -96,9 +108,16 @@ export function createIphoneDownloads(
     )
   }
 
-  function resumeInterrupted() {
-    if (!canStart()) return
-    for (const { episode, status } of reported.downloads) if (status === 'interrupted') download(episode)
+  /** A download resumed before iOS has reported on it could be fetched again for nothing, or lose what iOS kept. */
+  function resumeOnceSettled() {
+    if (!toResume || !reported.settled || !canStart()) return
+    toResume = false
+    for (const { episode, status } of reported.downloads) if (status === 'interrupted') resume(episode)
+  }
+
+  /** Not if it is being removed: asked for then, it would be downloaded afresh, and only the listener asks for that. */
+  function resume(episode: Episode) {
+    if (!removing.has(episode.id)) download(episode)
   }
 
   function download(episode: Episode) {
@@ -180,12 +199,15 @@ export function createIphoneDownloads(
 
     watchDevice() {
       watching = true
+      resumeOnceSettled()
       const onVisibilityChange = () => {
-        if (document.visibilityState === 'visible') void refresh().then(resumeInterrupted)
+        if (document.visibilityState === 'visible') void refresh()
       }
       document.addEventListener('visibilitychange', onVisibilityChange)
       const stopWatching = device.watchConnectivity(() => {
-        if (device.isOnline()) resumeInterrupted()
+        if (!device.isOnline()) return
+        toResume = true
+        resumeOnceSettled()
       })
       return () => {
         watching = false
@@ -212,6 +234,7 @@ export function createIphoneDownloads(
 
 function stateOf({ status, bytes, total, reason = 'other' }: NativeDownload): DownloadState {
   if (status === 'downloaded') return { status, bytes }
+  if (status === 'lost') return { status }
   if (status === 'failed') return { status, reason }
   return { status, bytes, total: total ?? null }
 }

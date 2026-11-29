@@ -11,11 +11,15 @@ export class FakeNativeDownloads {
   #downloads: NativeDownload[] = []
   #version = 0
   #inBackground = false
+  #settled = true
   #listeners = new Set<(state: NativeDownloadsState) => void>()
   #refuseNext: { name: 'start' | 'remove'; code: string } | null = null
   #unreadable = false
   #reading = Promise.resolve()
+  #answering = Promise.resolve()
   #starting = Promise.resolve()
+  #removing = Promise.resolve()
+  #whenRemoving = () => {}
 
   /** The downloads as one page sees them, until that page is no longer open. */
   forPage(page: { open: boolean }): NativeDownloads {
@@ -32,7 +36,9 @@ export class FakeNativeDownloads {
         await this.#reading
         if (!page.open) return gone()
         if (this.#unreadable) throw Object.assign(new Error('Not read'), { code: 'UNAVAILABLE' })
-        return this.#state()
+        const state = this.#state()
+        await this.#answering
+        return state
       },
       start: async ({ episode, address, artworkUrl }) => {
         await this.#starting
@@ -41,12 +47,16 @@ export class FakeNativeDownloads {
         const before = this.#downloads.find((download) => download.episode.id === episode.id)
         if (before?.status === 'downloading' || before?.status === 'downloaded') return this.#state()
         this.started.push({ title: episode.title, address, artworkUrl })
-        if (before) this.#change(episode.title, { status: 'downloading', reason: undefined })
+        // Only one that is interrupted has anything to go on from.
+        const bytes = before?.status === 'interrupted' ? before.bytes : 0
+        if (before) this.#change(episode.title, { status: 'downloading', bytes, reason: undefined, startAgain: undefined })
         else this.#downloads.push({ episode, status: 'downloading', bytes: 0 })
         this.#version++
         return this.#state()
       },
       remove: async ({ episodeId }) => {
+        this.#whenRemoving()
+        await this.#removing
         if (!page.open) return gone()
         refuse('remove')
         this.#downloads = this.#downloads.filter(({ episode }) => episode.id !== episodeId)
@@ -69,6 +79,11 @@ export class FakeNativeDownloads {
     return this.#downloads.find(({ episode }) => episode.title === title)
   }
 
+  /** The titles of those that iOS is fetching. */
+  running(): string[] {
+    return this.#downloads.filter(({ status }) => status === 'downloading').map(({ episode }) => episode.title)
+  }
+
   /** This much of the file has arrived, of this many bytes if the host says. */
   arrive(title: string, bytes: number, total?: number) {
     this.#report(title, { bytes, total })
@@ -84,6 +99,16 @@ export class FakeNativeDownloads {
     this.#report(title, { status: 'interrupted', bytes })
   }
 
+  /** iOS can't go on from what it had kept of it. */
+  cannotGoOn(title: string) {
+    this.#report(title, { status: 'interrupted', bytes: 0, startAgain: true })
+  }
+
+  /** Its stored file has gone, or is no longer whole. */
+  lose(title: string) {
+    this.#report(title, { status: 'lost', url: undefined })
+  }
+
   fail(title: string, reason: DownloadFailure) {
     this.#report(title, { status: 'failed', reason })
   }
@@ -91,7 +116,25 @@ export class FakeNativeDownloads {
   /** A state from before the latest one arrives late, in which the download was like this. */
   reportLate(title: string, change: Partial<NativeDownload>) {
     const downloads = this.#downloads.map((download) => (download.episode.title === title ? { ...download, ...change } : download))
-    this.#listeners.forEach((listener) => listener({ version: this.#version - 1, downloads }))
+    this.#listeners.forEach((listener) => listener({ ...this.#state(), version: this.#version - 1, downloads }))
+  }
+
+  /**
+   * iOS may still have something to report, as for a while after the app is
+   * opened. Returns what says that it has had its time.
+   */
+  awaitReports(): () => void {
+    this.#settled = false
+    return () => {
+      this.#settled = true
+      this.#changed()
+    }
+  }
+
+  /** Returns what reports the state as it is now, however much later that is. */
+  delayReport(): () => void {
+    const state = this.#state()
+    return () => this.#listeners.forEach((listener) => listener(state))
   }
 
   /** The next call of this name is not done, and rejects. */
@@ -111,11 +154,30 @@ export class FakeNativeDownloads {
     return release
   }
 
+  /** The same, but for the answer to reading to arrive: it is how things are as it was asked. */
+  holdAnswer(): () => void {
+    let release = () => {}
+    this.#answering = new Promise((resolve) => (release = resolve))
+    return release
+  }
+
   /** The same for starting one. */
   holdStarting(): () => void {
     let release = () => {}
     this.#starting = new Promise((resolve) => (release = resolve))
     return release
+  }
+
+  /** The same for removing one. */
+  holdRemoving(): () => void {
+    let release = () => {}
+    this.#removing = new Promise((resolve) => (release = resolve))
+    return release
+  }
+
+  /** Calls this as native code is asked to remove one. */
+  whenRemoving(listener: () => void) {
+    this.#whenRemoving = listener
   }
 
   /** The app goes to the background, where native code tells JavaScript nothing, or comes back. */
@@ -133,13 +195,18 @@ export class FakeNativeDownloads {
 
   #report(title: string, change: Partial<NativeDownload>) {
     this.#change(title, change)
+    this.#changed()
+  }
+
+  #changed() {
+    this.#version++
     if (this.#inBackground) return
     const state = this.#state()
     this.#listeners.forEach((listener) => listener(state))
   }
 
   #state(): NativeDownloadsState {
-    return { version: this.#version, downloads: [...this.#downloads] }
+    return { version: this.#version, settled: this.#settled, downloads: [...this.#downloads] }
   }
 }
 
