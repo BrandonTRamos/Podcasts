@@ -442,6 +442,11 @@ export interface PlayerApp {
    * listening state, or has a later one. Until then, the app may yet lose them.
    */
   whenSaved(episodeId: string): Promise<void>
+  /**
+   * Where the episode is to open, in seconds, by every change the app has been
+   * given so far, or null to open it at the start. Answers at once.
+   */
+  resumeFrom(episodeId: string): number | null
 }
 
 /**
@@ -453,6 +458,11 @@ export interface PlayerApp {
  * next launch. There is one for the app's whole lifetime.
  */
 export interface Player {
+  /**
+   * Whether it keeps the listener's place on this device by itself as it
+   * plays, for the next launch if the app is closed. If not, the app does (`keepPlace`).
+   */
+  readonly keepsPlace: boolean
   /**
    * Serves the app from now on, through what it is given here; until then
    * nothing is to be asked of the player. Takes up whatever else the player

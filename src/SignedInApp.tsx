@@ -221,6 +221,7 @@ export function SignedInApp({
     takenFromQueue: listening.dequeue,
     localCopyOf: downloads.localCopy,
     whenSaved: listening.whenSaved,
+    resumeFrom: (episodeId) => resumePosition(listening.get(episodeId)),
   })
   const loaded = playerState.episode
   // After `usePlayer`, which connects the player: disconnecting it empties what it was told.
@@ -239,7 +240,7 @@ export function SignedInApp({
   useEffect(() => {
     if (loaded) writeJson(device.storage, LAST_EPISODE_KEY, loaded)
   }, [device.storage, loaded])
-  useEffect(() => keepPlace(player, device.storage), [player, device.storage])
+  useEffect(() => (player.keepsPlace ? undefined : keepPlace(player, device.storage)), [player, device.storage])
 
   // The queue is kept current for as long as the app is open, so the player
   // is told of an episode queued on another device in time to move on to it.

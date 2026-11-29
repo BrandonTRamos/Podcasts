@@ -10,11 +10,12 @@ import { FakeNativeChanges } from './fakeNativeChanges'
  */
 export class FakeNativeBridge {
   readonly changes: FakeNativeChanges
-  readonly audio = new FakeNativeAudio()
+  readonly audio: FakeNativeAudio
   #endPage = () => {}
 
   constructor(changes = new FakeNativeChanges()) {
     this.changes = changes
+    this.audio = new FakeNativeAudio(changes)
   }
 
   /**

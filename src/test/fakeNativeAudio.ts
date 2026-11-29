@@ -1,6 +1,11 @@
 import type { NativeAudio, NativeAudioState, NativeLoaded } from '../native/audio'
+import type { FakeNativeChanges } from './fakeNativeChanges'
 
-/** Stands in for `AudioPlugin.swift` and the player behind it. Answers a tick later, as native code does. */
+/**
+ * Stands in for `AudioPlugin.swift` and the player behind it. Answers a tick
+ * later, as native code does. It stores the place wherever it plays to, as if
+ * it were always time to.
+ */
 export class FakeNativeAudio {
   /** What is loaded, or null. */
   loaded: NativeLoaded | null = null
@@ -11,6 +16,13 @@ export class FakeNativeAudio {
   #inBackground = false
   #listeners = new Set<(state: NativeAudioState) => void>()
   #failNext: string | null = null
+  readonly #changes: FakeNativeChanges
+  /** The place as last stored, or as loaded or adopted. */
+  #storedPlace = 0
+
+  constructor(changes: FakeNativeChanges) {
+    this.#changes = changes
+  }
 
   /** The native audio as one page sees it, until that page is no longer open. */
   forPage(page: { open: boolean }): NativeAudio {
@@ -29,23 +41,35 @@ export class FakeNativeAudio {
     return {
       load: ({ command: id, episode, position, play }) =>
         command('load', id, () => {
-          this.loaded = { episode, status: play ? 'waiting' : 'paused', position, ended: false, savedPosition: position }
+          this.#storePlace()
+          this.#storedPlace = position
+          this.loaded = { episode, status: play ? 'waiting' : 'paused', position }
         }),
       play: ({ command: id }) =>
         command('play', id, () => {
           if (!this.loaded) return
           if (this.loaded.position === this.loaded.duration) this.loaded.position = 0
-          this.#change({ status: 'waiting', ended: false })
+          this.#change({ status: 'waiting', endedAt: undefined })
         }),
       pause: ({ command: id }) =>
         command('pause', id, () => {
+          this.#storePlace()
           if (this.loaded && this.loaded.status !== 'failed') this.#change({ status: 'paused' })
         }),
-      seek: ({ command: id, position }) => command('seek', id, () => this.#change({ position, ended: false })),
+      seek: ({ command: id, position }) => command('seek', id, () => this.#change({ position, endedAt: undefined })),
+      adopt: ({ command: id, position }) =>
+        command('adopt', id, () => {
+          if (this.loaded?.status === 'playing' || this.loaded?.status === 'waiting') return
+          this.#storedPlace = position
+          this.#change({ position, endedAt: undefined })
+        }),
       setSpeed: ({ command: id, speed }) => command('setSpeed', id, () => void (this.speed = speed)),
-      stop: ({ command: id }) => command('stop', id, () => void (this.loaded = null)),
-      saved: ({ command: id, position, ended }) =>
-        command('saved', id, () => this.#change({ savedPosition: position, ...(ended && { ended: false }) })),
+      stop: ({ command: id }) =>
+        command('stop', id, () => {
+          this.#storePlace()
+          this.loaded = null
+        }),
+      endHandled: ({ command: id }) => command('endHandled', id, () => this.#change({ endedAt: undefined })),
       getState: async () => (page.open ? this.#state() : gone()),
       onState: (listener) => {
         this.#listeners.add(listener)
@@ -74,11 +98,13 @@ export class FakeNativeAudio {
   }
 
   playToEnd() {
-    this.#report({ status: 'paused', position: this.loaded?.duration ?? 0, ended: true })
+    this.#storedPlace = this.loaded?.duration ?? 0
+    this.#report({ status: 'paused', position: this.#storedPlace, endedAt: Date.now() })
   }
 
   /** Native code gives up on the file. */
   fail(error = 'NSURLErrorDomain -1100') {
+    this.#storePlace()
     this.#report({ status: 'failed', error })
   }
 
@@ -96,7 +122,16 @@ export class FakeNativeAudio {
 
   /** The app goes to the background, where native code reports nothing, or comes back. */
   background(hidden: boolean) {
+    if (hidden) this.#storePlace()
     this.#inBackground = hidden
+  }
+
+  /** Stores the place, if it has moved. Nothing is stored for a failed episode. */
+  #storePlace() {
+    if (!this.loaded || this.loaded.status === 'failed' || this.loaded.position === this.#storedPlace) return
+    const { episode, position } = this.loaded
+    this.#storedPlace = position
+    this.#changes.store({ kind: 'position', at: Date.now(), episodeId: episode.id, podcastId: episode.podcastId, position })
   }
 
   #change(change: Partial<NativeLoaded>) {
@@ -106,6 +141,7 @@ export class FakeNativeAudio {
   #report(change: Partial<NativeLoaded>) {
     if (!this.loaded) throw new Error('Nothing is loaded')
     this.#change(change)
+    this.#storePlace()
     if (this.#inBackground) return
     const state = this.#state()
     this.#listeners.forEach((listener) => listener(state))
