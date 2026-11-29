@@ -12,8 +12,14 @@ import UIKit
 ///
 /// What can be told without Apple's audio classes is decided elsewhere, where
 /// it is unit tested: where the episode is (`Place`), and what to do when its
-/// file fails (`Recovery`, `Failure`), and which changes are worth a line in
-/// the log (`PlaybackEvents`).
+/// file fails (`Recovery`, `Failure`), whether to carry on after something
+/// else has stopped it (`Interruptions`), and which changes are worth a line
+/// in the log (`PlaybackEvents`).
+///
+/// **Every pause, whoever or whatever made it, goes through `halt`**, which
+/// leaves the episode not wanted. Nothing starts one that isn't wanted. Only
+/// `play` and `carryOn` make it so, through `start`, and a file that fails
+/// just as the player pauses for no known reason.
 @MainActor
 final class QueuePlayer {
     struct Item {
@@ -52,8 +58,10 @@ final class QueuePlayer {
         var failure: Failure?
         /// The last that its line in the log gave.
         var networkError: String?
-        /// When the player last paused with nobody here asking it to.
+        /// When the player last paused with nobody here asking it to, if its file may be why (`pauseBeforeFailure`).
         var pausedItself: Date?
+        /// What stopped it last, for the log.
+        var stoppedBy: StaticString = "listener"
     }
 
     static let speeds: ClosedRange<Float> = 0.5...3
@@ -72,15 +80,20 @@ final class QueuePlayer {
     /// is stopped there, and would be told of it all at once when the app comes back.
     var onChange: (@MainActor () -> Void)?
 
-    private let player = AVQueuePlayer()
+    /// Made again if iOS restarts what plays audio.
+    private var player = AVQueuePlayer()
     private let log: PlaybackLog
     private let changes: StoredChanges
     private let observers = Observers()
     private let network = NWPathMonitor()
-    private lazy var session: AudioSession = AudioSession { [weak self] what, at, details in
-        guard let self else { return }
-        self.record(what, at: at, details + self.session.details)
-    }
+    private lazy var session: AudioSession = AudioSession(
+        record: { [weak self] what, at, details in
+            guard let self else { return }
+            self.record(what, at: at, details + self.session.details)
+        },
+        tell: { [weak self] event, at in self?.heard(event, at: at) }
+    )
+    private var interruptions = Interruptions()
     private lazy var lockScreen = LockScreen { [weak self] control in self?.use(control) }
     private var loaded: Loaded?
     private var events = PlaybackEvents()
@@ -105,14 +118,9 @@ final class QueuePlayer {
     init(log: PlaybackLog, changes: StoredChanges) {
         self.log = log
         self.changes = changes
-        // Left loaded at its end, for JavaScript to see, and to be played again.
-        player.actionAtItemEnd = .pause
-        do {
-            try session.setUp()
-        } catch {
-            record("session not set up", ["error": .failure(Failure(error))])
-        }
+        setUpSession()
         observePlayer()
+        observeRate()
         observeFiles()
         observeApp()
         observeNetwork()
@@ -131,6 +139,7 @@ final class QueuePlayer {
         // Where the one that this takes the place of had got to.
         if loaded != nil { record("replaced") }
         events.stopped()
+        interruptions.forget()
         let now = Date()
         log.loaded(item.id, at: now)
         loaded = Loaded(item: item, since: now, place: Place(at: place))
@@ -145,15 +154,32 @@ final class QueuePlayer {
         guard loaded != nil else { return }
         // Before anything that takes time: played from the lock screen, the app may have been suspended until now.
         askForBackgroundTime()
+        // Whatever iOS has or hasn't said of an interruption: the listener can always try.
+        let isActive = activate()
+        let isOnPhone = session.isOnPhone
+        guard isActive else {
+            interruptions.listenerRefused(isOnPhone: isOnPhone, at: Date())
+            halt(by: "refused")
+            return
+        }
+        interruptions.listenerPlayed(isOnPhone: isOnPhone)
+        start()
+    }
+
+    private func activate() -> Bool {
         do {
             try session.activate()
             record("session activated")
+            return true
         } catch {
             loaded?.failure = Failure(error)
             record("session not activated", ["error": .failure(Failure(error))])
-            changed()
-            return
+            return false
         }
+    }
+
+    /// Plays it on from where it is, once it can. The session is active, and nothing is against it.
+    private func start() {
         loaded?.pausedItself = nil
         loaded?.isWanted = true
         if loaded?.hasFailed == true {
@@ -171,14 +197,26 @@ final class QueuePlayer {
 
     func pause(by source: StaticString) {
         record("asked to pause", ["by": .word(source)])
-        guard loaded != nil, loaded?.hasFailed == false else { return }
-        loaded?.isWanted = false
-        // Asked for now, so a failure just after it is not one while it played.
-        loaded?.pausedItself = nil
+        // Even if it is paused already: it isn't to carry on after an interruption.
+        interruptions.listenerPaused()
+        guard loaded?.hasFailed == false else { return }
+        halt(by: "listener")
+    }
+
+    /// Pauses it, if it isn't already, whoever or whatever has stopped it, and calls off anything that would have
+    /// started it again.
+    private func halt(by what: StaticString, at: Date = Date()) {
         cancelRetry()
-        stopFile()
+        // Known to have been stopped, so a failure just after it is not one while it played.
+        loaded?.pausedItself = nil
+        // By the rate too, in case the player has started by itself.
+        if loaded?.isWanted == true || player.rate != 0 {
+            loaded?.stoppedBy = what
+            loaded?.isWanted = false
+            stopFile()
+        }
         storePlace()
-        changed()
+        changed(at: at)
     }
 
     /// A control was used on the lock screen or in Control Center, or a button on headphones or another accessory.
@@ -249,6 +287,7 @@ final class QueuePlayer {
         record("stopped")
         storePlace()
         events.stopped()
+        interruptions.forget()
         cancelRetry()
         removeFile()
         loaded = nil
@@ -337,10 +376,15 @@ final class QueuePlayer {
         loaded?.place.stay(at: seconds)
     }
 
-    /// Starts the player if it is wanted and can start from the right place.
+    /// Starts the player if it is wanted, can start from the right place, and hasn't lost its output.
     private func startIfAble() {
         guard let loaded, loaded.isWanted, loaded.file != nil, loaded.isInPlace, !loaded.place.isMoving,
               !loaded.isTold else { return }
+        // This can be some time after it was asked for, as when its file has failed and been loaded again.
+        guard interruptions.mayStart(isOnPhone: session.isOnPhone) else {
+            outputLost(at: Date())
+            return
+        }
         self.loaded?.isTold = true
         player.defaultRate = speed
         player.play()
@@ -409,6 +453,7 @@ final class QueuePlayer {
         guard file === loaded?.file, loaded?.place.isMoving == false else { return }
         record("ended", at: at)
         events.stopped()
+        interruptions.forget()
         stopFile()
         loaded?.isWanted = false
         loaded?.isAtEnd = true
@@ -424,8 +469,11 @@ final class QueuePlayer {
         let failure = Failure(error)
         // With no network, that is why, whatever the error says.
         let isNetwork = failure.isNetwork || !isOnline
-        let isWanted = loaded.isWanted
-            || loaded.pausedItself.map { abs(at.timeIntervalSince($0)) < Self.pauseBeforeFailure } ?? false
+        let hadJustPaused = loaded.pausedItself.map { abs(at.timeIntervalSince($0)) < Self.pauseBeforeFailure } ?? false
+        // `halt` forgets when it paused, so this is never a pause whose cause is known.
+        let isWanted = (loaded.isWanted || hadJustPaused) && !failure.isRestart
+        // iOS may say that it restarted what plays audio only after this.
+        if failure.isRestart { interruptions.forget() }
         // This takes the file away, so that a second report of the same failure is not another one.
         removeFile()
         storePlace()
@@ -441,6 +489,7 @@ final class QueuePlayer {
             retry = after(seconds) { $0.tryAgain() }
         case .giveUp:
             details.add("again-in", "never")
+            interruptions.forget()
             self.loaded?.isWanted = false
             self.loaded?.hasFailed = true
         case .whenPlayed, nil:
@@ -511,6 +560,10 @@ final class QueuePlayer {
     // MARK: - What the player reports
 
     private func observePlayer() {
+        // Left loaded at its end, for JavaScript to see, and to be played again.
+        player.actionAtItemEnd = .pause
+        player.defaultRate = speed
+        lastStatus = .paused
         playerObservations = [
             player.observe(\.timeControlStatus) { [weak self] _, _ in
                 let at = Date()
@@ -528,32 +581,52 @@ final class QueuePlayer {
                 DispatchQueue.main.async { self?.record("player failed", at: at, ["error": .failure(failure)]) }
             }
         ]
-        observers.observe(AVPlayer.rateDidChangeNotification, of: player) { [weak self] notification, at in
-            let reason = notification.userInfo?[AVPlayer.rateDidChangeReasonKey] as? String
-            // The app's own changes have lines already. Of the rest, this can be the only sign.
-            guard let reason, reason != AVPlayer.RateDidChangeReason.setRateCalled.rawValue else { return }
-            self?.record("rate changed", at: at, ["why": .name(reason)])
-        }
         let interval = CMTime(seconds: Self.positionSeconds, preferredTimescale: 1000)
         positionObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             MainActor.assumeIsolated { self?.played(to: time.seconds) }
         }
     }
 
+    private func observeRate() {
+        observers.observe(AVPlayer.rateDidChangeNotification) { [weak self] notification, at in
+            guard let self, (notification.object as? AVPlayer) === self.player else { return }
+            self.pauseIfStartedByItself()
+            let reason = notification.userInfo?[AVPlayer.rateDidChangeReasonKey] as? String
+            // The app's own changes have lines already. Of the rest, this can be the only sign.
+            guard let reason, reason != AVPlayer.RateDidChangeReason.setRateCalled.rawValue else { return }
+            self.record("rate changed", at: at, ["why": .name(reason)])
+            // It can come before the session's own notifications. Told of late, it can also be about an
+            // interruption that playback has carried on after.
+            if reason == AVPlayer.RateDidChangeReason.audioSessionInterrupted.rawValue, self.player.rate == 0 {
+                self.interrupted(isClear: true, at: at)
+            }
+        }
+    }
+
+    /// Apple doesn't say whether its player can start again by itself after an interruption. Only `startIfAble`
+    /// starts it here, so that nothing plays that isn't to.
+    private func pauseIfStartedByItself() {
+        // Its rate changes at once with `pause()`, though its status may not.
+        guard player.rate != 0, loaded?.isTold != true else { return }
+        record("player started by itself, so paused")
+        player.pause()
+    }
+
     private func playerStatusChanged(at: Date) {
+        pauseIfStartedByItself()
         let status = player.timeControlStatus
         guard status != lastStatus else { return }
         lastStatus = status
         // Nobody here asked for this, as they would not have left it told to play: a call, say, or lost headphones.
-        // A failed file can look the same at first (`pauseBeforeFailure`). The rate is looked at too, as `play()` sets
-        // it at once, and the status may still be the one from before.
+        // iOS may say which only after this. A failed file can look the same at first (`pauseBeforeFailure`). The rate
+        // is looked at too, as `play()` sets it at once, and the status may still be the one from before.
         if status == .paused, player.rate == 0, loaded?.isTold == true {
+            interruptions.pausedItself(at: at)
+            halt(by: "unknown", at: at)
             loaded?.pausedItself = at
-            loaded?.isWanted = false
-            stopFile()
-            storePlace()
+        } else {
+            changed(at: at)
         }
-        changed(at: at)
     }
 
     /// Writes a line if the episode now plays, or no longer does, and keeps what it is doing for the next launch.
@@ -572,7 +645,7 @@ final class QueuePlayer {
             let details: LogDetails = ["speed": .number(Double(speed))]
             record("playing", at: at, details + session.details)
         case .paused:
-            record("paused", at: at, ["asked": .flag(loaded?.pausedItself == nil)])
+            record("paused", at: at, ["by": .word(loaded?.stoppedBy ?? "unknown")])
         case .stalled:
             let buffered: LogValue = loaded?.file.map { LogValue.seconds(self.buffered($0)) } ?? "unknown"
             record("stalled", at: at, [
@@ -642,6 +715,113 @@ final class QueuePlayer {
         ticks = timer
     }
 
+    // MARK: - Interruptions, and a lost output
+
+    private func setUpSession() {
+        do {
+            try session.setUp()
+        } catch {
+            record("session not set up", ["error": .failure(Failure(error))])
+        }
+    }
+
+    private func heard(_ event: AudioSession.Event, at: Date) {
+        switch event {
+        case .interrupted(let isClear):
+            interrupted(isClear: isClear, at: at)
+        case .resumeRecommended(let shouldResume):
+            follow(interruptions.recommended(shouldResume), at: at)
+        case .olderEnded(let shouldResume):
+            follow(interruptions.olderEnded(shouldResume: shouldResume, at: at), at: at)
+        case .outputDisconnected:
+            outputLost(at: at)
+        case .outputChanged(let isOldGone, let wasOnPhone):
+            let isOnPhone = session.isOnPhone
+            let isLost = interruptions.outputChanged(
+                isOldGone: isOldGone, wasOnPhone: wasOnPhone, isOnPhone: isOnPhone,
+                isPlaying: loaded?.isWanted == true
+            )
+            if isLost { outputLost(at: at) }
+        case .mediaServicesLost:
+            interruptions.forget()
+            halt(by: "media-services", at: at)
+        case .mediaServicesReset:
+            makePlayerAgain(at: at)
+        }
+    }
+
+    /// Something else has the audio. iOS may have paused the player already, or be about to.
+    private func interrupted(isClear: Bool, at: Date) {
+        let isNew = interruptions.began(wasPlaying: loaded?.isWanted == true, isClear: isClear, at: at)
+        record("interrupted", at: at, [
+            "number": .whole(interruptions.number), "new": .flag(isNew),
+            "carry-on": interruptions.whyNot.map { LogValue.word($0.word) } ?? "if-iOS-says"
+        ])
+        halt(by: "interruption", at: at)
+    }
+
+    /// Does what was made of iOS saying that an interruption is over.
+    private func follow(_ answer: Interruptions.Answer, at: Date) {
+        switch answer {
+        case .carryOn:
+            carryOn(at: at)
+        case .wait(let number):
+            // A paused app can be suspended at any time.
+            askForBackgroundTime()
+            _ = after(Interruptions.olderWait) { player in
+                let now = Date()
+                if let answer = player.interruptions.waited(number, at: now) { player.follow(answer, at: now) }
+            }
+        case .stay(let whyNot):
+            record("not carrying on", at: at, ["number": .whole(interruptions.number), "why": .word(whyNot.word)])
+            changed()
+        }
+    }
+
+    /// Plays on after an interruption, as iOS said to, and without moving, so that nothing rewinds. If iOS refuses
+    /// the audio, it stays paused, and isn't tried again until iOS says something more.
+    private func carryOn(at: Date) {
+        // Before anything that takes time.
+        askForBackgroundTime()
+        record("carrying on", at: at, [
+            "number": .whole(interruptions.number),
+            "after": interruptions.since.map { LogValue.seconds(at.timeIntervalSince($0)) } ?? "unknown"
+        ])
+        guard activate() else {
+            changed()
+            return
+        }
+        // Only now that the session is active is it known where the sound would go.
+        let isOnPhone = session.isOnPhone
+        guard interruptions.mayStart(isOnPhone: isOnPhone) else {
+            outputLost(at: Date())
+            return
+        }
+        interruptions.carriedOn(isOnPhone: isOnPhone)
+        start()
+    }
+
+    /// Headphones were unplugged, say, or Bluetooth was lost. Only the listener plays it after this.
+    private func outputLost(at: Date) {
+        interruptions.outputLost()
+        record("output lost", at: at, session.details)
+        halt(by: "output-lost", at: at)
+    }
+
+    /// iOS restarted what plays audio, so the player it had can't be used again. Apple says not to play until the
+    /// listener asks. The file is loaded afresh then, where it was.
+    private func makePlayerAgain(at: Date) {
+        interruptions.forget()
+        halt(by: "media-services", at: at)
+        removeFile()
+        playerObservations = []
+        if let positionObserver { player.removeTimeObserver(positionObserver) }
+        player = AVQueuePlayer()
+        setUpSession()
+        observePlayer()
+        changed(at: at)
+    }
+
     // MARK: - The place, stored
 
     private func startStoring() {
@@ -683,7 +863,7 @@ final class QueuePlayer {
     private func changed(at: Date = Date()) {
         noteStatus(at: at)
         // Before the app can be suspended.
-        if status == "waiting" { askForBackgroundTime() } else { endBackgroundTime() }
+        if status == "waiting" || interruptions.isWaiting { askForBackgroundTime() } else { endBackgroundTime() }
         watchForStuck()
         showOnLockScreen()
         tellOfChange()
