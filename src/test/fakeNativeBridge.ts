@@ -1,5 +1,6 @@
 import type { NativeBridge } from '../native/bridge'
 import { FakeNativeAudio } from './fakeNativeAudio'
+import { FakeNativeDownloads } from './fakeNativeDownloads'
 import { FakeNativeLog } from './fakeNativeLog'
 
 /**
@@ -10,8 +11,14 @@ import { FakeNativeLog } from './fakeNativeLog'
  */
 export class FakeNativeBridge {
   readonly audio = new FakeNativeAudio()
+  readonly downloads: FakeNativeDownloads
   readonly log = new FakeNativeLog()
   #endPage = () => {}
+
+  /** With the downloads that an earlier launch left on the phone, if given. */
+  constructor(downloads = new FakeNativeDownloads()) {
+    this.downloads = downloads
+  }
 
   /**
    * Connects a page to native code, in place of the one before. `endPage`
@@ -24,9 +31,14 @@ export class FakeNativeBridge {
     this.#endPage = () => {
       page.open = false
       this.audio.forgetListeners()
+      this.downloads.forgetListeners()
       this.log.forgetListeners()
     }
-    return { audio: this.audio.forPage(page), log: this.log.forPage(page) }
+    return {
+      audio: this.audio.forPage(page),
+      downloads: this.downloads.forPage(page),
+      log: this.log.forPage(page),
+    }
   }
 
   /** iOS ends the web process. Native code carries on. */

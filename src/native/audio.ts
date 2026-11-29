@@ -11,9 +11,13 @@ import type { PlayableEpisode, SkipSeconds } from '../services'
  */
 export interface NativeAudio {
   /** Loads the episode in place of whatever is loaded, at `position` seconds, and plays it if `play`. */
-  load(options: Command & { episode: PlayableEpisode; position: number; play: boolean }): Promise<NativeAudioState>
-  /** Plays what is loaded on: from the start if it is at its end, and loaded afresh, where it was, if it failed. */
-  play(options: Command): Promise<NativeAudioState>
+  load(options: Command & Copy & { episode: PlayableEpisode; position: number; play: boolean }): Promise<NativeAudioState>
+  /**
+   * Plays what is loaded on: from the start if it is at its end, and loaded
+   * afresh, where it was, if it failed. If there is a stored copy that isn't
+   * what is loaded, that is loaded in its place.
+   */
+  play(options: Command & Copy): Promise<NativeAudioState>
   pause(options: Command): Promise<NativeAudioState>
   seek(options: Command & { position: number }): Promise<NativeAudioState>
   /** The speed of this and every later episode. */
@@ -44,6 +48,21 @@ export interface Command {
    * command is known to be out of date.
    */
   command: string
+}
+
+/**
+ * Which of an episode's files to play: its stored copy, or its stream if it
+ * has none. The place in the episode is kept, but for one past a shorter
+ * stored copy's end: it is brought back a little before that end, once played.
+ */
+export interface Copy {
+  /**
+   * Where the stored copy is (`NativeDownload.url`), as far as JavaScript
+   * knows, or null. Native code also looks for one by itself whenever it loads
+   * a file or plays one on, and passes over one that has gone or can't be
+   * played: that can change while JavaScript is stopped.
+   */
+  localCopy: string | null
 }
 
 export interface NativeAudioState {

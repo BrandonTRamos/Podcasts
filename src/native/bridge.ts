@@ -1,4 +1,5 @@
 import type { NativeAudio } from './audio'
+import type { NativeDownloads } from './downloads'
 import type { NativeLog } from './log'
 
 /**
@@ -9,5 +10,6 @@ import type { NativeLog } from './log'
  */
 export interface NativeBridge {
   audio: NativeAudio
+  downloads: NativeDownloads
   log: NativeLog
 }

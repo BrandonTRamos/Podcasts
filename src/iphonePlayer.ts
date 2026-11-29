@@ -1,4 +1,5 @@
 import type { Command, NativeAudio, NativeAudioState, NativeLoaded } from './native/audio'
+import { overHttps, refusal } from './native/calls'
 import {
   isSkipSeconds,
   PLAY_ON_GRACE_MS,
@@ -25,26 +26,12 @@ import type {
 const PAGE = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
 let commandsGiven = 0
 
-/** iOS refuses plain `http`, so this is asked for over `https`, as a browser asks for what is on a page that is. */
-function overHttps(address: string): string {
-  if (!/^http:/i.test(address) || !URL.canParse(address)) return address
-  const url = new URL(address)
-  url.protocol = 'https:'
-  return url.href
-}
-
 /** The episode as native code is given it. Its artwork is for the lock screen. */
 const forNative = (episode: PlayableEpisode): PlayableEpisode => ({
   ...episode,
   enclosureUrl: overHttps(episode.enclosureUrl),
   artworkUrl: episode.artworkUrl && overHttps(episode.artworkUrl),
 })
-
-/** Why a command was refused: Capacitor's code for it, if it gave one. Not its message, which could hold an address. */
-function refusal(error: unknown): string {
-  const code = (error as { code?: unknown } | null)?.code
-  return typeof code === 'string' && /^[A-Z_]{1,40}$/.test(code) ? code : 'no reason given'
-}
 
 /**
  * The iPhone app's player, built on native audio.
@@ -62,10 +49,11 @@ function refusal(error: unknown): string {
  * episode that ended then is marked played, and the next one starts, only
  * then too (tickets 09 to 11 change this).
  *
- * Every episode is streamed: until ticket 13, stored copies are the web's,
- * which native code can't play.
+ * Each time that it has an episode loaded or played, it says where the
+ * episode's stored copy is, if it has one, and native code plays that. At
+ * launch, it first waits to know which episodes have one (`copiesKnown`).
  */
-export function createIphonePlayer(audio: NativeAudio, log: PlaybackLog): Player {
+export function createIphonePlayer(audio: NativeAudio, log: PlaybackLog, copiesKnown: Promise<void>): Player {
   let state: PlayerState = { episode: null, speed: storedSpeed(), skip: storedSkip() }
   const listeners = new Set<() => void>()
   let app: PlayerApp | null = null
@@ -172,7 +160,7 @@ export function createIphonePlayer(audio: NativeAudio, log: PlaybackLog): Player
   function ended(position: number) {
     save({ positionSeconds: position, played: true })
     const next = takeNextOther()
-    if (next) load(next.episode, next.startAt, true)
+    if (next) load(next.episode, next.startAt, true, next.localCopy)
   }
 
   /** The next upcoming episode other than the one loaded, which, if queued too, leaves the queue. */
@@ -231,7 +219,11 @@ export function createIphonePlayer(audio: NativeAudio, log: PlaybackLog): Player
     else act()
   }
 
-  function load(episode: PlayableEpisode, startAt: number, play: boolean) {
+  function localCopyOf(episodeId: string): string | null {
+    return app?.localCopyOf(episodeId) ?? null
+  }
+
+  function load(episode: PlayableEpisode, startAt: number, play: boolean, localCopy = localCopyOf(episode.id)) {
     const position = Math.max(startAt, 0)
     silent(false)
     last = null
@@ -249,14 +241,15 @@ export function createIphonePlayer(audio: NativeAudio, log: PlaybackLog): Player
       speed: state.speed,
       skip: state.skip,
     })
-    send('load', (command) => audio.load({ ...command, episode: forNative(episode), position, play }))
+    send('load', (command) => audio.load({ ...command, episode: forNative(episode), position, play, localCopy }))
   }
 
   function playOn() {
     if (!state.episode || state.playing) return
     if (state.failed) hasPlayed = false
+    const localCopy = localCopyOf(state.episode.id)
     update({ playing: true, loading: silent(true), failed: false })
-    send('play', audio.play)
+    send('play', (command) => audio.play({ ...command, localCopy }))
   }
 
   function seekTo(seconds: number) {
@@ -316,7 +309,8 @@ export function createIphonePlayer(audio: NativeAudio, log: PlaybackLog): Player
         sendSkip()
         acts.forEach((act) => act())
       }
-      audio.getState().then(joinWith, () => joinWith(null))
+      // First, as what waits, such as an episode to load, may have a stored copy.
+      copiesKnown.then(() => audio.getState()).then(joinWith, () => joinWith(null))
       const stopWatchingPage = watchPage()
       return () => {
         waiting = null
@@ -363,7 +357,7 @@ export function createIphonePlayer(audio: NativeAudio, log: PlaybackLog): Player
         const next = takeNextOther()
         if (!next) return
         save()
-        load(next.episode, next.startAt, true)
+        load(next.episode, next.startAt, true, next.localCopy)
       }),
     setUpcoming(next) {
       upcoming = next

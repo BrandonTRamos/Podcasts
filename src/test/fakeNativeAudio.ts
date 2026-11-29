@@ -5,6 +5,8 @@ import type { SkipSeconds } from '../services'
 export class FakeNativeAudio {
   /** What is loaded, or null. */
   loaded: NativeLoaded | null = null
+  /** Where the stored copy is that native code was last told of, for what is loaded. */
+  localCopy: string | null = null
   speed = 1
   /** What the lock screen's skip buttons move by, or null until native code is told. */
   skip: SkipSeconds | null = null
@@ -31,12 +33,14 @@ export class FakeNativeAudio {
       return this.#state()
     }
     return {
-      load: ({ command: id, episode, position, play }) =>
+      load: ({ command: id, episode, position, play, localCopy }) =>
         command('load', id, () => {
+          this.localCopy = localCopy
           this.loaded = { episode, status: play ? 'waiting' : 'paused', position, ended: false, savedPosition: position }
         }),
-      play: ({ command: id }) =>
+      play: ({ command: id, localCopy }) =>
         command('play', id, () => {
+          this.localCopy = localCopy
           if (!this.loaded) return
           if (this.loaded.position === this.loaded.duration) this.loaded.position = 0
           this.#change({ status: 'waiting', ended: false })
