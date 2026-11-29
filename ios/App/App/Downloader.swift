@@ -15,8 +15,6 @@ final class Downloader: NSObject, @unchecked Sendable {
 
     /// iOS knows the session by this between launches, so it can't change while anything is downloading.
     private static let identifier = "com.brandontramos.tincan.downloads"
-    /// How long, in seconds, to give iOS to report on a download that has no task, before it counts as cut off.
-    private static let reportTime: TimeInterval = 5
     /// How long to gather up changes to how much has arrived, in seconds, before telling of them.
     private static let gathering: TimeInterval = 0.25
 
@@ -28,10 +26,13 @@ final class Downloader: NSObject, @unchecked Sendable {
         in: URL.applicationSupportDirectory.appending(path: "Downloads"), protect: Downloader.protect
     )
     private var events = WaitingEvents()
+    private var reports = ReportWait()
+    private var hasChecked = false
+    /// The check couldn't be done, and that has been written. It is tried again each time that the app is opened.
+    private var checkHasFailed = false
     private var version = 0
     private var isInBackground = true
     private var willTell = false
-    private var isWaitingForReports = false
     /// The episodes whose artwork is being fetched.
     private var fetching: Set<String> = []
     private var onChange: (@MainActor ([String: Any]) -> Void)?
@@ -60,9 +61,11 @@ final class Downloader: NSObject, @unchecked Sendable {
             self.isInBackground = isInBackground
             do {
                 _ = try self.store.downloads()
+                self.check()
             } catch {
                 self.record("downloads not read", about: nil, ["error": .failure(Failure(error))])
             }
+            // This makes the session, so iOS reports nothing before the check.
             self.matchTasks {}
         }
     }
@@ -98,8 +101,9 @@ final class Downloader: NSObject, @unchecked Sendable {
     func remove(_ episode: String, _ answer: @escaping Answer) {
         queue.async {
             do {
-                try self.store.remove(episode)
+                if let removal = try self.store.remove(episode) { self.tell(of: removal, for: episode) }
             } catch {
+                self.record("download not removed", about: episode, ["error": .failure(Failure(error))])
                 answer(.failure(error))
                 return
             }
@@ -142,9 +146,43 @@ final class Downloader: NSObject, @unchecked Sendable {
         task.taskDescription = name.description
         task.resume()
         store.hasStarted(name)
-        record("download started", about: name, ["resuming": .flag(resumeData != nil)])
+        record("download started", about: name.episode, ["resuming": .flag(resumeData != nil)])
         changed()
         fetchMissingArtwork()
+    }
+
+    /// Checks the records against the files, once, as soon as the records can be read.
+    private func check() {
+        guard !hasChecked else { return }
+        let findings: [DownloadStore.Finding]
+        do {
+            findings = try store.check()
+        } catch {
+            if !checkHasFailed { record("downloads not checked", about: nil, ["error": .failure(Failure(error))]) }
+            checkHasFailed = true
+            return
+        }
+        hasChecked = true
+        for finding in findings {
+            switch finding {
+            case .recovered(let count):
+                record("download records were damaged, so recovered", about: nil, ["downloads": .whole(count)])
+            case .removed(let episode, let removal):
+                tell(of: removal, for: episode, ["at": "launch"])
+            case .stored(let episode, let bytes):
+                let found: LogDetails = ["bytes": .whole(Int(clamping: bytes)), "at": "launch"]
+                record("download finished", about: episode, found)
+            case .deleted(let files, let bytes):
+                record("left-over download files deleted", about: nil, sizes(files, bytes))
+            case .leftAlone(let files, let bytes):
+                record("download files with no record left alone", about: nil, sizes(files, bytes))
+            }
+        }
+        changed()
+    }
+
+    private func sizes(_ files: Int, _ bytes: Int64) -> LogDetails {
+        ["files": .whole(files), "bytes": .whole(Int(clamping: bytes))]
     }
 
     /// Checks iOS's tasks against the downloads: cancels each that nothing waits for, sees how far the rest have got,
@@ -154,7 +192,9 @@ final class Downloader: NSObject, @unchecked Sendable {
             self.queue.async {
                 // With no records to go by, nothing is known to be unwanted.
                 if (try? self.store.downloads()) != nil {
+                    self.check()
                     self.match(tasks)
+                    for episode in self.store.newlyLost() { self.record("download lost", about: episode) }
                     self.fetchMissingArtwork()
                 }
                 then()
@@ -177,22 +217,19 @@ final class Downloader: NSObject, @unchecked Sendable {
             store.received(task.countOfBytesReceived, atLeast: true, of: expected(task), for: name)
         }
         version += 1
-        lookForCutOff(store.missing(from: names))
+        if reports.looked(missing: store.missing(from: names)) { waitForReports() }
     }
 
-    /// These have no task. iOS may still be about to report on them, as it does if they ended while the app was
-    /// suspended or not running, so they are given a while. Nothing says when all of its reports have come.
-    private func lookForCutOff(_ missing: [DownloadTask]) {
-        guard !missing.isEmpty, !isWaitingForReports else { return }
-        isWaitingForReports = true
-        queue.asyncAfter(deadline: .now() + Self.reportTime) {
+    private func waitForReports() {
+        queue.asyncAfter(deadline: .now() + ReportWait.time) {
             self.session.getAllTasks { tasks in
                 self.queue.async {
-                    self.isWaitingForReports = false
                     let names = Set(tasks.compactMap { DownloadTask($0.taskDescription) })
-                    for name in missing where !names.contains(name) {
-                        self.tell(of: self.store.cutOff(name), for: name, ["why": "no-task"])
-                    }
+                    let (cutOff, waitAgain) = self.reports.timeIsUp(missing: self.store.missing(from: names))
+                    for name in cutOff { self.tell(of: self.store.cutOff(name), for: name, ["why": "no-task"]) }
+                    if waitAgain { self.waitForReports() }
+                    // It may have settled now, which JavaScript waits for.
+                    self.changed()
                 }
             }
         }
@@ -203,21 +240,29 @@ final class Downloader: NSObject, @unchecked Sendable {
         switch outcome {
         case .stored(let bytes):
             let stored: LogDetails = ["bytes": .whole(Int(clamping: bytes))]
-            record("download finished", about: name, stored + details)
+            record("download finished", about: name.episode, stored + details)
         case .interrupted:
             let kept: LogDetails = ["kept": .whole(Int(clamping: store.bytes(of: name)))]
-            record("download interrupted", about: name, kept + details)
+            record("download interrupted", about: name.episode, kept + details)
         case .failed(let reason):
             let why: LogDetails = ["reason": .name(reason.rawValue)]
-            record("download failed", about: name, why + details)
+            record("download failed", about: name.episode, why + details)
         case .none:
             return
         }
         changed()
     }
 
-    private func record(_ what: StaticString, about name: DownloadTask?, _ details: LogDetails = [:]) {
-        PlaybackLog.shared.record(what, about: .episode(name?.episode), details)
+    /// `was` is what it was as it was removed: one that was `downloading` or `interrupted` was cancelled.
+    private func tell(of removal: DownloadStore.Removal, for episode: String, _ details: LogDetails = [:]) {
+        let removed: LogDetails = [
+            "was": .name(removal.was.rawValue), "bytes": .whole(Int(clamping: removal.bytes))
+        ]
+        record("download removed", about: episode, removed + details)
+    }
+
+    private func record(_ what: StaticString, about episode: String?, _ details: LogDetails = [:]) {
+        PlaybackLog.shared.record(what, about: .episode(episode), details)
     }
 
     private func expected(_ task: URLSessionTask) -> Int64? {
@@ -250,15 +295,16 @@ final class Downloader: NSObject, @unchecked Sendable {
         let downloads = try store.downloads().map { download in
             var state: [String: Any] = [
                 "episode": try JSONSerialization.jsonObject(with: download.wanted.details),
-                "status": download.state.rawValue,
+                "status": store.isLost(download) ? "lost" : download.state.rawValue,
                 "bytes": Int(clamping: download.bytes)
             ]
+            if download.state == .interrupted, download.startsAgain == true { state["startAgain"] = true }
             if let total = download.total { state["total"] = Int(clamping: total) }
             if let reason = download.reason { state["reason"] = reason.rawValue }
             if let copy = store.copy(of: download.wanted.episode) { state["url"] = copy.absoluteString }
             return state
         }
-        return ["version": version, "downloads": downloads]
+        return ["version": version, "settled": reports.isSettled, "downloads": downloads]
     }
 
     /// Keeps each download's picture beside it, for the lock screen to show with no network. One that can't be fetched
@@ -330,7 +376,7 @@ extension Downloader: URLSessionDownloadDelegate {
     ) {
         guard let name = DownloadTask(downloadTask.taskDescription) else { return }
         store.received(fileOffset, of: expectedTotalBytes > 0 ? expectedTotalBytes : nil, for: name)
-        record("download resumed", about: name, ["from": .whole(Int(clamping: fileOffset))])
+        record("download resumed", about: name.episode, ["from": .whole(Int(clamping: fileOffset))])
         changed()
     }
 
