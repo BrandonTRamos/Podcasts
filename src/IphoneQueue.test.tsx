@@ -333,6 +333,34 @@ describe('an episode that native code has taken from the queue', () => {
     expect(queued(phone)).toEqual([first.title])
   })
 
+  // The place must not be sent first: it was made later, so what was taken would lose to it and be queued again.
+  it.each([
+    ['the app comes back', (phone: Phone) => setVisibility(phone, 'visible')],
+    // As it starts again, what JavaScript was told before it was stopped can come first.
+    [
+      'the queue changes elsewhere, before the page shows',
+      (phone: Phone & { podcastId: string; firstId: string }) => saveElsewhere(phone, phone.firstId, { queueOrder: 9 }, at('10:30')),
+    ],
+  ])('stays out of the queue though its place moved after it was taken, once %s', async (_, startAgain) => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(at('09:00'))
+    const phone = await setUp()
+    const app = await launchAndPlay(phone)
+    await setVisibility(phone, 'hidden')
+    vi.setSystemTime(at('10:00'))
+    act(() => app.audio.playToEnd())
+    vi.setSystemTime(at('10:05'))
+    act(() => app.audio.playTo(300, 3600))
+    vi.setSystemTime(at('11:00'))
+
+    await startAgain(phone)
+
+    await waitFor(() => expect(phone.data.savedState(phone.secondId)).toMatchObject({ positionSeconds: 300, queueOrder: null }))
+    await waitFor(() => expect(phone.native.changes.stored).toEqual([]))
+    expect(phone.data.savedState(phone.secondId)).toMatchObject({ positionSeconds: 300, queueOrder: null })
+    expect(queued(phone)).not.toContain(second.title)
+  })
+
   it('is put back by being queued again', async () => {
     const phone = await setUp()
     const app = await launchAndPlay(phone)
