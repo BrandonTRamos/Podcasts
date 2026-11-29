@@ -1,5 +1,6 @@
 import type { NativeBridge } from '../native/bridge'
 import { FakeNativeAudio } from './fakeNativeAudio'
+import { FakeNativeChanges } from './fakeNativeChanges'
 import { FakeNativeDownloads } from './fakeNativeDownloads'
 import { FakeNativeLog } from './fakeNativeLog'
 
@@ -10,14 +11,21 @@ import { FakeNativeLog } from './fakeNativeLog'
  * drive: it makes the part report something, then reads the screen.
  */
 export class FakeNativeBridge {
-  readonly audio = new FakeNativeAudio()
+  readonly changes: FakeNativeChanges
   readonly downloads: FakeNativeDownloads
-  readonly log = new FakeNativeLog()
+  readonly log: FakeNativeLog
+  readonly audio: FakeNativeAudio
   #endPage = () => {}
 
-  /** With the downloads that an earlier launch left on the phone, if given. */
-  constructor(downloads = new FakeNativeDownloads()) {
+  constructor(
+    changes = new FakeNativeChanges(),
+    log = new FakeNativeLog(),
+    downloads = new FakeNativeDownloads(),
+  ) {
+    this.changes = changes
     this.downloads = downloads
+    this.log = log
+    this.audio = new FakeNativeAudio(changes)
   }
 
   /**
@@ -36,6 +44,7 @@ export class FakeNativeBridge {
     }
     return {
       audio: this.audio.forPage(page),
+      changes: this.changes.forPage(page),
       downloads: this.downloads.forPage(page),
       log: this.log.forPage(page),
     }
@@ -44,5 +53,15 @@ export class FakeNativeBridge {
   /** iOS ends the web process. Native code carries on. */
   endPage() {
     this.#endPage()
+  }
+
+  /**
+   * The app ends, and its page with it: iOS ends it, the listener swipes it
+   * away, or the phone is restarted. Returns native code as the next launch
+   * starts it, with only what is stored on the phone.
+   */
+  endApp(): FakeNativeBridge {
+    this.#endPage()
+    return new FakeNativeBridge(this.changes, this.log, this.downloads)
   }
 }

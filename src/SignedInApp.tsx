@@ -192,8 +192,9 @@ export function SignedInApp({
   // Here rather than on the library, so an import carries on while the listener goes elsewhere.
   const opmlImport = useOpmlImport(backend)
   const saveListeningState = useCallback<SaveListeningState>(
-    (episode, { positionSeconds, played }) => {
-      listening.update(episode.id, episode.podcastId, played ? { positionSeconds, played } : { positionSeconds })
+    (episode, { positionSeconds, played }, changedAt) => {
+      const change = played ? { positionSeconds, played } : { positionSeconds }
+      listening.update(episode.id, episode.podcastId, change, changedAt)
       // Saved properly now, so the place kept meanwhile is behind it.
       forgetKeptPlace(device.storage)
     },
@@ -219,6 +220,8 @@ export function SignedInApp({
     saveListeningState,
     takenFromQueue: listening.dequeue,
     localCopyOf: downloads.localCopy,
+    whenSaved: listening.whenSaved,
+    resumeFrom: (episodeId) => resumePosition(listening.get(episodeId)),
   })
   const loaded = playerState.episode
   // After `usePlayer`, which connects the player: disconnecting it empties what it was told.
@@ -237,7 +240,7 @@ export function SignedInApp({
   useEffect(() => {
     if (loaded) writeJson(device.storage, LAST_EPISODE_KEY, loaded)
   }, [device.storage, loaded])
-  useEffect(() => keepPlace(player, device.storage), [player, device.storage])
+  useEffect(() => (player.keepsPlace ? undefined : keepPlace(player, device.storage)), [player, device.storage])
 
   // The queue is kept current for as long as the app is open, so the player
   // is told of an episode queued on another device in time to move on to it.
@@ -310,6 +313,7 @@ export function SignedInApp({
    */
   async function unsubscribe(podcastId: string) {
     if (player.getState().episode?.podcastId === podcastId) stopPlayer()
+    player.forgetChanges(podcastId)
     await data.unsubscribe(podcastId)
     listening.forgetPodcast(podcastId)
     void downloads.removePodcast(podcastId)

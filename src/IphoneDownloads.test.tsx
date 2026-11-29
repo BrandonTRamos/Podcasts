@@ -206,9 +206,9 @@ describe('playing a downloaded episode', () => {
 
 /** The app is closed. At its next launch, native audio starts from nothing, but the downloads are still there. */
 function relaunch(app: Running): FakeNativeBridge {
-  app.native.endPage()
+  const native = app.native.endApp()
   app.unmount()
-  return new FakeNativeBridge(app.downloads)
+  return native
 }
 
 describe('opening TinCan with a downloaded episode left ready', () => {

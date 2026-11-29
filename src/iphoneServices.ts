@@ -35,7 +35,7 @@ export function iphoneServices(): Services {
   return {
     auth,
     data: recordLatestLoads(data, log),
-    player: createIphonePlayer(bridge.audio, log, downloads.known),
+    player: createIphonePlayer(bridge, log, downloads.known),
     device,
     downloads,
   }

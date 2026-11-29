@@ -1,10 +1,12 @@
 # iPhone app: notes for agents
 
-What tickets 01, 02 and 05 to 07 found out that the code doesn't show. Read what your ticket needs before you start. How the app is built and released is in the main README ("iPhone app"), and the choice of a shell is in ADR 2.
+What tickets 01, 02, 05 to 09 found out that the code doesn't show. Read what your ticket needs before you start. How the app is built and released is in the main README ("iPhone app"), and the choice of a shell is in ADR 2.
 
 - [capacitor-and-swift.md](capacitor-and-swift.md): versions, the lockfile trap, sync, local Swift plugins, **adding to the native bridge**, **Swift unit tests**, npm plugins, and how the shell differs as a page.
 - [builds-and-signing.md](builds-and-signing.md): runners, signing, upload, GitHub's rules and production's configuration.
 - [native-audio.md](native-audio.md): **what the owner's iPhone did**, iOS 27's audio changes, **the lock screen and the next button**, speed limits, knowing that the phone is locked, keeping the web build unchanged, and what is known of the Latest list's failures.
+- [interruptions.md](interruptions.md): **interruptions and lost output**, what Apple says and what is still a guess, how to read the log after a call or an alarm, and what **the queue** has to keep to.
+- [listening-changes.md](listening-changes.md): **the changes stored on the phone**, how they reach the backend, their file's format and how to add to it, and research for **the queue** and finished episodes (tickets 10 and 11).
 - [playback-log.md](playback-log.md): **how to write a line from Swift**, how to read the log, how the last run ended, and what iOS does and doesn't say of that.
 - [phone-checks.md](phone-checks.md): how to get a ticket's build onto the owner's iPhone, and how to run a check with them.
 
