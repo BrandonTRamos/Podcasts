@@ -21,6 +21,11 @@ final class QueuePlayer {
         let title: String
         /// As JavaScript gave it, for a page that joins later to show.
         let episode: [String: Any]
+
+        var podcast: String? { episode["podcastTitle"] as? String }
+        var artwork: URL? { (episode["artworkUrl"] as? String).flatMap { URL(string: $0) } }
+        /// From the feed, in seconds.
+        var duration: Double? { episode["durationSeconds"] as? Double }
     }
 
     private struct Loaded {
@@ -67,13 +72,11 @@ final class QueuePlayer {
     private lazy var session = AudioSession { [weak self] what, at, details in
         self?.record(what, at: at, details)
     }
-    private lazy var lockScreen = LockScreen(
-        play: { [weak self] in self?.play(by: "remote") },
-        pause: { [weak self] in self?.pause(by: "remote") },
-        togglePlayPause: { [weak self] in self?.togglePlayPause(by: "remote") }
-    )
+    private lazy var lockScreen = LockScreen { [weak self] control in self?.use(control) }
     private var loaded: Loaded?
     private var speed: Float = 1
+    /// How many seconds the lock screen's skip buttons move by. JavaScript gives the listener's own as it starts.
+    private var skips = (back: 15.0, forward: 30.0)
     private var isOnline = true
     private var isInBackground = UIApplication.shared.applicationState == .background
     private var lastStatus = AVPlayer.TimeControlStatus.paused
@@ -102,6 +105,7 @@ final class QueuePlayer {
         observeApp()
         observeNetwork()
         startTicks()
+        lockScreen.setSkips(back: skips.back, forward: skips.forward)
         showOnLockScreen()
     }
 
@@ -120,6 +124,8 @@ final class QueuePlayer {
     func play(by source: String) {
         record("play", ["by": source])
         guard loaded != nil else { return }
+        // Before anything that takes time: played from the lock screen, the app may have been suspended until now.
+        askForBackgroundTime()
         do {
             try session.activate()
             record("session activated")
@@ -140,6 +146,7 @@ final class QueuePlayer {
         if loaded?.isAtEnd == true { move(to: 0) }
         if loaded?.file == nil || loaded?.file?.status == .failed { loadFile() }
         startIfAble()
+        lockScreen.fetchMissingArtwork()
         changed()
     }
 
@@ -154,8 +161,33 @@ final class QueuePlayer {
         changed()
     }
 
-    private func togglePlayPause(by source: String) {
-        if loaded?.isWanted == true { pause(by: source) } else { play(by: source) }
+    /// A control was used on the lock screen or in Control Center, or a button on headphones or another accessory.
+    /// Which of those can't be told.
+    private func use(_ control: LockScreen.Control) {
+        record("remote control", ["control": String(describing: control)])
+        switch control {
+        case .play:
+            play(by: "remote")
+        case .pause:
+            pause(by: "remote")
+        case .togglePlayPause:
+            // By what was asked for, and not by what is heard: while it loads, this pauses it.
+            if loaded?.isWanted == true { pause(by: "remote") } else { play(by: "remote") }
+        // By the listener's own intervals, whatever iOS offers, as on the web.
+        case .skipBack:
+            skip(by: -skips.back)
+        case .skipForward:
+            // At its end, there is nowhere further, and moving would lose that it has ended.
+            if loaded?.isAtEnd == false { skip(by: skips.forward) }
+        case .seek(let seconds):
+            seek(to: NowPlaying.within(seconds, length: loaded?.duration))
+        }
+    }
+
+    /// From where a move still being made is to end, so that quick presses add up. Only the file's own length
+    /// bounds it, as the feed's can be wrong.
+    private func skip(by seconds: Double) {
+        seek(to: NowPlaying.within(position + seconds, length: loaded?.duration))
     }
 
     func setSpeed(_ wanted: Float) {
@@ -166,6 +198,13 @@ final class QueuePlayer {
         if loaded?.isTold == true, player.rate != 0 { player.rate = speed }
         record("speed", ["speed": rounded(speed)])
         changed()
+    }
+
+    func setSkips(back: Double, forward: Double) {
+        guard back.isFinite, back > 0, forward.isFinite, forward > 0 else { return }
+        skips = (back, forward)
+        lockScreen.setSkips(back: back, forward: forward)
+        record("skips", ["back": rounded(back), "forward": rounded(forward)])
     }
 
     func seek(to seconds: Double) {
@@ -423,6 +462,7 @@ final class QueuePlayer {
         self.isOnline = isOnline
         record(isOnline ? "online" : "offline")
         guard isOnline else { return }
+        lockScreen.fetchMissingArtwork()
         if retry != nil { tryAgain() } else { watchForStuck(wait: Recovery.stuckWaitOnline) }
     }
 
@@ -474,6 +514,7 @@ final class QueuePlayer {
         // Read first: the next line can't look at what it is changing.
         let position = position
         loaded?.recovery.played(to: position)
+        if let nowPlaying { lockScreen.played(to: nowPlaying) }
         tellOfChange()
     }
 
@@ -523,6 +564,7 @@ final class QueuePlayer {
         observers.observe(UIApplication.willEnterForegroundNotification) { [weak self] _, _ in
             self?.isInBackground = false
             if self?.retry != nil { self?.tryAgain() }
+            self?.lockScreen.fetchMissingArtwork()
             self?.tellOfChange()
         }
     }
@@ -547,12 +589,16 @@ final class QueuePlayer {
     }
 
     private func showOnLockScreen() {
-        lockScreen.show(loaded.map { loaded in
-            LockScreen.Shown(
-                title: loaded.item.title, position: position, duration: loaded.duration, speed: speed,
-                rate: status == "playing" ? player.rate : 0
-            )
-        })
+        lockScreen.show(nowPlaying, artwork: loaded?.item.artwork)
+    }
+
+    private var nowPlaying: NowPlaying? {
+        guard let loaded else { return nil }
+        return NowPlaying(
+            title: loaded.item.title, podcast: loaded.item.podcast, position: position,
+            fileDuration: loaded.duration, feedDuration: loaded.item.duration, speed: Double(speed),
+            rate: status == "playing" ? Double(player.rate) : 0
+        )
     }
 
     /// Asks iOS not to suspend the app while the audio loads. Once it plays,
