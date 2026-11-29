@@ -1,10 +1,10 @@
 # Listening changes stored on the phone, and the queue (tickets 09, 10 and 11, 2026-11-29)
 
-The first half is what ticket 09 built, then comes what ticket 11 needs, then what ticket 10 built. **The Swift file store, `Place` and `UpcomingQueue` have unit tests, and `QueuePlayer` is only compiled. No phone has run any of it.**
+The first half is what ticket 09 built, then comes what ticket 11 built, then what ticket 10 built. **The Swift file store, `Place`, `EpisodeSource` and `UpcomingQueue` have unit tests, and `QueuePlayer` is only compiled. No phone has run any of it.**
 
 ## How a change gets to the backend
-1. `QueuePlayer.storePlace` stores the place (`StoredChanges`), if it has moved since it was last stored, or since the episode was loaded or moved by `adopt`.
-2. `takeChanges` in `iphonePlayer.ts` reads what is stored and gives the app each change it hasn't had, with its own time: at launch (before anything else), as the app is hidden or shown, every 60 s, and after a pause, another episode, a stop or a move that JavaScript didn't ask for. It sends no more often while playing, as each save is a write to the backend.
+1. `QueuePlayer.storePlace` stores the place (`StoredChanges`), if it has moved since it was last stored, or since the episode was loaded or moved by `adopt`. `hasFinished` and `wasTaken` store each end, and each episode taken from the queue, as it happens.
+2. `takeChanges` in `iphonePlayer.ts` reads what is stored and gives the app each change it hasn't had, with its own time: at launch (before anything else), as the app is hidden or shown, every 60 s, and after a pause, another episode, a stop or a move that JavaScript didn't ask for. It also does so at once whenever `eventsStored` in native code's state changes: something has finished or been taken from the queue. It sends no more often while playing, as each save is a write to the backend.
 3. The listening store sends it, as it does any other change.
 4. Once the backend has answered (`whenSaved`), JavaScript removes it by its ID.
 
@@ -16,7 +16,7 @@ The first half is what ticket 09 built, then comes what ticket 11 needs, then wh
 
 **A read can span the time that JavaScript is stopped.** Its answer then lacks what was stored meanwhile, and can come before or after the page is told that it shows again. So `adopt` does nothing while the page is hidden, and an answer to a read from before the page showed is read again (`readingsOutdated`). Without either, an older place from elsewhere replaced a newer one from here (proven by tests). Do the same for anything else that acts on what was read. JavaScript can also run again while the page is still hidden, so an answer that took over 5 s is read again too (`READING_LATE_MS`). Without that, an old answer gave native code a queue with an older place (proven by a test).
 
-**`ListeningStore.update`** orders a change that is given a time among those still waiting. It drops one only if a later one sets all its fields. A change already being sent can't be reordered. So if JavaScript sends a change to another field first, an earlier native one loses to it, as ADR 1 says. This can happen while the app is open and playing, when up to 60 s of places may not have been taken. The next place, at most 5 s later, wins. If the app ends before then, up to about 65 s can be lost. **Ticket 11 must not let that happen to `finished`**: take the changes before JavaScript makes one to that episode, or as soon as it ends.
+**`ListeningStore.update`** orders a change that is given a time among those still waiting. It drops one only if a later one sets all its fields. A change already being sent can't be reordered. So if JavaScript sends a change to another field first, an earlier native one loses to it, as ADR 1 says. This can happen while the app is open and playing, when up to 60 s of places may not have been taken. The next place, at most 5 s later, wins. If the app ends before then, up to about 65 s can be lost. What has finished or been taken is taken at once instead (see ticket 11's section).
 
 **A change's time** is when the player was last seen to get to the place (`Place.takeChange`), and not when the app hears that it stopped. iOS could stop the audio and suspend the app before the app hears of it, so it might hear only hours later. If the player still said that it was playing then, and at a slightly different place, the time would be wrong. Only a phone could show whether it does. JavaScript is given whole milliseconds and writes the time with `toISOString()`, the one form used. If the backend compares them as text, `…:00Z` would come after `…:00.500Z`.
 
@@ -27,6 +27,12 @@ The first half is what ticket 09 built, then comes what ticket 11 needs, then wh
 
     {"id":"<UUID>","at":<ms since 1970>,"kind":"position","episodeId":"…","podcastId":"…","position":<seconds>}
 
+| `kind` | Means | Goes to the app as |
+|---|---|---|
+| `position` | The place moved here | the position, and never "unplayed" |
+| `finished` | It played to its end, which is `position` | the position and "played", in one change |
+| `taken` (no `position`) | It left the queue, as it started or was passed over | out of the queue (`takenFromQueue`) |
+
 Keys come in any order. Blank lines are normal: each write starts a new line, which ends one that was cut short.
 
 **Lines already on a phone must stay readable. Add to the format, and don't change it.**
@@ -34,9 +40,10 @@ Keys come in any order. Blank lines are normal: each write starts a new line, wh
 - A line without those five fields is taken as cut short. It is left out the next time that the file is written afresh.
 - A kind or field that this version doesn't know is kept as it is, and JavaScript leaves it there. So an older build from TestFlight can't lose what a newer one stored.
 - **Only a position directly after another for the same episode replaces it.** Nothing else is ever replaced, reordered or dropped for its age or the file's size. Any other kind between two positions keeps both.
+- **Within an episode, `at` never goes down.** A change that would be earlier than one already stored gets that one's time (`StoredChanges.add`). This covers everything read or stored in this run, even what has been removed since. An equal time is accepted by the backend.
 - IDs are random, and not a count, so a removal can't take out a change made after the file was written afresh.
 
-**To add a kind**: in Swift, add its fields to `Change` as optionals, and a method like `addPosition`. In TypeScript, add it to `StoredChange`. In `takeChanges`, pass it on where others are skipped, and wait for `whenSaved` in the same way. Each change goes in by its own time, so they stay in order. Add it to the fake. To keep two or more together or not at all, put them in **one line**, as one kind. Separate lines can be cut between.
+**To add a kind**: in Swift, add its fields to `Change` as optionals, and a method like `addTaken`. In TypeScript, add it to `StoredChange`, and pass it on in `give`, where unknown kinds are left. Each change goes in by its own time, so they stay in order. Add it to the fake. To keep two or more together or not at all, put them in **one line**, as one kind. Separate lines can be cut between.
 
 **What happens when it goes wrong** (each has a unit test, but for a failure to write the file afresh):
 - A file that can't be read is not an empty one. New changes wait in memory, and go after the old ones once it can be read. Until then, `read` fails, and JavaScript takes up no place from elsewhere.
@@ -47,23 +54,56 @@ Keys come in any order. Blank lines are normal: each write starts a new line, wh
 
 **How much can be lost.** If iOS ends the app or it is swiped away, about 5 s, as each change is synced before anything else happens. **If the power is cut suddenly, nothing exact is promised.** [Apple documents `synchronize()` as writing to permanent storage](https://developer.apple.com/documentation/foundation/filehandle/synchronize()), but calls even `F_FULLFSYNC` [best effort](https://developer.apple.com/documentation/xcode/reducing-disk-writes). At a write every 5 s, an hour is about 720 synced writes of at least 4 KB each, so 3 MB or more (worked out, not measured). Apple's page advises against needless syncs and rewriting whole files, which is why changes are added to the end. If iOS ever reports too many writes, sync positions less often, but still sync every other kind at once.
 
-## For ticket 11: finished, started and passed over
-- **What ticket 10 left**: native code's events (`finished` and `taken`, `NativeEvent` in `src/native/audio.ts`) each have an ID, a time, an `episodeId` and a `podcastId`. `finished` has its position too. `UpcomingQueue` keeps them in memory, and JavaScript is given them with the state until the backend has what they changed (`eventsHandled`). So an end is no longer lost if the episode is then moved or played again. **If the app ends first, they are lost**: the episodes aren't played, and are still queued. **Store each in `QueuePlayer.happened`**, which is the one place that they all come through, as it happens. Then take them in `takeChanges`, and remove `events` and `eventsHandled`.
-- **`setQueue`'s `known` must still name every `taken` event that the queue takes account of**, and native code must still leave out what any other took (`UpcomingQueue.set`). Use the stored changes' IDs: those that this page has given to the app, and that are still stored. If the app has been ended, the stored ones have to go into `UpcomingQueue` before the first queue does.
-- `happened` is called in the order that things were found out. If the listener skips just as an episode ends, `finished` can come after `taken`, with an earlier time (`Left`).
-- The app opens with the last episode that JavaScript knew of (`lastEpisode`). If the app ends after moving on while locked, that is an earlier one.
-- `finished` should hold its position too, so that "played" and the place are one change. Record it only for a real end, from the item in the end notification, and only once. `failedToPlayToEndTime` is not an end. Neither is a skip, a removal or a failure, although each also changes `currentItem`.
-- **An item that starts at or past its end ends at once** (measured on macOS), and would be marked played. `EpisodeSource.place` brings a place back for a stored copy only. A stream isn't covered yet. Once its length is known, check the start against it. A suggestion: start 5 s before the end, or at 0 if it is shorter than that.
-- The web takes an episode out of the queue **as it starts** (`takenFromQueue`), and any it passes over. `takenFromQueue` takes a time and a `podcastId`. It now works before this device knows that the episode is queued (ticket 10, with a test). Use it, and not `dequeue`, which still does nothing then.
-- For a skip to the next one: the old one's position, then the new one leaving the queue, then its start, in that order.
-- ADR 1, by design: a "finished" made here loses to **any** later change from another device, even to another field. So does leaving the queue.
+## Finished, and taken from the queue (ticket 11)
+**What is stored.** There is no `started` kind. Native code stores `taken` before the episode starts, and that is all that the web does as one starts (`takenFromQueue`). Its places follow. Each change is a line of its own, as it is safe for the app to end between any two: an episode that has not been taken has not started either. For a skip, the old one's place goes first, then `taken` for each one taken or passed over. `events` and `eventsHandled` are gone.
+
+**"Played" can't be undone by a place.** A place never says "unplayed". But a change sent after a newer one to the same episode loses on the backend, even if they set different things. A test showed a place stored first, and dated after the end, losing "played" that way. So:
+- native code never stores a change as earlier than one that it has already stored for that episode. An end can be heard of late, and the phone's clock can be put back. **This is what protects an end that is read after the place has been sent**
+- `takeChanges` gives the app each reading in order of time
+- an end is taken at once. **What is left**: a change that the listener makes to that episode in the app before JavaScript has read the end, usually within milliseconds. If reading fails, it can be up to 60 s. If that change is sent first, the end loses to it.
+
+**Don't change the time of an end in JavaScript to make it win.** If it were dated after another device marked the episode unplayed, it would undo that. In Swift, the difference is only as long as it takes to hear of the end, unless the clock was put back.
+
+**Playing it again on purpose** is as on the web. It stays played, its places are saved, and the next time it is opened it starts at 0:00. At launch, `cue` uses what the app says after everything stored has been taken, or 0:00, and never the place that the app gave earlier. In a test, a finished episode opened at that earlier place.
+
+**The queue.** `setQueue` reads what is stored (`StoredChanges.taken`) and leaves out whatever a `taken` change that isn't in `known` names. So what an earlier run took is there before the first queue. JavaScript's `known` is every `taken` change that this page has given the app. It is never cut down while the page is open: an answer to an earlier read could otherwise make a queue look as if it didn't know of one. IDs that are no longer stored do no harm.
+
+**Which ends count** (`Place.end`, with unit tests). Native code hears of an end a moment after it happens, so it compares when the end was posted with when the listener moved the episode:
+
+| `End` | When | What happens |
+|---|---|---|
+| `here` | It played to its end, or the listener moved it there | It is finished, and the next one starts |
+| `since` | It ended, and was moved before native code heard of it | It is finished, with the place it had before it was moved. It stays where the listener moved it, and the next one doesn't start |
+| `elsewhere` | It was already being moved, and not to within 1 s of its end | Nothing is stored |
+| `unplayed` | Nothing had played there (below) | It isn't finished |
+
+The same goes for an episode that had been replaced by then (`Left`). `stop` clears `Left`, so nothing is stored for it after signing out has forgotten everything.
+
+**A place at or past the file's end.** Adverts can make one copy of an episode shorter than another, whether it is a stream or a stored copy. The place may also be from another device. On a Mac, the episode then ended at once. It must not be marked played for that.
+- **Once the length is known** and it is to play, it goes back to 5 s before the end, or to 0 if it is shorter than that (`EpisodeSource.place`). It isn't moved while paused, as that would be a change nobody made. Why 5 s and not the start: the listener was at the end, and still has to hear it end. **Streams now do the same as copies.**
+- **That is only for a place that the file isn't known to have** (`Place.Fit`). The file has it if it played at least 0.25 s of audio there, or if the listener moved to it once the file was ready and its length known. Apple's player can guess a length too short, and without this, every pause and play past it could move the place back. Loading the file again starts this afresh.
+- **If the length wasn't known, or was guessed too long**, the file can still end at once with nothing played. It goes back 5 s from the place, or from the length if that is less, and plays on (`endedUnplayed`). **If that ends at once too, it counts as an end.** Otherwise it could repeat for ever, and block the queue.
+- **The costs**: an episode started less than 0.25 s before its end plays its last 5 s. If a length is guessed too short, a newly loaded file goes back to 5 s before that false end, and that place is saved once it plays. Without the first check, it would probably have ended there at once. Not tried: whether Apple's player can play past a guess that is too short.
+
+**How a finished episode could still not be marked played**
+- The app ends between the end and the store, or storing fails and the app ends before a later try works. The place is then at most about 5 s from the end, if it could be stored.
+- The player never says that the file ended, or its file fails just before the end and recovery gives up. A failure is not an end.
+- The file is taken away before native code hears of the end: the listener stops the episode or removes its download, or iOS restarts what plays audio.
+- Another device changes anything about the episode after it ended. ADR 1 drops the whole change, "played" with it, by design. The same goes for leaving the queue.
+- The listener changes it in the app just before the end is read (above).
+- Signing out or unsubscribing before the backend has answered, on purpose.
+
+**Known and left**
+- After a launch, the app opens with the last episode that JavaScript knew of (`lastEpisode`). If the app ended after moving on while locked, that is an earlier one, perhaps finished, and it opens at 0:00. The one that was playing is in In Progress, once the backend has its place. Opening that one instead would need its title and address, which must not be stored here. The queue's copy in web storage may still have them.
+- If the app ends after the backend has answered but before the change is removed, the next launch takes it again. With no network then, the app shows it over any later change until the backend answers. The backend is never wrong.
+- While an unsubscribe is under way, native code can still move on to a queued episode from that podcast, and store that. The web's player can do the same.
 
 ## The queue in native code (ticket 10)
 **No phone has run this.** `UpcomingQueue.swift` decides the order, and what follows an end, a skip or a failure. `QueuePlayer` does it, and is only compiled.
 
 **Moving on**
 - **Apple's player never moves on by itself**: `actionAtItemEnd` stays `.pause`. At the end, native code asks for background time, then stores what happened, then changes the player's file. `startIfAble` starts it once it is ready and in place. Background time is held all through that (`isMovingOn`, then `changed`).
-- **Only an end notification for the loaded file makes an episode finished**, and only once. A skip, a failure or a change of `currentItem` doesn't. The end and a skip can come in either order (`Left`).
+- **Only an end notification makes an episode finished**, and only once. A skip, a failure, a change of `currentItem` or a start past the end doesn't (see ticket 11's section). The end and a skip can come in either order (`Left`).
 - **The place of the one left is settled before the player's file changes.** `playerSeconds` isn't a number unless the player's current file is the loaded episode's, and `Place` then keeps what it had. So another episode's position is never taken for it, even if the player does something unexpected.
 - **If the player moves on by itself** after all, it is paused, and it counts as a failure of the loaded episode (`currentFileChanged`). Look for `player moved on by itself, so paused`.
 - **A queued episode that can't be played shows as failed, and nothing takes its place**, as on the web. It left the queue when its turn came, so next or play is up to the listener. If it fails while being fetched ahead, it stays next, and is loaded again when its turn comes. One difference from the web: if the network is at fault, an episode that followed an end is tried again (`isMovedOnTo`), as nobody may be looking.
@@ -74,7 +114,7 @@ Keys come in any order. Blank lines are normal: each write starts a new line, wh
 **A new queue from JavaScript**
 - `giveQueue` is called only at the end of `takeChanges`, once all that is stored has been read and taken. If that can't be read, native code keeps the queue it has, and gets the new one at the next reading that works. The same goes if the command fails. Signing out empties it without waiting.
 - **The current file is never touched.** The one fetched ahead is replaced only if another episode is next, or its address has changed. A new place or copy is seen to when its turn comes.
-- **What was taken can't come back.** Each queue says which events it takes account of (`known`), and native code leaves out whatever any other event took. An episode that is really queued again comes in a queue that knows it was taken, so it stays. An event is forgotten only once the backend has answered, so a page that iOS loads again hears of it too.
+- **What was taken can't come back.** Each queue says which stored changes it takes account of (`known`), and native code leaves out whatever any other one took, even in an earlier run. An episode that is really queued again comes in a queue that knows it was taken, so it stays. A change is removed only once the backend has answered, so a page that iOS loads again, or the next launch, has it too.
 - **A queued episode that was left** starts from where it was left, or from 0 if it had finished, until the next queue says otherwise. The next queue is made after that place has been taken.
 - Native code removes an episode that the listener plays (`load` with `play`) before JavaScript's new queue comes.
 - **A queue change made on another device while the phone is locked isn't seen until JavaScript next runs.** That is accepted (README). The queue doesn't outlast the app, as iOS won't start it again to play.
@@ -117,7 +157,10 @@ Found before ticket 10 and not used: zero tolerance [can take longer](https://de
 | `queue changed episodes=N left-out=N` | JavaScript gave a new queue. `left-out` had been taken since it was made. There is no line if only the order or a place changed |
 | `fetching ahead from=stored\|stream at=S` | The next episode's, which it names |
 | `failed ahead` | The same. It isn't finished or skipped |
-| `ended` | With the episode that ended, even if it was heard of only after a skip |
+| `ended` | With the episode that ended, even if it was heard of only after a skip. It has finished, and that is stored, unless a line says that it couldn't be. `moved-since=true` means that the listener had moved it by then, and `end` is where it was before that |
+| `ended, but already moved elsewhere` | Not finished |
+| `past the end, so moved back to=S from=stored\|stream` | The place was at or past this file's end, and it is to play |
+| `ended with nothing played, so moved back to=S` | Not finished. The same, but its length wasn't known, or was wrong |
 | `asked for the next by=remote\|app` | The listener pressed next |
 | `taken from the queue` | One line for each episode, named, with those passed over too |
 | `moved on after=end\|skip fetched-ahead=…` | **One for each advance.** It names the new episode, and `t` is where it starts |

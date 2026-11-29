@@ -76,8 +76,9 @@ export interface QueuedEpisode extends Copy {
 
 /**
  * Which of an episode's files to play: its stored copy, or its stream if it
- * has none. The place in the episode is kept, but for one past a shorter
- * stored copy's end: it is brought back a little before that end, once played.
+ * has none. The place in the episode is kept, but for one from another file
+ * that is at or past this one's end: it is brought back a little before that
+ * end, once played.
  */
 export interface Copy {
   /**

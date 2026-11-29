@@ -21,7 +21,7 @@ Either of the first two would also need npm in both macOS jobs, the signing one 
 - **JavaScript** (`src/iphoneDownloads.ts`) shows what native code reports, and starts what it is asked to. It passes over a state with a lower `version`. Native code sends none in the background, so JavaScript reads the state on each return. Every sign-in shows the same downloads, with any still running.
 - **The player**: `load` and `play` each say where the stored copy is (`localCopy`), and native code also looks for itself, as one can come or go while JavaScript is stopped. So the lock screen's play uses a new copy too. At launch, the player waits for the first answer from native code, right or wrong, before it loads an episode. Otherwise it would load the last one from its stream.
 - **Which file is played** (`EpisodeSource.swift`): the copy, from when a paused episode is next played, or when a playing stream runs out of audio or has to be loaded again. A stream that is playing on is left alone. A copy that never becomes ready to play is passed over for the stream until the episode is next loaded.
-- **The place** is kept as it is, in seconds. If it is past a shorter copy's end, the episode goes back to 5 s before that end **once it is played**, as it would otherwise end at once and be marked played. Until then it isn't moved: that would be a listening change that nobody made. It may not be the same moment in the episode (28 s apart in the spike).
+- **The place** is kept as it is, in seconds. If it is at or past a shorter copy's end, the episode goes back to 5 s before that end **once it is played**, as it would otherwise end at once. Since ticket 11, streams do the same, and a file that ends at once with nothing played isn't finished: see "A place at or past the file's end" in [listening-changes.md](listening-changes.md). Until then it isn't moved: that would be a listening change that nobody made. It may not be the same moment in the episode (28 s apart in the spike).
 
 ## What is kept on the phone
 All of it is in `Application Support/Downloads/`. That isn't shown in the Files app, and isn't a cache that iOS clears.
@@ -65,7 +65,7 @@ Each names its episode, and none has an address, host or path.
 | `download interrupted` | `kept` is how many bytes can be gone on from. Also the error, or `why=no-task`. `cancelled` is [iOS's reason](https://developer.apple.com/documentation/foundation/urlerror/backgroundtaskcancelledreason-swift.enum): 0 is that the app was closed from the app switcher, 1 that Background App Refresh is off, and 2 that the phone was short of something (research) |
 | `download failed` | `reason`, with the error or the `status` |
 | `woken for downloads` | iOS woke or launched the app to report on them |
-| `changing to the stored copy`, `stored copy can't be played, so streaming`, `past the stored copy's end, so moved back` | What the player did. `loading` has `from=stored` or `from=stream` |
+| `changing to the stored copy`, `stored copy can't be played, so streaming`, `past the end, so moved back` | What the player did. `loading` has `from=stored` or `from=stream` |
 
 **To show that a download finished while locked**, find its `download finished` between `phone locked` and `app to foreground`, and compare the times.
 
