@@ -6,6 +6,8 @@
 
 **Status:** ready-for-agent
 
+**Read first:** `docs/iphone/native-audio.md`. iOS 27 replaced the interruption notifications that most examples use. `QueuePlayer.swift` already records the new ones. On the owner's iPhone only the "active" one has been seen, as there was no interruption. So look at what a real call and alarm send before relying on the others. For the human step, `docs/iphone/phone-checks.md`.
+
 **Human step:** the owner installs a build of this branch from TestFlight and tries it on the iPhone. Stop and say exactly what to try.
 
 - [ ] A phone call, Siri or an alarm pauses playback

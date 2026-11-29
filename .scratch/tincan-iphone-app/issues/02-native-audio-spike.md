@@ -41,7 +41,7 @@ The plugin and the test screen are built, but **nothing has run on a phone**: th
 - **JavaScript's evidence** (`src/audioSpike/timestamps.ts`): a timestamp every 5 seconds in web storage, apart from the native file. Writing one calls no native code. Native code never sends JavaScript events, and the screen asks native code nothing while hidden. So neither can keep the other going.
 - **Results**: what played, the advance, silences, speeds, missing records and relaunches come from the native records alone. Speed is worked out from how far the position moved, not from what the player says. The first sound is compared with when the app was left and came back, and when the phone locked and unlocked, by the records' times. The state written in a record (`app`, `locked`) can be from after what it records. Where those can't settle it, the report says UNCLEAR and why. Playback is not counted as unbroken across an unlock or a relaunch. JavaScript's timestamps are shown for each time in the background: whether it ran throughout, stopped, paused and resumed, or ran slowly, with its gaps. The page loading again is shown too, as JavaScript writes a `launch` line whenever the test screen opens. Capacitor reloads the page if iOS ends its web process, which makes no native launch record. The screen copies a summary, or everything, through native code.
 - **Test screen**: only the iPhone build has it, behind an **Audio test** button. It opens on a fresh page, without the web player, so no web audio runs beside it. How to remove it is at the top of `src/audioSpike/index.tsx`. The plugin stays.
-- **iOS 27**: it replaces the notifications of interruptions that most examples use. The plugin records the new ones. Ticket 08 needs them too. The details are in the research notes outside the repo.
+- **iOS 27**: it replaces the notifications of interruptions that most examples use. The plugin records the new ones. Ticket 08 needs them too. The details are in `docs/iphone/native-audio.md`.
 
 **Cloud builds so far (question 4)**
 
@@ -227,7 +227,7 @@ Build 5.1. The stored file was check A's first item, which the screen gave as 26
 
 - Sound started **0.57 s before** the lock. So this doesn't show whether an item that is still loading starts once the phone is locked. The step asks for more tries after BEFORE, up to three. Only one was done. It is recorded but is not needed to pass, and ticket 16 already has the same check for the finished app. The agent's advice is to leave it to that. If it fails there, the fix is expected to be in the Swift, not in the choice of a shell.
 - **More for question 1**: it then played through **68 s** locked without a break. The regular records show the position moving on 10 s every 10 s. There were no errors. The owner said that it sounded good, and took 2 to 3 seconds to start.
-- **Question 3 again**: JavaScript wrote nothing from before the lock until the app came back, 70 s later.
+- **Question 3 again**: JavaScript wrote no regular timestamps from before the lock until the app came back, 70 s later. It did note that the page was hidden, 0.1 s after the app went to the background.
 
 **Check E: partly done.** Before check C, the owner swiped TinCan away, with the player paused, and opened it again at 14:57:14. The results of checks A and D were still there, for the owner and in the copied results. Swiping it away **while it plays** was tried only in the simulator.
 
@@ -248,7 +248,7 @@ This replaces the result of the first try above. Build 5.1, with another item no
 - **It started 2.4 s after the lock**, while the item was still loading when the phone was locked. The regular records then show it playing on until the unlock, 55 s after the lock, with no errors or stalls. The owner sent these records without saying what was heard.
 - **The report says UNCLEAR** ("the phone was unlocked, or the app was back, too soon"). That is the fault described under check A: it took the brief "active" as coming back. The times above settle it.
 - **Not shown**: an item that takes much longer to load, such as on a poor connection. This one took 3.7 s, and it is one try. Ticket 16 has the same check for the finished app.
-- **Question 3 again**: JavaScript wrote nothing from before the lock until the app came back, 63 s after it left.
+- **Question 3 again**: JavaScript wrote no regular timestamps from before the lock until the app came back, 63 s after it left. It did note that the page was hidden, 0.4 s after the app went to the background.
 - **Check E again**: the results of every earlier check survived swiping TinCan away once more.
 
 ### 2026-11-29: the owner's verdict: it passes

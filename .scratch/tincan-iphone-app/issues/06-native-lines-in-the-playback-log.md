@@ -6,6 +6,8 @@
 
 **Status:** ready-for-agent
 
+**Read first:** `docs/iphone/native-audio.md`, for the order in which the phone reports a lock, how little `terminate` says, and what else iOS can't tell apart. For the human step, `docs/iphone/phone-checks.md`.
+
 **Human step:** the owner installs a build of this branch from TestFlight and tries it on the iPhone. Stop and say exactly what to try.
 
 - [ ] Native code records a line when playback starts, pauses, stalls, recovers and fails, when the app goes to the background and comes back, and when the audio session's state changes

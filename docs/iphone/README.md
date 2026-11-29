@@ -1,0 +1,10 @@
+# iPhone app: notes for agents
+
+What tickets 01 and 02 found out that the code doesn't show. Read what your ticket needs before you start. How the app is built and released is in the main README ("iPhone app"), and the choice of a shell is in ADR 2.
+
+- [capacitor-and-swift.md](capacitor-and-swift.md): versions, the lockfile trap, sync, local Swift plugins, npm plugins, and how the shell differs as a page.
+- [builds-and-signing.md](builds-and-signing.md): runners, signing, upload, GitHub's rules and production's configuration.
+- [native-audio.md](native-audio.md): **what the owner's iPhone did**, iOS 27's audio changes, speed limits, knowing that the phone is locked, and keeping the web build unchanged.
+- [phone-checks.md](phone-checks.md): how to get a ticket's build onto the owner's iPhone, and how to run a check with them.
+
+"Proven" and "measured" mean run here, on GitHub's runners or, where it says so, on the owner's iPhone. Everything else comes from the linked sources, as of 2026-11-28. Check versions and links again before relying on them. When a ticket proves something here wrong, correct it in that ticket's pull request. Nothing that identifies the Apple account, and no signing file, belongs here: the repo is public.

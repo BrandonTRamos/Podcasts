@@ -6,6 +6,8 @@
 
 **Status:** ready-for-agent
 
+**Read first:** `docs/iphone/builds-and-signing.md`, "Signing without a Mac": the app's own keychain access needs no new entitlement, but a sharing group would, and may need a new provisioning profile from the owner. And `docs/iphone/capacitor-and-swift.md`, on npm plugins. For the human step, `docs/iphone/phone-checks.md`.
+
 **Human step:** the owner installs a build of this branch from TestFlight and tries it on the iPhone. Stop and say exactly what to try.
 
 - [ ] On the iPhone app, sign-in tokens are kept in native storage, the keychain for preference, reached through the native bridge

@@ -6,6 +6,8 @@
 
 **Status:** ready-for-agent
 
+**Read first:** `docs/iphone/capacitor-and-swift.md`, "Capacitor plugins from npm": **the macOS builds don't run npm, so an npm plugin breaks them until a step is added to both**. It also has the lockfile trap. And `DownloadsService` and `Downloads` in `src/services.ts`: `open` is called at each sign-in, and subscribers must be told at once when a stored copy changes, as the upcoming queue given to the player depends on it (`src/upcoming.ts`). For the human step, `docs/iphone/phone-checks.md`.
+
 **Human step:** the owner installs a build of this branch from TestFlight and tries it on the iPhone. Stop and say exactly what to try.
 
 - [ ] The iPhone app's services hand the app a downloads service built on native code; the web app's is unchanged

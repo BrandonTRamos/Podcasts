@@ -6,6 +6,8 @@
 
 **Status:** ready-for-agent
 
+**Read first:** ADR 1, ADR 2 and `docs/iphone/native-audio.md`: JavaScript can stop within a second of the app leaving the foreground. For the human step, `docs/iphone/phone-checks.md`.
+
 **Human step:** the owner installs a build of this branch from TestFlight and tries it on the iPhone. Stop and say exactly what to try.
 
 - [ ] Whenever the iPhone's player is told the upcoming queue, it hands it to native code

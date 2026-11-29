@@ -162,7 +162,9 @@ The Swift is in `ios/App/App/`, and only the cloud builds compile it.
 - `TinCanViewController.swift` registers the plugins. Capacitor does not find ones in the app by itself.
 - A new Swift file is compiled only once `ios/App/App.xcodeproj/project.pbxproj` lists it, in four places. Copy what it has for `QueuePlayer.swift`, with new IDs.
 
-**Temporary**: the iPhone app has an **Audio test** button, which opens the test screen for ticket 02. The owner's steps are in `.scratch/tincan-iphone-app/issues/02-native-audio-spike.md`, and how to remove it is in `src/audioSpike/index.tsx`. The web app has none of it.
+**Temporary**: the iPhone app has an **Audio test** button, which opens ticket 02's test screen. Its checks are done: the results are in `.scratch/tincan-iphone-app/issues/02-native-audio-spike.md` and ADR 2. Ticket 05 replaces the normal web player in the iPhone app with a native one, and removes the test screen. How to remove it is in `src/audioSpike/index.tsx`. The web app has none of it.
+
+Notes for agents, with what the owner's iPhone did and how to run a check on it, are in [`docs/iphone/`](docs/iphone/README.md).
 
 ### Builds
 
@@ -190,7 +192,7 @@ The Swift is in `ios/App/App/`, and only the cloud builds compile it.
 
 ### Setting up signed builds
 
-These steps are done by hand, once. They need an active Apple Developer Program membership, `gh` signed in as the repo's owner, and OpenSSL. The script walks through all of them, checks what it is given, and can be run again:
+These steps are done by hand, once. They need an active Apple Developer Program membership, `gh` signed in as the repo's owner, and OpenSSL. The script walks through all of them, checks what it is given, and can be run again. Open your browser before you start: if the script has to start it, it can wait until the browser is closed.
 
 ```sh
 scripts/iphone/setup.sh

@@ -6,6 +6,8 @@
 
 **Status:** ready-for-human
 
+**Read first:** `docs/iphone/phone-checks.md`. No check sets aside an hour with the phone locked.
+
 Playback:
 
 - [ ] Play pressed and the phone locked at once: the episode starts by itself

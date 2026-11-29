@@ -6,6 +6,15 @@
 
 **Status:** ready-for-agent
 
+**Read first:** `docs/iphone/README.md`, and all of `native-audio.md` and `capacitor-and-swift.md` there; ADR 2; and the `Player` interface in `src/services.ts`, whose comments say what `connect` and `setUpcoming` must do. For the human step, `docs/iphone/phone-checks.md`. In particular:
+
+- **Start from the spike**: keep `AudioPlugin.swift`, `QueuePlayer.swift`, `AudioRecords.swift` and `TinCanViewController.swift` in `ios/App/App/`. How to remove the test screen, `AudioSpikePlugin.swift` included, is at the top of `src/audioSpike/index.tsx`. `src/audioSpike/native.ts` goes too, and it holds the TypeScript for the audio plugin. Take what the bridge needs from it first.
+- **The web build must not change**: import `@capacitor/core` only as `native-audio.md` says, then compare `dist/` with the build from `main`.
+- **iOS can end the web process on its own**: Capacitor then loads the page again while native audio plays on. The new page has to join the player that is already playing.
+- **Signing out and back in**: the iPhone's player is also connected at each sign-in, and stopped when disconnected. `src/SigningBackIn.test.tsx` shows what the web's does.
+- **`http://` audio**: iOS is expected to refuse it, which has not been tried. Decide what to do with such feeds, and record why.
+- **The Latest list**: what is known so far is in `native-audio.md`.
+
 **Human step:** the owner installs a build of this branch from TestFlight and tries it on the iPhone. Stop and say exactly what to try.
 
 - [ ] The iPhone app's services hand the app a player built on native code; the web app's are unchanged

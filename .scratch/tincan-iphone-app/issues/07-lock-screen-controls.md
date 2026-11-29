@@ -6,6 +6,8 @@
 
 **Status:** ready-for-agent
 
+**Read first:** `docs/iphone/native-audio.md`, for iOS 27's new NowPlaying framework. The spike uses `MPNowPlayingInfoCenter`, which works on the owner's iPhone. Apple says not to use both, so choose one, and record why. For the human step, `docs/iphone/phone-checks.md`.
+
 **Human step:** the owner installs a build of this branch from TestFlight and tries it on the iPhone. Stop and say exactly what to try.
 
 - [ ] The lock screen and Control Centre show artwork, episode title, podcast title, position and length
