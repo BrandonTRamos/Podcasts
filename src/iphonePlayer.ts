@@ -1,4 +1,4 @@
-import type { Command, NativeAudioState, NativeLoaded } from './native/audio'
+import type { Command, NativeAudioState, NativeEvent, NativeLoaded } from './native/audio'
 import type { NativeBridge } from './native/bridge'
 import type { StoredChanges } from './native/changes'
 import {
@@ -64,9 +64,10 @@ function refusal(error: unknown): string {
  * was made, when the web's player would save the position, and whenever
  * JavaScript may have been stopped.
  *
- * An episode that ended while JavaScript was stopped is marked played, with
- * the time that it ended, and the next one starts, only when JavaScript next
- * hears of it (tickets 10 and 11 change this).
+ * Native code holds the queue too, and moves on through it by itself. This
+ * gives it each new queue, but only once everything stored has been taken. It
+ * passes on to the app what native code says has ended or been taken from the
+ * queue, with the times that happened. That doesn't outlast the app (ticket 11).
  *
  * Every episode is streamed: until ticket 13, stored copies are the web's,
  * which native code can't play.
@@ -79,10 +80,12 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
   let lastCommand: string | null = null
   /** What waits to be done once native audio has been joined; null when it has. */
   let waiting: (() => void)[] | null = null
-  /** What it was last told of the upcoming queue, less what it has taken since. */
+  /** What it was last told of the upcoming queue. */
   let upcoming: readonly UpcomingEpisode[] = []
+  /** Native code hasn't been given that yet. */
+  let queueIsNew = false
   /** What was last taken up of the loaded episode, and the command it was from; null until something is. */
-  let last: { command: string | undefined; playing: boolean; position: number; endedAt: number | undefined } | null = null
+  let last: { command: string | undefined; playing: boolean; position: number } | null = null
   /** The episode has played since it was loaded, as far as this page knows. */
   let hasPlayed = false
   /** The file's own length, once native code knows it. Only this bounds a seek: the feed's can be wrong. */
@@ -91,7 +94,9 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
   let knownPlace: number | null = null
   /** The stored changes that this app has been given, by their IDs. */
   let taken = new Set<string>()
-  /** Those of them, and of any app before it, that the backend has answered: they are to be removed from the phone. */
+  /** What native code says has happened that this app has been told of, by their IDs. */
+  let known = new Set<string>()
+  /** Those of the changes, and of any app's before it, that the backend has answered: they are to be removed from the phone. */
   const answered = new Set<string>()
   /** Goes up whenever what is being read may be out of date: changes were forgotten, or JavaScript may have been stopped. */
   let readingsOutdated = 0
@@ -110,17 +115,25 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
     if (state.episode) set({ ...state, ...patch })
   }
 
-  /** Gives native code a command. Resolves once it has been taken up, or is not to be. */
-  function send(name: string, call: (options: Command) => Promise<NativeAudioState>): Promise<void> {
+  /** Gives native code a command. Resolves to whether it has been taken up. */
+  function send(name: string, call: (options: Command) => Promise<NativeAudioState>): Promise<boolean> {
     const command = `${PAGE}-${++commandsGiven}`
     lastCommand = command
-    return call({ command }).then(heard, (error: unknown) => {
-      log.record(`native ${name} not done: ${refusal(error)}`)
-      if (lastCommand !== command) return
-      // No report will name it, so show what native code is really doing.
-      lastCommand = null
-      audio.getState().then(heard, () => {})
-    })
+    return call({ command }).then(
+      (report) => {
+        heard(report)
+        return true
+      },
+      (error: unknown) => {
+        log.record(`native ${name} not done: ${refusal(error)}`)
+        // No report will name it, so show what native code is really doing.
+        if (lastCommand === command) {
+          lastCommand = null
+          audio.getState().then(heard, () => {})
+        }
+        return false
+      },
+    )
   }
 
   /** Takes up what native code reports, unless it is from before the last command. */
@@ -129,19 +142,24 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
     take(report)
   }
 
-  function take({ command, loaded }: NativeAudioState) {
+  function take(report: NativeAudioState) {
+    show(report)
+    report.events.forEach(happened)
+  }
+
+  function show({ command, loaded }: NativeAudioState) {
     if (!loaded) {
       if (state.episode) forget()
       return
     }
     const { episode, status, position, duration } = loaded
     const playing = status === 'playing' || status === 'waiting'
-    // One that this page didn't load, or that plays on as the one it asked for in its place was not loaded.
+    // Native code has moved on to it or this page didn't load it, or it plays on as the one asked for wasn't loaded.
     const joining = state.episode?.id !== episode.id
     const before = joining ? null : last
     const failed = status === 'failed'
     const failedBefore = !joining && state.episode !== null && state.failed
-    last = { command, playing, position, endedAt: loaded.endedAt }
+    last = { command, playing, position }
     if (joining) joined(loaded)
     if (status === 'playing') hasPlayed = true
     fileDuration = duration ?? null
@@ -161,8 +179,6 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
     // It moved with no command to move it, as the lock screen's controls do.
     const movedByItself = before !== null && before.command === command && before.position !== position
     if (!playing && (before?.playing || movedByItself)) void takeChanges()
-    // Once, even if native code can't be told that it has been dealt with.
-    if (loaded.endedAt !== undefined && loaded.endedAt !== before?.endedAt) ended(episode, position, loaded.endedAt)
   }
 
   /** The player takes up an episode that native code has loaded, in place of any it showed. */
@@ -173,25 +189,21 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
     log.record(`player joined native audio, ${status} at ${position.toFixed(1)}`)
   }
 
-  /** The episode has played to its end: it is played, and the next one queued starts. */
-  function ended(episode: PlayableEpisode, position: number, endedAt: number) {
-    knownPlace = position
-    app?.saveListeningState(episode, { positionSeconds: position, played: true }, new Date(endedAt).toISOString())
-    void send('endHandled', audio.endHandled)
-    const next = takeNextOther()
-    if (next) load(next.episode, next.startAt, true)
-  }
-
-  /** The next upcoming episode other than the one loaded, which, if queued too, leaves the queue. */
-  function takeNextOther(): UpcomingEpisode | null {
-    for (;;) {
-      if (upcoming.length === 0) return null
-      const [next, ...rest] = upcoming
-      // Dropped here first: told of it, the app may say what the queue is now before it returns.
-      upcoming = rest
-      app?.takenFromQueue(next.episode.id)
-      if (next.episode.id !== state.episode?.id) return next
+  /** Tells the app, once, of something that native code did by itself, with the time it happened. */
+  function happened(event: NativeEvent) {
+    const to = app
+    if (!to || known.has(event.id)) return
+    // First: told of it, the app may say what the queue is now before it returns.
+    known.add(event.id)
+    const { id, episodeId, podcastId } = event
+    const changedAt = new Date(event.at).toISOString()
+    if (event.kind === 'finished') {
+      if (episodeId === state.episode?.id) knownPlace = event.position
+      to.saveListeningState({ id: episodeId, podcastId }, { positionSeconds: event.position, played: true }, changedAt)
+    } else {
+      to.takenFromQueue({ id: episodeId, podcastId }, changedAt)
     }
+    void to.whenSaved(episodeId).then(() => send('eventsHandled', (command) => audio.eventsHandled({ ...command, ids: [id] })))
   }
 
   /**
@@ -216,7 +228,8 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
    * Gives the app the changes stored on the phone that it hasn't had yet, each
    * with its own time. Each is removed from the phone once the backend has
    * answered. Once the app has them all, its place for the episode can be
-   * taken up (`adopt`): until then, it could be older than one stored.
+   * taken up (`adopt`), and native code given its queue (`giveQueue`): until
+   * then, either could be older than what is stored.
    */
   async function takeChanges() {
     const to = app
@@ -247,6 +260,17 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
       })
     }
     adopt()
+    giveQueue()
+  }
+
+  /** Gives native code the queue, if it has changed. Only `takeChanges` is to do this, once it has taken them all. */
+  function giveQueue() {
+    if (waiting || !queueIsNew) return
+    queueIsNew = false
+    const queue = upcoming.map(({ episode, startAt }) => ({ episode: forNative(episode), position: Math.max(startAt, 0) }))
+    void send('setQueue', (command) => audio.setQueue({ ...command, queue, known: [...known] })).then((done) => {
+      if (!done) queueIsNew = true
+    })
   }
 
   /** Removes changes from the phone. Any that can't be are removed when they are next read. */
@@ -360,6 +384,7 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
     connect(newApp) {
       app = newApp
       taken = new Set()
+      known = new Set()
       const acts: (() => void)[] = []
       waiting = acts
       // They may have been chosen since the player was last connected.
@@ -387,7 +412,10 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
         // Even if it has not been joined yet, so this page doesn't know of anything loaded.
         forget()
         void send('stop', audio.stop)
+        // Without waiting for what is stored to be taken, as an empty one brings nothing back.
+        void send('setQueue', (command) => audio.setQueue({ ...command, queue: [], known: [] }))
         upcoming = []
+        queueIsNew = false
         app = null
       }
     },
@@ -425,12 +453,13 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
     skipForward: () => whenJoined(() => state.episode && seekTo(state.position + state.skip.forward)),
     skipToNext: () =>
       whenJoined(() => {
-        const next = takeNextOther()
-        if (!next) return
-        load(next.episode, next.startAt, true)
+        // Once native code has the latest queue, if that can be given.
+        void takeChanges().then(() => send('next', audio.next))
       }),
     setUpcoming(next) {
       upcoming = next
+      queueIsNew = true
+      whenJoined(() => void takeChanges())
     },
 
     setSpeed(requested) {
@@ -454,6 +483,7 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
         // Even if it has not been joined yet, so this page doesn't know of anything loaded.
         forget()
         void send('stop', audio.stop)
+        void send('eventsHandled', audio.eventsHandled)
       }
       // After any stop, which stores where the episode got to.
       changes

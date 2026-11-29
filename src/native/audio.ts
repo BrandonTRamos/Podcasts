@@ -29,8 +29,21 @@ export interface NativeAudio {
   setSkip(options: Command & SkipSeconds): Promise<NativeAudioState>
   /** Stops, and forgets the episode. */
   stop(options: Command): Promise<NativeAudioState>
-  /** JavaScript has dealt with the episode's end. Kept beside the episode, for a page that joins later. */
-  endHandled(options: Command): Promise<NativeAudioState>
+  /**
+   * The upcoming queue, in the order it is to play, in place of the one
+   * before. Native code moves on through it by itself, and says so in an
+   * event. `known` names the events that this queue takes account of. Native
+   * code leaves out of it any episode that another event says was taken, so
+   * one given late can't bring that back.
+   *
+   * To be given only once everything stored has been taken
+   * (`NativeChanges.read`), or where an episode starts could be out of date.
+   */
+  setQueue(options: Command & { queue: QueuedEpisode[]; known: string[] }): Promise<NativeAudioState>
+  /** Plays the next queued episode, other than the one loaded, in its place. Does nothing if there is none. */
+  next(options: Command): Promise<NativeAudioState>
+  /** The backend has what these events changed, by their IDs, so they can be forgotten. With no IDs, all are. */
+  eventsHandled(options: Command & { ids?: string[] }): Promise<NativeAudioState>
   getState(): Promise<NativeAudioState>
   /**
    * Calls the listener as the state changes, and about twice a second while
@@ -50,11 +63,46 @@ export interface Command {
   command: string
 }
 
+/** An episode in the queue that native code holds, as it would be given to `load`. */
+export interface QueuedEpisode {
+  episode: PlayableEpisode
+  /** Where to start it, in seconds. */
+  position: number
+}
+
 export interface NativeAudioState {
   /** The last command taken up. Missing before the first. */
   command?: string
   /** Missing when nothing is loaded. */
   loaded?: NativeLoaded
+  /** Oldest first: every event since the app started that has not been said to be handled. */
+  events: NativeEvent[]
+}
+
+/**
+ * Something that native code did by itself, for JavaScript to deal with. It is
+ * kept for a page that joins later, but doesn't outlast the app (ticket 11).
+ */
+export type NativeEvent = EpisodeFinished | EpisodeTaken
+
+interface AnyNativeEvent {
+  /** Unlike any other event's, whichever run of the app it was in. */
+  id: string
+  /** When it happened, in whole milliseconds since 1970, by the phone's clock. */
+  at: number
+  episodeId: string
+  podcastId: string
+}
+
+/** The episode played to its end, which was here, in seconds. */
+export interface EpisodeFinished extends AnyNativeEvent {
+  kind: 'finished'
+  position: number
+}
+
+/** Native code took the episode from the queue, to play it or to pass it over. */
+export interface EpisodeTaken extends AnyNativeEvent {
+  kind: 'taken'
 }
 
 export interface NativeLoaded {
@@ -69,11 +117,6 @@ export interface NativeLoaded {
   position: number
   /** The file's own length in seconds. Missing until it is known. */
   duration?: number
-  /**
-   * When it played to its end, in whole milliseconds since 1970. Missing if it
-   * has been played or moved since, or JavaScript has dealt with it (`endHandled`).
-   */
-  endedAt?: number
   /** The latest failure's domain and code, which hold no address. Missing if there was none. */
   error?: string
 }

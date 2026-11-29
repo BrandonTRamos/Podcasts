@@ -1,0 +1,410 @@
+import { act, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { App } from './App'
+import type { EpisodeStateChange } from './services'
+import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
+import { chooseAction, chooseLibraryAction, openLibrary } from './test/ui'
+
+// The iPhone app's queue. Native code holds it, and moves on through it
+// whether or not JavaScript is running: these are what it is told, and what
+// the app does with what it reports.
+
+const owner = { email: 'owner@example.com', password: 'correct horse battery' }
+const show = { title: 'The Example Show', artworkUrl: 'https://cdn.example.com/show/artwork.jpg' }
+const first = {
+  title: 'Episode 1: The Beginning',
+  publishedAt: '2026-11-03T08:00:00.000Z',
+  durationSeconds: 2700,
+  enclosureUrl: 'https://media.example.com/show/ep1.mp3',
+}
+const second = {
+  title: 'Episode 2: The Sequel',
+  publishedAt: '2026-11-10T08:00:00.000Z',
+  durationSeconds: 3600,
+  enclosureUrl: 'http://media.example.com/show/ep2.mp3',
+}
+const third = {
+  title: 'Episode 3: The Finale',
+  publishedAt: '2026-11-12T08:00:00.000Z',
+  durationSeconds: 7200,
+  enclosureUrl: 'https://media.example.com/show/ep3.mp3',
+}
+
+type User = ReturnType<typeof userEvent.setup>
+type Phone = { data: FakeDataApi; native: FakeNativeBridge; device: FakeDevice }
+
+/** A backend holding one show with three episodes, with the owner signed in, and an iPhone. */
+async function setUp() {
+  const data = fakeDataApi()
+  const podcastId = data.seedPodcast('https://feeds.example.com/show.xml', show)
+  const [firstId, secondId, thirdId] = data.ingest(podcastId, [first, second, third])
+  await fakeAuth(owner).signIn(owner.email, owner.password)
+  return { data, podcastId, firstId, secondId, thirdId, native: new FakeNativeBridge(), device: new FakeDevice() }
+}
+
+/** Launches the app, or loads its page again. */
+function open({ data, native, device }: Phone) {
+  const services = fakeIphoneServices({ auth: fakeAuth(owner), data, native, device })
+  const { unmount } = render(<App services={services} />)
+  return { audio: native.audio, player: services.player, log: services.device.playbackLog, user: userEvent.setup(), unmount }
+}
+
+/** Launches the app, or loads its page again, and opens the show. */
+async function launch(phone: Phone) {
+  const app = open(phone)
+  await openShow(app.user)
+  return app
+}
+
+async function openShow(user: User) {
+  await openLibrary(user)
+  // The mini player names the show too.
+  const podcasts = await screen.findByRole('list', { name: 'Podcasts' })
+  await user.click(within(podcasts).getByRole('button', { name: /The Example Show/ }))
+  await screen.findByRole('list', { name: 'Episodes' })
+}
+
+function row(title: string) {
+  const list = screen.getByRole('list', { name: 'Episodes' })
+  return within(list).getAllByRole('listitem').find((item) => within(item).queryByRole('heading', { name: title }))!
+}
+
+const addToQueue = (user: User, title: string) => chooseAction(user, row(title), 'Add to queue')
+const playNext = (user: User, title: string) => chooseAction(user, row(title), 'Play next')
+
+/** The titles that native code has queued, in order. */
+const queued = ({ native }: Phone) => native.audio.queue.map(({ episode }) => episode.title)
+
+/** A change saved on another device. */
+const saveElsewhere = ({ data, podcastId }: { data: FakeDataApi; podcastId: string }, episodeId: string, change: EpisodeStateChange, at = Date.now()) =>
+  act(async () => void (await data.anotherDevice().saveEpisodeState(episodeId, podcastId, change, new Date(at).toISOString())))
+
+/** The app goes to the background, where JavaScript is stopped, or comes back. */
+function setVisibility({ native }: Phone, state: 'hidden' | 'visible') {
+  // Native code is told first, as it is on the phone.
+  native.audio.background(state === 'hidden')
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: state })
+  return act(async () => void document.dispatchEvent(new Event('visibilitychange')))
+}
+
+const at = (time: string) => Date.parse(`2026-11-29T${time}:00.000Z`)
+
+afterEach(() => {
+  Reflect.deleteProperty(document, 'visibilityState')
+  vi.useRealTimers()
+})
+
+describe('the queue native code holds', () => {
+  it('is the app’s, whenever an episode is added, moved or removed', async () => {
+    const phone = await setUp()
+    const { user } = await launch(phone)
+
+    await addToQueue(user, first.title)
+    await waitFor(() => expect(queued(phone)).toEqual([first.title]))
+    await addToQueue(user, second.title)
+    await waitFor(() => expect(queued(phone)).toEqual([first.title, second.title]))
+    await playNext(user, third.title)
+    await waitFor(() => expect(queued(phone)).toEqual([third.title, first.title, second.title]))
+
+    await user.click(screen.getByRole('button', { name: 'Queue' }))
+    const list = await screen.findByRole('list', { name: 'Queued episodes' })
+    await user.click(within(within(list).getAllByRole('listitem')[0]).getByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(queued(phone)).toEqual([first.title, second.title]))
+  })
+
+  it('has each episode’s saved position, artwork and titles, and an address that iOS allows', async () => {
+    const phone = await setUp()
+    await saveElsewhere(phone, phone.secondId, { positionSeconds: 1200 })
+    const { user } = await launch(phone)
+    await within(row(second.title)).findByText('40 min left')
+
+    await addToQueue(user, second.title)
+
+    await waitFor(() => expect(phone.native.audio.queue).toHaveLength(1))
+    expect(phone.native.audio.queue[0]).toMatchObject({
+      episode: {
+        id: phone.secondId,
+        title: second.title,
+        podcastTitle: show.title,
+        artworkUrl: show.artworkUrl,
+        enclosureUrl: 'https://media.example.com/show/ep2.mp3',
+      },
+      position: 1200,
+    })
+  })
+
+  it('follows what is changed on another device while the app is open', async () => {
+    const phone = await setUp()
+    const { user } = await launch(phone)
+    await addToQueue(user, first.title)
+    await addToQueue(user, second.title)
+
+    await saveElsewhere(phone, phone.firstId, { queueOrder: null })
+
+    await waitFor(() => expect(queued(phone)).toEqual([second.title]))
+  })
+
+  it('is given only once everything stored on the phone has been taken', async () => {
+    const phone = await setUp()
+    await saveElsewhere(phone, phone.firstId, { positionSeconds: 100, queueOrder: 1 }, Date.now() - 60_000)
+    const { firstId: episodeId, podcastId } = phone
+    phone.native.changes.store({ kind: 'position', at: Date.now(), episodeId, podcastId, position: 900 })
+    phone.native.changes.refuseReading = true
+
+    await launch(phone)
+    expect(await within(row(first.title)).findByText('Queued')).toBeInTheDocument()
+    expect(phone.native.audio.calls).not.toContain('setQueue')
+
+    phone.native.changes.refuseReading = false
+    await setVisibility(phone, 'visible')
+
+    await waitFor(() => expect(phone.native.audio.queue).toMatchObject([{ episode: { id: episodeId }, position: 900 }]))
+    expect(phone.native.audio.calls.filter((call) => call === 'setQueue')).toHaveLength(1)
+  })
+
+  it('is given again at the next chance if it could not be', async () => {
+    const phone = await setUp()
+    const { user } = await launch(phone)
+    phone.native.audio.refuseNext('setQueue')
+    await addToQueue(user, first.title)
+    expect(queued(phone)).toEqual([])
+
+    await setVisibility(phone, 'hidden')
+
+    expect(queued(phone)).toEqual([first.title])
+  })
+})
+
+/** Launches the app with the second and third episodes queued, and the first playing at 1:40. */
+async function launchAndPlay(phone: Phone) {
+  const app = await launch(phone)
+  await addToQueue(app.user, second.title)
+  await addToQueue(app.user, third.title)
+  await app.user.click(within(screen.getByRole('list', { name: 'Episodes' })).getByRole('button', { name: first.title }))
+  await act(async () => app.audio.playTo(100, 2700))
+  return app
+}
+
+const miniPlayer = () => screen.getByRole('region', { name: 'Mini player' })
+
+describe('when an episode ends', () => {
+  it('native code starts the next from its saved position, without JavaScript, and the app shows it on return', async () => {
+    const phone = await setUp()
+    await saveElsewhere(phone, phone.thirdId, { positionSeconds: 1200 })
+    const app = await launchAndPlay(phone)
+    const calls = app.audio.calls.length
+    await setVisibility(phone, 'hidden')
+
+    act(() => {
+      app.audio.playToEnd()
+      app.audio.playTo(5, 3600)
+      app.audio.playToEnd()
+    })
+    expect(app.audio.loaded).toMatchObject({ episode: { title: third.title }, status: 'waiting', position: 1200 })
+    act(() => app.audio.playTo(1260, 7200))
+    expect(app.audio.calls.slice(calls)).not.toContain('load')
+    expect(miniPlayer()).toHaveTextContent(first.title)
+
+    await setVisibility(phone, 'visible')
+
+    expect(miniPlayer()).toHaveTextContent(third.title)
+    expect(within(miniPlayer()).getByRole('button', { name: 'Pause' })).toBeInTheDocument()
+    await app.user.click(within(miniPlayer()).getByRole('button', { name: new RegExp(third.title) }))
+    expect(screen.getByRole('slider', { name: 'Seek' })).toHaveValue('1260')
+    expect(app.audio.calls.slice(calls)).not.toContain('load')
+  })
+
+  it('marks each played and takes each from the queue, with the times that happened', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(at('09:00'))
+    const phone = await setUp()
+    const app = await launchAndPlay(phone)
+    await setVisibility(phone, 'hidden')
+    vi.setSystemTime(at('10:00'))
+    act(() => {
+      app.audio.playToEnd()
+      app.audio.playTo(5, 3600)
+    })
+    vi.setSystemTime(at('11:00'))
+    act(() => app.audio.playToEnd())
+    // After one was done here, and before the other.
+    await saveElsewhere(phone, phone.firstId, { played: false, positionSeconds: 0 }, at('10:30'))
+    await saveElsewhere(phone, phone.secondId, { played: false, positionSeconds: 60 }, at('10:30'))
+    vi.setSystemTime(at('12:00'))
+
+    await setVisibility(phone, 'visible')
+
+    await waitFor(() => expect(app.audio.events).toEqual([]))
+    expect(phone.data.savedState(phone.firstId)).toMatchObject({ played: false, positionSeconds: 0 })
+    expect(phone.data.savedState(phone.secondId)).toMatchObject({ played: true, positionSeconds: 3600, queueOrder: null })
+    expect(phone.data.savedState(phone.thirdId)).toMatchObject({ played: false, queueOrder: null })
+    expect(queued(phone)).toEqual([])
+  })
+
+  it('stops there with nothing queued', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(at('09:00'))
+    const phone = await setUp()
+    const app = await launchAndPlay(phone)
+    await setVisibility(phone, 'hidden')
+    act(() => {
+      app.audio.playToEnd()
+      app.audio.playTo(5, 3600)
+      app.audio.playToEnd()
+      app.audio.playTo(5, 7200)
+      vi.setSystemTime(at('12:00'))
+      app.audio.playToEnd()
+    })
+
+    await setVisibility(phone, 'visible')
+
+    expect(miniPlayer()).toHaveTextContent(third.title)
+    expect(within(miniPlayer()).getByRole('button', { name: 'Play' })).toBeInTheDocument()
+    expect(phone.data.savedState(phone.thirdId)).toMatchObject({ played: true, positionSeconds: 7200 })
+  })
+})
+
+describe('skipping to the next episode', () => {
+  it('from the app is done by native code, and keeps the place in the one left', async () => {
+    const phone = await setUp()
+    const app = await launchAndPlay(phone)
+    const calls = app.audio.calls.length
+
+    // No screen has a button for it.
+    await act(async () => app.player.skipToNext())
+
+    expect(app.audio.calls.slice(calls)).toContain('next')
+    expect(app.audio.calls.slice(calls)).not.toContain('load')
+    expect(app.audio.loaded).toMatchObject({ episode: { title: second.title }, status: 'waiting', position: 0 })
+    expect(miniPlayer()).toHaveTextContent(second.title)
+    await waitFor(() => expect(phone.data.savedState(phone.firstId)).toMatchObject({ positionSeconds: 100, played: false }))
+    expect(phone.data.savedState(phone.secondId)).toMatchObject({ queueOrder: null })
+    expect(queued(phone)).toEqual([third.title])
+  })
+
+  it('from the app goes to the one just made next', async () => {
+    const phone = await setUp()
+    const app = await launchAndPlay(phone)
+    await saveElsewhere(phone, phone.thirdId, { queueOrder: 0.5 })
+
+    await act(async () => app.player.skipToNext())
+
+    expect(app.audio.loaded).toMatchObject({ episode: { title: third.title } })
+  })
+
+  it('from the lock screen while JavaScript is stopped stores that place, and shows on return', async () => {
+    const phone = await setUp()
+    const app = await launchAndPlay(phone)
+    await setVisibility(phone, 'hidden')
+    act(() => {
+      app.audio.playTo(900)
+      app.audio.useControl('next')
+    })
+    expect(phone.native.changes.stored).toMatchObject([{ kind: 'position', episodeId: phone.firstId, position: 900 }])
+
+    await setVisibility(phone, 'visible')
+
+    expect(miniPlayer()).toHaveTextContent(second.title)
+    expect(phone.data.savedState(phone.firstId)).toMatchObject({ positionSeconds: 900, played: false })
+    expect(phone.data.savedState(phone.secondId)).toMatchObject({ queueOrder: null })
+  })
+})
+
+describe('an episode that native code has taken from the queue', () => {
+  it('is not put back by a queue from before JavaScript knew', async () => {
+    const phone = await setUp()
+    const app = await launchAndPlay(phone)
+    await setVisibility(phone, 'hidden')
+    act(() => {
+      app.audio.playToEnd()
+      app.audio.playTo(5, 3600)
+      app.audio.useControl('next')
+    })
+
+    // As JavaScript starts again, what it was told before it was stopped can come first.
+    await saveElsewhere(phone, phone.firstId, { queueOrder: 9 })
+
+    expect(queued(phone)).toEqual([first.title])
+    await setVisibility(phone, 'visible')
+    expect(queued(phone)).toEqual([first.title])
+  })
+
+  it('is put back by being queued again', async () => {
+    const phone = await setUp()
+    const app = await launchAndPlay(phone)
+    phone.data.holdSaves()
+    await act(async () => app.player.skipToNext())
+    expect(queued(phone)).toEqual([third.title])
+    expect(app.audio.events).not.toEqual([])
+
+    await addToQueue(app.user, second.title)
+
+    await waitFor(() => expect(queued(phone)).toEqual([third.title, second.title]))
+  })
+
+  it('leaves the app’s queue though a page that iOS loaded again hears of it before it knows what is queued', async () => {
+    const phone = await setUp()
+    const app = await launchAndPlay(phone)
+    phone.native.endPage()
+    app.unmount()
+    act(() => app.audio.playToEnd())
+    const { observeQueue, observeEpisodeStates } = phone.data
+    const held: (() => void)[] = []
+    phone.data.observeQueue = (observer) => {
+      held.push(() => void observeQueue(observer))
+      return () => {}
+    }
+    phone.data.observeEpisodeStates = (podcastId, observer) => {
+      held.push(() => void observeEpisodeStates(podcastId, observer))
+      return () => {}
+    }
+
+    // iOS has cleared web storage, with the app's copy of the queue.
+    const next = open({ ...phone, device: new FakeDevice() })
+    await screen.findByRole('region', { name: 'Mini player' })
+    await act(async () => {})
+    await waitFor(() => expect(phone.data.savedState(phone.secondId)).toMatchObject({ queueOrder: null }))
+    await act(async () => held.forEach((arrives) => arrives()))
+
+    expect(miniPlayer()).toHaveTextContent(second.title)
+    await waitFor(() => expect(queued(phone)).toEqual([third.title]))
+    await waitFor(() => expect(next.audio.events).toEqual([]))
+  })
+
+  it('is heard of by the next page if the backend didn’t have it', async () => {
+    const phone = await setUp()
+    const app = await launchAndPlay(phone)
+    phone.data.goOffline()
+    phone.device.storage.full = true
+    await act(async () => app.audio.playToEnd())
+    phone.native.endPage()
+    app.unmount()
+    phone.data.goOnline()
+
+    await launch(phone)
+
+    await waitFor(() => expect(phone.data.savedState(phone.firstId)).toMatchObject({ played: true }))
+    await waitFor(() => expect(phone.data.savedState(phone.secondId)).toMatchObject({ queueOrder: null }))
+    await waitFor(() => expect(phone.native.audio.events).toEqual([]))
+    expect(queued(phone)).toEqual([third.title])
+  })
+})
+
+describe('signing out', () => {
+  it('empties the queue, and forgets what native code did', async () => {
+    const phone = await setUp()
+    const app = await launchAndPlay(phone)
+    phone.data.goOffline()
+    await act(async () => app.audio.playToEnd())
+    await openLibrary(app.user)
+
+    await chooseLibraryAction(app.user, 'Sign out')
+    await screen.findByRole('heading', { name: 'Sign in to TinCan' })
+    await act(async () => {})
+
+    expect(app.audio.loaded).toBeNull()
+    expect(app.audio.queue).toEqual([])
+    expect(app.audio.events).toEqual([])
+  })
+})
