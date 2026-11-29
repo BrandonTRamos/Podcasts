@@ -100,6 +100,8 @@ final class DownloadStore {
         case stored(bytes: Int64)
         case interrupted
         case failed(Download.Reason)
+        /// The records can't be read yet. Its whole file is kept for `check` to look at once they can.
+        case waiting
         /// The download has been removed, or the report is about an earlier try.
         case none
     }
@@ -171,6 +173,17 @@ final class DownloadStore {
     func check() throws -> [Finding] {
         var findings: [Finding] = []
         var all = try downloads()
+        let isWaiting = { (download: Download) in
+            download.isRemoved != true && (download.state == .downloading || download.state == .interrupted)
+        }
+
+        // What finished while the records couldn't be read is named after its try (`keep`).
+        for file in try storedFiles() where file.isAudio {
+            guard let download = all.first(where: { isWaiting($0) && $0.attempt == file.download }) else { continue }
+            let stored = folder.appending(path: "\(download.name).\(file.url.pathExtension)")
+            try delete(stored)
+            try FileManager.default.moveItem(at: file.url, to: stored)
+        }
         let files = try storedFiles()
 
         // Audio with a copy of its record beside it isn't left over: removing it would have deleted both. Not if it
@@ -197,10 +210,9 @@ final class DownloadStore {
             guard let removal = try? discard(download) else { continue }
             findings.append(.removed(episode: download.wanted.episode, removal))
         }
-        for download in kept ?? [] where download.state == .downloading || download.state == .interrupted {
+        for download in kept ?? [] where isWaiting(download) {
             let name = download.name
-            guard download.isRemoved != true,
-                  let audio = files.first(where: { $0.download == name && $0.isAudio && $0.size > 0 }) else { continue }
+            guard let audio = files.first(where: { $0.download == name && $0.isAudio && $0.size > 0 }) else { continue }
             protect(audio.url)
             hasStored(audio.url, size: audio.size, for: download)
             findings.append(.stored(episode: download.wanted.episode, bytes: audio.size))
@@ -322,7 +334,7 @@ final class DownloadStore {
     /// iOS has fetched this file, which it deletes once its report has been dealt with. A whole file is taken even from
     /// an earlier try: its report can come once another try has started.
     func finished(_ task: DownloadTask, file: URL, answer: DownloadAnswer) -> Outcome {
-        guard (try? downloads()) != nil else { return .failed(.other) }
+        guard (try? downloads()) != nil else { return keep(file, of: task, answer) ? .waiting : .failed(.other) }
         guard let download = find(task.episode), storedFile(of: download) == nil else { return .none }
         do {
             let size = Int64(try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
@@ -347,6 +359,18 @@ final class DownloadStore {
             guard isWanted(task) else { return .none }
             return fail(task, Failure(error).isOutOfSpace ? .noSpace : .other)
         }
+    }
+
+    /// Keeps a whole file under its try, as what its download is called isn't known. The record has that too.
+    private func keep(_ file: URL, of task: DownloadTask, _ answer: DownloadAnswer) -> Bool {
+        guard let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              case .whole(let ending) = answer.verdict(size: Int64(size)) else { return false }
+        let name = "\(task.attempt).\(ending)"
+        let kept = folder.appending(path: name)
+        guard DownloadRecords.download(ofFile: name) != nil,
+              (try? FileManager.default.moveItem(at: file, to: kept)) != nil else { return false }
+        protect(kept)
+        return true
     }
 
     /// iOS has given up on the task, or cancelled it, having fetched this much. `resumeData` is what it gave to go on

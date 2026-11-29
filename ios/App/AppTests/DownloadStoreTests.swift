@@ -436,7 +436,7 @@ final class DownloadStoreTests: XCTestCase {
         XCTAssertThrowsError(try store.remove("one"))
         XCTAssertNil(store.copy(of: "one"))
         XCTAssertEqual(store.newlyLost(), [])
-        XCTAssertEqual(try finish(DownloadTask(attempt: "a", episode: "one")), .failed(.other))
+        XCTAssertEqual(try finish(DownloadTask(attempt: "not-one-of-ours", episode: "one")), .failed(.other))
         XCTAssertEqual(try files(), before)
 
         // As once the phone has been unlocked.
@@ -648,6 +648,32 @@ final class DownloadStoreTests: XCTestCase {
         launch()
         XCTAssertEqual(findings, [])
         XCTAssertNotNil(store.copy(of: "two"))
+    }
+
+    func testOneThatFinishesWhileTheRecordsCannotBeReadIsKeptAndTakenUpOnceTheyCan() throws {
+        let wanted = try start("one")
+        let removed = try start("two")
+        _ = try store.remove("two")
+        try allow(0o000, at: records)
+        launch()
+        XCTAssertEqual(try finish(wanted), .waiting)
+        XCTAssertEqual(try finish(removed), .waiting)
+        XCTAssertEqual(try finish(try XCTUnwrap(DownloadTask("\(UUID().uuidString) one")), status: 404), .failed(.other))
+        // The app ends, and is launched again with them still unreadable.
+        launch()
+        XCTAssertEqual(try endings(wanted.attempt), ["mp3"])
+        XCTAssertTrue(protected.contains("\(wanted.attempt).mp3"))
+
+        try allow(0o600, at: records)
+        launch()
+        XCTAssertEqual(findings, [.stored(episode: "one", bytes: 1000), .deleted(files: 1, bytes: 1000)])
+        let copy = try XCTUnwrap(store.copy(of: "one"))
+        XCTAssertEqual(try Data(contentsOf: copy).count, 1000)
+        XCTAssertEqual(try endings(try download().name), ["mp3", "record"])
+        XCTAssertEqual(try files().count, 3)
+        launch()
+        XCTAssertEqual(findings, [])
+        XCTAssertEqual(store.copy(of: "one"), copy)
     }
 
     // MARK: - Writing

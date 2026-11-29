@@ -91,6 +91,7 @@ final class Downloader: NSObject, @unchecked Sendable {
 
     func start(_ wanted: Download.Wanted, _ answer: @escaping Answer) {
         queue.async {
+            self.check()
             answer(Result {
                 try self.startTask(for: wanted)
                 return try self.state()
@@ -100,6 +101,7 @@ final class Downloader: NSObject, @unchecked Sendable {
 
     func remove(_ episode: String, _ answer: @escaping Answer) {
         queue.async {
+            self.check()
             do {
                 if let removal = try self.store.remove(episode) { self.tell(of: removal, for: episode) }
             } catch {
@@ -151,7 +153,8 @@ final class Downloader: NSObject, @unchecked Sendable {
         fetchMissingArtwork()
     }
 
-    /// Checks the records against the files, once, as soon as the records can be read.
+    /// Checks the records against the files, once, as soon as the records can be read. Before that, nothing is started
+    /// or removed.
     private func check() {
         guard !hasChecked else { return }
         let findings: [DownloadStore.Finding]
@@ -190,9 +193,9 @@ final class Downloader: NSObject, @unchecked Sendable {
     private func matchTasks(then: @escaping () -> Void) {
         session.getAllTasks { tasks in
             self.queue.async {
+                self.check()
                 // With no records to go by, nothing is known to be unwanted.
                 if (try? self.store.downloads()) != nil {
-                    self.check()
                     self.match(tasks)
                     for episode in self.store.newlyLost() { self.record("download lost", about: episode) }
                     self.fetchMissingArtwork()
@@ -247,6 +250,8 @@ final class Downloader: NSObject, @unchecked Sendable {
         case .failed(let reason):
             let why: LogDetails = ["reason": .name(reason.rawValue)]
             record("download failed", about: name.episode, why + details)
+        case .waiting:
+            record("download finished, but the records can't be read yet", about: name.episode, details)
         case .none:
             return
         }
