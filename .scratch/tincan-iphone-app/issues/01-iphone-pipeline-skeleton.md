@@ -14,9 +14,9 @@
 - [ ] A push to `main` produces a signed build and uploads it to TestFlight
 - [ ] The owner can start a signed build by hand from `main` or a `ticket/*` branch; nothing on `pull_request` can reach the secrets
 - [ ] A scheduled build keeps a TestFlight build inside the 90-day expiry
-- [ ] Signing secrets are in the `iphone-release` environment, limited to `main` and `ticket/*`; nothing Apple-related is committed
-- [ ] The owner installs the build from TestFlight on the iPhone, opens it, signs in and sees the library
-- [ ] The web app's deploy still works and `npm run check` is green
+- [x] Signing secrets are in the `iphone-release` environment, limited to `main` and `ticket/*`; nothing Apple-related is committed
+- [x] The owner installs the build from TestFlight on the iPhone, opens it, signs in and sees the library
+- [x] The web app's deploy still works and `npm run check` is green
 - [ ] The README records how the iPhone pipeline works, what was done by hand, and how to renew the certificate and key when they expire
 - [ ] Recorded under `## Comments`: whether the native project can be synced on Linux or only on the runner, how the certificate was made without a Mac, how long a clean build takes, and how long from push to installable on the phone
 
@@ -132,3 +132,23 @@ The owner did stages 1 to 9 of `scripts/iphone/setup.sh`. Stage 10 then stopped 
 **Also found**: if no browser is open, `xdg-open` can start one and wait for it to close, which holds up the script. Open the browser first. That part is the wizard's library, so it is unchanged.
 
 **The app's name** in App Store Connect is "TinCan Podcasts BR", because "TinCan" was taken. On the home screen it is still "TinCan".
+
+### 2026-11-29: the first signed build, on the owner's iPhone
+
+**The web app**: after the merge (`307794b`), the live site had its `deployed-commit.txt` within 6 minutes. It had the right commit, and the hash of the live page. The owner tried the web app and reported that it seemed to be working. CI is green on that commit.
+
+**Setup**: the fixed script finished. It read back from GitHub the two branch limits and all six secrets, then turned signed builds on. The certificate and the profile expire on 2027-11-29. The owner backed up `~/.config/tincan-iphone/`.
+
+**The first build**: started by hand on `main`, [run 46269476409](https://github.com/BrandonTRamos/Podcasts/actions/runs/46269476409), build 2.1. Times are UTC.
+
+| Time | What |
+| --- | --- |
+| 13:49:19 | Started by hand |
+| 13:50:11 | Web code built and synced on Linux |
+| 13:51:05 | Signed |
+| 13:52:11 | Uploaded, with no errors |
+| 13:56 | Already installed from TestFlight, from the owner's screenshot |
+
+That is under 8 minutes from start to installed. When it could first be installed wasn't recorded, so this is an upper limit. The owner opened it, signed in and saw the library.
+
+**Still to check**: steps 7 and 8, so a build started from a `ticket/*` branch, one started by a push to `main`, a scheduled one, and the two later kinds of push. The time from push to installable still has to be measured with a push.
