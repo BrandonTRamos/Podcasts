@@ -440,6 +440,8 @@ final class QueuePlayer {
         if after != before || after != entries.count {
             record("queue changed", ["episodes": .whole(after), "left-out": .whole(entries.count - after)])
         }
+        // Its copy has been removed, and may take up its space for as long as it is open.
+        if let ahead, ahead.source.isCopy, storedCopy(of: ahead.item) == nil { removeFileAhead() }
         changed()
     }
 

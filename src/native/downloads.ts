@@ -33,6 +33,12 @@ export interface NativeDownloads {
 export interface NativeDownloadsState {
   /** Never lower than in an earlier state, so one that arrives late is known to be out of date. */
   version: number
+  /**
+   * iOS has had time to report on what ended while the app was away. Until
+   * then, a download that shows as interrupted, or that has nothing running,
+   * may yet turn out to have finished, or to have more to go on from.
+   */
+  settled: boolean
   /** Oldest download first. */
   downloads: NativeDownload[]
 }
@@ -42,11 +48,17 @@ export interface NativeDownload {
   episode: Episode
   /**
    * `downloading` includes waiting for the network, which iOS does by itself.
-   * iOS has given up on one that is `interrupted`.
+   * iOS has given up on one that is `interrupted`. One that is `lost` was
+   * downloaded, but its file has gone or is no longer whole.
    */
-  status: 'downloading' | 'interrupted' | 'downloaded' | 'failed'
+  status: 'downloading' | 'interrupted' | 'downloaded' | 'lost' | 'failed'
   /** How much has arrived. For one that is interrupted, how much of that iOS kept to go on from. */
   bytes: number
+  /**
+   * With `interrupted`: it was going on from what iOS had kept, and that
+   * proved to be no use. It isn't set again unless that happens again.
+   */
+  startAgain?: boolean
   /** Missing unless the host says how many bytes there are. */
   total?: number
   /** Where one that is downloaded is stored, for the player. It can change whenever the app is launched, so don't keep it. */
