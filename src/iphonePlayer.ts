@@ -89,8 +89,8 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
   let taken = new Set<string>()
   /** Those of them, and of any app before it, that the backend has answered: they are to be removed from the phone. */
   const answered = new Set<string>()
-  /** How many times changes have been forgotten. What was read before one may still have them. */
-  let timesForgotten = 0
+  /** Goes up whenever what is being read may be out of date: changes were forgotten, or JavaScript may have been stopped. */
+  let readingsOutdated = 0
   /** Runs out when an episode that had played has been silent for long enough to show as loading. */
   let graceTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -209,12 +209,12 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
   /**
    * Gives the app the changes stored on the phone that it hasn't had yet, each
    * with its own time. Each is removed from the phone once the backend has
-   * answered. Only then can the app's place for the episode be trusted, as
-   * before that it could be an older one than is stored.
+   * answered. Once the app has them all, its place for the episode can be
+   * taken up (`adopt`): until then, it could be older than one stored.
    */
   async function takeChanges() {
     const to = app
-    const forgotten = timesForgotten
+    const outdated = readingsOutdated
     if (!to) return
     let stored: StoredChanges
     try {
@@ -225,7 +225,7 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
     }
     if (app !== to) return
     if (stored.problem) log.record(`stored changes: ${stored.problem}`)
-    if (timesForgotten !== forgotten) return takeChanges()
+    if (readingsOutdated !== outdated) return takeChanges()
     removeChanges(stored.changes.map(({ id }) => id).filter((id) => answered.has(id)))
     for (const change of stored.changes) {
       // A later version of the app, since replaced by this one, may have stored kinds that this one doesn't know.
@@ -248,9 +248,14 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
     changes.remove({ ids }).catch((error: unknown) => log.record(`stored changes not removed: ${reason(error)}`))
   }
 
-  /** Moves a paused episode to its place as the app has it, if that has come from elsewhere. */
+  /**
+   * Moves a paused episode to its place as the app has it, if that has come
+   * from elsewhere. Not while the page is hidden: as JavaScript starts again,
+   * it is first given what was read before it was stopped.
+   */
   function adopt() {
     if (!app || waiting || !state.episode || state.playing || state.failed) return
+    if (document.visibilityState === 'hidden') return
     const position = app.resumeFrom(state.episode.id)
     if (position === null || position === knownPlace) return
     knownPlace = position
@@ -328,6 +333,7 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
    */
   function watchPage() {
     const visibilityChanged = () => {
+      if (document.visibilityState !== 'hidden') readingsOutdated++
       void takeChanges()
       if (document.visibilityState !== 'hidden') audio.getState().then(heard, () => {})
     }
@@ -436,7 +442,7 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
     adoptSavedPosition: () => whenJoined(() => void takeChanges()),
     stop: () => whenJoined(stop),
     forgetChanges(podcastId) {
-      timesForgotten++
+      readingsOutdated++
       if (podcastId === undefined) {
         // Even if it has not been joined yet, so this page doesn't know of anything loaded.
         forget()

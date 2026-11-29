@@ -335,6 +335,30 @@ describe('the place, while JavaScript is stopped', () => {
     expect(phone.native.changes.stored).toEqual([])
   })
 
+  // JavaScript can be given what it had asked for before or after it is told that the page shows again.
+  it.each(['before', 'after'])('is not given up for an older one from elsewhere, if what was read before JavaScript was stopped comes %s the page shows', async (when) => {
+    const phone = await setUp()
+    const app = await launchAndPlay(phone)
+    await act(async () => app.player.pause())
+    phone.native.changes.holdReads()
+    await setVisibility(phone, 'hidden')
+    await phone.saveElsewhere('09:30', 1200)
+    setTime('10:00')
+    act(() => {
+      app.audio.useControl('play')
+      app.audio.pauseByItself(900)
+    })
+    setTime('11:00')
+
+    if (when === 'before') await act(async () => phone.native.changes.releaseReads())
+    expect(app.audio.loaded).toMatchObject({ position: 900 })
+    await setVisibility(phone, 'visible')
+    await act(async () => phone.native.changes.releaseReads())
+
+    await waitFor(() => expect(phone.data.savedState(phone.firstId)).toMatchObject({ positionSeconds: 900 }))
+    expect(app.audio.loaded).toMatchObject({ status: 'paused', position: 900 })
+  })
+
   it('is saved on return with that time when the episode ended, so one marked unplayed elsewhere since stays so', async () => {
     const phone = await setUp()
     const app = await launchAndPlay(phone)

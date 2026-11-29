@@ -11,6 +11,18 @@ export class FakeNativeChanges {
   /** Told to the next page that reads the changes. */
   problem: string | undefined
   #made = 0
+  #heldReads: (() => void)[] | null = null
+
+  /** From now on, what is read is answered only on `releaseReads`, as when JavaScript is stopped meanwhile. */
+  holdReads() {
+    this.#heldReads = []
+  }
+
+  releaseReads() {
+    const held = this.#heldReads ?? []
+    this.#heldReads = null
+    held.forEach((answer) => answer())
+  }
 
   /** Native code stores a change. */
   store(change: NewChange) {
@@ -28,6 +40,9 @@ export class FakeNativeChanges {
           const { problem } = this
           this.problem = undefined
           return { changes: this.stored.map((change) => ({ ...change })), problem }
+        }).then(async (read) => {
+          if (this.#heldReads) await new Promise<void>((resolve) => this.#heldReads!.push(resolve))
+          return read
         }),
       remove: ({ ids }) =>
         answer(() => {
