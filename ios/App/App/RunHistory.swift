@@ -39,8 +39,8 @@ struct Run: Codable, Equatable {
     /// A crash is never guessed at: iOS may report one later (`CrashReports`).
     var howItEnded: (what: StaticString, details: LogDetails) {
         var details: LogDetails = [
-            "run": .name(id), "build": .version(build), "seen": .time(lastSeen),
-            "app": isInBackground ? "background" : "foreground", "was": .name(doing.rawValue)
+            "run": .run(id), "build": .version(build), "seen": .time(lastSeen),
+            "app": isInBackground ? "background" : "foreground", "was": .word(doing.word)
         ]
         if let position { details.add("t", .seconds(position)) }
         if let closed, lastSeen.timeIntervalSince(closed) < Self.longestAfterClosing {

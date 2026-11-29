@@ -422,6 +422,65 @@ describe('an episode that native code has taken from the queue', () => {
   })
 })
 
+describe('a page that iOS loads again beside the queue native code holds', () => {
+  /** The first episode plays, with the second and third queued, as iOS ends the page. Web storage has lost the app's copy of the queue. */
+  async function endPage() {
+    const phone = await setUp()
+    const app = await launchAndPlay(phone)
+    await waitFor(() => expect(queued(phone)).toEqual([second.title, third.title]))
+    phone.native.endPage()
+    app.unmount()
+    phone.device.storage.remove('copy:queue')
+    return phone
+  }
+
+  it('leaves it alone, with no network, until the app knows what is queued', async () => {
+    const phone = await endPage()
+    phone.data.goOffline()
+    const given = phone.native.audio.queuesGiven.length
+
+    const app = await launch(phone)
+    expect(miniPlayer()).toHaveTextContent(first.title)
+    // Part of the queue is no better than none of it.
+    await addToQueue(app.user, first.title)
+    await setVisibility(phone, 'hidden')
+
+    expect(phone.native.audio.queuesGiven.slice(given)).toEqual([])
+    act(() => app.audio.playToEnd())
+    expect(app.audio.loaded).toMatchObject({ episode: { title: second.title }, status: 'waiting' })
+
+    phone.data.goOnline()
+    await setVisibility(phone, 'visible')
+    // Where it was added goes by what the app knew then.
+    await waitFor(() => expect(queued(phone)).toEqual([first.title, third.title]))
+  })
+
+  it('empties it at once, if the app knows that nothing is queued', async () => {
+    const phone = await endPage()
+    await saveElsewhere(phone, phone.secondId, { queueOrder: null }, Date.now() + 1000)
+    await saveElsewhere(phone, phone.thirdId, { queueOrder: null }, Date.now() + 1000)
+
+    await launch(phone)
+
+    await waitFor(() => expect(queued(phone)).toEqual([]))
+  })
+
+  it('replaces it with what is added, if it has nothing left, though the rest isn’t known', async () => {
+    const phone = await endPage()
+    act(() => {
+      phone.native.audio.playToEnd()
+      phone.native.audio.playToEnd()
+    })
+    expect(queued(phone)).toEqual([])
+    phone.data.goOffline()
+
+    const app = await launch(phone)
+    await addToQueue(app.user, first.title)
+
+    await waitFor(() => expect(queued(phone)).toEqual([first.title]))
+  })
+})
+
 describe('a command given before the app has heard that native code moved on', () => {
   /** The first episode has ended, or been skipped, and the second is loaded at 20:00. The app still shows the first. */
   async function moveOnUnheard(how: (app: Awaited<ReturnType<typeof launchAndPlay>>) => void) {

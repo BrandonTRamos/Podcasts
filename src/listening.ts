@@ -59,6 +59,8 @@ export interface ListeningStore {
   watchQueue(): () => void
   /** Whether the watched queue has arrived. */
   queueStatus(): ListeningStatus
+  /** Resolves once the watched queue has arrived, from this device's copy or the backend. Until then, some may be missing. */
+  whenQueueKnown(): Promise<void>
   /** The queued episodes, in the order they will play. */
   queue(): Episode[]
   /** Queues the episode last, or first to play next. One already queued moves there. */
@@ -124,6 +126,19 @@ export function createListeningStore(
   function changed() {
     version++
     listeners.forEach((listener) => listener())
+  }
+
+  /** Resolves once this is so. */
+  function when(isSo: () => boolean): Promise<void> {
+    return new Promise((resolve) => {
+      const check = () => {
+        if (!isSo()) return
+        listeners.delete(check)
+        resolve()
+      }
+      listeners.add(check)
+      check()
+    })
   }
 
   /** Keeps the changes not yet saved on the device, with the details of any episode they queue. */
@@ -306,16 +321,7 @@ export function createListeningStore(
     get,
     update,
 
-    whenSaved: (episodeId) =>
-      new Promise((resolve) => {
-        const check = () => {
-          if (local.has(episodeId)) return
-          listeners.delete(check)
-          resolve()
-        }
-        listeners.add(check)
-        check()
-      }),
+    whenSaved: (episodeId) => when(() => !local.has(episodeId)),
 
     watch(podcastId) {
       const existing = watches.get(podcastId)
@@ -367,6 +373,7 @@ export function createListeningStore(
     },
 
     queueStatus: () => queueWatch.status,
+    whenQueueKnown: () => when(() => queueWatch.status === 'loaded'),
     queue: () => queued().map(({ episode }) => episode),
 
     enqueue(episode, where) {

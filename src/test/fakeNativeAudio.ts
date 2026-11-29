@@ -32,7 +32,7 @@ export class FakeNativeAudio {
   readonly #changes: FakeNativeChanges
   /** The place as last stored, or as loaded or adopted. */
   #storedPlace = 0
-  #eventsStored = 0
+  #finishedOrTaken = 0
 
   constructor(changes: FakeNativeChanges) {
     this.#changes = changes
@@ -199,7 +199,7 @@ export class FakeNativeAudio {
   /** A state from before the latest command arrives late. */
   reportLate(state: Partial<NativeLoaded>) {
     if (!this.loaded) throw new Error('Nothing is loaded')
-    const late = { command: 'an earlier command', loaded: { ...this.loaded, ...state }, eventsStored: this.#eventsStored }
+    const late = { ...this.#state(), command: 'an earlier command', loaded: { ...this.loaded, ...state } }
     this.#listeners.forEach((listener) => listener(late))
   }
 
@@ -267,7 +267,7 @@ export class FakeNativeAudio {
 
   #store(event: Exclude<NewChange, { kind: 'position' }>) {
     this.#changes.store(event)
-    this.#eventsStored++
+    this.#finishedOrTaken++
   }
 
   /** Stores the place, if it has moved. Nothing is stored for a failed episode. */
@@ -294,6 +294,11 @@ export class FakeNativeAudio {
   }
 
   #state(): NativeAudioState {
-    return { command: this.#command, loaded: this.loaded ? { ...this.loaded } : undefined, eventsStored: this.#eventsStored }
+    return {
+      command: this.#command,
+      loaded: this.loaded ? { ...this.loaded } : undefined,
+      finishedOrTaken: this.#finishedOrTaken,
+      queued: this.queue.length,
+    }
   }
 }

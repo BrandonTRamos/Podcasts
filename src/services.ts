@@ -449,6 +449,11 @@ export interface PlayerApp {
    */
   whenSaved(episodeId: string): Promise<void>
   /**
+   * Resolves once the app knows what is queued. Until then, what it tells
+   * `setUpcoming` may lack some of the queue, or all of it.
+   */
+  whenQueueKnown(): Promise<void>
+  /**
    * Where the episode is to open, in seconds, by every change the app has been
    * given so far, or null to open it at the start. Answers at once.
    */

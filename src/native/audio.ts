@@ -121,7 +121,9 @@ export interface NativeAudioState {
    * queue, since the app started. When this changes, there is a new one to take
    * (`NativeChanges.read`).
    */
-  eventsStored: number
+  finishedOrTaken: number
+  /** How many episodes are in the queue that native code holds, whichever page gave it. */
+  queued: number
 }
 
 export interface NativeLoaded {

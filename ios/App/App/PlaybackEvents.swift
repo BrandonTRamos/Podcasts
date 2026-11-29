@@ -3,6 +3,32 @@ import Foundation
 /// What the loaded episode is doing, as JavaScript is told it (`NativeLoaded` in `src/native/audio.ts`).
 enum PlaybackStatus: String, Codable {
     case paused, waiting, playing, failed
+
+    /// In the playback log.
+    var word: StaticString {
+        switch self {
+        case .paused: return "paused"
+        case .waiting: return "waiting"
+        case .playing: return "playing"
+        case .failed: return "failed"
+        }
+    }
+}
+
+/// Tells how far an episode has really played on, from where it is seen to be. Each use of it starts afresh at times
+/// of its own.
+struct PlayedOn {
+    /// A position further on than this from the last, in seconds, is a move, not playback.
+    private static let longestTick = 5.0
+
+    private var last: Double?
+
+    /// It is playing, and has got to here. Returns how far it has played since the last time, or nil if it hasn't.
+    mutating func played(to position: Double) -> Double? {
+        let moved = last.map { position - $0 } ?? 0
+        last = position
+        return moved > 0 && moved < Self.longestTick ? moved : nil
+    }
 }
 
 /// Tells when playback starts, pauses, stalls and recovers, for a line each
@@ -24,8 +50,6 @@ struct PlaybackEvents {
     /// How many failures and how many tries get a line, until it plays again. With no network they can go on for
     /// hours, which would leave no room in the log for what came before.
     private static let mostTries = 5
-    /// A position further on than this from the last is a move, not playback.
-    private static let longestTick = 5.0
 
     private var status = PlaybackStatus.paused
     /// It has played, and not been paused since.
@@ -34,7 +58,7 @@ struct PlaybackEvents {
     private var canStall = false
     /// When it stalled or failed, if it hasn't played since.
     private var silentSince: Date?
-    private var lastPosition: Double?
+    private var playedOn = PlayedOn()
     private var failures = 0
     private var retries = 0
 
@@ -69,15 +93,13 @@ struct PlaybackEvents {
     mutating func stalled(at date: Date) -> Event? {
         guard hasStarted, canStall, silentSince == nil else { return nil }
         silentSince = date
-        lastPosition = nil
+        playedOn = PlayedOn()
         return .stalled
     }
 
     /// It is playing, and has got to here.
     mutating func played(to position: Double, at date: Date) -> Event? {
-        let moved = lastPosition.map { position - $0 } ?? 0
-        lastPosition = position
-        guard moved > 0, moved < Self.longestTick else { return nil }
+        guard playedOn.played(to: position) != nil else { return nil }
         canStall = true
         // Its status needn't have changed when it stalled.
         return recovered(at: date)
@@ -86,7 +108,7 @@ struct PlaybackEvents {
     /// The listener has moved it.
     mutating func moved() {
         canStall = false
-        lastPosition = nil
+        playedOn = PlayedOn()
         // Whatever happens next says nothing about the place where it stalled.
         if silentSince != nil { hasStarted = false }
         silentSince = nil

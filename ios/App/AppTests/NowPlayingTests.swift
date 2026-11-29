@@ -43,11 +43,4 @@ final class NowPlayingTests: XCTestCase {
         let end = shown(at: 2700, feedDuration: 2700)
         XCTAssertFalse(end.isOff(from: shown(at: 2760, feedDuration: 2700), after: 60))
     }
-
-    func testAMoveStopsAtTheStartAndAtTheEndIfItIsKnown() {
-        XCTAssertEqual(NowPlaying.within(-5, length: 2712), 0)
-        XCTAssertEqual(NowPlaying.within(1800, length: 2712), 1800)
-        XCTAssertEqual(NowPlaying.within(2730, length: 2712), 2712)
-        XCTAssertEqual(NowPlaying.within(2730, length: nil), 2730)
-    }
 }

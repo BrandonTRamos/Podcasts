@@ -222,6 +222,7 @@ export function SignedInApp({
     takenFromQueue: ({ id, podcastId }, changedAt) => listening.update(id, podcastId, { queueOrder: null }, changedAt),
     localCopyOf: downloads.localCopy,
     whenSaved: listening.whenSaved,
+    whenQueueKnown: listening.whenQueueKnown,
     resumeFrom: (episodeId) => resumePosition(listening.get(episodeId)),
   })
   const loaded = playerState.episode

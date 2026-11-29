@@ -5,8 +5,11 @@ import Foundation
 /// passes on what is asked and what changes: nothing that must happen while
 /// the phone is locked depends on JavaScript.
 ///
-/// This outlasts the page. When iOS ends the web process, Capacitor takes away
-/// the listeners and loads the page again, while this and the player carry on.
+/// The player outlasts this, as well as the page. When iOS ends the web
+/// process, Capacitor takes away the listeners and loads the page again, while
+/// this and the player carry on. When iOS takes the window's memory back, this
+/// goes too, and the next window has another that joins the same player
+/// (`AudioCommands`).
 @objc(AudioPlugin)
 public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "AudioPlugin"
@@ -25,34 +28,46 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "getState", returnType: CAPPluginReturnPromise)
     ]
 
-    /// Made when first used, as it takes over the lock screen's controls. Use it on the main queue only.
-    @MainActor private lazy var player: QueuePlayer = {
+    /// The one player there is, for as long as the app runs: whatever becomes of its window, audio plays on, and the
+    /// lock screen has one set of controls. It is made when first used, as it takes those over. Use it on the main
+    /// queue only.
+    @MainActor private static let player: QueuePlayer = {
         let player = QueuePlayer(log: .shared, changes: .shared, downloads: .shared)
-        player.onChange = { [weak self] in
-            guard let self else { return }
-            self.notifyListeners("state", data: self.state)
-        }
+        player.onChange = { AudioPlugin.commands.plugin?.tellOfChange() }
         return player
     }()
 
-    /// The last command taken up, whichever page gave it.
-    @MainActor private var command: String?
+    /// Outlasts this as the player does, so that the next page is told of the last command too.
+    @MainActor private static var commands = AudioCommands<AudioPlugin>()
 
-    @MainActor private var state: [String: Any] {
+    @MainActor private static var state: [String: Any] {
         var state = player.state
-        if let command { state["command"] = command }
+        if let command = commands.last { state["command"] = command }
         return state
+    }
+
+    /// Capacitor calls this as the window is made, before its page loads.
+    override public func load() {
+        // Every call from the page also goes by the main queue, so this comes first.
+        DispatchQueue.main.async { AudioPlugin.commands.connect(self) }
+    }
+
+    @MainActor private func tellOfChange() {
+        notifyListeners("state", data: AudioPlugin.state)
     }
 
     @objc func load(_ call: CAPPluginCall) {
         let copy = Self.copy(call.getString("localCopy"))
         guard let item = call.getObject("episode").flatMap({ Self.item($0, copy: copy) }),
               let position = call.getDouble("position") else {
-            call.reject("Loading needs a position, and an episode with an id, a podcastId, a title and an enclosureUrl")
+            call.reject(
+                "Loading needs a position, and an episode with an id, a podcastId, a title and an enclosureUrl",
+                "INVALID"
+            )
             return
         }
         let play = call.getBool("play") ?? false
-        perform(call) { $0.load(item, at: position, play: play) }
+        perform("load", call) { $0.load(item, at: position, play: play) }
     }
 
     /// Nil if it lacks something. One whose address is not valid is loaded all the same, and fails as any file that
@@ -70,7 +85,7 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func setQueue(_ call: CAPPluginCall) {
         guard let queue = call.getArray("queue", JSObject.self), let known = call.getArray("known", String.self) else {
-            call.reject("No queue, or no IDs of the stored changes that it takes account of")
+            call.reject("No queue, or no IDs of the stored changes that it takes account of", "INVALID")
             return
         }
         let entries = queue.compactMap { entry -> UpcomingQueue<QueuePlayer.Item>.Entry? in
@@ -81,66 +96,66 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         // Not with one left out: the one after it would play in its place.
         guard entries.count == queue.count else {
-            call.reject("Each in the queue needs what loading one does")
+            call.reject("Each in the queue needs what loading one does", "INVALID")
             return
         }
-        perform(call) { $0.setQueue(entries, known: Set(known)) }
+        perform("setQueue", call) { $0.setQueue(entries, known: Set(known)) }
     }
 
     @objc func next(_ call: CAPPluginCall) {
-        perform(call) { $0.next(by: "app") }
+        performForEpisode("next", call) { $0.next(by: "app") }
     }
 
     @objc func play(_ call: CAPPluginCall) {
         let copy = Self.copy(call.getString("localCopy"))
-        perform(call) {
+        performForEpisode("play", call) {
             $0.setCopy(copy)
             $0.play(by: "app")
         }
     }
 
     @objc func pause(_ call: CAPPluginCall) {
-        perform(call) { $0.pause(by: "app") }
+        performForEpisode("pause", call) { $0.pause(by: "app") }
     }
 
     @objc func seek(_ call: CAPPluginCall) {
         guard let position = call.getDouble("position") else {
-            call.reject("No position")
+            call.reject("No position", "INVALID")
             return
         }
-        perform(call) { $0.seek(to: position) }
+        performForEpisode("seek", call) { $0.seek(to: position) }
     }
 
     @objc func adopt(_ call: CAPPluginCall) {
         guard let position = call.getDouble("position") else {
-            call.reject("No position")
+            call.reject("No position", "INVALID")
             return
         }
-        perform(call) { $0.adopt(position) }
+        performForEpisode("adopt", call) { $0.adopt(position) }
     }
 
     @objc func setSpeed(_ call: CAPPluginCall) {
         guard let speed = call.getDouble("speed") else {
-            call.reject("No speed")
+            call.reject("No speed", "INVALID")
             return
         }
-        perform(call) { $0.setSpeed(Float(speed)) }
+        perform("setSpeed", call) { $0.setSpeed(Float(speed)) }
     }
 
     @objc func setSkip(_ call: CAPPluginCall) {
         guard let back = call.getDouble("back"), let forward = call.getDouble("forward") else {
-            call.reject("Skipping needs how many seconds to go back, and forward")
+            call.reject("Skipping needs how many seconds to go back, and forward", "INVALID")
             return
         }
-        perform(call) { $0.setSkips(back: back, forward: forward) }
+        perform("setSkip", call) { $0.setSkips(back: back, forward: forward) }
     }
 
     @objc func stop(_ call: CAPPluginCall) {
-        perform(call) { $0.stop() }
+        perform("stop", call, for: call.getString("episodeId")) { $0.stop() }
     }
 
     @objc func getState(_ call: CAPPluginCall) {
-        DispatchQueue.main.async { call.resolve(self.state) }
+        DispatchQueue.main.async { call.resolve(AudioPlugin.state) }
     }
 
     /// Where JavaScript says that the episode's stored copy is.
@@ -148,14 +163,39 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
         address.flatMap { URL(string: $0) }.flatMap { $0.isFileURL ? $0 : nil }
     }
 
-    /// Does the command on the main queue, then answers with the state. Capacitor
-    /// calls this on one queue, so commands are done in the order given.
-    private func perform(_ call: CAPPluginCall, _ action: @escaping @MainActor (QueuePlayer) -> Void) {
+    /// Does a command that is for one episode alone, which it has to name.
+    private func performForEpisode(
+        _ name: StaticString, _ call: CAPPluginCall, _ action: @escaping @MainActor (QueuePlayer) -> Void
+    ) {
+        guard let episode = call.getString("episodeId") else {
+            call.reject("No episodeId", "INVALID")
+            return
+        }
+        perform(name, call, for: episode, action)
+    }
+
+    /// Does the command on the main queue, unless it is for an episode that isn't loaded (`AudioCommands`), then
+    /// answers with the state. Capacitor calls this on one queue, so commands are done in the order given.
+    private func perform(
+        _ name: StaticString, _ call: CAPPluginCall, for episode: String? = nil,
+        _ action: @escaping @MainActor (QueuePlayer) -> Void
+    ) {
         let command = call.getString("command")
         DispatchQueue.main.async {
-            self.command = command
-            action(self.player)
-            call.resolve(self.state)
+            let player = AudioPlugin.player
+            let loaded = player.loadedId
+            switch AudioPlugin.commands.take(command, from: self, for: episode, loaded: loaded) {
+            case .act:
+                action(player)
+            case .passOver:
+                PlaybackLog.shared.record(
+                    "not done, as another episode is loaded", about: .episode(episode), ["command": .word(name)]
+                )
+            case .refuse:
+                call.reject("A newer window has the player", "REPLACED")
+                return
+            }
+            call.resolve(AudioPlugin.state)
         }
     }
 }

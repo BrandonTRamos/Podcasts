@@ -27,20 +27,20 @@ public class PlaybackLogPlugin: CAPPlugin, CAPBridgedPlugin {
             }
             call.resolve(["log": log, "lines": given])
         } catch {
-            call.reject("The lines can't be read")
+            call.reject("The lines can't be read", "LOG_FILE")
         }
     }
 
     @objc func stored(_ call: CAPPluginCall) {
         guard let log = call.getString("log"), let number = call.getInt("through") else {
-            call.reject("Needs a log, and the number of its last line stored")
+            call.reject("Needs a log, and the number of its last line stored", "INVALID")
             return
         }
         do {
             try PlaybackLog.shared.stored(log: log, through: number)
             call.resolve()
         } catch {
-            call.reject("The lines can't be changed")
+            call.reject("The lines can't be changed", "LOG_FILE")
         }
     }
 }

@@ -127,7 +127,7 @@ final class StoredChanges {
         do {
             insert(Entry(change: change, line: try JSONEncoder().encode(change), isWritten: false))
         } catch {
-            failed("a listening change was not made", error)
+            failed("listening change not made", error)
         }
         if isRead { write() }
     }
@@ -177,7 +177,7 @@ final class StoredChanges {
         for line in contents.split(separator: 0x0A) {
             let line = Data(line)
             guard let change = try? JSONDecoder().decode(Change.self, from: line) else {
-                report("a listening change was cut short", nil)
+                report("listening change cut short", nil)
                 continue
             }
             // Written again, as it wasn't certain that it had been the first time.

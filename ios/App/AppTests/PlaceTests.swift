@@ -213,4 +213,54 @@ final class PlaceTests: XCTestCase {
         _ = place.move(to: 600, fit: .known, at: after(1))
         XCTAssertEqual(place.end(at: noon, length: 1671), .elsewhere)
     }
+
+    // MARK: - Whether to play on after an end
+
+    func testPlaysOnAfterAnEndWhileItWasWanted() {
+        XCTAssertTrue(Place.End.isToPlayOn(isWanted: true, pausedItself: nil, endedAt: noon))
+    }
+
+    func testPlaysOnThoughThePlayerSaidThatItPausedAsItEnded() {
+        for seconds in [-0.5, 0, 0.5] {
+            XCTAssertTrue(Place.End.isToPlayOn(isWanted: false, pausedItself: after(seconds), endedAt: noon))
+        }
+    }
+
+    func testStaysPausedAfterAnyOtherPause() {
+        // The listener, an interruption or a lost output.
+        XCTAssertFalse(Place.End.isToPlayOn(isWanted: false, pausedItself: nil, endedAt: noon))
+        XCTAssertFalse(Place.End.isToPlayOn(isWanted: false, pausedItself: after(-5), endedAt: noon))
+    }
+
+    // MARK: - Places and lengths
+
+    func testAMoveStopsAtTheStartAndAtTheEndIfItIsKnown() {
+        XCTAssertEqual(Place.within(-5, length: 2712), 0)
+        XCTAssertEqual(Place.within(1800, length: 2712), 1800)
+        XCTAssertEqual(Place.within(2730, length: 2712), 2712)
+        XCTAssertEqual(Place.within(2730, length: nil), 2730)
+    }
+
+    func testThePlaceIsKeptAsItIsUnlessItIsAtOrPastTheFilesEnd() {
+        XCTAssertEqual(Place.fitting(1500, length: 1671), 1500)
+        XCTAssertEqual(Place.fitting(1670.9, length: 1671), 1670.9)
+        // It was in the last seconds of a file that is 28 s longer.
+        XCTAssertEqual(Place.fitting(1690, length: 1671), 1666)
+        XCTAssertEqual(Place.fitting(1671, length: 1671), 1666)
+        XCTAssertEqual(Place.fitting(10, length: 3), 0)
+    }
+
+    func testThePlaceIsKeptIfTheLengthIsNotKnown() {
+        XCTAssertEqual(Place.fitting(1690, length: .nan), 1690)
+        XCTAssertEqual(Place.fitting(1690, length: .infinity), 1690)
+        XCTAssertEqual(Place.fitting(1690, length: 0), 1690)
+    }
+
+    func testAPlaceWhereTheFileEndedAtOnceIsBroughtBackWhateverItsLength() {
+        // Its length wasn't known, or was a guess that was too long.
+        XCTAssertEqual(Place.broughtBack(1690, length: .nan), 1685)
+        XCTAssertEqual(Place.broughtBack(1690, length: 3400), 1685)
+        XCTAssertEqual(Place.broughtBack(1690, length: 1671), 1666)
+        XCTAssertEqual(Place.broughtBack(2, length: 1671), 0)
+    }
 }

@@ -5,8 +5,8 @@ protocol QueueItem {
     var id: String { get }
 }
 
-/// The upcoming queue, and what follows from it when an episode ends, is
-/// skipped or fails. `QueuePlayer` does it. Nothing here waits for JavaScript,
+/// The upcoming queue, and which episode follows when one ends, is skipped or
+/// fails. `QueuePlayer` does the playing. Nothing here waits for JavaScript,
 /// which gives the whole queue again whenever it changes.
 ///
 /// JavaScript may have made a queue before it heard what was taken from the
@@ -26,15 +26,12 @@ struct UpcomingQueue<Item: QueueItem> {
         var position: Double
     }
 
-    /// How long before the end, in seconds of listening, the next file may be loaded ahead. Earlier, it would often be
+    /// How long before the end, in seconds of listening, the next file may be fetched ahead. Earlier, it would often be
     /// for nothing, and the address that a host redirects to can stop working by the time it plays.
-    private static var loadsAheadFor: Double { 120 }
-    /// The player can say that it has paused just before it says that the episode has ended, or just after. A pause
-    /// within this many seconds of the end, with no other known cause, was the end's.
-    private static var pauseAtEnd: TimeInterval { 1 }
+    private static var fetchesAheadFor: Double { 120 }
 
     private(set) var entries: [Entry] = []
-    /// The next episode, if its file failed when it was loaded ahead.
+    /// The next episode, if its file failed when it was fetched ahead.
     private var failedId: String?
 
     /// This is the queue now, as JavaScript has it, without those that it doesn't know were taken, by their IDs.
@@ -73,34 +70,23 @@ struct UpcomingQueue<Item: QueueItem> {
         entries.removeAll { $0.item.id == id }
     }
 
-    // MARK: - After an end
+    // MARK: - Fetching the next one ahead
 
-    /// Whether the next one is to play now that this one has ended, rather than be loaded and left paused.
-    ///
-    /// `pausedItself` is when the player last paused with nobody here asking, if no cause is known yet. At the end
-    /// it pauses by itself, which says nothing against the next. Any other pause does: the listener's, an
-    /// interruption's, or one for a lost output.
-    static func playsNext(isWanted: Bool, pausedItself: Date?, endedAt: Date) -> Bool {
-        isWanted || pausedItself.map { abs(endedAt.timeIntervalSince($0)) <= pauseAtEnd } ?? false
-    }
-
-    // MARK: - Loading the next one ahead
-
-    /// The episode whose file is to be loaded now, so that it can start as soon as the one loaded ends. That one is
+    /// The episode whose file is to be fetched now, so that it can start as soon as the one loaded ends. That one is
     /// here, has this length if it is known, and plays at this speed.
     func ahead(of loaded: String, position: Double, length: Double?, speed: Double) -> Entry? {
         guard let next = next(after: loaded), next.item.id != failedId else { return nil }
         guard let length else { return next }
-        return length - position <= Self.loadsAheadFor * speed ? next : nil
+        return length - position <= Self.fetchesAheadFor * speed ? next : nil
     }
 
-    /// The next one's file failed when it was loaded ahead. It isn't loaded ahead again and again.
+    /// The next one's file failed when it was fetched ahead. It isn't fetched again and again.
     mutating func failedAhead(_ id: String) {
         failedId = id
     }
 
     /// Something has changed that may have made it fail, such as the network.
-    mutating func mayLoadAheadAgain() {
+    mutating func mayFetchAheadAgain() {
         failedId = nil
     }
 }
