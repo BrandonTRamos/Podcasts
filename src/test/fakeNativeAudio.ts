@@ -19,6 +19,7 @@ export class FakeNativeAudio {
   #inBackground = false
   #listeners = new Set<(state: NativeAudioState) => void>()
   #failNext: string | null = null
+  #refuseAudio = false
   readonly #changes: FakeNativeChanges
   /** The place as last stored, or as loaded or adopted. */
   #storedPlace = 0
@@ -52,6 +53,10 @@ export class FakeNativeAudio {
       play: ({ command: id }) =>
         command('play', id, () => {
           if (!this.loaded) return
+          if (this.#refuseAudio) {
+            this.#refuseAudio = false
+            return this.#change({ status: 'paused' })
+          }
           if (this.loaded.position === this.loaded.duration) this.loaded.position = 0
           this.#change({ status: 'waiting', endedAt: undefined })
         }),
@@ -102,6 +107,11 @@ export class FakeNativeAudio {
     this.#report({ status: 'paused', position })
   }
 
+  /** Native code plays on by itself, from where it is, as iOS says to after an interruption. No sound comes out yet. */
+  carryOn() {
+    this.#report({ status: 'waiting' })
+  }
+
   /**
    * A control is used on the lock screen, or a button on headphones. Native
    * code acts on it alone, and JavaScript hears only of what that changed.
@@ -133,6 +143,11 @@ export class FakeNativeAudio {
   /** The next call of this name is not done, and rejects. */
   refuseNext(name: 'load' | 'play' | 'pause' | 'seek') {
     this.#failNext = name
+  }
+
+  /** iOS refuses the audio the next time that the listener plays, as during a call. The command is taken up. */
+  refuseAudio() {
+    this.#refuseAudio = true
   }
 
   /** A state from before the latest command arrives late. */
