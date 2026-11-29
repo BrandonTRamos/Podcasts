@@ -42,6 +42,15 @@ final class RecoveryTests: XCTestCase {
         }
     }
 
+    func testKeepsTryingOneThatItMovedOnToWhileTheNetworkIsAtFaultThoughItNeverGotGoing() {
+        var recovery = Recovery()
+        recovery.isMovedOnTo = true
+        for wait in [1, 4, 10, 30, 30] as [TimeInterval] {
+            XCTAssertEqual(recovery.failed(wanted: true, network: true), .tryAgain(after: wait))
+        }
+        XCTAssertEqual(recovery.failed(wanted: true, network: false), .giveUp)
+    }
+
     func testStartsItsTriesAgainOnceTheFileHasSettled() {
         var recovery = gotGoing()
         _ = recovery.failed(wanted: true, network: false)
