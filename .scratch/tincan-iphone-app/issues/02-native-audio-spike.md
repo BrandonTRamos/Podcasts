@@ -233,3 +233,21 @@ Build 5.1. The stored file was check A's first item, which the screen gave as 26
 
 **Still open**: the title on the lock screen, the owner's verdict on question 4, and whether the spike passes.
 
+### 2026-11-29: check C, second try: it starts while locked
+
+This replaces the result of the first try above. Build 5.1, with another item not played or stored here before, after TinCan was swiped away and opened again. The button was tapped once. As before, the owner was asked to use mobile data, which the records can't show. The times are in seconds from the tap (15:04:21.5 UTC), from the native records.
+
+| Seconds | What |
+| --- | --- |
+| 0.02 | Told to play. Nothing loaded yet |
+| 1.27 | **Locked**, and in the background 0.1 s later |
+| 2.45 | Ready, still waiting for enough to play |
+| 3.66 | **Playing** |
+| 56.71 | Unlocked |
+
+- **It started 2.4 s after the lock**, while the item was still loading when the phone was locked. The regular records then show it playing on until the unlock, 55 s after the lock, with no errors or stalls. The owner sent these records without saying what was heard.
+- **The report says UNCLEAR** ("the phone was unlocked, or the app was back, too soon"). That is the fault described under check A: it took the brief "active" as coming back. The times above settle it.
+- **Not shown**: an item that takes much longer to load, such as on a poor connection. This one took 3.7 s, and it is one try. Ticket 16 has the same check for the finished app.
+- **Question 3 again**: JavaScript wrote nothing from before the lock until the app came back, 63 s after it left.
+- **Check E again**: the results of every earlier check survived swiping TinCan away once more.
+
