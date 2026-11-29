@@ -172,3 +172,30 @@ Leaving the phone locked and untouched for 65 minutes was not practical for the 
 
 **Where the checks are**: steps 1 to 3 are done. Build 5.1 (`85203c7`) is installed, and its times are in the pull request's description. TestFlight's Automatic Updates was on and is now off. Next is step 4. Commits after `85203c7` change only documents and the setup script, nothing in the app. So build 5.1 is still the one to test, and no new signed build is needed for them. The test screen's button is still called "Start: an hour locked", but it plays only as many minutes of the first item as are set.
 - **Cloud builds**: pushing this change makes one more unsigned build, the tenth cloud build. It changes only documents and the setup script, so it needs no push to phone time.
+
+### 2026-11-29: check A on the owner's iPhone
+
+Build 5.1, iOS 27.2.1, over Wi-Fi, with Bluetooth headphones or a speaker. The items were two public podcast episodes of 28 and 41 minutes, pasted as `https` addresses that redirect three or four times. Times are UTC, from the native records that the owner copied out.
+
+| Time | What |
+| --- | --- |
+| 14:49:07.9 | Told to play, one minute from the end of the first item |
+| 14:49:08.4 | Playing |
+| 14:49:12.9 | Locked, and the app in the background. Unlocked 0.7 s later, and locked again at 14:49:15.2 |
+| 14:50:09.1 | The first item ended and the second started by itself, locked, with 0.0 s of silence |
+| 14:50:34.2 | Unlocked |
+| 14:50:47.0 and 14:50:51.6 | Pause, then play, from the lock screen (or the headphones: the records can't tell them apart) |
+| 14:51:28.5 | Paused from outside the app again |
+| 14:51:29.4 | Back in the app |
+
+- **Question 1**: the second item started by itself with the phone locked. The owner says that everything looked good, that the second item started, and that pause and play worked. There were no errors. Audio played on through all 2:16 in the background, except for the pauses above.
+- **Shorter than asked**: the longest unbroken lock was **79 s**, not about two minutes. It began 2.3 s after the phone was first locked, because of the early unlock, and the second item had played for 25 s when it ended. The report says 0:59 as it counts only between regular records, so it just misses the "more than a minute" in step 11. The early unlock is also one that step 11 says should not be there. Whether this is enough is the owner's decision. The agent's view is that it needs no repeat: the item changed 54 s into that lock.
+- **Question 3**: JavaScript **stopped at once**. Its last timestamp was 0.2 s after the app went to the background. It wrote nothing more until the app came back, 2:16 later, while native audio played. The spec's assumption holds.
+- **Not stated by the owner yet**: the title on the lock screen.
+- **Time C, exactly**: build 5.1 first launched at 14:25:33.7, so B to C was 6 min 51 s. The description of the pull request has the upper limit.
+
+**Two faults in the test screen, which is thrown away**
+
+- **The "First sound" line can't be trusted.** The report expects iOS to report the lock some seconds after the app leaves. On this phone the lock came first, then inactive, active and inactive again within 0.1 s, and then the background. The report took the lock as the moment of leaving, and that brief "active" as coming back. So check A says UNCLEAR although sound started 4.5 s before the lock. For the same reason, a start while locked in check C could read UNCLEAR. **For check C, go by the times in the native records instead.** The player and its records are not affected, so no new build is needed.
+- **"Couldn't load the latest episodes"** showed when the test screen opened the first two times. A later time, the list loaded. The cause is not known. The screen asks the backend directly and only once, without the saved copy that the normal app shows when a request fails. So the same failure may be hidden there, and needs looking into.
+
