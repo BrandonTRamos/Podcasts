@@ -391,6 +391,39 @@ describe('an episode that native code has taken from the queue', () => {
   })
 })
 
+describe('where a queued episode starts', () => {
+  it('is never put back to an older place by what was read before JavaScript was stopped', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(at('09:00'))
+    const phone = await setUp()
+    const app = await launchAndPlay(phone)
+    await act(async () => app.player.pause())
+    await act(async () => app.player.resume())
+    await addToQueue(app.user, first.title)
+    const startOfFirst = (queue = app.audio.queue) => queue.find(({ episode }) => episode.id === phone.firstId)?.position
+    await waitFor(() => expect(startOfFirst()).toBe(100))
+
+    phone.native.changes.holdReads()
+    await playNext(app.user, third.title)
+    await setVisibility(phone, 'hidden')
+    vi.setSystemTime(at('10:00'))
+    act(() => {
+      app.audio.playTo(900)
+      app.audio.useControl('next')
+    })
+    expect(startOfFirst()).toBe(900)
+    vi.setSystemTime(at('11:00'))
+
+    // JavaScript runs again with the page still hidden, and could be stopped again at any moment.
+    const before = app.audio.queuesGiven.length
+    await act(async () => phone.native.changes.releaseReads())
+
+    const given = app.audio.queuesGiven.slice(before)
+    expect(given).not.toEqual([])
+    for (const queue of given) expect(startOfFirst(queue)).toBe(900)
+  })
+})
+
 describe('signing out', () => {
   it('empties the queue, and forgets what native code did', async () => {
     const phone = await setUp()

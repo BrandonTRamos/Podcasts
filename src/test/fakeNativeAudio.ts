@@ -15,6 +15,8 @@ export class FakeNativeAudio {
   loaded: NativeLoaded | null = null
   /** The upcoming queue that native code holds. */
   queue: QueuedEpisode[] = []
+  /** Each queue that native code was given, oldest first. */
+  readonly queuesGiven: QueuedEpisode[][] = []
   /** What JavaScript has not said that it has handled. */
   events: NativeEvent[] = []
   speed = 1
@@ -87,6 +89,7 @@ export class FakeNativeAudio {
         }),
       setQueue: ({ command: id, queue, known }) =>
         command('setQueue', id, () => {
+          this.queuesGiven.push(queue)
           const unknown = this.events.filter((event) => event.kind === 'taken' && !known.includes(event.id))
           this.queue = queue.filter(({ episode }) => !unknown.some(({ episodeId }) => episodeId === episode.id))
         }),
@@ -191,6 +194,12 @@ export class FakeNativeAudio {
 
   #load({ episode, position }: QueuedEpisode, play: boolean) {
     this.#storePlace()
+    // Queued again, the one left starts from where it was left, or from the start if it has ended.
+    const left = this.loaded
+    if (left) {
+      const from = left.position === left.duration ? 0 : left.position
+      this.queue = this.queue.map((queued) => (queued.episode.id === left.episode.id ? { ...queued, position: from } : queued))
+    }
     this.#storedPlace = position
     this.loaded = { episode, status: play ? 'waiting' : 'paused', position }
   }

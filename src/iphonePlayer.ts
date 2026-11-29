@@ -26,6 +26,9 @@ import type {
 const PAGE = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
 let commandsGiven = 0
 
+/** An answer from the phone's storage takes a moment. After this long, JavaScript was probably stopped meanwhile. */
+const READING_LATE_MS = 5_000
+
 /** iOS refuses plain `http`, so this is asked for over `https`, as a browser asks for what is on a page that is. */
 function overHttps(address: string): string {
   if (!/^http:/i.test(address) || !URL.canParse(address)) return address
@@ -178,7 +181,7 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
     }
     // It moved with no command to move it, as the lock screen's controls do.
     const movedByItself = before !== null && before.command === command && before.position !== position
-    if (!playing && (before?.playing || movedByItself)) void takeChanges()
+    if (joining || (!playing && (before?.playing || movedByItself))) void takeChanges()
   }
 
   /** The player takes up an episode that native code has loaded, in place of any it showed. */
@@ -234,6 +237,7 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
   async function takeChanges() {
     const to = app
     const outdated = readingsOutdated
+    const askedAt = Date.now()
     if (!to) return
     let stored: StoredChanges
     try {
@@ -245,7 +249,8 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
       return
     }
     if (app !== to) return
-    if (readingsOutdated !== outdated) return takeChanges()
+    // The page can still be hidden once JavaScript runs again, so being shown again isn't the only sign.
+    if (readingsOutdated !== outdated || Date.now() - askedAt > READING_LATE_MS) return takeChanges()
     removeChanges(stored.changes.map(({ id }) => id).filter((id) => answered.has(id)))
     for (const change of stored.changes) {
       // A later version of the app, since replaced by this one, may have stored kinds that this one doesn't know.
