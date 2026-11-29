@@ -14,7 +14,7 @@
 - `native` lines come from Swift, with the time that it happened. Their order among themselves is always right. **Where they meet JavaScript's lines is by time**, so it is a guess if the clock was changed.
 - `t=` is where the episode was as the line was written, usually a few milliseconds after the line's time. It is left out if the episode has been replaced since.
 - **`app to background` and `app to foreground` alone say that the app left or came back.** Around a launch, `app to foreground` can come too. `phone locked` isn't leaving, and "active" isn't in the log.
-- `asked to play` and `asked to pause` are what was asked, and `playing` and `paused` what followed. `playing` is what Apple's player says, and doesn't prove that there was sound. `paused asked=false` means that nothing in TinCan asked. That can be a call or lost headphones, or a file about to fail: look at the lines around it.
+- `asked to play` and `asked to pause` are what was asked, and `playing` and `paused` what followed. `playing` is what Apple's player says, and doesn't prove that there was sound. `paused asked=false` means that nothing in TinCan asked. That can be a call or lost headphones, a file about to fail, or perhaps the end of the episode, as the player pauses itself there and may say so before it says `ended`. Look at the lines around it.
 - `stalled` is one line for each stall. `recovered` is written only once it plays again. After a seek, waiting isn't a stall until it has played on.
 - `lines dropped to save space` means that the native file reached its limit before JavaScript took the lines.
 - `page loaded` is JavaScript's, and isn't a new run: iOS can end the web process alone. Only `native launch` is a new run.
