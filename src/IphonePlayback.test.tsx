@@ -507,6 +507,26 @@ describe('a page loaded again by iOS', () => {
     expect(next.data.savedState(id)).toMatchObject({ positionSeconds: 1200 })
   })
 
+  it('does not save again a position that the last page took up from another device', async () => {
+    const app = await renderShow()
+    await playTo(app, 100)
+    await press(app.user, 'Pause')
+    const { id, podcastId } = app.audio.loaded!.episode
+    await act(async () => {
+      await app.data.anotherDevice().saveEpisodeState(id, podcastId, { positionSeconds: 1200 }, new Date(Date.now() + 1000).toISOString())
+    })
+    await waitFor(() => expect(app.audio.loaded?.position).toBe(1200))
+    const writes = app.data.stateWrites().length
+
+    const next = await reload(app)
+    await openNowPlaying(next.user)
+    await setVisibility(next, 'hidden')
+
+    // Saved again, it would win over anything the other device has changed since.
+    expect(screen.getByRole('slider', { name: 'Seek' })).toHaveValue('1200')
+    expect(next.data.stateWrites().slice(writes)).toEqual([])
+  })
+
   it('deals with an end that the last page did not, and never with one that it did', async () => {
     const app = await renderShow()
     await playTo(app, 2000)
