@@ -31,8 +31,8 @@ struct Place {
         held ?? (seconds.isFinite ? max(seconds, 0) : seen)
     }
 
-    /// The place and when it got there, if it has moved since this was last called, or since it was loaded. Never
-    /// what the player says just now, which can be wrong.
+    /// The place and when it got there, if it has moved since this was last called, or since it was loaded. Only
+    /// one that it was played, moved or stopped at: what the player says at other times can be wrong.
     ///
     /// The time is when the player was last seen to get there, and not when it is found to have stopped. iOS can
     /// stop it and suspend the app before saying so, and the app may hear of it only hours later: with the time

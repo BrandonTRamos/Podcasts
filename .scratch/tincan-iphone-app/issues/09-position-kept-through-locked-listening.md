@@ -59,13 +59,13 @@ Everything that can be done without the phone is done. **Nothing here has been t
 - If the app ends just after the backend has answered, but before the phone's copy of the library is updated, then opening it with no network can show an older place. The backend has the right one. The web app has this gap too.
 - If the app ends between signing out and forgetting the changes, or they can't be removed, they go to the next sign-in. There is only one account.
 
-**The web build**: compared with `72ed995`, with no configuration, 3 of its 10 files differ: the script, and the page and service worker, which hold its name. The service worker's version changed too. The script's differences are:
+**The web build**: compared with `72ed995`, 3 of its 10 files differ: the script, and the page and service worker, which hold its name. The service worker's version changed too. The script's differences are:
 
 - `update`, as above. On the web, only the place kept when the app closed is given a time. **So the web app differs only if, at launch, that place is older than a change still waiting to be sent.** Before, the late place could delete that change or lose to it. Now they are kept in order, and the place is dropped only if the later change sets it too. The two new tests in `Offline.test.tsx` show it.
 - Code that the web never uses: `whenSaved`, `resumeFrom`, the time given to `dequeue` and `saveListeningState`, and an empty `forgetChanges`, called at sign-out and unsubscribing.
 - `keepsPlace`, which is false, so the place is kept as before.
 
-There is no Capacitor code in it.
+With a made-up `amplify_outputs.json`, the script changes in the same way. There is no Capacitor code in either build. The integration branch alone still builds the same files as `72ed995`.
 
 **Not verified, and only a phone can show it**: everything not ticked; whether a pause that iOS makes before it suspends the app gets the right time; how long storing a change takes on the phone; and what a sudden loss of power loses, which no test here can show.
 
