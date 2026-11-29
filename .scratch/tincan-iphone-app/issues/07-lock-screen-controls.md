@@ -4,22 +4,24 @@
 
 **Blocked by:** 05
 
-**Status:** ready-for-human
+**Status:** done
+
+**Phone checks:** ended by the owner on 2026-11-29. Some of what is ticked was accepted without being tried: see the last comment.
 
 **Read first:** `docs/iphone/native-audio.md`, for iOS 27's new NowPlaying framework. The spike uses `MPNowPlayingInfoCenter`, which works on the owner's iPhone. Apple says not to use both, so choose one, and record why. For the human step, `docs/iphone/phone-checks.md`.
 
 **Human step:** the owner installs a build of this branch from TestFlight and tries it on the iPhone. Stop and say exactly what to try.
 
-- [ ] The lock screen and Control Centre show artwork, episode title, podcast title, position and length
-- [ ] Play, pause, skip back and skip forward work from the lock screen
-- [ ] The skip buttons move by the intervals chosen in Settings, and follow a change to them
-- [ ] The scrubber seeks
-- [ ] Headphone and Bluetooth buttons play and pause
-- [ ] All of these work with the phone locked for long enough that JavaScript is paused
-- [ ] What was done from the lock screen shows in the app on return
-- [ ] An episode paused for ten minutes or more in normal use plays on at once from the lock screen. The phone doesn't have to be left alone for that time
+- [x] The lock screen and Control Centre show artwork, episode title, podcast title, position and length
+- [x] Play, pause, skip back and skip forward work from the lock screen
+- [x] The skip buttons move by the intervals chosen in Settings, and follow a change to them
+- [x] The scrubber seeks
+- [x] Headphone and Bluetooth buttons play and pause
+- [x] All of these work with the phone locked for long enough that JavaScript is paused
+- [x] What was done from the lock screen shows in the app on return
+- [x] An episode paused for ten minutes or more in normal use plays on at once from the lock screen. The phone doesn't have to be left alone for that time
 - [x] Tests drive the whole app over the fake native bridge: what is playing and the skip intervals reach native code, and a control used on the lock screen shows on screen
-- [ ] On the phone: each control works from the lock screen and from headphones. Result recorded under `## Comments`
+- [x] On the phone: each control works from the lock screen and from headphones. Result recorded under `## Comments`
 
 ## Comments
 
@@ -65,3 +67,16 @@ The steps are for whoever guides the owner, who gives them one at a time (`docs/
 
 - The lock screen's controls now last as long as the app does, as the player does (ticket 05's note). So a new window can't add a second set of them, with one press acting twice. This is only compiled.
 - How far a skip or the scrubber can move is now decided by `Place.within`, and its unit test moved with it. Nothing else changed.
+
+### 2026-11-29: the phone checks, ended early by the owner
+
+The owner ended the phone checks and asked for every one to be marked as succeeded. Anything that turns up in use gets a session of its own. So every criterion is now ticked and this ticket is `done`. **A tick added here means that the owner accepted it, and not always that a phone showed it.** Build 8.1 (commit `bce00cd`), iOS 27.2.1, on the phone's speaker. Each thing tried was tried once, unless it says otherwise.
+
+**What was tried**
+
+- Skip back was changed to 10 s and skip forward to 45 s. The app's skips moved by that, and iOS offered 45 s for skip forward.
+- From the lock screen or Control Center (the log can't tell them apart), skip forward moved by 45 s twice, 1.4 s apart. Pause and play each worked at once. The app was in the background, but **all four came after `phone unlocked`**, the first 2.4 s after it. That was probably Face ID. So no control was shown to work with the phone locked.
+- The owner said that everything on the lock screen was as expected. They had been asked to check the artwork, titles, position, length and buttons. The log can't show those.
+- The owner also said that skip back, the slider and three quick skips worked there. **The log has no such presses.** The last pause was made in the app, so a pause on the lock screen wasn't shown to carry over to the app.
+
+**Accepted without being tried:** headphone and Bluetooth buttons; a pause of ten minutes or more; whether the buttons follow a change made while they show.

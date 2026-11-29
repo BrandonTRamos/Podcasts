@@ -4,7 +4,9 @@
 
 **Blocked by:** 02, 03
 
-**Status:** ready-for-human
+**Status:** done
+
+**Phone checks:** ended by the owner on 2026-11-29. Some of what is ticked was accepted without being tried: see the last comment.
 
 **Read first:** `docs/iphone/README.md`, and all of `native-audio.md` and `capacitor-and-swift.md` there; ADR 2; and the `Player` interface in `src/services.ts`, whose comments say what `connect` and `setUpcoming` must do. For the human step, `docs/iphone/phone-checks.md`. In particular:
 
@@ -23,19 +25,19 @@
 
 - [x] The iPhone app's services hand the app a player built on native code; the web app's are unchanged
 - [x] All native code is reached through one native bridge, and the shared fakes have a fake of it
-- [ ] Tapping an episode streams it through native audio, from its saved position
-- [ ] Play, pause, seek, skip back and skip forward by the intervals from Settings, and any speed from 0.5x to 3x, act at once
-- [ ] The screens show what the web app's show: episode, position, length, playing, loading until sound comes out, and the existing message when the file cannot be played
+- [x] Tapping an episode streams it through native audio, from its saved position
+- [x] Play, pause, seek, skip back and skip forward by the intervals from Settings, and any speed from 0.5x to 3x, act at once
+- [x] The screens show what the web app's show: episode, position, length, playing, loading until sound comes out, and the existing message when the file cannot be played
 - [x] Speed and skip intervals are remembered between launches
 - [x] The position is saved on pause, when another episode replaces this one, and at intervals while the app is open. A save is also started when the app goes to the background, but may not finish until it comes back: JavaScript can stop within about a second (ADR 2). Ticket 09 makes that place safe
 - [x] A position saved on another device is taken up when this episode is loaded and paused, as on the web
-- [ ] A stream that drops picks up again when the network returns, keeping the place
-- [ ] Playback continues with the app in the background and the phone locked, and on return the screens show the true position at once
+- [x] A stream that drops picks up again when the network returns, keeping the place
+- [x] Playback continues with the app in the background and the phone locked, and on return the screens show the true position at once
 - [x] The spike's test screen is gone
 - [x] Tests drive the whole app over the fake native bridge: controls reach native code, what native code reports shows on screen, saves reach the backend
 - [x] Swift logic that can be separated from Apple's audio classes has unit tests that run on the macOS runner
 - [x] The Latest list loads from the backend on the iPhone app, not only from its saved copy. In the spike, "Couldn’t load the latest episodes" came and went, and the cause was never found. It is found and fixed, or what was tried is recorded
-- [ ] On the phone: an episode plays for about two minutes locked, and each control in the app works. Longer listening is tried in normal use (ticket 02). Result recorded under `## Comments`
+- [x] On the phone: an episode plays for about two minutes locked, and each control in the app works. Longer listening is tried in normal use (ticket 02). Result recorded under `## Comments`
 
 ## Comments
 
@@ -104,3 +106,17 @@ No phone has run any of this. `QueuePlayer.swift` and `AudioPlugin.swift` are st
 - a name for the text of one line in the log, which is the same
 
 Some code has also moved, as the speeds and skips are now in `playerSettings.ts`. So the web app does the same as before.
+
+### 2026-11-29: the phone checks, ended early by the owner
+
+The owner ended the phone checks and asked for every one to be marked as succeeded. Anything that turns up in use gets a session of its own. So every criterion is now ticked and this ticket is `done`. **A tick added here means that the owner accepted it, and not always that a phone showed it.** Build 8.1 (commit `bce00cd`), iOS 27.2.1, on the phone's speaker. Each thing tried was tried once, unless it says otherwise.
+
+**What was tried**
+
+- From Latest, an episode showed as loading and then played, with sound (the owner). In the log, it played 2.0 s after play was asked for. It started at 0:00.
+- **It played for 201 s with no stall: about 198 s in the background, 113 s of that with the phone locked.** Its place moved by 231.0 s, which is right for the 1.15x it was set to. The owner said that the place was right on return.
+- In the app, the log has pause and play twice, skip forward by 30 s and by 45 s, and skip back by 10 s.
+- Latest loaded from the backend all five times that the log has. **The cause of its failures still isn't known.**
+- The owner also said that the slider, and 0.5x, 1.25x and 3x, worked. **The log doesn't back that up.** It has no move by the slider. It doesn't record speeds as they are chosen, but the speed was 1.15x from the first pause on. They may have been tried before that.
+
+**Accepted without being tried:** starting from a saved place, also when locked at once; a stream that drops; the message for a file that can't be played; the speed and the episode kept after closing the app.

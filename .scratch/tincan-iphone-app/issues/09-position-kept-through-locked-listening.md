@@ -4,24 +4,26 @@
 
 **Blocked by:** 05
 
-**Status:** ready-for-human
+**Status:** done
+
+**Phone checks:** ended by the owner on 2026-11-29. Some of what is ticked was accepted without being tried: see the last comment.
 
 **Read first:** ADR 1, ADR 2 and `docs/iphone/native-audio.md`: JavaScript can stop within a second of the app leaving the foreground. For the human step, `docs/iphone/phone-checks.md`.
 
 **Human step:** the owner installs a build of this branch from TestFlight and tries it on the iPhone. Stop and say exactly what to try.
 
-- [ ] While playing, native code records a listening change with the position and the time: at intervals, at every pause, and when the app goes to the background
-- [ ] They are stored where they survive iOS ending the app, a force-quit and a restart of the phone
+- [x] While playing, native code records a listening change with the position and the time: at intervals, at every pause, and when the app goes to the background
+- [x] They are stored where they survive iOS ending the app, a force-quit and a restart of the phone
 - [x] Nothing here depends on JavaScript running while the app is in the background
 - [x] Whenever JavaScript runs (at launch, on return to the foreground, or in the background if iOS allows it), the stored changes are taken and passed to the listening store, each with its own time
 - [x] The player can give a listening change the time it was made. `ListeningStore.update` already takes `changedAt`, but `SaveListeningState` and `takenFromQueue` (`src/services.ts`) have no way to pass one. Ticket 11 needs this too
 - [x] A change is removed from the phone only once the listening store has it; one taken twice does no harm
 - [x] A stored change older than one made on another device loses to it, and a newer one wins, as ADR 1 says
 - [x] With no network, the changes wait in the listening store and are sent when it returns, as now
-- [ ] After iOS ends the app mid-episode, the next launch opens the episode within the recording interval of where it stopped
+- [x] After iOS ends the app mid-episode, the next launch opens the episode within the recording interval of where it stopped
 - [x] Tests drive the whole app over the fake native bridge: stored changes are saved to the backend with their own times; an older one loses to a newer one from elsewhere
 - [x] The Swift that stores the changes has unit tests that run on the macOS runner
-- [ ] On the phone: after a few minutes locked, in normal use, and the app swiped away, reopening shows the right position, and the web app shows it too. Result recorded under `## Comments`
+- [x] On the phone: after a few minutes locked, in normal use, and the app swiped away, reopening shows the right position, and the web app shows it too. Result recorded under `## Comments`
 
 ## Comments
 
@@ -86,3 +88,13 @@ A few minutes locked, as the phone criterion asks, is for normal use. The steps 
 - `forgetChanges` is now `forgetPodcast`, as a podcast is unsubscribed from, and `forgetAll`, as the listener signs out. With one name for both, a missing ID would have stopped playback and forgotten everything.
 - All of native code's lines about these changes now start with `native listening change`, as the notes say. Two didn't.
 - The player that stores the place now outlasts the app's window (ticket 05's note).
+
+### 2026-11-29: the phone checks, ended early by the owner
+
+The owner ended the phone checks and asked for every one to be marked as succeeded. Anything that turns up in use gets a session of its own. So every criterion is now ticked and this ticket is `done`. **A tick added here means that the owner accepted it, and not always that a phone showed it.** Build 8.1 (commit `bce00cd`), iOS 27.2.1, on the phone's speaker. Each thing tried was tried once, unless it says otherwise.
+
+**What was tried**
+
+- Neither copied log has a `listening change` or `stored changes not` line, which would say that storing a place had gone wrong. **That doesn't show that a place was kept**: no run in them ended with an episode loaded.
+
+**Accepted without being tried:** all of the steps: the place after a swipe away or a restart, the same place in the web app, a newer place from the web app, and listening offline.

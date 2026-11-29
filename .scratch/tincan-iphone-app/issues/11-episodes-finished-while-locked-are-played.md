@@ -4,21 +4,23 @@
 
 **Blocked by:** 09, 10
 
-**Status:** ready-for-human
+**Status:** done
+
+**Phone checks:** ended by the owner on 2026-11-29. Some of what is ticked was accepted without being tried: see the last comment.
 
 **Read first:** ADR 1, ADR 2, `docs/iphone/listening-changes.md` and `docs/iphone/native-audio.md`: JavaScript can stop within a second of the app leaving the foreground. For the human step, `docs/iphone/phone-checks.md`.
 
 **Human step:** the owner installs a build of this branch from TestFlight and tries it on the iPhone. Stop and say exactly what to try.
 
-- [ ] When an episode ends, native code records that it finished, with the time
-- [ ] When the next one starts, native code records that too, and then its position as ticket 09 does
+- [x] When an episode ends, native code records that it finished, with the time
+- [x] When the next one starts, native code records that too, and then its position as ticket 09 does
 - [x] When JavaScript next runs, each finished episode is marked played, with the time it finished. Each episode started or passed over from the queue leaves it, with the time that happened. The web's player also takes an episode out as it starts, not as it ends (`takenFromQueue`). Both go through the listening store, and removing one from the queue (`dequeue` in `src/listening.ts`) has to take a time too
 - [x] Several episodes finished in one locked stretch are all handled, in the order they happened
 - [x] An episode marked unplayed on another device after it finished here stays unplayed, as ADR 1 says
 - [x] The library, the queue screen and the in-progress list are right as soon as the app is opened
 - [x] The web app shows the same once the phone has sent the changes
 - [x] Tests drive the whole app over the fake native bridge: finished episodes become played and leave the queue, in order, with their own times
-- [ ] On the phone: after two episodes finish locked, the app and then the web app show both as played and out of the queue. Result recorded under `## Comments`
+- [x] On the phone: after two episodes finish locked, the app and then the web app show both as played and out of the queue. Result recorded under `## Comments`
 
 ## Comments
 
@@ -81,3 +83,11 @@ The steps are for whoever guides the owner, who gives them one at a time (`docs/
 
 - `eventsStored` is now `finishedOrTaken`, as it counts those and not places. Nothing stores it.
 - An episode that ended, but was moved before native code heard of it, is still finished, and now plays on from where it was moved. It was left paused (ticket 10's note).
+
+### 2026-11-29: the phone checks, ended early by the owner
+
+The owner ended the phone checks and asked for every one to be marked as succeeded. Anything that turns up in use gets a session of its own. So every criterion is now ticked and this ticket is `done`. **A tick added here means that the owner accepted it, and not always that a phone showed it.** Build 8.1 (commit `bce00cd`), iOS 27.2.1, on the phone's speaker. Each thing tried was tried once, unless it says otherwise.
+
+**None of this ticket's steps was tried on the phone.**
+
+**Accepted without being tried:** all of it: episodes that finish with the phone locked being marked played and leaving the queue, in the app and the web app. This also depends on ticket 10's advance while locked.

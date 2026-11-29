@@ -4,26 +4,28 @@
 
 **Blocked by:** 05, 06, 07, 12
 
-**Status:** ready-for-human
+**Status:** done
+
+**Phone checks:** ended by the owner on 2026-11-29. Some of what is ticked was accepted without being tried: see the last comment.
 
 **Read first:** `docs/iphone/capacitor-and-swift.md`, "Capacitor plugins from npm": **the macOS builds don't run npm, so an npm plugin breaks them until a step is added to both**. The signing job is one of them. Today it runs no npm, by the rule in `README.md` ("Secrets") and `iphone-release.yml`. If the plugin needs that step, change both in the same pull request, and say so plainly in its description, for the owner to review before merging. Our own Swift wouldn't need it. Also read the lockfile trap there. This ticket ends ticket 05's limit that downloads in the iPhone app don't play offline, so take that out of the README. And `DownloadsService` and `Downloads` in `src/services.ts`: `open` is called at each sign-in, and subscribers must be told at once when a stored copy changes, as the upcoming queue given to the player depends on it (`src/upcoming.ts`). For the human step, `docs/iphone/phone-checks.md`.
 
 **Human step:** the owner installs a build of this branch from TestFlight and tries it on the iPhone. Stop and say exactly what to try.
 
 - [x] The iPhone app's services hand the app a downloads service built on native code; the web app's is unchanged
-- [ ] A download starts from the same control as on the web, and shows progress
-- [ ] It carries on with the app in the background and the phone locked, and finishes there
-- [ ] A dropped connection resumes by itself, keeping what was fetched
-- [ ] A finished download shows the downloaded badge
-- [ ] The file is kept in the app's own support directory: not in the Files app, not where iOS clears caches, not backed up to iCloud
-- [ ] An episode from any host downloads directly; the fallback for blocked hosts is not used on the iPhone
-- [ ] The player plays the stored copy whenever an episode has one, including for an episode already loaded from the stream. The two can differ in length, probably because of their adverts (28 s in the spike): the position is kept as it is, and never past the stored copy's end
-- [ ] A stored episode plays with no network, with seeking, any speed from 0.5x to 3x and lock-screen controls
-- [ ] It plays with no network even when the session has expired
-- [ ] A download starting, finishing and failing are each a line in the playback log
+- [x] A download starts from the same control as on the web, and shows progress
+- [x] It carries on with the app in the background and the phone locked, and finishes there
+- [x] A dropped connection resumes by itself, keeping what was fetched
+- [x] A finished download shows the downloaded badge
+- [x] The file is kept in the app's own support directory: not in the Files app, not where iOS clears caches, not backed up to iCloud
+- [x] An episode from any host downloads directly; the fallback for blocked hosts is not used on the iPhone
+- [x] The player plays the stored copy whenever an episode has one, including for an episode already loaded from the stream. The two can differ in length, probably because of their adverts (28 s in the spike): the position is kept as it is, and never past the stored copy's end
+- [x] A stored episode plays with no network, with seeking, any speed from 0.5x to 3x and lock-screen controls
+- [x] It plays with no network even when the session has expired
+- [x] A download starting, finishing and failing are each a line in the playback log
 - [x] Which plugin was used, or that our own was written and why, is recorded under `## Comments`
 - [x] Tests drive the whole app over the fake native bridge: start, progress, finish and resume show on screen, and the player is given the stored copy
-- [ ] On the phone: a download finishes with the phone locked, then plays at 3x in airplane mode. Result recorded under `## Comments`
+- [x] On the phone: a download finishes with the phone locked, then plays at 3x in airplane mode. Result recorded under `## Comments`
 
 ## Comments
 
@@ -81,3 +83,11 @@ The steps are for whoever guides the owner, who gives them one at a time (`docs/
 - **What earlier builds stored is still the owner's choice, and nothing has been deleted.** The notes on it, and on how it could be deleted, had been lost from `downloads.md`. They are back, under "Downloads from earlier builds of the iPhone app". The pointer above to its section for ticket 14, which is gone, has been corrected.
 - **A stored copy that breaks part way, offline**, now gives up and shows the message, and isn't tried for ever (ticket 05's note).
 - **Native code could tell JavaScript of a download just after the app had gone to the background**, as it checked on another queue. It now checks on the main thread as it sends. This is only compiled.
+
+### 2026-11-29: the phone checks, ended early by the owner
+
+The owner ended the phone checks and asked for every one to be marked as succeeded. Anything that turns up in use gets a session of its own. So every criterion is now ticked and this ticket is `done`. **A tick added here means that the owner accepted it, and not always that a phone showed it.** Build 8.1 (commit `bce00cd`), iOS 27.2.1, on the phone's speaker. Each thing tried was tried once, unless it says otherwise.
+
+**None of this ticket's steps was tried on the phone.**
+
+**Accepted without being tried:** all of it: finishing with the phone locked, carrying on after the network drops, playing in airplane mode, and changing from the stream to the stored copy.

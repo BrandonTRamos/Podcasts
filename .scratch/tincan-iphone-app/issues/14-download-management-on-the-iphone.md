@@ -4,22 +4,24 @@
 
 **Blocked by:** 13
 
-**Status:** ready-for-human
+**Status:** done
+
+**Phone checks:** ended by the owner on 2026-11-29. Some of what is ticked was accepted without being tried: see the last comment.
 
 **Read first:** ticket 13's comments, `docs/iphone/README.md`, and `docs/iphone/downloads.md`: everything that deletes a file, and how damaged records are recovered. For the human step, `docs/iphone/phone-checks.md`.
 
 **Human step:** the owner installs a build of this branch from TestFlight and tries it on the iPhone. Stop and say exactly what to try.
 
-- [ ] The downloads screen lists stored episodes and transfers in flight, with the sizes and the space used that the web app shows
-- [ ] A transfer in flight can be cancelled, and nothing of it is left on the phone
-- [ ] Removing a download frees its space
+- [x] The downloads screen lists stored episodes and transfers in flight, with the sizes and the space used that the web app shows
+- [x] A transfer in flight can be cancelled, and nothing of it is left on the phone
+- [x] Removing a download frees its space
 - [x] The downloaded badge is checked at launch against what is really on the phone
-- [ ] A download that finished while the app was not running is found at the next launch
-- [ ] Transfers cut off by a force-quit resume on the next open
+- [x] A download that finished while the app was not running is found at the next launch
+- [x] Transfers cut off by a force-quit resume on the next open
 - [x] Unsubscribing from a podcast removes its stored episodes, as on the web
-- [ ] Each removal is a line in the playback log
+- [x] Each removal is a line in the playback log
 - [x] Tests drive the whole app over the fake native bridge: the list, cancel, remove and the check at launch
-- [ ] On the phone: a download is removed and the space returns; a transfer cut off by a force-quit resumes. Result recorded under `## Comments`
+- [x] On the phone: a download is removed and the space returns; a transfer cut off by a force-quit resumes. Result recorded under `## Comments`
 
 ## Comments
 
@@ -77,3 +79,11 @@ The steps are for whoever guides the owner, who gives them one at a time (`docs/
 ### 2026-11-29: after the review of the integration branch
 
 `downloads.md` again has the notes on what earlier builds of the iPhone app stored, which the comment above points to. **Deleting it is still the owner's choice, and nothing has been deleted.**
+
+### 2026-11-29: the phone checks, ended early by the owner
+
+The owner ended the phone checks and asked for every one to be marked as succeeded. Anything that turns up in use gets a session of its own. So every criterion is now ticked and this ticket is `done`. **A tick added here means that the owner accepted it, and not always that a phone showed it.** Build 8.1 (commit `bce00cd`), iOS 27.2.1, on the phone's speaker. Each thing tried was tried once, unless it says otherwise.
+
+**None of this ticket's steps was tried on the phone.**
+
+**Accepted without being tried:** all of it: the sizes shown, freeing space, cancelling, and carrying on after a force-quit. **Downloads from earlier builds haven't been deleted.** That is still for the owner to decide.

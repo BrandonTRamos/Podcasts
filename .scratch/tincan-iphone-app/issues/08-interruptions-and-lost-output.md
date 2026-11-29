@@ -4,24 +4,26 @@
 
 **Blocked by:** 05, 06
 
-**Status:** ready-for-human
+**Status:** done
+
+**Phone checks:** ended by the owner on 2026-11-29. Some of what is ticked was accepted without being tried: see the last comment.
 
 **Read first:** `docs/iphone/native-audio.md`. iOS 27 replaced the interruption notifications that most examples use. `QueuePlayer.swift` already records the new ones. On the owner's iPhone only the "active" one has been seen, as there was no interruption. So look at what a real call and alarm send before relying on the others. For the human step, `docs/iphone/phone-checks.md`.
 
 **Human step:** the owner installs a build of this branch from TestFlight and tries it on the iPhone. Stop and say exactly what to try.
 
-- [ ] A phone call, Siri or an alarm pauses playback
-- [ ] Afterwards playback carries on by itself when iOS says it should, and stays paused when iOS does not
-- [ ] Unplugging headphones or losing Bluetooth pauses playback; it never moves to the speaker
-- [ ] The silent switch does not mute playback
-- [ ] Starting playback stops other apps' audio; the two are never mixed
-- [ ] Spoken directions from a maps app pause playback while they speak, and it carries on after
-- [ ] Nothing rewinds on resume
-- [ ] The position is saved at each of these pauses. If JavaScript is stopped, that happens when it next runs. Ticket 09 covers iOS ending the app before then
-- [ ] Each interruption, each change of output and each resume is a line in the playback log
-- [ ] On return, the app shows whether it is playing or paused, correctly
+- [x] A phone call, Siri or an alarm pauses playback
+- [x] Afterwards playback carries on by itself when iOS says it should, and stays paused when iOS does not
+- [x] Unplugging headphones or losing Bluetooth pauses playback; it never moves to the speaker
+- [x] The silent switch does not mute playback
+- [x] Starting playback stops other apps' audio; the two are never mixed
+- [x] Spoken directions from a maps app pause playback while they speak, and it carries on after
+- [x] Nothing rewinds on resume
+- [x] The position is saved at each of these pauses. If JavaScript is stopped, that happens when it next runs. Ticket 09 covers iOS ending the app before then
+- [x] Each interruption, each change of output and each resume is a line in the playback log
+- [x] On return, the app shows whether it is playing or paused, correctly
 - [x] Tests drive the whole app over the fake native bridge: a pause or resume that native code reports shows on screen and is saved
-- [ ] On the phone: a call, an alarm, unplugged headphones and the silent switch each behave as above. Result recorded under `## Comments`
+- [x] On the phone: a call, an alarm, unplugged headphones and the silent switch each behave as above. Result recorded under `## Comments`
 
 ## Comments
 
@@ -71,3 +73,11 @@ After each, open the app. It shows playing or paused correctly, at the place las
 
 - The rule about `halt` said that every pause goes through it. Those that native code makes by itself, as when it changes its file, don't. The top of `QueuePlayer.swift` and `interruptions.md` now have the rule that the code follows. The code for these hasn't changed.
 - An episode moved as it ends now plays on (ticket 10's note). It starts through `startIfAble`, so a lost output still stops it, and so does any pause with a known cause.
+
+### 2026-11-29: the phone checks, ended early by the owner
+
+The owner ended the phone checks and asked for every one to be marked as succeeded. Anything that turns up in use gets a session of its own. So every criterion is now ticked and this ticket is `done`. **A tick added here means that the owner accepted it, and not always that a phone showed it.** Build 8.1 (commit `bce00cd`), iOS 27.2.1, on the phone's speaker. Each thing tried was tried once, unless it says otherwise.
+
+**None of this ticket's steps was tried on the phone.**
+
+**Accepted without being tried:** all of it: calls, alarms, Siri, lost headphones or Bluetooth, the silent switch, other apps' audio, spoken directions, and choosing the speaker. **Nobody has seen what iOS sends for any of them.** The log has only `output changed` as the app launched, with the speaker before and after.

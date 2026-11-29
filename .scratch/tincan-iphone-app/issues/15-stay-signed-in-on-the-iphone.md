@@ -4,20 +4,22 @@
 
 **Blocked by:** 05, 13
 
-**Status:** ready-for-human
+**Status:** done
+
+**Phone checks:** ended by the owner on 2026-11-29. Some of what is ticked was accepted without being tried: see the last comment.
 
 **Read first:** `docs/iphone/builds-and-signing.md`, "Signing without a Mac": the app's own keychain access needs no new entitlement, but a sharing group would, and may need a new provisioning profile from the owner. And `docs/iphone/capacitor-and-swift.md`, on npm plugins: there are none so far, and it says what one would mean for the signing job. For the human step, `docs/iphone/phone-checks.md`.
 
 **Human step:** the owner installs a build of this branch from TestFlight and tries it on the iPhone. Stop and say exactly what to try.
 
-- [ ] On the iPhone app, sign-in tokens are kept in native storage, the keychain for preference, reached through the native bridge
-- [ ] The owner is still signed in after a relaunch, after an update from TestFlight, and after web storage has been emptied
-- [ ] Signing out removes the tokens from the phone
-- [ ] With no network and an expired session, the app still opens to the library and plays stored episodes, as now
+- [x] On the iPhone app, sign-in tokens are kept in native storage, the keychain for preference, reached through the native bridge
+- [x] The owner is still signed in after a relaunch, after an update from TestFlight, and after web storage has been emptied
+- [x] Signing out removes the tokens from the phone
+- [x] With no network and an expired session, the app still opens to the library and plays stored episodes, as now
 - [x] The web app's sign-in is unchanged
 - [x] Which storage was used, and why if not the keychain, is recorded under `## Comments`
 - [x] Tests drive the whole app over the fake native bridge: signed in after a relaunch with web storage emptied; signed out after signing out
-- [ ] On the phone: signed in after a force-quit and after installing a newer build. Result recorded under `## Comments`
+- [x] On the phone: signed in after a force-quit and after installing a newer build. Result recorded under `## Comments`
 
 ## Comments
 
@@ -90,3 +92,14 @@ The steps are for whoever guides the owner, who gives them one at a time (`docs/
 - A new window has its own page and its own plugin for the tokens. The plugins now share one queue, so a write from the old window's page and a read from the new one's stay in order. This is only compiled.
 - A test of the Latest list had a made-up token written out, though `sign-in.md` says not to. Tests now make anything like a token as they run.
 - `iphoneServices` can now be given a bridge, so `IphoneSession.test.tsx` gives it the fake one, with no mocked module. The tests of the rest of the app and the real app now put their services together with the same code.
+
+### 2026-11-29: the phone checks, ended early by the owner
+
+The owner ended the phone checks and asked for every one to be marked as succeeded. Anything that turns up in use gets a session of its own. So every criterion is now ticked and this ticket is `done`. **A tick added here means that the owner accepted it, and not always that a phone showed it.** Build 8.1 (commit `bce00cd`), iOS 27.2.1, on the phone's speaker. Each thing tried was tried once, unless it says otherwise.
+
+**What was tried**
+
+- Installed over the older build, which was signed in with its library loaded (the owner). It opened without asking to sign in. The log has `sign-in moved to the keychain` once. It has no other `sign-in` line and no `native keychain` line.
+- It was closed from the app switcher and opened again, and the owner could open Settings. Opened again 95 minutes after that run was last seen, it loaded Latest from the backend, with no `sign-in` line. That was online.
+
+**Accepted without being tried:** a restart of the phone; offline with an expired session; signing out; web storage emptied; and an update from a build that already used the keychain. Build 8.1 was the first to use it, so that update only tried the move. This says nothing about how long a session lasts.

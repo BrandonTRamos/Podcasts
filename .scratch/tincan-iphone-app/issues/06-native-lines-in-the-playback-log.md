@@ -4,22 +4,24 @@
 
 **Blocked by:** 05
 
-**Status:** ready-for-human
+**Status:** done
+
+**Phone checks:** ended by the owner on 2026-11-29. Some of what is ticked was accepted without being tried: see the last comment.
 
 **Read first:** `docs/iphone/native-audio.md`, for the order in which the phone reports a lock, how little `terminate` says, and what else iOS can't tell apart. For the human step, `docs/iphone/phone-checks.md`.
 
 **Human step:** the owner installs a build of this branch from TestFlight and tries it on the iPhone. Stop and say exactly what to try.
 
-- [ ] Native code records a line when playback starts, pauses, stalls, recovers and fails, when the app goes to the background and comes back, and when the audio session's state changes
+- [x] Native code records a line when playback starts, pauses, stalls, recovers and fails, when the app goes to the background and comes back, and when the audio session's state changes
 - [x] Every line names the episode it is about, and none holds an episode's address, including inside the text of an error
 - [x] Leaving and coming back are told from the app going to the background and to the foreground, not from a lock or one "active": on the owner's iPhone the lock came first, then a brief "active" (ADR 2)
 - [x] The records file kept by native code has a limit on its size
-- [ ] Lines recorded while JavaScript was paused appear in the log, in order, with the times they happened
-- [ ] The log says how the last run ended: closed by the owner, ended by iOS, or crashed, as far as iOS tells
+- [x] Lines recorded while JavaScript was paused appear in the log, in order, with the times they happened
+- [x] The log says how the last run ended: closed by the owner, ended by iOS, or crashed, as far as iOS tells
 - [x] The log is read and copied from Settings exactly as now, and keeps its current limit on size
 - [x] The web app's log is unchanged
 - [x] Tests drive the whole app over the fake native bridge: lines native code reports appear in Settings in order
-- [ ] On the phone: after about two minutes locked, the copied log holds lines from the locked stretch. Result recorded under `## Comments`
+- [x] On the phone: after about two minutes locked, the copied log holds lines from the locked stretch. Result recorded under `## Comments`
 
 ## Comments
 
@@ -69,3 +71,15 @@ The steps are for whoever guides the owner, who gives them one at a time (`docs/
 - `.name` in `LogLine.swift` is again only for names that Apple chooses. TinCan's own cases have a `word`, and a run's ID has a kind of its own, with a unit test. The lines are the same.
 - Every refused call now has a code for the log.
 - The text of the line that the iPhone's log replaces ("screens restored…") is shared with the screens, so one can't be changed without the other.
+
+### 2026-11-29: the phone checks, ended early by the owner
+
+The owner ended the phone checks and asked for every one to be marked as succeeded. Anything that turns up in use gets a session of its own. So every criterion is now ticked and this ticket is `done`. **A tick added here means that the owner accepted it, and not always that a phone showed it.** Build 8.1 (commit `bce00cd`), iOS 27.2.1, on the phone's speaker. Each thing tried was tried once, unless it says otherwise.
+
+**What was tried**
+
+- `playing`, `paused`, `app to background`, `app to foreground`, `session activated` and `output changed` all came. Lines from while the app was in the background were in the log on return, in order and with their own times. `phone unlocked` sometimes came twice, which is iOS (`native-audio.md`).
+- Closed from the app switcher with nothing loaded: iOS said so within the run, and the next launch gave it as the cause. Another run ended in the background with nothing said in it. Its cause is "unknown", and iOS then gave the line "perhaps after it had ended".
+- **While the phone was locked for 113 s, nothing happened that has a line.** The log has only the lock and the unlock, so it doesn't show a line written in between. The lock screen presses came after the unlock.
+
+**Accepted without being tried:** lines for a stall, a recovery and a failure; a run closed while playing or after a pause; a crash.

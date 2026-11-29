@@ -1,6 +1,6 @@
 # Downloads on the iPhone (tickets 13 and 14, 2026-11-29)
 
-**No phone has run any of this yet.** "Read" means read that day by ticket 13 (or 14, where it says so), on Apple's pages or in a plugin's released code. "Research" was found before the ticket and not checked again. "Inferred" is reasoning.
+**Nothing here has been tried on a phone.** Tickets 13 and 14 are `done` because the owner accepted them untried. "Read" means read that day by ticket 13 (or 14, where it says so), on Apple's pages or in a plugin's released code. "Research" was found before the ticket and not checked again. "Inferred" is reasoning.
 
 ## Our own Swift, not a plugin
 The spec had said to start with an npm plugin. **Neither of the two free ones with background downloads does what tickets 13 and 14 ask, and their code shows it**, so a phone check of one would have shown nothing new. The search may have missed others.

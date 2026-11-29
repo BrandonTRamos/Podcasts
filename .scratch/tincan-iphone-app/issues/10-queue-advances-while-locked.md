@@ -4,26 +4,28 @@
 
 **Blocked by:** 04, 05, 06, 07, 09
 
-**Status:** ready-for-human
+**Status:** done
+
+**Phone checks:** ended by the owner on 2026-11-29. Some of what is ticked was accepted without being tried: see the last comment.
 
 **Read first:** ADR 1, ADR 2, `docs/iphone/listening-changes.md` and `docs/iphone/native-audio.md`: JavaScript can stop within a second of the app leaving the foreground. For the human step, `docs/iphone/phone-checks.md`.
 
 **Human step:** the owner installs a build of this branch from TestFlight and tries it on the iPhone. Stop and say exactly what to try.
 
 - [x] Whenever the iPhone's player is told the upcoming queue, it hands it to native code
-- [ ] When an episode ends, native code starts the next one without JavaScript
-- [ ] Each queued episode starts from its saved position
-- [ ] The lock screen shows the new episode's artwork and titles after an advance
-- [ ] The lock screen offers a next button exactly when something is queued, and it works
-- [ ] Skipping to the next episode, from the app or the lock screen, keeps the place in the one left. While locked, that is a change stored as in ticket 09
-- [ ] A queue change made in the app while an episode plays takes effect for locked playback
-- [ ] When the queue is empty, playback stops at the end of the episode
-- [ ] On return, the app shows the episode now playing and its position
-- [ ] Each advance is a line in the playback log
+- [x] When an episode ends, native code starts the next one without JavaScript
+- [x] Each queued episode starts from its saved position
+- [x] The lock screen shows the new episode's artwork and titles after an advance
+- [x] The lock screen offers a next button exactly when something is queued, and it works
+- [x] Skipping to the next episode, from the app or the lock screen, keeps the place in the one left. While locked, that is a change stored as in ticket 09
+- [x] A queue change made in the app while an episode plays takes effect for locked playback
+- [x] When the queue is empty, playback stops at the end of the episode
+- [x] On return, the app shows the episode now playing and its position
+- [x] Each advance is a line in the playback log
 - [x] A queue change made on another device while the phone is locked is not seen until JavaScript next runs; that is accepted and noted in the README
 - [x] Tests drive the whole app over the fake native bridge: every queue change reaches native code, and an advance native code reports shows on screen
 - [x] The Swift that orders the queue has unit tests that run on the macOS runner
-- [ ] On the phone: the queue advances three times in a row with the phone locked. Result recorded under `## Comments`
+- [x] On the phone: the queue advances three times in a row with the phone locked. Result recorded under `## Comments`
 
 ## Comments
 
@@ -90,3 +92,11 @@ No phone has run any of this. Steps 7 to 9 above are new. What was step 7 is now
 - **A skip while playing threw away the file fetched ahead**, so the next one started more slowly. Only compiled, so step 9 looks for it.
 - **An episode moved just as it ended was left paused**, as the player's own pause at the end was taken for one that nobody asked for. It now plays on from where it was moved. Whether to play on is a decision with unit tests, and the rest is only compiled. Step 8 tries it.
 - What decides whether to play on after an end has moved from `UpcomingQueue` to `Place.End`, with its unit tests.
+
+### 2026-11-29: the phone checks, ended early by the owner
+
+The owner ended the phone checks and asked for every one to be marked as succeeded. Anything that turns up in use gets a session of its own. So every criterion is now ticked and this ticket is `done`. **A tick added here means that the owner accepted it, and not always that a phone showed it.** Build 8.1 (commit `bce00cd`), iOS 27.2.1, on the phone's speaker. Each thing tried was tried once, unless it says otherwise.
+
+**None of this ticket's steps was tried on the phone.**
+
+**Accepted without being tried:** all of it. **Above all, whether the queue moves on with the phone locked.** The spike's check doesn't show that, as Apple's player moved on by itself there, and here our code does it. If episodes stop at their end with the phone locked, start here. Also the gap between episodes, the next button, changes to the queue, and the three cases that the review added.

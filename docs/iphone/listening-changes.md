@@ -1,6 +1,6 @@
 # Listening changes stored on the phone, and the queue (tickets 09, 10 and 11, 2026-11-29)
 
-The first half is what ticket 09 built, then comes what ticket 11 built, then what ticket 10 built. **The Swift file store, `Place`, `EpisodeSource` and `UpcomingQueue` have unit tests, and `QueuePlayer` is only compiled. No phone has run any of it.**
+The first half is what ticket 09 built, then comes what ticket 11 built, then what ticket 10 built. **The Swift file store, `Place`, `EpisodeSource` and `UpcomingQueue` have unit tests, and `QueuePlayer` has none. Build 8.1 ran on a phone, but none of this was checked there. The owner accepted it untried.**
 
 ## How a change gets to the backend
 1. `QueuePlayer.storePlace` stores the place (`StoredChanges`), if it has moved since it was last stored, or since the episode was loaded or moved by `adopt`. `hasFinished` and `wasTaken` store each end, and each episode taken from the queue, as it happens.
@@ -103,7 +103,7 @@ An episode that had been replaced by then (`Left`) is finished in the same cases
 - While an unsubscribe is under way, native code can still move on to a queued episode from that podcast, and store that. The web's player can do the same.
 
 ## The queue in native code (ticket 10)
-**No phone has run this.** `UpcomingQueue.swift` decides the order, and `Place.End` whether anything plays after an end. `QueuePlayer` does it, and is only compiled.
+**This hasn't been tried on a phone, including with it locked.** `UpcomingQueue.swift` decides the order, and `Place.End` whether anything plays after an end. `QueuePlayer` does it, and has no unit tests.
 
 **Moving on**
 - **Apple's player never moves on by itself**: `actionAtItemEnd` stays `.pause`. At the end, native code asks for background time, then stores what happened, then changes the player's file. `startIfAble` starts it once it is ready and in place. Background time is held all through that (`isMovingOn`, then `changed`).

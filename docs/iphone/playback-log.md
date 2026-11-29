@@ -1,6 +1,6 @@
 # The playback log on the iPhone (ticket 06, 2026-11-29)
 
-**No phone has run any of this yet.** "Read" means read on Apple's pages that day by ticket 06. "Research" means it was found in research before the ticket, and not checked again.
+**Build 8.1 ran this on a phone, but not everything was tried** (ticket 06's last comment). "Read" means read on Apple's pages that day by ticket 06. "Research" means it was found in research before the ticket, and not checked again.
 
 ## Writing a line
 **`PlaybackLog.shared.record(…)`, described at the top of `ios/App/App/PlaybackLog.swift`.** It works from any thread. `QueuePlayer` and `AudioSession` have a `record` of their own that calls it. `QueuePlayer`'s adds `t=`, the position.

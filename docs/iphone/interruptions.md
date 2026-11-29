@@ -1,6 +1,6 @@
 # Interruptions and lost output (ticket 08, 2026-11-29)
 
-**No phone has run any of this, and nobody has seen what the owner's iPhone sends for a real call, alarm or Siri.** `Interruptions.swift` has unit tests. `AudioSession.swift` and `QueuePlayer.swift` are only compiled. "Read" means read on Apple's pages that day by ticket 08. "Research" means it was found before the ticket and not checked again.
+**Nothing here has been tried on a phone (the owner accepted ticket 08 untried), and nobody has seen what the owner's iPhone sends for a real call, alarm or Siri.** `Interruptions.swift` has unit tests. `AudioSession.swift` and `QueuePlayer.swift` have none. "Read" means read on Apple's pages that day by ticket 08. "Research" means it was found before the ticket and not checked again.
 
 ## How it works
 - `AudioSession` writes a line for each thing that iOS says, then passes it on in plain terms. **`Interruptions` decides**, with no Apple audio classes. `QueuePlayer` ("Interruptions, and a lost output") does it.

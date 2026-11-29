@@ -1,6 +1,6 @@
 # Staying signed in (ticket 15, 2026-11-29)
 
-**No phone has run any of this yet.** "Source" means read in the installed package. "Read" means read on Apple's or AWS's pages by ticket 15. "Research" means it was found before the ticket, and not checked again. "Tested" means with Amplify's own code over a fake keychain and a fake Cognito, in `src/IphoneSession.test.tsx`.
+**On build 8.1, the sign-in moved to the keychain once, and lasted through a force-quit. Nothing else here has been tried on a phone** (ticket 15's last comment). "Source" means read in the installed package. "Read" means read on Apple's or AWS's pages by ticket 15. "Research" means it was found before the ticket, and not checked again. "Tested" means with Amplify's own code over a fake keychain and a fake Cognito, in `src/IphoneSession.test.tsx`.
 
 Versions: `aws-amplify` 6.22.2, `@aws-amplify/auth` 6.21.2, `@aws-amplify/core` 6.19.3, `@aws-amplify/auth-construct` 1.12.0. **Check the Amplify parts again when they are updated.**
 
