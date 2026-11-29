@@ -16,16 +16,17 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "play", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "pause", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "seek", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "adopt", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setSpeed", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setSkip", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "stop", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "saved", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "endHandled", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getState", returnType: CAPPluginReturnPromise)
     ]
 
     /// Made when first used, as it takes over the lock screen's controls. Use it on the main queue only.
     @MainActor private lazy var player: QueuePlayer = {
-        let player = QueuePlayer(log: .shared)
+        let player = QueuePlayer(log: .shared, changes: .shared)
         player.onChange = { [weak self] in
             guard let self else { return }
             self.notifyListeners("state", data: self.state)
@@ -44,14 +45,17 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func load(_ call: CAPPluginCall) {
         guard let episode = call.getObject("episode"),
-              let id = episode["id"] as? String, let title = episode["title"] as? String,
+              let id = episode["id"] as? String, let podcastId = episode["podcastId"] as? String,
+              let title = episode["title"] as? String,
               let address = episode["enclosureUrl"] as? String, let position = call.getDouble("position") else {
-            call.reject("Loading needs a position, and an episode with an id, a title and an enclosureUrl")
+            call.reject("Loading needs a position, and an episode with an id, a podcastId, a title and an enclosureUrl")
             return
         }
         let play = call.getBool("play") ?? false
         // One whose address is not valid is loaded all the same, and fails as any file that can't be reached does.
-        let item = QueuePlayer.Item(id: id, url: URL(string: address), title: title, episode: episode)
+        let item = QueuePlayer.Item(
+            id: id, podcastId: podcastId, url: URL(string: address), title: title, episode: episode
+        )
         perform(call) { $0.load(item, at: position, play: play) }
     }
 
@@ -69,6 +73,14 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         perform(call) { $0.seek(to: position) }
+    }
+
+    @objc func adopt(_ call: CAPPluginCall) {
+        guard let position = call.getDouble("position") else {
+            call.reject("No position")
+            return
+        }
+        perform(call) { $0.adopt(position) }
     }
 
     @objc func setSpeed(_ call: CAPPluginCall) {
@@ -91,13 +103,8 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
         perform(call) { $0.stop() }
     }
 
-    @objc func saved(_ call: CAPPluginCall) {
-        guard let position = call.getDouble("position") else {
-            call.reject("No position")
-            return
-        }
-        let ended = call.getBool("ended") ?? false
-        perform(call) { $0.saved(position, ended: ended) }
+    @objc func endHandled(_ call: CAPPluginCall) {
+        perform(call) { $0.endHandled() }
     }
 
     @objc func getState(_ call: CAPPluginCall) {

@@ -1240,6 +1240,8 @@ export class FakeNetwork {
 
 /** Stands in for the browser's `localStorage`, one per device: records held in memory. */
 export class FakeDeviceStorage implements DeviceStorage {
+  /** There is no room for anything more. */
+  full = false
   #records = new Map<string, string>()
 
   get(key: string) {
@@ -1247,6 +1249,7 @@ export class FakeDeviceStorage implements DeviceStorage {
   }
 
   set(key: string, value: string) {
+    if (this.full) throw new DOMException('No room', 'QuotaExceededError')
     this.#records.set(key, value)
   }
 
@@ -1412,7 +1415,7 @@ export function fakeIphoneServices({
   return {
     auth,
     data,
-    player: createIphonePlayer(bridge.audio, playbackLog),
+    player: createIphonePlayer(bridge, playbackLog),
     device: { ...device, playbackLog },
     downloads: createWebDownloads(device, data),
   }

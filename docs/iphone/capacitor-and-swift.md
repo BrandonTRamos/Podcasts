@@ -56,7 +56,7 @@ Docs: https://capacitorjs.com/docs/ios/custom-code and https://capacitorjs.com/d
 - `xcodebuild test` passes when it finds no tests, so the job also looks for how many ran.
 
 ## Adding to the native bridge (ticket 05)
-A new part, such as ticket 09's stored changes, gets what ticket 06's log lines have (`src/native/log.ts`):
+A new part gets what ticket 06's log lines have (`src/native/log.ts`):
 1. its interface in its own file in `src/native/`, its Capacitor half in `capacitor<Part>.ts` there, and a line each in `bridge.ts` and `capacitorBridge.ts`
 2. its own Swift plugin, registered in `TinCanViewController.swift`
 3. its own fake beside `src/test/fakeNativeAudio.ts`, with a line in `FakeNativeBridge`. Give pages `forPage(page)`, so that a page that iOS has ended (`endPage`) can't still act
@@ -64,7 +64,7 @@ A new part, such as ticket 09's stored changes, gets what ticket 06's log lines 
 So branches conflict only in those shared lists. What the audio part must do is in the comments in `src/native/audio.ts`.
 - **Commands** are done in the order given, on the main queue. Use `DispatchQueue.main.async` and not `Task`, whose order isn't guaranteed. Each carries an ID, and each state names the last one taken up. JavaScript passes over a state that names any other.
 - **Never send an event in the background.** JavaScript is stopped there, and may get them all at once on its return. Send none, and let it ask on its return.
-- **Never round a position given to JavaScript.** It compares positions to tell whether there is anything to save.
+- **Never round a position given to JavaScript.** It compares them to tell whether the episode has moved, or its place has come from another device.
 - **Capacitor's reset** (`CapacitorBridge.reset`, when iOS ends the web process) takes away the plugins' listeners but keeps the plugins. Read in its source, and not tried on a phone.
 - `loaded?.x.change(to: y)`, where `y` also reads `loaded`, may stop the app: Swift checks for overlapping access as it runs, in release builds too. Read `y` into a constant first.
 

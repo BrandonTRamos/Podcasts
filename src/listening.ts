@@ -32,10 +32,18 @@ export interface ListeningStore {
   get(episodeId: string): EpisodeState | undefined
   /**
    * Changes these fields of the episode's state here at once, and saves them.
-   * The change is taken as made now, unless `changedAt` (ISO 8601) says it was
-   * made earlier and is only now being reported.
+   * The change is taken as made now, after every other, unless `changedAt`
+   * (ISO 8601) says it was made earlier and is only now being reported: it
+   * then goes among those not yet saved by that time.
    */
   update(episodeId: string, podcastId: string, change: EpisodeStateChange, changedAt?: string): void
+  /**
+   * Resolves once nothing changed here in the episode's state is still to
+   * reach the backend: it has answered each change, won or lost, or the
+   * podcast has been forgotten. Only then is a change certain to outlast the
+   * app, as keeping it on this device can fail, or be done late.
+   */
+  whenSaved(episodeId: string): Promise<void>
   /** Keeps one podcast's episode states current. Returns a function that stops watching. */
   watch(podcastId: string): () => void
   /** Whether a watched podcast's states have arrived. */
@@ -57,8 +65,8 @@ export interface ListeningStore {
   enqueue(episode: Episode, where: QueuePlace): void
   /** Moves a queued episode to this place in the queue, counting from 0. */
   moveInQueue(episodeId: string, index: number): void
-  /** Takes the episode off the queue, if it is on it. */
-  dequeue(episodeId: string): void
+  /** Takes the episode off the queue, if it is on it. `changedAt` is as in `update`. */
+  dequeue(episodeId: string, changedAt?: string): void
   /**
    * Drops everything held for the podcast's episodes, queue places included,
    * once it has been unsubscribed from. Later changes to them, and saves of
@@ -200,15 +208,24 @@ export function createListeningStore(
     return state
   }
 
-  function update(episodeId: string, podcastId: string, change: EpisodeStateChange, changedAt = new Date().toISOString()) {
+  function update(episodeId: string, podcastId: string, change: EpisodeStateChange, changedAt?: string) {
     if (forgotten.has(podcastId)) return
-    const entry: LocalChange = { podcastId, change, changedAt, sending: false }
-    // An earlier change still waiting whose every field this one sets again
-    // is outdone by it either way, so only this one need be sent.
-    const earlier = (local.get(episodeId) ?? []).filter(
-      (other) => other.sending || !Object.keys(other.change).every((field) => field in change),
-    )
-    local.set(episodeId, [...earlier, entry])
+    const entries = local.get(episodeId) ?? []
+    // One made now goes last, whatever the clock says. One made earlier goes
+    // after those made by then: laid over a later one, it would undo it here,
+    // and sent after one, it would lose to it, even one to another field.
+    const place =
+      changedAt === undefined
+        ? entries.length
+        : entries.findLastIndex((other) => Date.parse(other.changedAt) <= Date.parse(changedAt)) + 1
+    const entry: LocalChange = { podcastId, change, changedAt: changedAt ?? new Date().toISOString(), sending: false }
+    const later = entries.slice(place)
+    // A change whose every field a later one sets again is outdone by it
+    // either way, so it need not be sent, unless it is already on its way.
+    const outdone = (one: LocalChange, by: LocalChange) => Object.keys(one.change).every((field) => field in by.change)
+    if (later.some((other) => outdone(entry, other))) return
+    const earlier = entries.slice(0, place).filter((other) => other.sending || !outdone(other, entry))
+    local.set(episodeId, [...earlier, entry, ...later])
     storeUnsynced()
     changed()
     sendNext(episodeId)
@@ -280,14 +297,25 @@ export function createListeningStore(
     renumbered.forEach((each, i) => placeInQueue(each, i + 1))
   }
 
-  function dequeue(episodeId: string) {
+  function dequeue(episodeId: string, changedAt?: string) {
     const state = get(episodeId)
-    if (state && state.queueOrder !== null) update(episodeId, state.podcastId, { queueOrder: null })
+    if (state && state.queueOrder !== null) update(episodeId, state.podcastId, { queueOrder: null }, changedAt)
   }
 
   return {
     get,
     update,
+
+    whenSaved: (episodeId) =>
+      new Promise((resolve) => {
+        const check = () => {
+          if (local.has(episodeId)) return
+          listeners.delete(check)
+          resolve()
+        }
+        listeners.add(check)
+        check()
+      }),
 
     watch(podcastId) {
       const existing = watches.get(podcastId)
