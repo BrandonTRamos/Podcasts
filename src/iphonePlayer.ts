@@ -489,10 +489,9 @@ export function createIphonePlayer(
     pause: () =>
       whenJoined(() => {
         if (!state.episode || state.failed) return
-        const episodeId = state.episode.id
         silent(false)
         update({ playing: false, loading: false })
-        void send('pause', (command) => audio.pause({ ...command, episodeId }))
+        void send('pause', audio.pause)
       }),
     seekTo: (seconds) => whenJoined(() => seekTo(seconds)),
     skipBack: () => whenJoined(() => state.episode && seekTo(state.position - state.skip.back)),

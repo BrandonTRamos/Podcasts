@@ -115,7 +115,8 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func pause(_ call: CAPPluginCall) {
-        performForEpisode("pause", call) { $0.pause(by: "app") }
+        // Whatever is loaded, even if the player has just moved on to it: the listener wants silence.
+        perform("pause", call) { $0.pause(by: "app") }
     }
 
     @objc func seek(_ call: CAPPluginCall) {

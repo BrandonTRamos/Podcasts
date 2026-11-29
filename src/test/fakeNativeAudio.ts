@@ -63,16 +63,11 @@ export class FakeNativeAudio {
         }),
       play: ({ command: id, episodeId, localCopy }) =>
         command('play', id, () => this.#play(localCopy), episodeId),
-      pause: ({ command: id, episodeId }) =>
-        command(
-          'pause',
-          id,
-          () => {
-            this.#storePlace()
-            if (this.loaded?.status !== 'failed') this.#change({ status: 'paused' })
-          },
-          episodeId,
-        ),
+      pause: ({ command: id }) =>
+        command('pause', id, () => {
+          this.#storePlace()
+          if (this.loaded?.status !== 'failed') this.#change({ status: 'paused' })
+        }),
       seek: ({ command: id, episodeId, position }) => command('seek', id, () => this.#change({ position }), episodeId),
       adopt: ({ command: id, episodeId, position }) =>
         command(

@@ -534,13 +534,13 @@ describe('a command given before the app has heard that native code moved on', (
     await expectSecond('playing')
   })
 
-  it('to pause leaves the next episode playing, and shows that it is', async () => {
+  it('to pause pauses the next episode where it starts, and shows that it has', async () => {
     const { app, expectSecond } = await moveOnUnheard(atItsEnd)
 
     await app.user.click(within(miniPlayer()).getByRole('button', { name: 'Pause' }))
 
-    await expectSecond('playing')
-    expect(app.audio.loaded).toMatchObject({ status: 'waiting' })
+    await expectSecond('paused')
+    expect(app.audio.loaded).toMatchObject({ status: 'paused' })
   })
 
   it('to play never plays the next episode, nor gives it the stored copy of the one before', async () => {

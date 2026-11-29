@@ -13,7 +13,7 @@ import type { PlayableEpisode, SkipSeconds } from '../services'
  *
  * Native code moves on to the next episode by itself, and a command can be
  * given before JavaScript has heard of that. So each that is about the loaded
- * episode says which one it is for (`ForEpisode`).
+ * episode says which one it is for (`ForEpisode`), but for `pause`.
  *
  * It outlasts the app's window too. A new window's page joins it just as one
  * loaded again does, and takes the place of the page before: only that newest
@@ -33,7 +33,8 @@ export interface NativeAudio {
    * what is loaded, that is loaded in its place.
    */
   play(options: ForEpisode & Copy): Promise<NativeAudioState>
-  pause(options: ForEpisode): Promise<NativeAudioState>
+  /** Whatever is loaded, even if JavaScript hadn't heard that native code moved on to it: the listener wants silence. */
+  pause(options: Command): Promise<NativeAudioState>
   seek(options: ForEpisode & { position: number }): Promise<NativeAudioState>
   /**
    * Moves to a place that was saved on another device, unless it is playing.
