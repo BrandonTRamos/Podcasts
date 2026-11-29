@@ -73,7 +73,7 @@ final class QueuePlayer {
     private let log: PlaybackLog
     private let observers = Observers()
     private let network = NWPathMonitor()
-    private lazy var session = AudioSession { [weak self] what, at, details in
+    private lazy var session: AudioSession = AudioSession { [weak self] what, at, details in
         guard let self else { return }
         self.record(what, at: at, details + self.session.details)
     }
