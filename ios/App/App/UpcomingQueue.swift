@@ -3,23 +3,6 @@ import Foundation
 /// An episode that can be queued.
 protocol QueueItem {
     var id: String { get }
-    var podcastId: String { get }
-}
-
-/// Something that native code did by itself, for JavaScript to deal with (`NativeEvent` in `src/native/audio.ts`).
-struct QueueEvent {
-    enum Kind: Equatable {
-        /// It played to its end, which was here, in seconds.
-        case finished(position: Double)
-        /// It was taken from the queue, to play it or to pass it over.
-        case taken
-    }
-
-    let id = UUID().uuidString
-    let kind: Kind
-    let at: Date
-    let episodeId: String
-    let podcastId: String
 }
 
 /// The upcoming queue, and what follows from it when an episode ends, is
@@ -27,9 +10,10 @@ struct QueueEvent {
 /// which gives the whole queue again whenever it changes.
 ///
 /// JavaScript may have made a queue before it heard what was taken from the
-/// last one, or before it was stopped. So each says which events it takes
-/// account of, and whatever the others took is left out. One that really was
-/// queued again is in a queue that knows it was taken.
+/// last one, or before it was stopped. So each says which stored changes it
+/// takes account of, and whatever the others say was taken is left out
+/// (`StoredChanges.taken`). One that really was queued again is in a queue
+/// that knows it was taken.
 ///
 /// Only an end makes an episode finished. One that fails, or that is skipped,
 /// hasn't. One that fails before it is played is still the next: it is loaded
@@ -50,14 +34,11 @@ struct UpcomingQueue<Item: QueueItem> {
     private static var pauseAtEnd: TimeInterval { 1 }
 
     private(set) var entries: [Entry] = []
-    /// Each event that JavaScript hasn't said is handled, oldest first.
-    private(set) var events: [QueueEvent] = []
     /// The next episode, if its file failed when it was loaded ahead.
     private var failedId: String?
 
-    /// This is the queue now, as JavaScript has it once it has dealt with these events.
-    mutating func set(_ new: [Entry], known: Set<String>) {
-        let taken = Set(events.filter { $0.kind == .taken && !known.contains($0.id) }.map(\.episodeId))
+    /// This is the queue now, as JavaScript has it, without those that it doesn't know were taken, by their IDs.
+    mutating func set(_ new: [Entry], without taken: Set<String>) {
         entries = new.filter { !taken.contains($0.item.id) }
         failedId = nil
     }
@@ -68,26 +49,21 @@ struct UpcomingQueue<Item: QueueItem> {
     }
 
     /// Takes the next one, and passes over the one loaded if it is queued before it, as that has just been played.
-    mutating func take(after loaded: String?, at date: Date) -> (next: Entry?, events: [QueueEvent]) {
-        var new: [QueueEvent] = []
+    /// Returns every one that was taken, too.
+    mutating func take(after loaded: String?) -> (next: Entry?, taken: [Item]) {
+        var taken: [Item] = []
         var next: Entry?
         while next == nil, !entries.isEmpty {
             let entry = entries.removeFirst()
-            new.append(happened(.taken, to: entry.item, at: date))
+            taken.append(entry.item)
             if entry.item.id != loaded { next = entry }
         }
         failedId = nil
-        return (next, new)
+        return (next, taken)
     }
 
-    /// This episode, the one loaded, played to its end.
-    mutating func finished(_ item: Item, position: Double, at date: Date) -> QueueEvent {
-        // Played again, it starts over.
-        left(item.id, at: 0)
-        return happened(.finished(position: position), to: item, at: date)
-    }
-
-    /// This episode was left here. If it is queued, it starts from here: JavaScript may not be there to say so.
+    /// This episode was left here, or at 0 if it has finished. If it is queued, it starts from here: JavaScript may
+    /// not be there to say so.
     mutating func left(_ id: String, at position: Double) {
         for index in entries.indices where entries[index].item.id == id { entries[index].position = position }
     }
@@ -95,11 +71,6 @@ struct UpcomingQueue<Item: QueueItem> {
     /// The listener has played this episode, so it has left the queue. JavaScript did that, so it isn't told.
     mutating func played(_ id: String) {
         entries.removeAll { $0.item.id == id }
-    }
-
-    /// JavaScript no longer needs these events, by their IDs, or any at all if nil.
-    mutating func handled(_ ids: Set<String>?) {
-        if let ids { events.removeAll { ids.contains($0.id) } } else { events = [] }
     }
 
     // MARK: - After an end
@@ -131,11 +102,5 @@ struct UpcomingQueue<Item: QueueItem> {
     /// Something has changed that may have made it fail, such as the network.
     mutating func mayLoadAheadAgain() {
         failedId = nil
-    }
-
-    private mutating func happened(_ kind: QueueEvent.Kind, to item: Item, at date: Date) -> QueueEvent {
-        let event = QueueEvent(kind: kind, at: date, episodeId: item.id, podcastId: item.podcastId)
-        events.append(event)
-        return event
     }
 }

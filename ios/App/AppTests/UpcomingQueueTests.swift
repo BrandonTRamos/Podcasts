@@ -3,7 +3,6 @@ import XCTest
 final class UpcomingQueueTests: XCTestCase {
     private struct Episode: QueueItem {
         let id: String
-        var podcastId: String { "show of \(id)" }
     }
 
     private let now = Date(timeIntervalSince1970: 1_000)
@@ -13,69 +12,61 @@ final class UpcomingQueueTests: XCTestCase {
         UpcomingQueue.Entry(item: Episode(id: id), position: position)
     }
 
-    private func set(_ ids: [String], known: Set<String> = []) {
-        queue.set(ids.map { entry($0) }, known: known)
+    private func set(_ ids: [String], without taken: Set<String> = []) {
+        queue.set(ids.map { entry($0) }, without: taken)
     }
 
     private var ids: [String] { queue.entries.map(\.item.id) }
 
-    /// What the events say, and about which episodes.
-    private func summary(_ events: [QueueEvent]) -> [String] {
-        events.map { event in
-            switch event.kind {
-            case .finished(let position): return "\(event.episodeId) finished at \(position)"
-            case .taken: return "\(event.episodeId) taken"
-            }
-        }
-    }
-
     // MARK: - Moving on
 
+    private func take(after loaded: String?) -> (next: UpcomingQueue<Episode>.Entry?, taken: [String]) {
+        let (next, taken) = queue.take(after: loaded)
+        return (next, taken.map(\.id))
+    }
+
     func testTakesEachInOrderFromWhereItIsToStart() {
-        queue.set([entry("b", at: 1200), entry("c")], known: [])
+        queue.set([entry("b", at: 1200), entry("c")], without: [])
         XCTAssertEqual(queue.next(after: "a")?.item.id, "b")
 
-        let first = queue.take(after: "a", at: now)
+        let first = take(after: "a")
         XCTAssertEqual(first.next?.item.id, "b")
         XCTAssertEqual(first.next?.position, 1200)
-        XCTAssertEqual(summary(first.events), ["b taken"])
-        XCTAssertEqual(first.events.first?.podcastId, "show of b")
-        XCTAssertEqual(first.events.first?.at, now)
+        XCTAssertEqual(first.taken, ["b"])
 
-        XCTAssertEqual(queue.take(after: "b", at: now).next?.item.id, "c")
+        XCTAssertEqual(take(after: "b").next?.item.id, "c")
         XCTAssertNil(queue.next(after: "c"))
-        let last = queue.take(after: "c", at: now)
+        let last = take(after: "c")
         XCTAssertNil(last.next)
-        XCTAssertEqual(summary(last.events), [])
+        XCTAssertEqual(last.taken, [])
     }
 
     func testPassesOverTheOneLoadedWhichLeavesTheQueueToo() {
         set(["a", "b"])
         XCTAssertEqual(queue.next(after: "a")?.item.id, "b")
-        let taken = queue.take(after: "a", at: now)
-        XCTAssertEqual(taken.next?.item.id, "b")
-        XCTAssertEqual(summary(taken.events), ["a taken", "b taken"])
+        let first = take(after: "a")
+        XCTAssertEqual(first.next?.item.id, "b")
+        XCTAssertEqual(first.taken, ["a", "b"])
         XCTAssertEqual(ids, [])
     }
 
     func testHasNoNextWithOnlyTheOneLoadedQueued() {
         set(["a"])
         XCTAssertNil(queue.next(after: "a"))
-        let taken = queue.take(after: "a", at: now)
-        XCTAssertNil(taken.next)
-        XCTAssertEqual(summary(taken.events), ["a taken"])
+        let first = take(after: "a")
+        XCTAssertNil(first.next)
+        XCTAssertEqual(first.taken, ["a"])
     }
 
     func testTakesTheFirstWithNothingLoaded() {
         set(["a"])
-        XCTAssertEqual(queue.take(after: nil, at: now).next?.item.id, "a")
+        XCTAssertEqual(take(after: nil).next?.item.id, "a")
     }
 
     func testNeverPlaysAgainOneThatTheListenerPlayed() {
         set(["b", "c"])
         queue.played("c")
         XCTAssertEqual(ids, ["b"])
-        XCTAssertEqual(queue.events.count, 0)
     }
 
     // MARK: - Where they start
@@ -84,13 +75,6 @@ final class UpcomingQueueTests: XCTestCase {
         set(["b", "a"])
         queue.left("a", at: 900)
         XCTAssertEqual(queue.entries.last?.position, 900)
-    }
-
-    func testStartsOneThatHasFinishedFromTheStart() {
-        queue.set([entry("b"), entry("a", at: 100)], known: [])
-        let event = queue.finished(Episode(id: "a"), position: 2712, at: now)
-        XCTAssertEqual(summary([event]), ["a finished at 2712.0"])
-        XCTAssertEqual(queue.entries.last?.position, 0)
     }
 
     // MARK: - A new queue
@@ -103,59 +87,20 @@ final class UpcomingQueueTests: XCTestCase {
         XCTAssertEqual(ids, [])
     }
 
-    func testIsNotGivenBackWhatWasTakenByAQueueFromBeforeThat() {
+    func testIsNotGivenBackWhatWasTakenSinceTheNewOneWasMade() {
         set(["b", "c"])
-        _ = queue.take(after: "a", at: now)
-        _ = queue.take(after: "b", at: now)
+        _ = take(after: "a")
+        _ = take(after: "b")
         // It also has one that was queued meanwhile.
-        set(["b", "c", "d"])
+        set(["b", "c", "d"], without: ["b", "c"])
         XCTAssertEqual(ids, ["d"])
     }
 
-    func testTakesOneQueuedAgainByAQueueThatKnowsItWasTaken() {
+    func testTakesOneQueuedAgain() {
         set(["b", "c"])
-        let events = queue.take(after: "a", at: now).events
-        set(["c", "b"], known: Set(events.map(\.id)))
+        _ = take(after: "a")
+        set(["c", "b"])
         XCTAssertEqual(ids, ["c", "b"])
-    }
-
-    func testLeavesOutOnlyWhatTheNewQueueDoesNotKnowWasTaken() {
-        set(["b", "c"])
-        let first = queue.take(after: "a", at: now).events
-        _ = queue.take(after: "b", at: now)
-        // It knows of the first, which has been queued again, and not of the second.
-        set(["c", "b"], known: Set(first.map(\.id)))
-        XCTAssertEqual(ids, ["b"])
-    }
-
-    func testDoesNotLeaveOutOneThatOnlyFinished() {
-        _ = queue.finished(Episode(id: "a"), position: 10, at: now)
-        set(["a", "b"])
-        XCTAssertEqual(ids, ["a", "b"])
-    }
-
-    func testTakesOneAgainOnceThatWasHandled() {
-        set(["b"])
-        _ = queue.take(after: "a", at: now)
-        queue.handled(nil)
-        set(["b"])
-        XCTAssertEqual(ids, ["b"])
-    }
-
-    // MARK: - What happened
-
-    func testKeepsWhatHappenedInOrderUntilItIsHandled() {
-        set(["b", "c"])
-        let finished = queue.finished(Episode(id: "a"), position: 60, at: now)
-        _ = queue.take(after: "a", at: now)
-        _ = queue.take(after: "b", at: now)
-        XCTAssertEqual(summary(queue.events), ["a finished at 60.0", "b taken", "c taken"])
-        XCTAssertEqual(Set(queue.events.map(\.id)).count, 3)
-
-        queue.handled([finished.id, "unknown"])
-        XCTAssertEqual(summary(queue.events), ["b taken", "c taken"])
-        queue.handled(nil)
-        XCTAssertEqual(summary(queue.events), [])
     }
 
     // MARK: - What an end is followed by
@@ -204,7 +149,6 @@ final class UpcomingQueueTests: XCTestCase {
         XCTAssertNil(ahead(position: 990, length: 1000))
         // It failed, and did not finish: it is still next, and nothing takes its place.
         XCTAssertEqual(queue.next(after: "a")?.item.id, "b")
-        XCTAssertEqual(queue.events.count, 0)
 
         queue.mayLoadAheadAgain()
         XCTAssertEqual(ahead(position: 990, length: 1000), "b")

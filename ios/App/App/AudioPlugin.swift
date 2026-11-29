@@ -22,7 +22,6 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "stop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setQueue", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "next", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "eventsHandled", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getState", returnType: CAPPluginReturnPromise)
     ]
 
@@ -71,7 +70,7 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func setQueue(_ call: CAPPluginCall) {
         guard let queue = call.getArray("queue", JSObject.self), let known = call.getArray("known", String.self) else {
-            call.reject("No queue, or no IDs of the events that it takes account of")
+            call.reject("No queue, or no IDs of the stored changes that it takes account of")
             return
         }
         let entries = queue.compactMap { entry -> UpcomingQueue<QueuePlayer.Item>.Entry? in
@@ -90,11 +89,6 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func next(_ call: CAPPluginCall) {
         perform(call) { $0.next(by: "app") }
-    }
-
-    @objc func eventsHandled(_ call: CAPPluginCall) {
-        let ids = call.getArray("ids", String.self)
-        perform(call) { $0.eventsHandled(ids.map { Set($0) }) }
     }
 
     @objc func play(_ call: CAPPluginCall) {
