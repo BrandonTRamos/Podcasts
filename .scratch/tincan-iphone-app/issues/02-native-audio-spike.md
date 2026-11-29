@@ -4,29 +4,29 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-human
+**Status:** done
 
-**Where the code is:** branch `ticket/02-native-audio-spike`, draft pull request #76. It is not on `main` until the owner has run the checks on the iPhone and given the verdict. What is left is the owner's, so don't build it again.
+**Where the code is:** pull request #76. The plugin is kept. Ticket 05 removes the test screen.
 
 **Human steps:** the owner installs the build, runs each check on the iPhone and reports what happened. Stop and say exactly what to do for each check.
 
 The questions:
 
-1. Does native audio play, and advance to the next item by itself, with the phone locked for about two minutes? (It was an hour until 2026-11-29: see the last comment.)
+1. Does native audio play, and advance to the next item by itself, with the phone locked for about two minutes? (It was an hour until 2026-11-29: see the comment "the hour locked is dropped".)
 2. Does a file stored on the phone play at 3x and at 0.5x?
 3. Does JavaScript in the shell keep running while the phone is locked and native audio plays, and if so for how long?
 4. Is writing Swift with no local compiler, through cloud builds, tolerable?
 
 - [x] The plugin is Swift in this repo, compiled by the pipeline from ticket 01; no community or paid audio plugin
 - [x] The test screen can queue a remote episode followed by a second item, and a file stored on the phone, and set the speed
-- [ ] With the phone locked for about two minutes, playback continues and the second item starts by itself (question 1)
-- [ ] Play pressed and the phone locked at once: the item starts, or it does not, and which is recorded
-- [ ] The stored file plays at 3x and at 0.5x (question 2)
-- [ ] JavaScript writes a timestamp every few seconds to somewhere that survives; after the two minutes locked the test screen shows any gaps, which answer question 3 for that long only
-- [ ] The lock screen shows a title, and play and pause work from it
-- [ ] The number of cloud builds this ticket took, and the time from push to running on the phone, are recorded (question 4)
-- [ ] Results and the owner's verdict on question 4 are recorded under `## Comments`
-- [ ] Pass: ADR 2 is written with what was measured, and tickets 05 to 17 are revised wherever a measurement contradicts them (they were written before it). Fail: that is said plainly, the tickets not yet done from 05 on are set to `wontfix` with the reason (the web-only prefactors 03, 04 and 12 stand either way), and the React Native fallback goes back to the owner for discussion
+- [x] With the phone locked for about two minutes, playback continues and the second item starts by itself (question 1). The longest unbroken lock was 79 s, and the owner passed the spike on that
+- [x] Play pressed and the phone locked at once: the item starts, or it does not, and which is recorded
+- [x] The stored file plays at 3x and at 0.5x (question 2)
+- [x] JavaScript writes a timestamp every few seconds to somewhere that survives; after the two minutes locked the test screen shows any gaps, which answer question 3 for that long only
+- [x] The lock screen shows a title, and play and pause work from it
+- [x] The number of cloud builds this ticket took, and the time from push to running on the phone, are recorded (question 4)
+- [x] Results and the owner's verdict on question 4 are recorded under `## Comments`
+- [x] Pass: ADR 2 is written with what was measured, and tickets 05 to 17 are revised wherever a measurement contradicts them (they were written before it). Fail: that is said plainly, the tickets not yet done from 05 on are set to `wontfix` with the reason (the web-only prefactors 03, 04 and 12 stand either way), and the React Native fallback goes back to the owner for discussion
 
 ## Comments
 
@@ -128,7 +128,7 @@ Nothing here needs a Mac or a code change. No check needs the phone locked for m
 
    For question 3, **record** every line that starts "In the background", and every "JavaScript gap" line under it. That covers these two minutes only. If it ran THROUGHOUT, it may still stop later. Any answer is fine: the spec already assumes JavaScript stops. If it says "the test screen was not open", it says nothing about question 3. **Record** every error, and every line with "STOPPED RUNNING", "LOADED AGAIN" or "No native records". Then tap **Copy everything**, paste it into a note and save it. If a call or anything else interrupted it, run check A again: this first cut does not start again after an interruption. Ticket 08 adds that.
 
-*Check B, an hour locked, was dropped on 2026-11-29 (see the last comment). It was steps 12 to 16. The other steps keep their numbers.*
+*Check B, an hour locked, was dropped on 2026-11-29 (see the comment "the hour locked is dropped"). It was steps 12 to 16. The other steps keep their numbers.*
 
 *Check C: play, then lock at once*
 
@@ -251,3 +251,15 @@ This replaces the result of the first try above. Build 5.1, with another item no
 - **Question 3 again**: JavaScript wrote nothing from before the lock until the app came back, 63 s after it left.
 - **Check E again**: the results of every earlier check survived swiping TinCan away once more.
 
+### 2026-11-29: the owner's verdict: it passes
+
+Asked whether making iPhone changes through cloud builds is acceptable, and given the results above, the owner answered "yes, it passes", apart from no artwork on the lock screen. So **question 4 is yes**, and **the spike passes**.
+
+- **Artwork**: the spike sends the lock screen only a title, the position, the length and the speed. Artwork was never part of it. Ticket 07 adds it, ticket 10 covers it after an advance, and ticket 16 checks it.
+- **The title**: the owner's screenshot of the lock screen, during check C's second try, shows its title, "Check-C2", with a pause button, the position and the time left. It also shows mobile data, not Wi-Fi. It was taken after the copied records end, so it doesn't prove which connection the start used.
+- **Question 3**: no. JavaScript stopped within about a second of the app leaving the foreground, every time audio was playing, and ran again only once the app came back.
+- **Cloud builds**: ten when the owner decided, and none failed. Nine are in the pull request's description. The tenth, for `b0878a2`, was pushed at about 14:33 UTC and changed only documents and the setup script. Pushing these results makes the eleventh, which changes only documents. Build 5.1 took 14 h 26 min from the push to the start of its run, and 6 min 51 s from there to its first launch: about 14 h 33 min in all. Nearly all of that was the wait for the Apple membership and the owner.
+- **ADR 2** is written, with what was not measured.
+- **Tickets changed**: 05 (a save on leaving may not finish; about two minutes locked, not ten; the Latest list that failed to load), 06 (no addresses, how to tell that the app left, a size limit), 09 (a few minutes locked, not twenty) and 13 (the stored copy can differ in length from the stream). Ticket 16 changed earlier today. Nothing measured contradicts 07, 08, 10, 11, 14, 15 or 17.
+- **Not done**: check E's swipe away while playing, 1.25x and the slider on the phone, and anything longer than 79 s locked. ADR 2 lists the first and last.
+- **Left on the owner's phone**: TestFlight's Automatic Updates for TinCan is still off, and Do Not Disturb may still be on (step 25).

@@ -15,7 +15,7 @@
 - [ ] A finished download shows the downloaded badge
 - [ ] The file is kept in the app's own support directory: not in the Files app, not where iOS clears caches, not backed up to iCloud
 - [ ] An episode from any host downloads directly; the fallback for blocked hosts is not used on the iPhone
-- [ ] The player plays the stored copy whenever an episode has one, including for an episode already loaded from the stream
+- [ ] The player plays the stored copy whenever an episode has one, including for an episode already loaded from the stream. The two can differ in length, probably because of their adverts (28 s in the spike): the position is kept as it is, and never past the stored copy's end
 - [ ] A stored episode plays with no network, with seeking, any speed from 0.5x to 3x and lock-screen controls
 - [ ] It plays with no network even when the session has expired
 - [ ] A download starting, finishing and failing are each a line in the playback log

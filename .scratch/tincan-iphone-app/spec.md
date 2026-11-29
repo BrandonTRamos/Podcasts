@@ -2,7 +2,7 @@
 
 Status: ready-for-agent
 
-Tickets 01, 03 and 12 can start now. Everything from 05 on is gated on ticket 02: see "Order of work".
+The spike (ticket 02) has passed, so the tickets from 05 on can go ahead once their blockers are done: see "Order of work".
 
 Vocabulary: see `CONTEXT.md` (**Web app**, **iPhone app**, **Installed web app**, **Listening state**, **Listening change**, **Playback log**). ADR 1 (the most recent listening change wins) applies unchanged.
 
@@ -175,7 +175,7 @@ The first version does what TinCan does today and nothing more. It is done when 
 
 ### Listening changes while locked
 
-- Assume JavaScript in the shell is paused whenever the app is in the background, whatever the spike measures. Nothing that must happen while locked may depend on it.
+- Assume JavaScript in the shell is paused whenever the app is in the background. In the spike it stopped within about a second while native audio played (ADR 2). Nothing that must happen while locked may depend on it.
 - Native code writes each listening change to durable storage on the phone as it happens, with the time it happened: position at intervals and at every pause, episode finished, next episode started.
 - Whenever JavaScript runs, the iPhone's player takes those changes and passes them to the listening store, each with its own time. The listening store already accepts a change reported late with the time it was made, and ADR 1 already orders such changes correctly. Nothing new on the backend.
 - A finished episode is marked played and leaves the queue through that same path, exactly as it does on the web.
@@ -224,8 +224,8 @@ The first version does what TinCan does today and nothing more. It is done when 
 
 1. **Pipeline skeleton** (ticket 01): the existing web app, bundled in a shell, signed in the cloud, on the phone through TestFlight. Kept.
 2. **Audio spike** (ticket 02): a first minimal cut of the Swift audio plugin behind a bare test screen. It measures whether native audio plays and advances by itself during about two minutes locked (an hour until 2026-11-29, when the owner shortened it: see the ticket), whether a stored file plays at 3x, whether JavaScript runs while locked, and whether writing Swift through cloud builds is tolerable. This is a gate.
-3. **If the spike passes**: ADR 2 records the shell-over-rewrite decision with what was measured, and tickets 05 to 17 are revised wherever a measurement contradicts them. They were written before the spike ran.
-4. **If it fails**: the tickets not yet done from 05 on are set to `wontfix`. The fallback is rewriting the screens in React Native, and that is a new discussion.
+3. **The spike passed** (2026-11-29): ADR 2 records the shell-over-rewrite decision with what was measured, and the tickets from 05 on were revised where a measurement or the owner's decision changed them: 05, 06, 09, 13 and 16. The rest stand.
+4. **Had it failed**: the tickets not yet done from 05 on would have been set to `wontfix`. The fallback was rewriting the screens in React Native, as a new discussion.
 5. **Web-only prefactors** (03, 04, 12): the services hand the app a player and a downloads service, and the player is told the upcoming queue. Nothing changes for the listener. They need neither the pipeline nor the spike, so they can be done while tickets 01 and 02 wait on the owner, and they keep their value if the spike fails.
 6. **Native playback** (05 to 11): play an episode, native lines in the playback log, lock-screen controls, interruptions, position kept while locked, the queue advancing while locked, finished episodes marked played.
 7. **Native downloads** (13, 14) and **staying signed in** (15).

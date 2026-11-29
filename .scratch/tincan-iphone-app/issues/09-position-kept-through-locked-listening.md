@@ -18,4 +18,4 @@
 - [ ] After iOS ends the app mid-episode, the next launch opens the episode within the recording interval of where it stopped
 - [ ] Tests drive the whole app over the fake native bridge: stored changes are saved to the backend with their own times; an older one loses to a newer one from elsewhere
 - [ ] The Swift that stores the changes has unit tests that run on the macOS runner
-- [ ] On the phone: after twenty minutes locked and the app swiped away, reopening shows the right position, and the web app shows it too. Result recorded under `## Comments`
+- [ ] On the phone: after a few minutes locked, in normal use, and the app swiped away, reopening shows the right position, and the web app shows it too. Result recorded under `## Comments`
