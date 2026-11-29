@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 
 final class FailureTests: XCTestCase {
@@ -20,6 +21,15 @@ final class FailureTests: XCTestCase {
         let error = Failure(failure("AVFoundationErrorDomain", -11800, behind: behind))
         XCTAssertTrue(error.isNetwork)
         XCTAssertEqual(error.summary, "AVFoundationErrorDomain -11800 < NSURLErrorDomain -1001")
+    }
+
+    func testTellsThatIOSRestartedWhatPlaysAudio() {
+        let restart = AVError(.mediaServicesWereReset) as NSError
+        XCTAssertTrue(Failure(restart).isRestart)
+        XCTAssertTrue(Failure(failure("AVFoundationErrorDomain", -11800, behind: restart)).isRestart)
+        XCTAssertFalse(Failure(failure("AVFoundationErrorDomain", -11800)).isRestart)
+        XCTAssertFalse(Failure(failure(NSURLErrorDomain, -11819)).isRestart)
+        XCTAssertFalse(Failure(nil).isRestart)
     }
 
     func testNeverHoldsAnAddress() {

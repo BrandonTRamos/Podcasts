@@ -4,6 +4,8 @@ import Foundation
 struct Failure {
     /// The network was at fault, not the file: the same file may well load later.
     let isNetwork: Bool
+    /// iOS restarted what plays audio. Apple says not to play again until the listener asks.
+    let isRestart: Bool
     /// Its domain and code, then those of each error behind it. Unlike an
     /// error's own text, this never holds an address: a domain can be any
     /// text, so one that isn't Apple's is `other`.
@@ -17,8 +19,12 @@ struct Failure {
             next = error.userInfo[NSUnderlyingErrorKey] as? NSError
         }
         isNetwork = errors.contains { $0.domain == NSURLErrorDomain && Self.networkCodes.contains($0.code) }
+        isRestart = errors.contains { $0.domain == "AVFoundationErrorDomain" && $0.code == Self.mediaServicesWereReset }
         summary = errors.isEmpty ? "no reason given" : errors.map { "\(Self.named($0.domain)) \($0.code)" }.joined(separator: " < ")
     }
+
+    /// `AVError.mediaServicesWereReset`, written out so that this needs no AVFoundation.
+    private static let mediaServicesWereReset = -11819
 
     private static func named(_ domain: String) -> String {
         domains.contains(domain) ? domain : "other"
