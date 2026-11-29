@@ -1,11 +1,9 @@
 import { cognitoUserPoolsTokenProvider } from 'aws-amplify/auth/cognito'
-import { amplifyServices, onLatestFailed } from './amplifyServices'
+import { amplifyServices } from './amplifyServices'
 import { browserDevice } from './device'
-import { createIphoneDownloads } from './iphoneDownloads'
-import { createIphoneLog } from './iphoneLog'
-import { createIphonePlayer } from './iphonePlayer'
-import { createIphoneSession } from './iphoneSession'
+import { assembleIphoneServices } from './iphoneAssembly'
 import { recordLatestFailures, recordLatestLoads } from './latestLog'
+import type { NativeBridge } from './native/bridge'
 import { capacitorBridge } from './native/capacitorBridge'
 import { localStorageText } from './playbackLog'
 import type { Services } from './services'
@@ -23,26 +21,21 @@ function forgetAudioTest() {
  * The iPhone app's services, on the native bridge. `main.tsx` alone imports
  * this, and only in the iPhone app's build: Capacitor's code must stay out of
  * the web app's. Amplify must already be configured, and not be again: that
- * sets where it keeps its tokens back to web storage.
+ * sets where it keeps its tokens back to web storage. A test gives its own
+ * bridge.
  */
-export function iphoneServices(): Services {
-  const { tokens, ...bridge } = capacitorBridge()
-  const log = createIphoneLog(bridge.log, localStorageText('tincan.playbackLog'))
-  // Before anything that could ask for a token.
-  const session = createIphoneSession(tokens, log)
-  cognitoUserPoolsTokenProvider.setKeyValueStorage(session.storage)
-  forgetAudioTest()
-  const device = { ...browserDevice(), playbackLog: log }
-  // Native audio can outlast the page. This is how the log shows that the page was loaded again beside it.
-  log.record(`page loaded ${navigator.userAgent}`)
-  onLatestFailed(recordLatestFailures(log))
-  const { auth, data } = amplifyServices()
-  const downloads = createIphoneDownloads(bridge.downloads, device)
-  return {
-    auth: session.withTokens(auth),
-    data: recordLatestLoads(data, log),
-    player: createIphonePlayer(bridge, log, downloads.known),
-    device: session.withWaiting(device),
-    downloads,
-  }
+export function iphoneServices(bridge: NativeBridge = capacitorBridge()): Services {
+  return assembleIphoneServices({
+    bridge,
+    device: browserDevice(),
+    logText: localStorageText('tincan.playbackLog'),
+    backend(session, log) {
+      cognitoUserPoolsTokenProvider.setKeyValueStorage(session.storage)
+      forgetAudioTest()
+      // Native audio can outlast the page. This is how the log shows that the page was loaded again beside it.
+      log.record(`page loaded ${navigator.userAgent}`)
+      const { auth, data } = amplifyServices(recordLatestFailures(log))
+      return { auth, data: recordLatestLoads(data, log) }
+    },
+  })
 }

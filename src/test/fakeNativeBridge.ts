@@ -55,6 +55,13 @@ export class FakeNativeBridge {
     }
   }
 
+  /** The app goes to the background, where no part of native code may tell JavaScript anything, or comes back. */
+  background(hidden: boolean) {
+    this.audio.background(hidden)
+    this.downloads.background(hidden)
+    this.log.background(hidden)
+  }
+
   /** iOS ends the web process. Native code carries on. */
   endPage() {
     this.#endPage()

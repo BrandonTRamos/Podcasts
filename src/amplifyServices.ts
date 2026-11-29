@@ -1,7 +1,6 @@
 import { generateClient } from 'aws-amplify/data'
 import { getCurrentUser, signIn, signOut } from 'aws-amplify/auth'
 import { LATEST_LISTING } from '../amplify/data/latestEpisodes'
-import { IS_IPHONE_APP } from './client'
 import { isInProgress, newestFirst } from './episodes'
 import type { Schema } from '../amplify/data/resource'
 import {
@@ -26,22 +25,10 @@ const podcastFields = ['id', 'title', 'author', 'artworkUrl', 'lastFetchedAt', '
 const categoryFields = ['id', 'name'] as const
 
 /** Told which of the four calls behind the latest episodes failed, and why. */
-type LatestFailed = (call: 'query' | 'new' | 'changed' | 'deleted', reason: unknown) => void
+export type LatestFailed = (call: 'query' | 'new' | 'changed' | 'deleted', reason: unknown) => void
 
-/** For `onLatestFailed`, which is apart from `amplifyServices` so that the web app's build has none of it. */
-let latestFailed: LatestFailed = () => {}
-
-/**
- * Tells `listener` whenever loading or following the latest episodes fails.
- * In the iPhone app alone, whose failures there have no known cause: see
- * `docs/iphone/native-audio.md`.
- */
-export function onLatestFailed(listener: LatestFailed) {
-  latestFailed = listener
-}
-
-/** Production auth and data: Cognito for auth, the AppSync data API for data. */
-export function amplifyServices(): Pick<Services, 'auth' | 'data'> {
+/** Production auth and data: Cognito for auth, the AppSync data API for data. `onLatestFailed` only looks on. */
+export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, 'auth' | 'data'> {
   const client = generateClient<Schema>()
 
   type StateFilter = NonNullable<Parameters<typeof client.models.EpisodeState.list>[0]>['filter']
@@ -205,12 +192,10 @@ export function amplifyServices(): Pick<Services, 'auth' | 'data'> {
         const latest = new Map<string, Episode>()
         let synced = false
         let closed = false
-        const fail = () => {
-          if (!closed) observer.error()
-        }
         const failIn = (call: Parameters<LatestFailed>[0]) => (reason: unknown) => {
-          if (!closed) latestFailed(call, reason)
-          fail()
+          if (closed) return
+          onLatestFailed?.(call, reason)
+          observer.error()
         }
         const deliver = () => {
           if (closed || !synced) return
@@ -225,8 +210,8 @@ export function amplifyServices(): Pick<Services, 'auth' | 'data'> {
         }
         const selectionSet = [...episodeFields]
         const subscriptions = [
-          client.models.Episode.onCreate({ selectionSet }).subscribe({ next: take, error: IS_IPHONE_APP ? failIn('new') : fail }),
-          client.models.Episode.onUpdate({ selectionSet }).subscribe({ next: take, error: IS_IPHONE_APP ? failIn('changed') : fail }),
+          client.models.Episode.onCreate({ selectionSet }).subscribe({ next: take, error: failIn('new') }),
+          client.models.Episode.onUpdate({ selectionSet }).subscribe({ next: take, error: failIn('changed') }),
           client.models.Episode.onDelete({ selectionSet }).subscribe({
             next: (record) => {
               latest.delete(record.id)
@@ -234,7 +219,7 @@ export function amplifyServices(): Pick<Services, 'auth' | 'data'> {
               // Fill the gap from the index with episodes that were past the limit.
               load()
             },
-            error: IS_IPHONE_APP ? failIn('deleted') : fail,
+            error: failIn('deleted'),
           }),
         ]
 
@@ -258,7 +243,7 @@ export function amplifyServices(): Pick<Services, 'auth' | 'data'> {
               synced = true
               deliver()
             })
-            .catch(IS_IPHONE_APP ? failIn('query') : fail)
+            .catch(failIn('query'))
             .finally(() => {
               loading = false
               if (loadAgain && !closed) {
@@ -674,7 +659,7 @@ function toSavedEpisodeState(record: StateRecord): SavedEpisodeState {
 }
 
 function throwIfErrors(errors: readonly { message: string }[] | undefined) {
-  if (errors?.length) throw new Error(errors.map((e) => e.message).join('; '))
+  if (errors?.length) throw new Error(errors.map((e) => e.message).join('; '), { cause: errors })
 }
 
 /** The data API refused a write because the record did, or did not, exist. */

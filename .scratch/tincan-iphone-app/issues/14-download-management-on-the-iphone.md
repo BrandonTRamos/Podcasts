@@ -73,3 +73,7 @@ The JavaScript for what is new was written after tests that failed. The tests of
 5. If there is a podcast that the owner doesn't mind unsubscribing from: **its place in each episode is lost, also on the web.** Download one of its episodes, then unsubscribe. The episode is gone from the Downloads screen.
 
 The steps are for whoever guides the owner, who gives them one at a time (`docs/agents/issue-tracker.md`). Step 5 can be left out. **Never ask for TinCan to be deleted.** A copied log may hold more than is needed, so keep it out of the repo, and record only what it shows. Each is one try, so say so.
+
+### 2026-11-29: after the review of the integration branch
+
+`downloads.md` again has the notes on what earlier builds of the iPhone app stored, which the comment above points to. **Deleting it is still the owner's choice, and nothing has been deleted.**

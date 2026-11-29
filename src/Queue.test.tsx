@@ -1,4 +1,4 @@
-import { act, render, within } from '@testing-library/react'
+import { act, fireEvent, render, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
 import { App } from './App'
@@ -108,9 +108,9 @@ async function openShowOn(data: DataApi, { device: fakeDevice = new FakeDevice()
         .getAllByRole('listitem')
         .map((item) => within(item).getByRole('heading').textContent)
     },
+    queueEntries: () => within(ui.getByRole('list', { name: 'Queued episodes' })).getAllByRole('listitem'),
     queueEntry(title: string) {
-      const items = within(ui.getByRole('list', { name: 'Queued episodes' })).getAllByRole('listitem')
-      const item = items.find((li) => within(li).queryByRole('heading', { name: title }))
+      const item = device.queueEntries().find((li) => within(li).queryByRole('heading', { name: title }))
       if (!item) throw new Error(`No episode "${title}" in the queue`)
       return item
     },
@@ -216,14 +216,19 @@ describe('editing the queue', () => {
 
   it('keeps the order through many moves into the same gap', async () => {
     const { data, device } = await withThreeQueued()
-    const moveLastUp = async () => {
-      const last = device.queued().at(-1)!
-      await device.user.click(within(device.queueEntry(last)).getByRole('button', { name: 'Move up' }))
-    }
+    const moveUp = () => within(device.queueEntries().at(-1)!).getByRole('button', { name: 'Move up' })
+    const moveLastUp = () => device.user.click(moveUp())
 
     // Each move goes between the first episode and the one after it, halving
     // the room there, until there is none and the queue is numbered afresh.
-    for (let i = 0; i < 60; i++) await moveLastUp()
+    // These are plain clicks, with the backend answering each save: all that a
+    // pointer does with each one takes most of the time, and isn't looked at.
+    await moveLastUp()
+    for (let i = 0; i < 58; i++) {
+      fireEvent.click(moveUp())
+      await act(async () => {})
+    }
+    await moveLastUp()
     expect(device.queued()).toEqual([first.title, second.title, third.title])
     await moveLastUp()
     expect(device.queued()).toEqual([first.title, third.title, second.title])

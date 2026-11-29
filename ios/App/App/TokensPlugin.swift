@@ -13,9 +13,10 @@ public class TokensPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "write", returnType: CAPPluginReturnPromise)
     ]
 
-    /// Does them one at a time, in the order given, even for a page that has since ended. The keychain can be slow to
-    /// answer, so it isn't asked on the main queue, nor on Capacitor's, where it would hold up the player's calls.
-    private let queue = DispatchQueue(label: "tokens")
+    /// Does them one at a time, in the order given, even for a page that has since ended. It may have been in another
+    /// window, so this is shared. The keychain can be slow to answer, so it isn't asked on the main queue, nor on
+    /// Capacitor's, where it would hold up the player's calls.
+    private static let queue = DispatchQueue(label: "com.brandontramos.tincan.tokens")
     private let item = TokenItem(keychain: .phone)
     /// The latest try failed, and that has been logged. Those after it are not, as JavaScript tries again and again.
     private var isFailing = false
@@ -29,7 +30,7 @@ public class TokensPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func write(_ call: CAPPluginCall) {
         guard let text = call.getString("item") else {
-            call.reject("No item")
+            call.reject("No item", "INVALID")
             return
         }
         perform(call, orLog: "keychain not written") { item, _ in
@@ -45,7 +46,7 @@ public class TokensPlugin: CAPPlugin, CAPBridgedPlugin {
         // UIKit can be asked only on the main queue. Every call goes by it, so they stay in order.
         DispatchQueue.main.async {
             let isUnlocked = UIApplication.shared.isProtectedDataAvailable
-            self.queue.async {
+            Self.queue.async {
                 do {
                     let answer = try action(self.item, isUnlocked)
                     self.isFailing = false

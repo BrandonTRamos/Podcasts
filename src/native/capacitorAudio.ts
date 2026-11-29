@@ -1,5 +1,6 @@
 import { registerPlugin, type PluginListenerHandle } from '@capacitor/core'
 import type { NativeAudio, NativeAudioState } from './audio'
+import { stopping } from './capacitorEvents'
 
 /** `AudioPlugin.swift`, whose `jsName` this must be. */
 interface AudioPlugin extends Omit<NativeAudio, 'onState'> {
@@ -20,9 +21,6 @@ export function capacitorAudio(): NativeAudio {
     setQueue: (options) => plugin.setQueue(options),
     next: (options) => plugin.next(options),
     getState: () => plugin.getState(),
-    onState(listener) {
-      const added = plugin.addListener('state', listener)
-      return () => void added.then((handle) => handle.remove())
-    },
+    onState: (listener) => stopping(plugin.addListener('state', listener)),
   }
 }

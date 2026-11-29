@@ -5,7 +5,7 @@ import UIKit
 ///
 /// **To write a line, from any Swift code and any thread:**
 ///
-///     PlaybackLog.shared.record("output changed", ["why": 2])
+///     PlaybackLog.shared.record("output changed", ["why": .whole(2)])
 ///
 /// The words and names have to be written out in the code, and each value is
 /// a `LogValue`, so a line can't hold an address. It ends with the episode
@@ -65,7 +65,7 @@ final class PlaybackLog: @unchecked Sendable {
         let ios = UIDevice.current.systemVersion
         queue.sync {
             let run = runs.current
-            happened("launch", ["run": .name(run.id), "build": .version(run.build), "ios": .version(ios)]) {
+            happened("launch", ["run": .run(run.id), "build": .version(run.build), "ios": .version(ios)]) {
                 $0.isInBackground = isInBackground
             }
         }
@@ -138,7 +138,7 @@ final class PlaybackLog: @unchecked Sendable {
             case .earlierRun(let run):
                 happened(
                     "an earlier run was closed from the app switcher, perhaps after it had ended, iOS says",
-                    about: .episode(run.episode), ["run": .name(run.id)]
+                    about: .episode(run.episode), ["run": .run(run.id)]
                 )
             case .unknown:
                 happened("closed from the app switcher, in a run not known, iOS says", about: .episode(nil))
@@ -153,7 +153,7 @@ final class PlaybackLog: @unchecked Sendable {
         queue.sync {
             let run = runs.earlierRun(process: process, build: build, during: time)
             let about: LogDetails = [
-                "run": run.map { LogValue.name($0.id) } ?? "unknown", "build": .version(build),
+                "run": run.map { LogValue.run($0.id) } ?? "unknown", "build": .version(build),
                 "from": .time(time.start), "to": .time(time.end)
             ]
             happened(what, about: .episode(run?.episode), about + details)

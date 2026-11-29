@@ -7,7 +7,7 @@ import Foundation
 /// Addresses are never looked for and taken out, as one could be missed. Each
 /// value is instead made from something that can't hold one. A word has to be
 /// written out in the code: given any other `String`, it doesn't compile.
-enum LogValue: ExpressibleByStringLiteral, ExpressibleByBooleanLiteral, ExpressibleByIntegerLiteral {
+enum LogValue: ExpressibleByStringLiteral {
     case word(StaticString)
     case whole(Int)
     case flag(Bool)
@@ -23,10 +23,10 @@ enum LogValue: ExpressibleByStringLiteral, ExpressibleByBooleanLiteral, Expressi
     case name(String)
     /// Numbers and points, or else `other`.
     case version(String)
+    /// A run's ID: up to eight letters and digits, or else `other`.
+    case run(String)
 
     init(stringLiteral value: StaticString) { self = .word(value) }
-    init(booleanLiteral value: Bool) { self = .flag(value) }
-    init(integerLiteral value: Int) { self = .whole(value) }
 
     var text: String {
         switch self {
@@ -41,6 +41,7 @@ enum LogValue: ExpressibleByStringLiteral, ExpressibleByBooleanLiteral, Expressi
         case .failure(let failure): return failure.summary
         case .name(let name): return matches(name, "[A-Za-z0-9_+-]{1,80}") ? name : "other"
         case .version(let version): return matches(version, "[0-9]{1,9}([.][0-9]{1,9}){0,2}") ? version : "other"
+        case .run(let id): return matches(id, "[A-Za-z0-9]{1,8}") ? id : "other"
         }
     }
 }

@@ -24,18 +24,13 @@ struct NowPlaying {
         self.title = title
         self.podcast = podcast
         duration = [fileDuration, feedDuration].compactMap { $0 }.first { $0.isFinite && $0 > 0 }
-        self.position = Self.within(position, length: duration)
+        self.position = Place.within(position, length: duration)
         self.speed = speed
         self.rate = rate
     }
 
     /// Whether iOS, told this so many seconds ago, now shows a place other than where the episode is.
     func isOff(from now: NowPlaying, after seconds: TimeInterval) -> Bool {
-        abs(now.position - Self.within(position + rate * seconds, length: duration)) > Self.slack
-    }
-
-    /// The nearest place to this in an episode of this length. Nil is not known.
-    static func within(_ position: Double, length: Double?) -> Double {
-        max(min(position, length ?? .infinity), 0)
+        abs(now.position - Place.within(position + rate * seconds, length: duration)) > Self.slack
     }
 }

@@ -44,7 +44,7 @@ Docs: https://capacitorjs.com/docs/ios/custom-code and https://capacitorjs.com/d
 
    This is the CLI's own code, not a public API. It also rewrites two harmless numbers (`0920` to `920`). It compiles, but leaves junk to tidy: see "Adding a Swift file" in [native-audio.md](native-audio.md).
 
-`Info.plist` has `UIBackgroundModes` = `[audio]`, which ticket 02 added. So the web player may play on while the phone is locked (not tried). The project uses Swift 5 mode (`SWIFT_VERSION = 5.0`), so Swift 6 strict concurrency is not enforced in the app target.
+`Info.plist` has `UIBackgroundModes` = `[audio]`, which ticket 02 added. Native audio needs it to play in the background. The project uses Swift 5 mode (`SWIFT_VERSION = 5.0`), so Swift 6 strict concurrency is not enforced in the app target.
 
 ## Swift unit tests (ticket 05)
 - **The `AppTests` target is for macOS, not iOS.** It compiles the Swift files it tests itself, so it needs no simulator, host app, signing, web code or secret. The "Swift tests" job in `iphone.yml` runs it on every pull request, beside the compile.
@@ -61,11 +61,14 @@ Docs: https://capacitorjs.com/docs/ios/custom-code and https://capacitorjs.com/d
 A new part gets what ticket 06's log lines have (`src/native/log.ts`):
 1. its interface in its own file in `src/native/`, its Capacitor half in `capacitor<Part>.ts` there, and a line each in `bridge.ts` and `capacitorBridge.ts`
 2. its own Swift plugin, registered in `TinCanViewController.swift`
-3. its own fake beside `src/test/fakeNativeAudio.ts`, with a line in `FakeNativeBridge`. Give pages `forPage(page)`, so that a page that iOS has ended (`endPage`) can't still act
+3. its own fake beside `src/test/fakeNativeAudio.ts`, with a line in `FakeNativeBridge`, and in its `background` if it has events. Give pages `forPage(page)`, so that a page that iOS has ended (`endPage`) can't still act
 
 So branches conflict only in those shared lists. What the audio part must do is in the comments in `src/native/audio.ts`.
-- **Commands** are done in the order given, on the main queue. Use `DispatchQueue.main.async` and not `Task`, whose order isn't guaranteed. Each carries an ID, and each state names the last one taken up. JavaScript passes over a state that names any other.
-- **Never send an event in the background.** JavaScript is stopped there, and may get them all at once on its return. Send none, and let it ask on its return.
+- **Anything native that must outlast the window is shared**, as `Downloader.shared` and `AudioPlugin`'s player are. iOS may [take a window's memory back](https://developer.apple.com/documentation/uikit/uiscene/diddisconnectnotification) and leave the app running (read for the review). The window's controller, plugins and page then go, and the next window has new ones. A plugin's `load()` takes over the events from the plugin before it. Nothing is known of how often iOS does this while audio plays. Look for `window disconnected`.
+- **Commands** are done in the order given, on the main queue. Use `DispatchQueue.main.async` and not `Task`, whose order isn't guaranteed. Each carries an ID, and each state names the last one taken up. JavaScript passes over a state that names any other. A command from an older window's page is refused (`REPLACED`), or the new page would pass over every state after it (`AudioCommands.swift`).
+- **A command about the loaded episode names it** (`ForEpisode`), as native code may have moved on without JavaScript having heard. If another is loaded, or none, native code takes the command's ID, answers with its state and does nothing else. So JavaScript shows what is really loaded, and nothing waits. A new command that acts on the loaded episode must do the same. `stop` names one, but for signing out, which stops whatever is loaded. `load` of the episode already loaded leaves it where it is, as that place is newer.
+- **Refuse a call with a code**, as that is all that the log has of it (`refusal`): `INVALID` for bad options, and otherwise one that says what failed.
+- **Never send an event in the background.** JavaScript is stopped there, and may get them all at once on its return. Send none, and let it ask on its return. Check on the main thread, as the event is sent, against something that changes there as the app leaves. A check made on another queue can be out of date by then. In tests, `setIphoneVisibility` tells every part of the fake.
 - **Never round a position given to JavaScript.** It compares them to tell whether the episode has moved, or its place has come from another device.
 - **Capacitor's reset** (`CapacitorBridge.reset`, when iOS ends the web process) takes away the plugins' listeners but keeps the plugins. Read in its source, and not tried on a phone.
 - `loaded?.x.change(to: y)`, where `y` also reads `loaded`, may stop the app: Swift checks for overlapping access as it runs, in release builds too. Read `y` into a constant first.

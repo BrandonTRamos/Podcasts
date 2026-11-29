@@ -84,3 +84,9 @@ The choices, none of which is made here:
 6. Last, sign out. The sign-in screen shows. Close TinCan from the app switcher and open it. It still asks to sign in. Sign in, close it and open it again. It is still signed in. This starts a new session, so note the date for ticket 16.
 
 The steps are for whoever guides the owner, who gives them one at a time (`docs/agents/issue-tracker.md`). Step 4 is partly offline, so give all of it together. Keep the copied log out of the repo, and record only what it shows. Passing these says nothing about how long a session lasts.
+
+### 2026-11-29: after the review of the integration branch
+
+- A new window has its own page and its own plugin for the tokens. The plugins now share one queue, so a write from the old window's page and a read from the new one's stay in order. This is only compiled.
+- A test of the Latest list had a made-up token written out, though `sign-in.md` says not to. Tests now make anything like a token as they run.
+- `iphoneServices` can now be given a bridge, so `IphoneSession.test.tsx` gives it the fake one, with no mocked module. The tests of the rest of the app and the real app now put their services together with the same code.

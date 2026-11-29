@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
-import { PLAY_ON_GRACE_MS, SAVE_INTERVAL_MS } from './player'
+import { PLAY_ON_GRACE_MS, SAVE_INTERVAL_MS } from './playerSettings'
 import {
   fakeAuth,
   type FakeDataApi,
@@ -11,7 +11,7 @@ import {
   fakeIphoneServices,
   FakeNativeBridge,
 } from './test/fakes'
-import { chooseAction, chooseLibraryAction, openLibrary } from './test/ui'
+import { chooseAction, chooseLibraryAction, openLibrary, setIphoneVisibility } from './test/ui'
 
 // The iPhone app, over a fake of its native code.
 
@@ -257,19 +257,12 @@ describe('what the screens show', () => {
     await act(async () => app.audio.fail())
 
     await act(async () => app.player.seekTo(100))
-    await setVisibility(app, 'hidden')
+    await setIphoneVisibility(app, 'hidden')
 
     expect(within(miniPlayer()).getByRole('alert')).toBeInTheDocument()
     expect(app.data.stateWrites()).toEqual([{ positionSeconds: 750 }])
   })
 })
-
-function setVisibility(app: { audio: FakeNativeBridge['audio'] }, state: 'hidden' | 'visible') {
-  // Native code is told first, as it is on the phone.
-  app.audio.background(state === 'hidden')
-  Object.defineProperty(document, 'visibilityState', { configurable: true, value: state })
-  return act(async () => void document.dispatchEvent(new Event('visibilitychange')))
-}
 
 afterEach(() => void Reflect.deleteProperty(document, 'visibilityState'))
 
@@ -337,12 +330,12 @@ describe('the position', () => {
     const app = await renderShow()
     await playTo(app, 100)
     await openNowPlaying(app.user)
-    await setVisibility(app, 'hidden')
+    await setIphoneVisibility(app, 'hidden')
     expect(lastSave(app.data)).toEqual({ positionSeconds: 100 })
 
     act(() => app.audio.playTo(900))
     expect(screen.getByRole('slider', { name: 'Seek' })).toHaveValue('100')
-    await setVisibility(app, 'visible')
+    await setIphoneVisibility(app, 'visible')
 
     expect(screen.getByRole('slider', { name: 'Seek' })).toHaveValue('900')
     expect(screen.getByRole('button', { name: 'Pause' })).toBeInTheDocument()
@@ -352,12 +345,12 @@ describe('the position', () => {
     const app = await renderShow()
     await playTo(app, 100)
     await press(app.user, 'Pause')
-    await setVisibility(app, 'hidden')
+    await setIphoneVisibility(app, 'hidden')
     act(() => {
       app.audio.playTo(200)
       app.audio.pauseByItself(500)
     })
-    await setVisibility(app, 'visible')
+    await setIphoneVisibility(app, 'visible')
 
     expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument()
     expect(lastSave(app.data)).toEqual({ positionSeconds: 500 })
@@ -374,7 +367,7 @@ describe('the position', () => {
       await app.data.anotherDevice().saveEpisodeState(id, podcastId, { positionSeconds: 1200 }, new Date(Date.now() + 1000).toISOString())
     })
     expect(app.audio.loaded).toMatchObject({ status: 'paused', position: 1200 })
-    await setVisibility(app, 'hidden')
+    await setIphoneVisibility(app, 'hidden')
 
     expect(app.data.stateWrites().slice(writes)).toEqual([{ positionSeconds: 1200 }])
   })
@@ -413,11 +406,11 @@ describe('the end of an episode', () => {
     const firstId = app.audio.loaded!.episode.id
     await chooseAction(app.user, row(second.title), 'Add to queue')
     await chooseAction(app.user, row(third.title), 'Add to queue')
-    await setVisibility(app, 'hidden')
+    await setIphoneVisibility(app, 'hidden')
     act(() => app.audio.playToEnd())
     expect(app.data.savedState(firstId)).toMatchObject({ played: false })
 
-    await setVisibility(app, 'visible')
+    await setIphoneVisibility(app, 'visible')
 
     expect(app.data.savedState(firstId)).toMatchObject({ played: true })
     expect(app.audio.loaded).toMatchObject({ episode: { title: second.title }, status: 'waiting' })
@@ -482,10 +475,10 @@ describe('a page loaded again by iOS', () => {
   it('saves where it was paused meanwhile, and does not go back to the place saved before', async () => {
     const app = await renderShow()
     await playTo(app, 100)
-    await setVisibility(app, 'hidden')
+    await setIphoneVisibility(app, 'hidden')
 
     const next = await reload(app, () => app.audio.pauseByItself(900))
-    await setVisibility(next, 'visible')
+    await setIphoneVisibility(next, 'visible')
 
     expect(next.audio.loaded).toMatchObject({ status: 'paused', position: 900 })
     expect(lastSave(next.data)).toEqual({ positionSeconds: 900 })
@@ -519,7 +512,7 @@ describe('a page loaded again by iOS', () => {
 
     const next = await reload(app)
     await openNowPlaying(next.user)
-    await setVisibility(next, 'hidden')
+    await setIphoneVisibility(next, 'hidden')
 
     // Saved again, it would win over anything the other device has changed since.
     expect(screen.getByRole('slider', { name: 'Seek' })).toHaveValue('1200')

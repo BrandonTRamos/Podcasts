@@ -36,7 +36,7 @@ Everything that can be done without the phone is done. **Nothing here has been t
 - **The new notifications and the older one are both followed**, as either may be all that comes. They can come in any order, or twice. iOS 27's recommendation decides. The older one's end is acted on only if no recommendation comes within 1 s.
 - **When it isn't clear, it stays paused**: if iOS gives no clear cause or recommendation, if it wasn't playing when it was interrupted, or if the listener paused it meanwhile. The listener can always press play.
 - **After a lost output, only the listener can play it**, whichever sign comes first and even if the device comes back. While it plays, any move to the phone's speaker counts as a lost output, whatever reason iOS gives. Apple says that the reason `override` means that the app did it, and TinCan never does, so it isn't a sign of the listener's choice. So **choosing the speaker in Control Center may pause it**, and play then works. Where the sound would go is also checked before each start that the listener didn't just ask for.
-- **Every pause goes through `halt`.** It stores the place, in the function that ticket 09 uses, and calls off `Recovery`'s next try. Nothing starts an episode that isn't wanted. A player that starts by itself is paused.
+- **Every pause that the listener or iOS makes goes through `halt`.** It stores the place, in the function that ticket 09 uses, and calls off `Recovery`'s next try. Nothing starts an episode that isn't wanted. A player that starts by itself is paused.
 - **If iOS refuses to let it carry on, it isn't tried again until iOS says more.** If iOS refuses the listener, as in a call, it plays when iOS next says to resume.
 - **Nothing moves the position as it carries on**, so nothing rewinds. The session is never made inactive, so as not to risk the lock screen's controls.
 - **After iOS resets its media services**, the player is made again and the session set up again. It waits for the listener, as Apple says. If a file fails because of the reset, `Recovery` doesn't try it again.
@@ -66,3 +66,8 @@ Everything that can be done without the phone is done. **Nothing here has been t
 8. Choose the phone's speaker in Control Center while it plays on headphones or Bluetooth. Note whether it pauses.
 
 After each, open the app. It shows playing or paused correctly, at the place last heard. The steps are for whoever guides the owner, who gives them one at a time (`docs/agents/issue-tracker.md`). Each is one try, so say so. Record the order of the lines, the kind of output and the iOS version, and not the copied log. If a line doesn't come, say "not seen".
+
+### 2026-11-29: after the review of the integration branch
+
+- The rule about `halt` said that every pause goes through it. Those that native code makes by itself, as when it changes its file, don't. The top of `QueuePlayer.swift` and `interruptions.md` now have the rule that the code follows. The code for these hasn't changed.
+- An episode moved as it ends now plays on (ticket 10's note). It starts through `startIfAble`, so a lost output still stops it, and so does any pause with a known cause.

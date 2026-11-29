@@ -1,4 +1,4 @@
-import type { NativeAudio, NativeAudioState, NativeLoaded, QueuedEpisode } from '../native/audio'
+import type { NativeAudio, NativeAudioState, NativeLoaded, NativeUpcomingEpisode } from '../native/audio'
 import type { FakeNativeChanges, NewChange } from './fakeNativeChanges'
 import type { SkipSeconds } from '../services'
 
@@ -12,9 +12,9 @@ export class FakeNativeAudio {
   /** What is loaded, or null. */
   loaded: NativeLoaded | null = null
   /** The upcoming queue that native code holds. */
-  queue: QueuedEpisode[] = []
+  queue: NativeUpcomingEpisode[] = []
   /** Each queue that native code was given, oldest first. */
-  readonly queuesGiven: QueuedEpisode[][] = []
+  readonly queuesGiven: NativeUpcomingEpisode[][] = []
   /** Where the stored copy is that native code was last told of, for what is loaded. */
   localCopy: string | null = null
   speed = 1
@@ -27,10 +27,12 @@ export class FakeNativeAudio {
   #listeners = new Set<(state: NativeAudioState) => void>()
   #failNext: string | null = null
   #refuseAudio = false
+  /** What is still on its way to JavaScript, or null while nothing is held. */
+  #held: (() => void)[] | null = null
   readonly #changes: FakeNativeChanges
   /** The place as last stored, or as loaded or adopted. */
   #storedPlace = 0
-  #eventsStored = 0
+  #finishedOrTaken = 0
 
   constructor(changes: FakeNativeChanges) {
     this.#changes = changes
@@ -39,7 +41,8 @@ export class FakeNativeAudio {
   /** The native audio as one page sees it, until that page is no longer open. */
   forPage(page: { open: boolean }): NativeAudio {
     const gone = () => new Promise<NativeAudioState>(() => {})
-    const command = async (name: string, id: string, act: () => void) => {
+    /** `episodeId` is which episode it is for, if it is for just one. */
+    const command = async (name: string, id: string, act: () => void, episodeId = this.loaded?.episode.id) => {
       if (!page.open) return gone()
       this.calls.push(name)
       if (this.#failNext === name) {
@@ -48,53 +51,65 @@ export class FakeNativeAudio {
         throw Object.assign(new Error('Not done: https://media.example.com/ep1.mp3'), { code: 'UNAVAILABLE' })
       }
       this.#command = id
-      act()
+      if (episodeId === this.loaded?.episode.id) act()
       return this.#state()
     }
     return {
       load: ({ command: id, episode, position, play, localCopy }) =>
         command('load', id, () => {
           if (play) this.queue = this.queue.filter((queued) => queued.episode.id !== episode.id)
-          this.#load({ episode, position, localCopy }, play)
+          if (episode.id !== this.loaded?.episode.id) this.#load({ episode, position, localCopy }, play)
+          else if (play) this.#play(localCopy)
         }),
-      play: ({ command: id, localCopy }) =>
-        command('play', id, () => {
-          this.localCopy = localCopy
-          if (!this.loaded) return
-          if (this.#refuseAudio) {
-            this.#refuseAudio = false
-            return this.#change({ status: 'paused' })
-          }
-          if (this.loaded.position === this.loaded.duration) this.loaded.position = 0
-          this.#change({ status: 'waiting' })
-        }),
-      pause: ({ command: id }) =>
-        command('pause', id, () => {
-          this.#storePlace()
-          if (this.loaded && this.loaded.status !== 'failed') this.#change({ status: 'paused' })
-        }),
-      seek: ({ command: id, position }) => command('seek', id, () => this.#change({ position })),
-      adopt: ({ command: id, position }) =>
-        command('adopt', id, () => {
-          if (this.loaded?.status === 'playing' || this.loaded?.status === 'waiting') return
-          this.#storedPlace = position
-          this.#change({ position })
-        }),
+      play: ({ command: id, episodeId, localCopy }) =>
+        command('play', id, () => this.#play(localCopy), episodeId),
+      pause: ({ command: id, episodeId }) =>
+        command(
+          'pause',
+          id,
+          () => {
+            this.#storePlace()
+            if (this.loaded?.status !== 'failed') this.#change({ status: 'paused' })
+          },
+          episodeId,
+        ),
+      seek: ({ command: id, episodeId, position }) => command('seek', id, () => this.#change({ position }), episodeId),
+      adopt: ({ command: id, episodeId, position }) =>
+        command(
+          'adopt',
+          id,
+          () => {
+            if (this.loaded?.status === 'playing' || this.loaded?.status === 'waiting') return
+            this.#storedPlace = position
+            this.#change({ position })
+          },
+          episodeId,
+        ),
       setSpeed: ({ command: id, speed }) => command('setSpeed', id, () => void (this.speed = speed)),
       setSkip: ({ command: id, back, forward }) => command('setSkip', id, () => void (this.skip = { back, forward })),
-      stop: ({ command: id }) =>
-        command('stop', id, () => {
-          this.#storePlace()
-          this.loaded = null
-        }),
+      stop: ({ command: id, episodeId }) =>
+        command(
+          'stop',
+          id,
+          () => {
+            this.#storePlace()
+            this.loaded = null
+          },
+          episodeId,
+        ),
       setQueue: ({ command: id, queue, known }) =>
         command('setQueue', id, () => {
           this.queuesGiven.push(queue)
           const unknown = this.#changes.stored.filter((change) => change.kind === 'taken' && !known.includes(change.id))
           this.queue = queue.filter(({ episode }) => !unknown.some(({ episodeId }) => episodeId === episode.id))
         }),
-      next: ({ command: id }) => command('next', id, () => this.#moveOn()),
-      getState: async () => (page.open ? this.#state() : gone()),
+      next: ({ command: id, episodeId }) => command('next', id, () => this.#moveOn(), episodeId),
+      getState: async () => {
+        if (!page.open) return gone()
+        const state = this.#state()
+        await this.#arrival()
+        return state
+      },
       onState: (listener) => {
         this.#listeners.add(listener)
         return () => void this.#listeners.delete(listener)
@@ -184,7 +199,7 @@ export class FakeNativeAudio {
   /** A state from before the latest command arrives late. */
   reportLate(state: Partial<NativeLoaded>) {
     if (!this.loaded) throw new Error('Nothing is loaded')
-    const late = { command: 'an earlier command', loaded: { ...this.loaded, ...state }, eventsStored: this.#eventsStored }
+    const late = { ...this.#state(), command: 'an earlier command', loaded: { ...this.loaded, ...state } }
     this.#listeners.forEach((listener) => listener(late))
   }
 
@@ -194,7 +209,26 @@ export class FakeNativeAudio {
     this.#inBackground = hidden
   }
 
-  #load({ episode, position, localCopy }: QueuedEpisode, play: boolean) {
+  /**
+   * From now on, what native code reports, or answers when asked for its
+   * state, is on its way until `releaseReports`. What a command answers with
+   * still comes at once.
+   */
+  holdReports() {
+    this.#held = []
+  }
+
+  releaseReports() {
+    const held = this.#held ?? []
+    this.#held = null
+    held.forEach((arrives) => arrives())
+  }
+
+  async #arrival() {
+    await new Promise<void>((resolve) => (this.#held ? this.#held.push(resolve) : resolve()))
+  }
+
+  #load({ episode, position, localCopy }: NativeUpcomingEpisode, play: boolean) {
     this.#storePlace()
     this.localCopy = localCopy
     // Queued again, the one left starts from where it was left, or from the start if it has ended.
@@ -205,6 +239,17 @@ export class FakeNativeAudio {
     }
     this.#storedPlace = position
     this.loaded = { episode, status: play ? 'waiting' : 'paused', position }
+  }
+
+  #play(localCopy: string | null) {
+    this.localCopy = localCopy
+    if (!this.loaded) return
+    if (this.#refuseAudio) {
+      this.#refuseAudio = false
+      return this.#change({ status: 'paused' })
+    }
+    if (this.loaded.position === this.loaded.duration) this.loaded.position = 0
+    this.#change({ status: 'waiting' })
   }
 
   /** Plays the next queued episode, passing over the one loaded. False if there is none. */
@@ -222,7 +267,7 @@ export class FakeNativeAudio {
 
   #store(event: Exclude<NewChange, { kind: 'position' }>) {
     this.#changes.store(event)
-    this.#eventsStored++
+    this.#finishedOrTaken++
   }
 
   /** Stores the place, if it has moved. Nothing is stored for a failed episode. */
@@ -243,10 +288,17 @@ export class FakeNativeAudio {
     this.#storePlace()
     if (this.#inBackground) return
     const state = this.#state()
-    this.#listeners.forEach((listener) => listener(state))
+    const arrives = () => this.#listeners.forEach((listener) => listener(state))
+    if (this.#held) this.#held.push(arrives)
+    else arrives()
   }
 
   #state(): NativeAudioState {
-    return { command: this.#command, loaded: this.loaded ? { ...this.loaded } : undefined, eventsStored: this.#eventsStored }
+    return {
+      command: this.#command,
+      loaded: this.loaded ? { ...this.loaded } : undefined,
+      finishedOrTaken: this.#finishedOrTaken,
+      queued: this.queue.length,
+    }
   }
 }

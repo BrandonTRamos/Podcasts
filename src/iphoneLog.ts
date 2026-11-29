@@ -1,6 +1,5 @@
-import { withoutPrivate } from './latestLog'
 import type { NativeLine, NativeLines, NativeLog } from './native/log'
-import { LOG_LINES, stamp, type TextStore } from './playbackLog'
+import { LOG_LINES, SCREENS_RESTORED, stamp, type TextStore } from './playbackLog'
 import type { PlaybackLog } from './services'
 
 interface Line {
@@ -23,7 +22,7 @@ interface Kept {
  * They only know that they were left hidden, whoever ended the app. Native
  * code says what iOS tells of that.
  */
-const SAID_INSTEAD = new Map([['screens restored from a run iOS closed', 'screens restored as they were left']])
+const SAID_INSTEAD = new Map([[SCREENS_RESTORED, 'screens restored as they were left']])
 
 /**
  * The iPhone app's playback log: at most `LOG_LINES` lines, as the web app's
@@ -65,7 +64,7 @@ export function createIphoneLog(native: NativeLog, store: TextStore): PlaybackLo
     if (save()) await native.stored({ log, through: last.number })
   }
 
-  const takeNative = oneAtATime(async () => take(await native.read()))
+  const takeNative = onceMoreIfAsked(async () => take(await native.read()))
   native.onLines(takeNative)
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') takeNative()
@@ -128,6 +127,18 @@ function isLine(line: Partial<Line> | null): line is Line {
 }
 
 /**
+ * Takes out what looks like an address, an email address or a token. It can
+ * miss some, so it is only for lines that are already there: a new line must
+ * never hold text that needs it.
+ */
+function withoutPrivate(text: string): string {
+  return text
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[address]')
+    .replace(/[^\s@"]+@[^\s@"]+\.[^\s@"]+/g, '[email]')
+    .replace(/\b[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g, '[token]')
+}
+
+/**
  * A line from before the log had native code's, when each was one text
  * (`createPlaybackLog`). What those builds put in one was not always checked
  * for addresses, so it is now. A stamp has no year: it is the latest that
@@ -143,7 +154,7 @@ function fromBefore(line: unknown): Line[] {
 }
 
 /** Returns what does this one at a time. Asked again meanwhile, it does it once more after. If it fails, that's all. */
-function oneAtATime(act: () => Promise<void>): () => void {
+function onceMoreIfAsked(act: () => Promise<void>): () => void {
   let running = false
   let again = false
   return async () => {

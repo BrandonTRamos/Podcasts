@@ -404,6 +404,9 @@ export interface LoadedState {
 /** The speed and skips are the listener's choice for every episode, so they stay when none is loaded. */
 export type PlayerState = { episode: null; speed: number; skip: SkipSeconds } | LoadedState
 
+/** Which episode something is about. */
+export type EpisodeRef = Pick<PlayableEpisode, 'id' | 'podcastId'>
+
 /** What playing changes of an episode's listening state; `played` is set once it reaches the end. */
 export type PlayedTo = { positionSeconds: number; played?: true }
 
@@ -412,7 +415,7 @@ export type PlayedTo = { positionSeconds: number; played?: true }
  * `changedAt` (ISO 8601) says that it was earlier and is only now being reported.
  */
 export type SaveListeningState = (
-  episode: Pick<PlayableEpisode, 'id' | 'podcastId'>,
+  episode: EpisodeRef,
   playedTo: PlayedTo,
   changedAt?: string,
 ) => void
@@ -441,13 +444,18 @@ export interface PlayerApp {
    * to pass it over: it leaves the queue, even if this device doesn't know yet
    * that it is on it. `changedAt` is as in `SaveListeningState`.
    */
-  takenFromQueue(episode: Pick<PlayableEpisode, 'id' | 'podcastId'>, changedAt?: string): void
+  takenFromQueue(episode: EpisodeRef, changedAt?: string): void
   localCopyOf: LocalCopyOf
   /**
    * Resolves once the backend has every change made here to the episode's
    * listening state, or has a later one. Until then, the app may yet lose them.
    */
   whenSaved(episodeId: string): Promise<void>
+  /**
+   * Resolves once the app knows what is queued. Until then, what it tells
+   * `setUpcoming` may lack some of the queue, or all of it.
+   */
+  whenQueueKnown(): Promise<void>
   /**
    * Where the episode is to open, in seconds, by every change the app has been
    * given so far, or null to open it at the start. Answers at once.
@@ -489,7 +497,9 @@ export interface Player {
   play(episode: PlayableEpisode, startAt?: number): void
   /**
    * Loads this episode's file, paused at `startAt` seconds, so that it starts
-   * within a moment when played. Played, it plays on as loaded, unless a
+   * within a moment when played. `startAt` is where the app would open it now.
+   * A player that first has changes to give the app goes by `resumeFrom` once
+   * it has, and not by `startAt`. Played, it plays on as loaded, unless a
    * stored copy has turned up since: that is loaded instead, at the same
    * place. Seeking moves where it will start. A file that fails before it is
    * played shows no failure and saves nothing: it is loaded again when played.
@@ -509,8 +519,10 @@ export interface Player {
    * episode ends, or on `skipToNext`, the player takes the first of what it
    * was last told, passing over the episode loaded, and asks the app for
    * nothing: the app may be hidden, or paused altogether. The OS media
-   * controls offer their next button exactly while this is not empty.
-   * Disconnecting empties it.
+   * controls offer their next button while there is something to move on to.
+   * On the web, that is while this isn't empty. On the iPhone, the episode
+   * loaded doesn't count, and one has to be loaded. Disconnecting empties
+   * this.
    */
   setUpcoming(upcoming: readonly UpcomingEpisode[]): void
   /** Plays this and every later episode at this speed (1 is normal), starting now, next launch included. Snapped to the slider's steps and range. */
@@ -520,17 +532,26 @@ export interface Player {
   /**
    * A position for this episode was saved elsewhere (another device). If it is
    * the episode loaded, it is paused, and the position differs from what this
-   * player last saved, moves there so that playing on carries on from it.
+   * player last saved, moves there so that playing on carries on from it. A
+   * player that first has changes to give the app takes this only as a sign
+   * that the place may have changed: once it has given them, it goes by the
+   * episode then loaded and its `resumeFrom`.
    */
   adoptSavedPosition(episodeId: string, seconds: number): void
   /** Pauses, unloads the file and forgets the episode. */
   stop(): void
   /**
-   * Forgets any listening changes that the player still holds: those to this
-   * podcast's episodes, as it is unsubscribed from, or, as the listener signs
-   * out, all of them. It then stops too, and so makes no more.
+   * Forgets any listening changes that the player still holds to this
+   * podcast's episodes, as it is unsubscribed from. Stop the player first if
+   * it has one of them loaded, or it can make more.
    */
-  forgetChanges(podcastId?: string): void
+  forgetPodcast(podcastId: string): void
+  /**
+   * Forgets every listening change that the player still holds, as the
+   * listener signs out. A player that holds any first stops, so as to make no
+   * more. Disconnecting, which follows, stops the others.
+   */
+  forgetAll(): void
 }
 
 /**

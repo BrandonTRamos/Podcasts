@@ -27,6 +27,20 @@ struct Place {
         case elsewhere
         /// The place was at or past its file's end, so it ended at once, with nothing played. That isn't an end.
         case unplayed
+
+        /// The player can say that it has paused just before it says that its file has ended, or just after. A pause
+        /// within this many seconds of the end, with no other known cause, was the end's.
+        private static let pauseAtEnd: TimeInterval = 1
+
+        /// Whether to play on now that the file has ended, be that with the next episode, or with this one from where
+        /// it has been moved. If not, whichever it is stays paused.
+        ///
+        /// `pausedItself` is when the player last paused with nobody here asking, if no cause is known yet. At the end
+        /// it pauses by itself, which says nothing against playing on. Any other pause does: the listener's, an
+        /// interruption's, or one for a lost output.
+        static func isToPlayOn(isWanted: Bool, pausedItself: Date?, endedAt: Date) -> Bool {
+            isWanted || pausedItself.map { abs(endedAt.timeIntervalSince($0)) <= pauseAtEnd } ?? false
+        }
     }
 
     private struct Move {
@@ -44,7 +58,7 @@ struct Place {
     /// When it got to `seen`.
     private var seenAt = Date.distantPast
     /// The place when `takeChange` was last called, or where it was loaded.
-    private var taken: Double
+    private var lastRead: Double
     private var moves = 0
     private var moving: Move?
     /// Where the player first played from, since it was put where it is or given a new file.
@@ -57,13 +71,15 @@ struct Place {
     private static let closeToEnd = 1.0
     /// The furthest, in seconds, that it can have played since it was last seen: it is seen more often than that.
     private static let furthestUnseen = 5.0
+    /// How far before the end, in seconds, to bring back a place that is at or past it.
+    private static let beforeEnd = 5.0
 
     var isMoving: Bool { moving != nil }
 
     init(at seconds: Double) {
         held = seconds
         seen = seconds
-        taken = seconds
+        lastRead = seconds
     }
 
     /// Where it is, given where the player says that it is.
@@ -80,8 +96,8 @@ struct Place {
     @discardableResult
     mutating func takeChange() -> (seconds: Double, at: Date)? {
         let now = held ?? seen
-        guard now != taken else { return nil }
-        taken = now
+        guard now != lastRead else { return nil }
+        lastRead = now
         return (now, seenAt)
     }
 
@@ -142,5 +158,26 @@ struct Place {
             guard let length, let held, held >= length - Self.closeToEnd else { return .elsewhere }
         }
         return fit == .unknown ? .unplayed : .here
+    }
+
+    // MARK: - Places and lengths
+
+    /// The nearest place to this in an episode of this length. Nil is not known.
+    static func within(_ place: Double, length: Double?) -> Double {
+        max(min(place, length ?? .infinity), 0)
+    }
+
+    /// Where to play on from in a file of this length, for a place that may be from another file (`Fit`). A stream or
+    /// a copy can be shorter than the file that it is from, probably as each has its own adverts. At or past its end,
+    /// the episode would end at once, with nothing played.
+    static func fitting(_ place: Double, length: Double) -> Double {
+        guard length.isFinite, length > 0, place >= length else { return place }
+        return max(length - beforeEnd, 0)
+    }
+
+    /// The same, where the episode did end at once. Its length wasn't known before then, or was wrong.
+    static func broughtBack(_ place: Double, length: Double) -> Double {
+        let isLengthKnown = length.isFinite && length > 0
+        return max((isLengthKnown ? min(place, length) : place) - beforeEnd, 0)
     }
 }

@@ -13,7 +13,7 @@ import Foundation
 /// replace. Which of them come for a real call, alarm or Siri, and in what
 /// order, isn't known. So any of them may be missing, come twice, or come in
 /// another order. What rests on a guess is marked **provisional**: a check on
-/// the phone is to settle it (docs/iphone/native-audio.md).
+/// the phone is to settle it (docs/iphone/interruptions.md).
 struct Interruptions {
     /// Why playback doesn't carry on by itself.
     enum WhyNot: Equatable {

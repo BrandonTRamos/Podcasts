@@ -5,15 +5,15 @@ final class LogLineTests: XCTestCase {
 
     func testWritesEachKindOfValueInTheOrderGiven() {
         var details: LogDetails = [
-            "by": "app", "why": 2, "resume": true, "t": .seconds(605.04), "speed": .number(1.25),
-            "output": .name("BluetoothA2DPOutput+Speaker"), "ios": .version("27.2.1"),
+            "by": "app", "why": .whole(2), "resume": .flag(true), "t": .seconds(605.04), "speed": .number(1.25),
+            "output": .name("BluetoothA2DPOutput+Speaker"), "ios": .version("27.2.1"), "run": .run("0F8FAD5B"),
             "seen": .time(Date(timeIntervalSince1970: 1_795_939_205.25))
         ]
         details.add("error", .failure(Failure(URLError(.timedOut))))
         XCTAssertEqual(
             details.text,
             " by=app why=2 resume=true t=605.0 speed=1.25 output=BluetoothA2DPOutput+Speaker ios=27.2.1"
-                + " seen=11-29T08:00:05.250 error=NSURLErrorDomain -1001"
+                + " run=0F8FAD5B seen=11-29T08:00:05.250 error=NSURLErrorDomain -1001"
         )
     }
 
@@ -22,10 +22,11 @@ final class LogLineTests: XCTestCase {
         XCTAssertEqual((first + (["by": "app"] as LogDetails)).text, " t=1.0 by=app")
     }
 
-    func testWritesNothingOfANameOrVersionThatCouldBeAnAddress() {
+    func testWritesNothingOfANameAVersionOrARunThatCouldBeAnAddress() {
         for text in [address, "media.example.com", "/episode.mp3", "a b", "name\n", "10.0.0.1:8080", "", String(repeating: "a", count: 81)] {
             XCTAssertEqual((["x": .name(text)] as LogDetails).text, " x=other")
             XCTAssertEqual((["x": .version(text)] as LogDetails).text, " x=other")
+            XCTAssertEqual((["x": .run(text)] as LogDetails).text, " x=other")
         }
     }
 

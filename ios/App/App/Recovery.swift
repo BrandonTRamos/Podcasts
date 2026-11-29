@@ -21,8 +21,6 @@ struct Recovery {
     static let stuckWaitOnline: TimeInterval = 5
     /// A file that has played on for this many seconds has settled: what happens next is dealt with from the start.
     static let settledSeconds = 10.0
-    /// A position further on than this from the last is a seek, not playback.
-    private static let longestTick = 5.0
 
     /// Native code moved on to it, and the listener may not be looking. So a lost network isn't a reason to give up on
     /// it, even if it has never got going.
@@ -31,8 +29,9 @@ struct Recovery {
     private(set) var hasGotGoing = false
     private var tries = 0
     private var timesStuck = 0
-    private var lastPosition: Double?
-    private var playedOn = 0.0
+    private var playedOn = PlayedOn()
+    /// How far it has played on since it last failed, or was last stuck, in seconds.
+    private var playedSeconds = 0.0
 
     mutating func becameReady() {
         hasGotGoing = true
@@ -40,8 +39,8 @@ struct Recovery {
 
     /// The file has failed. `wanted` is whether it was playing, or waiting to.
     mutating func failed(wanted: Bool, network: Bool) -> Step {
-        lastPosition = nil
-        playedOn = 0
+        playedOn = PlayedOn()
+        playedSeconds = 0
         guard wanted else { return .whenPlayed }
         guard hasGotGoing || (isMovedOnTo && network) else { return .giveUp }
         tries += 1
@@ -58,17 +57,15 @@ struct Recovery {
     /// It was still stopped after that, and is being loaded afresh.
     mutating func wasStuck() {
         timesStuck += 1
-        lastPosition = nil
-        playedOn = 0
+        playedOn = PlayedOn()
+        playedSeconds = 0
     }
 
     /// It is playing, and has got to here.
     mutating func played(to position: Double) {
-        let moved = lastPosition.map { position - $0 } ?? 0
-        lastPosition = position
-        guard moved > 0, moved < Self.longestTick else { return }
-        playedOn += moved
-        guard playedOn >= Self.settledSeconds else { return }
+        guard let seconds = playedOn.played(to: position) else { return }
+        playedSeconds += seconds
+        guard playedSeconds >= Self.settledSeconds else { return }
         tries = 0
         timesStuck = 0
     }

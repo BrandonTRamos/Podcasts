@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { createPlaybackLog, LOG_LINES } from './playbackLog'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
+import { setIphoneVisibility } from './test/ui'
 
 // The iPhone app's playback log, over a fake of its native code.
 
@@ -31,13 +32,6 @@ async function copied(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole('button', { name: 'Copy playback log' }))
   await screen.findByText(/^Copied \d+ lines?\.$/)
   return (await navigator.clipboard.readText()).split('\n')
-}
-
-/** The phone is locked or left, which native code is told of first, or comes back. */
-function setVisibility(native: FakeNativeBridge, state: 'hidden' | 'visible') {
-  native.log.background(state === 'hidden')
-  Object.defineProperty(document, 'visibilityState', { configurable: true, value: state })
-  return act(async () => void document.dispatchEvent(new Event('visibilitychange')))
 }
 
 afterEach(() => {
@@ -71,7 +65,7 @@ describe('lines that native code writes', () => {
     clock('2026-11-29T08:00:00.000Z')
     const { native, log, user } = await signedIn()
     log.record('before the lock')
-    await setVisibility(native, 'hidden')
+    await setIphoneVisibility({ native }, 'hidden')
     native.log.write('app to background', '2026-11-29T08:00:01.000Z', 'show-1:abc123')
     native.log.write('stalled', '2026-11-29T08:01:00.000Z', 'show-1:abc123')
     native.log.write('app to foreground', '2026-11-29T08:02:00.000Z', 'show-1:abc123')
@@ -79,7 +73,7 @@ describe('lines that native code writes', () => {
     log.record('after the lock')
     expect(fromNative(await copied(user))).toEqual([])
 
-    await setVisibility(native, 'visible')
+    await setIphoneVisibility({ native }, 'visible')
 
     expect((await copied(user)).slice(-5)).toEqual([
       '11-29T08:00:00.000 before the lock ep=none',
@@ -135,7 +129,7 @@ describe('a line that native code has written', () => {
     expect(app.native.log.kept).toHaveLength(1)
 
     write.mockRestore()
-    await setVisibility(app.native, 'visible')
+    await setIphoneVisibility(app, 'visible')
     expect(fromNative(await copied(app.user))).toEqual(shown)
     expect(app.native.log.kept).toEqual([])
   })
@@ -147,7 +141,7 @@ describe('a line that native code has written', () => {
     expect(fromNative(await copied(user))).toEqual([])
 
     native.log.unreadable(false)
-    await setVisibility(native, 'visible')
+    await setIphoneVisibility({ native }, 'visible')
 
     expect(fromNative(await copied(user))).toHaveLength(1)
   })
@@ -196,18 +190,20 @@ describe('the log', () => {
     expect(said(fromNative(await copied(user)))).toEqual(['first', 'second', 'third'].map((text) => `native ${text} ep=none`))
   })
 
-  it('keeps its lines from before it had native code’s, with no address in them', async () => {
+  it('keeps its lines from before it had native code’s, with no address, email address or token in them', async () => {
     const device = new FakeDevice()
     // From the year before, which its lines don't say.
     const before = createPlaybackLog(device.logText, () => new Date('2025-12-31T23:59:00.000Z'), () => undefined)
-    before.record('player failed at 1.0: https://media.example.com/ep1.mp3?key=secret -1')
+    // Made here, so that nothing like a token is written down.
+    const token = ['header', 'payload', 'not-signed-token'].map((part) => btoa(`an example ${part}`).replaceAll('=', '')).join('.')
+    before.record(`player failed at 1.0: https://media.example.com/ep1.mp3?key=secret for owner@example.com with ${token} -1`)
     clock('2026-01-01T08:00:00.000Z')
 
     const { native, user } = await launch(fakeDataApi(), new FakeNativeBridge(), device)
     await act(async () => native.log.write('launch', '2026-01-01T07:59:00.000Z'))
 
     expect((await copied(user)).slice(0, 2)).toEqual([
-      '12-31T23:59:00.000 player failed at 1.0: [address] -1 ep=none',
+      '12-31T23:59:00.000 player failed at 1.0: [address] for [email] with [token] -1 ep=none',
       '01-01T07:59:00.000 native launch ep=none',
     ])
   })
@@ -232,7 +228,7 @@ describe('the log', () => {
 
   it('doesn’t say that iOS closed the last run, which the screens can’t tell', async () => {
     const app = await signedIn()
-    await setVisibility(app.native, 'hidden')
+    await setIphoneVisibility(app, 'hidden')
     app.unmount()
     Reflect.deleteProperty(document, 'visibilityState')
 

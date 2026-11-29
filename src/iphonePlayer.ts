@@ -11,7 +11,7 @@ import {
   storeSkip,
   storeSpeed,
   toSpeedStep,
-} from './player'
+} from './playerSettings'
 import type {
   LoadedState,
   PlayableEpisode,
@@ -78,6 +78,10 @@ export function createIphonePlayer(
   let upcoming: readonly UpcomingEpisode[] = []
   /** Native code hasn't been given that yet. */
   let queueIsNew = false
+  /** The app knows what is queued. Until then, what it says is upcoming may lack some of it. */
+  let queueIsKnown = false
+  /** Native code still has a queue from before this page, or may have. That is better than one the app doesn't know. */
+  let hasEarlierQueue = false
   /** What was last taken up of the loaded episode, and the command it was from; null until something is. */
   let last: { command: string | undefined; playing: boolean; position: number } | null = null
   /** The episode has played since it was loaded, as far as this page knows. */
@@ -89,9 +93,9 @@ export function createIphonePlayer(
   /** The stored changes that this app has been given, by their IDs. */
   let given = new Set<string>()
   /** Those of them that say what was taken from the queue: the queue that the app then tells takes account of them. */
-  let known = new Set<string>()
+  let knownTaken = new Set<string>()
   /** What native code last said of how many finished or taken episodes it has stored. */
-  let eventsStored = 0
+  let finishedOrTaken = 0
   /** Those of the changes, and of any app's before it, that the backend has answered: they are to be removed from the phone. */
   const answered = new Set<string>()
   /** Goes up whenever what is being read may be out of date: changes were forgotten, or JavaScript may have been stopped. */
@@ -139,9 +143,10 @@ export function createIphonePlayer(
   }
 
   function take(report: NativeAudioState) {
+    if (report.queued === 0) hasEarlierQueue = false
     // At once: they are to reach the backend before any change that the listener makes here.
-    if (report.eventsStored !== eventsStored) void takeChanges()
-    eventsStored = report.eventsStored
+    if (report.finishedOrTaken !== finishedOrTaken) void takeChanges()
+    finishedOrTaken = report.finishedOrTaken
     show(report)
   }
 
@@ -241,19 +246,27 @@ export function createIphonePlayer(
 
   /** Gives the app a stored change. A kind that only a later version of the app knows, since replaced by this one, stays stored. */
   function give(change: StoredChange, to: PlayerApp) {
-    const { id, kind, episodeId, podcastId } = change
+    const { id, episodeId, podcastId } = change
     const episode = { id: episodeId, podcastId }
     const changedAt = new Date(change.at).toISOString()
-    if (kind !== 'position' && kind !== 'finished' && kind !== 'taken') return
-    // First: given it, the app may say what the queue is now before it returns.
-    given.add(id)
-    if (kind === 'taken') {
-      known.add(id)
-      to.takenFromQueue(episode, changedAt)
-    } else {
-      const { position: positionSeconds } = change
-      if (episodeId === state.episode?.id) knownPlace = positionSeconds
-      to.saveListeningState(episode, kind === 'finished' ? { positionSeconds, played: true } : { positionSeconds }, changedAt)
+    // Before the app is told: it may say what the queue is now before it returns.
+    switch (change.kind) {
+      case 'position':
+      case 'finished': {
+        const { position: positionSeconds } = change
+        const playedTo = change.kind === 'finished' ? { positionSeconds, played: true as const } : { positionSeconds }
+        given.add(id)
+        if (episodeId === state.episode?.id) knownPlace = positionSeconds
+        to.saveListeningState(episode, playedTo, changedAt)
+        break
+      }
+      case 'taken':
+        given.add(id)
+        knownTaken.add(id)
+        to.takenFromQueue(episode, changedAt)
+        break
+      default:
+        return
     }
     void to.whenSaved(episodeId).then(() => {
       answered.add(id)
@@ -263,14 +276,14 @@ export function createIphonePlayer(
 
   /** Gives native code the queue, if it has changed. Only `takeChanges` is to do this, once it has taken them all. */
   function giveQueue() {
-    if (waiting || !queueIsNew) return
+    if (waiting || !queueIsNew || (hasEarlierQueue && !queueIsKnown)) return
     queueIsNew = false
     const queue = upcoming.map(({ episode, startAt, localCopy }) => ({
       episode: forNative(episode),
       position: Math.max(startAt, 0),
       localCopy,
     }))
-    void send('setQueue', (command) => audio.setQueue({ ...command, queue, known: [...known] })).then((done) => {
+    void send('setQueue', (command) => audio.setQueue({ ...command, queue, known: [...knownTaken] })).then((done) => {
       if (!done) queueIsNew = true
     })
   }
@@ -291,9 +304,10 @@ export function createIphonePlayer(
     if (document.visibilityState === 'hidden') return
     const position = app.resumeFrom(state.episode.id)
     if (position === null || position === knownPlace) return
+    const episodeId = state.episode.id
     knownPlace = position
     update({ position })
-    void send('adopt', (command) => audio.adopt({ ...command, position }))
+    void send('adopt', (command) => audio.adopt({ ...command, episodeId, position }))
   }
 
   function forget() {
@@ -338,22 +352,37 @@ export function createIphonePlayer(
   function playOn() {
     if (!state.episode || state.playing) return
     if (state.failed) hasPlayed = false
-    const localCopy = localCopyOf(state.episode.id)
+    const episodeId = state.episode.id
+    const localCopy = localCopyOf(episodeId)
     update({ playing: true, loading: silent(true), failed: false })
-    void send('play', (command) => audio.play({ ...command, localCopy }))
+    void send('play', (command) => audio.play({ ...command, episodeId, localCopy }))
   }
 
   function seekTo(seconds: number) {
     if (!state.episode) return
+    const episodeId = state.episode.id
     const position = Math.min(Math.max(seconds, 0), fileDuration ?? Infinity)
     update({ position })
-    void send('seek', (command) => audio.seek({ ...command, position }))
+    void send('seek', (command) => audio.seek({ ...command, episodeId, position }))
   }
 
   function stop() {
     if (!state.episode) return
+    const episodeId = state.episode.id
     forget()
-    void send('stop', audio.stop).then(takeChanges)
+    void send('stop', (command) => audio.stop({ ...command, episodeId })).then(takeChanges)
+  }
+
+  /** Even if it has not been joined yet, so this page doesn't know of anything loaded. */
+  function stopWhateverIsLoaded() {
+    forget()
+    void send('stop', audio.stop)
+  }
+
+  /** Forgets what is stored on the phone: a podcast's changes, or every one. What is being read may have some of it. */
+  function forgetStored(which: { podcastId?: string }) {
+    readingsOutdated++
+    changes.forget(which).catch((error: unknown) => log.record(`stored changes not forgotten: ${refusal(error)}`))
   }
 
   function sendSpeed() {
@@ -394,7 +423,13 @@ export function createIphonePlayer(
     connect(newApp) {
       app = newApp
       given = new Set()
-      known = new Set()
+      knownTaken = new Set()
+      queueIsKnown = false
+      void newApp.whenQueueKnown().then(() => {
+        if (app !== newApp) return
+        queueIsKnown = true
+        void takeChanges()
+      })
       const acts: (() => void)[] = []
       waiting = acts
       // They may have been chosen since the player was last connected.
@@ -405,6 +440,7 @@ export function createIphonePlayer(
         // Disconnected meanwhile.
         if (waiting !== acts) return
         waiting = null
+        hasEarlierQueue = true
         if (report) take(report)
         sendSpeed()
         sendSkip()
@@ -420,9 +456,7 @@ export function createIphonePlayer(
         waiting = null
         stopListening()
         stopWatchingPage()
-        // Even if it has not been joined yet, so this page doesn't know of anything loaded.
-        forget()
-        void send('stop', audio.stop)
+        stopWhateverIsLoaded()
         // Without waiting for what is stored to be taken, as an empty one brings nothing back.
         void send('setQueue', (command) => audio.setQueue({ ...command, queue: [], known: [] }))
         upcoming = []
@@ -455,17 +489,21 @@ export function createIphonePlayer(
     pause: () =>
       whenJoined(() => {
         if (!state.episode || state.failed) return
+        const episodeId = state.episode.id
         silent(false)
         update({ playing: false, loading: false })
-        void send('pause', audio.pause)
+        void send('pause', (command) => audio.pause({ ...command, episodeId }))
       }),
     seekTo: (seconds) => whenJoined(() => seekTo(seconds)),
     skipBack: () => whenJoined(() => state.episode && seekTo(state.position - state.skip.back)),
     skipForward: () => whenJoined(() => state.episode && seekTo(state.position + state.skip.forward)),
     skipToNext: () =>
       whenJoined(() => {
+        // As it is now: what is taken first can say that native code has moved on from it already.
+        const episodeId = state.episode?.id
+        if (episodeId === undefined) return
         // Once native code has the latest queue, if that can be given.
-        void takeChanges().then(() => send('next', audio.next))
+        void takeChanges().then(() => send('next', (command) => audio.next({ ...command, episodeId })))
       }),
     setUpcoming(next) {
       upcoming = next
@@ -488,17 +526,11 @@ export function createIphonePlayer(
 
     adoptSavedPosition: () => whenJoined(() => void takeChanges()),
     stop: () => whenJoined(stop),
-    forgetChanges(podcastId) {
-      readingsOutdated++
-      if (podcastId === undefined) {
-        // Even if it has not been joined yet, so this page doesn't know of anything loaded.
-        forget()
-        void send('stop', audio.stop)
-      }
-      // After any stop, which stores where the episode got to.
-      changes
-        .forget({ podcastId })
-        .catch((error: unknown) => log.record(`stored changes not forgotten: ${refusal(error)}`))
+    forgetPodcast: (podcastId) => forgetStored({ podcastId }),
+    forgetAll() {
+      // First, as it stores where the episode got to.
+      stopWhateverIsLoaded()
+      forgetStored({})
     },
   }
 }

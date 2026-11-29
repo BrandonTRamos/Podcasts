@@ -262,7 +262,7 @@ final class StoredChangesTests: XCTestCase {
         let changes = store(file)
         add(2, in: "b", to: changes)
 
-        XCTAssertEqual(reported, ["a listening change was cut short"])
+        XCTAssertEqual(reported, ["listening change cut short"])
         XCTAssertEqual(try given(store(file)), ["a position 1.0", "b position 2.0"])
     }
 

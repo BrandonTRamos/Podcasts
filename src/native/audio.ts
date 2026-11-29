@@ -10,30 +10,43 @@ import type { PlayableEpisode, SkipSeconds } from '../services'
  * Commands are done in the order given. Each answers with the state once it
  * has been taken up, which for a seek may be before the audio has moved: the
  * position reported is then the one asked for.
+ *
+ * Native code moves on to the next episode by itself, and a command can be
+ * given before JavaScript has heard of that. So each that is about the loaded
+ * episode says which one it is for (`ForEpisode`).
+ *
+ * It outlasts the app's window too. A new window's page joins it just as one
+ * loaded again does, and takes the place of the page before: only that newest
+ * one hears of changes, and a command from any other is refused.
  */
 export interface NativeAudio {
-  /** Loads the episode in place of whatever is loaded, at `position` seconds, and plays it if `play`. */
+  /**
+   * Loads the episode in place of whatever is loaded, at `position` seconds,
+   * and plays it if `play`. If it is what is loaded, JavaScript hadn't heard
+   * so, and `position` is older than where it is: it stays there, and plays on
+   * if `play`.
+   */
   load(options: Command & Copy & { episode: PlayableEpisode; position: number; play: boolean }): Promise<NativeAudioState>
   /**
    * Plays what is loaded on: from the start if it is at its end, and loaded
    * afresh, where it was, if it failed. If there is a stored copy that isn't
    * what is loaded, that is loaded in its place.
    */
-  play(options: Command & Copy): Promise<NativeAudioState>
-  pause(options: Command): Promise<NativeAudioState>
-  seek(options: Command & { position: number }): Promise<NativeAudioState>
+  play(options: ForEpisode & Copy): Promise<NativeAudioState>
+  pause(options: ForEpisode): Promise<NativeAudioState>
+  seek(options: ForEpisode & { position: number }): Promise<NativeAudioState>
   /**
    * Moves to a place that was saved on another device, unless it is playing.
    * That is no change made here, so none is stored: with the time now, it
    * would win over anything changed elsewhere since.
    */
-  adopt(options: Command & { position: number }): Promise<NativeAudioState>
+  adopt(options: ForEpisode & { position: number }): Promise<NativeAudioState>
   /** The speed of this and every later episode. */
   setSpeed(options: Command & { speed: number }): Promise<NativeAudioState>
   /** How many seconds the lock screen's skip buttons move by. Native code skips by them without JavaScript. */
   setSkip(options: Command & SkipSeconds): Promise<NativeAudioState>
-  /** Stops, and forgets the episode. */
-  stop(options: Command): Promise<NativeAudioState>
+  /** Stops, and forgets the episode: this one alone, or whatever is loaded if it names none. */
+  stop(options: Command & Partial<ForEpisode>): Promise<NativeAudioState>
   /**
    * The upcoming queue, in the order it is to play, in place of the one
    * before. Native code moves on through it by itself, and stores each episode
@@ -45,9 +58,9 @@ export interface NativeAudio {
    * To be given only once everything stored has been taken
    * (`NativeChanges.read`), or where an episode starts could be out of date.
    */
-  setQueue(options: Command & { queue: QueuedEpisode[]; known: string[] }): Promise<NativeAudioState>
+  setQueue(options: Command & { queue: NativeUpcomingEpisode[]; known: string[] }): Promise<NativeAudioState>
   /** Plays the next queued episode, other than the one loaded, in its place. Does nothing if there is none. */
-  next(options: Command): Promise<NativeAudioState>
+  next(options: ForEpisode): Promise<NativeAudioState>
   getState(): Promise<NativeAudioState>
   /**
    * Calls the listener as the state changes, and about twice a second while
@@ -67,8 +80,16 @@ export interface Command {
   command: string
 }
 
+export interface ForEpisode extends Command {
+  /**
+   * The episode that this is for. If another is loaded, or none, native code
+   * takes the command up and answers with its state, but does nothing else.
+   */
+  episodeId: string
+}
+
 /** An episode in the queue that native code holds, as it would be given to `load`. */
-export interface QueuedEpisode extends Copy {
+export interface NativeUpcomingEpisode extends Copy {
   episode: PlayableEpisode
   /** Where to start it, in seconds. */
   position: number
@@ -100,7 +121,9 @@ export interface NativeAudioState {
    * queue, since the app started. When this changes, there is a new one to take
    * (`NativeChanges.read`).
    */
-  eventsStored: number
+  finishedOrTaken: number
+  /** How many episodes are in the queue that native code holds, whichever page gave it. */
+  queued: number
 }
 
 export interface NativeLoaded {

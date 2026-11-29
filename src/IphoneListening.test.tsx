@@ -10,7 +10,7 @@ import {
   fakeIphoneServices,
   FakeNativeBridge,
 } from './test/fakes'
-import { chooseLibraryAction, openLibrary } from './test/ui'
+import { chooseLibraryAction, openLibrary, setIphoneVisibility } from './test/ui'
 
 // The listening changes that the iPhone's native code stores on the phone, so
 // that they outlast JavaScript being stopped and the app being ended. The app
@@ -99,14 +99,6 @@ async function launchAndPlay(phone: Phone) {
   await app.user.click(within(row(first.title)).getByRole('button', { name: first.title }))
   await act(async () => app.audio.playTo(100, 2700))
   return app
-}
-
-/** The app goes to the background, where JavaScript is stopped, or comes back. */
-function setVisibility({ native }: Phone, state: 'hidden' | 'visible') {
-  // Native code is told first, as it is on the phone.
-  native.audio.background(state === 'hidden')
-  Object.defineProperty(document, 'visibilityState', { configurable: true, value: state })
-  return act(async () => void document.dispatchEvent(new Event('visibilitychange')))
 }
 
 /** The app ends, in whatever way, and is opened again. */
@@ -206,7 +198,7 @@ describe('a stored change', () => {
     const writes = phone.data.stateWrites().length
 
     phone.native.changes.refuseRemoving = false
-    await setVisibility(phone, 'hidden')
+    await setIphoneVisibility(phone, 'hidden')
 
     await waitFor(() => expect(phone.native.changes.stored).toEqual([]))
     expect(phone.data.stateWrites()).toHaveLength(writes)
@@ -270,7 +262,7 @@ describe('the place, while JavaScript is stopped', () => {
   /** Plays at 09:00, then on in the background to 15:00 in, at 10:00. It is now 11:00. */
   async function playInBackground(phone: Phone) {
     const app = await launchAndPlay(phone)
-    await setVisibility(phone, 'hidden')
+    await setIphoneVisibility(phone, 'hidden')
     setTime('10:00')
     act(() => app.audio.playTo(900))
     setTime('11:00')
@@ -313,13 +305,13 @@ describe('the place, while JavaScript is stopped', () => {
   it('is saved on return with the time it got there, so a later change elsewhere wins', async () => {
     const phone = await setUp()
     const app = await launchAndPlay(phone)
-    await setVisibility(phone, 'hidden')
+    await setIphoneVisibility(phone, 'hidden')
     setTime('10:00')
     act(() => app.audio.pauseByItself(900))
     await phone.saveElsewhere('10:30', 1200)
     setTime('11:00')
 
-    await setVisibility(phone, 'visible')
+    await setIphoneVisibility(phone, 'visible')
 
     await waitFor(() => expect(app.audio.loaded).toMatchObject({ status: 'paused', position: 1200 }))
     expect(phone.data.savedState(phone.firstId)).toMatchObject({ positionSeconds: 1200 })
@@ -332,7 +324,7 @@ describe('the place, while JavaScript is stopped', () => {
     const app = await launchAndPlay(phone)
     await act(async () => app.player.pause())
     phone.native.changes.holdReads()
-    await setVisibility(phone, 'hidden')
+    await setIphoneVisibility(phone, 'hidden')
     await phone.saveElsewhere('09:30', 1200)
     setTime('10:00')
     act(() => {
@@ -343,7 +335,7 @@ describe('the place, while JavaScript is stopped', () => {
 
     if (when === 'before') await act(async () => phone.native.changes.releaseReads())
     expect(app.audio.loaded).toMatchObject({ position: 900 })
-    await setVisibility(phone, 'visible')
+    await setIphoneVisibility(phone, 'visible')
     await act(async () => phone.native.changes.releaseReads())
 
     await waitFor(() => expect(phone.data.savedState(phone.firstId)).toMatchObject({ positionSeconds: 900 }))
@@ -353,7 +345,7 @@ describe('the place, while JavaScript is stopped', () => {
   it('is saved on return with that time when the episode ended, so one marked unplayed elsewhere since stays so', async () => {
     const phone = await setUp()
     const app = await launchAndPlay(phone)
-    await setVisibility(phone, 'hidden')
+    await setIphoneVisibility(phone, 'hidden')
     setTime('10:00')
     act(() => app.audio.playToEnd())
     await act(async () => {
@@ -362,7 +354,7 @@ describe('the place, while JavaScript is stopped', () => {
     })
     setTime('11:00')
 
-    await setVisibility(phone, 'visible')
+    await setIphoneVisibility(phone, 'visible')
 
     await waitFor(() => expect(phone.data.stateWrites()).toContainEqual({ positionSeconds: 2700, played: true }))
     expect(phone.data.savedState(phone.firstId)).toMatchObject({ played: false, positionSeconds: 0 })

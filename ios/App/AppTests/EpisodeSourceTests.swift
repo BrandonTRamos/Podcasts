@@ -44,26 +44,35 @@ final class EpisodeSourceTests: XCTestCase {
         XCTAssertTrue(source.shouldChange(to: another))
     }
 
-    func testThePlaceIsKeptAsItIsUnlessItIsAtOrPastTheFilesEnd() {
-        XCTAssertEqual(EpisodeSource.place(1500, length: 1671), 1500)
-        XCTAssertEqual(EpisodeSource.place(1670.9, length: 1671), 1670.9)
-        // It was in the last seconds of a file that is 28 s longer.
-        XCTAssertEqual(EpisodeSource.place(1690, length: 1671), 1666)
-        XCTAssertEqual(EpisodeSource.place(1671, length: 1671), 1666)
-        XCTAssertEqual(EpisodeSource.place(10, length: 3), 0)
+    // MARK: - Whether the network is why it failed
+
+    private let timedOut = Failure(URLError(.timedOut))
+    private let damaged = Failure(NSError(domain: "AVFoundationErrorDomain", code: -11829))
+
+    func testTheNetworkIsWhyAStreamFailsIfTheErrorSaysSoOrThereIsNone() {
+        var source = EpisodeSource(stream: stream)
+        _ = source.choose(copy: nil)
+        XCTAssertTrue(source.isNetworkAtFault(for: timedOut, isOnline: true))
+        XCTAssertTrue(source.isNetworkAtFault(for: damaged, isOnline: false))
+        XCTAssertFalse(source.isNetworkAtFault(for: damaged, isOnline: true))
     }
 
-    func testThePlaceIsKeptIfTheLengthIsNotKnown() {
-        XCTAssertEqual(EpisodeSource.place(1690, length: .nan), 1690)
-        XCTAssertEqual(EpisodeSource.place(1690, length: .infinity), 1690)
-        XCTAssertEqual(EpisodeSource.place(1690, length: 0), 1690)
-    }
-
-    func testAPlaceWhereTheFileEndedAtOnceIsBroughtBackWhateverItsLength() {
-        // Its length wasn't known, or was a guess that was too long.
-        XCTAssertEqual(EpisodeSource.broughtBack(1690, length: .nan), 1685)
-        XCTAssertEqual(EpisodeSource.broughtBack(1690, length: 3400), 1685)
-        XCTAssertEqual(EpisodeSource.broughtBack(1690, length: 1671), 1666)
-        XCTAssertEqual(EpisodeSource.broughtBack(2, length: 1671), 0)
+    func testTheNetworkIsNeverWhyACopyFails() {
+        var source = EpisodeSource(stream: stream)
+        _ = source.choose(copy: copy)
+        XCTAssertFalse(source.isNetworkAtFault(for: damaged, isOnline: false))
+        XCTAssertFalse(source.isNetworkAtFault(for: timedOut, isOnline: true))
+        // So it is given up on with no network, as it is with one.
+        var recovery = Recovery()
+        recovery.becameReady()
+        var steps: [Recovery.Step] = []
+        for _ in 0..<4 {
+            let isNetwork = source.isNetworkAtFault(for: damaged, isOnline: false)
+            steps.append(recovery.failed(wanted: true, network: isNetwork))
+        }
+        XCTAssertEqual(steps, [.tryAgain(after: 1), .tryAgain(after: 4), .tryAgain(after: 10), .giveUp])
+        // Its stream, once that is played in its place, needs the network.
+        _ = source.choose(copy: nil)
+        XCTAssertTrue(source.isNetworkAtFault(for: damaged, isOnline: false))
     }
 }

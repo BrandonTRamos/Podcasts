@@ -11,6 +11,7 @@ import { readJson, writeJson } from './localCopy'
 import { MiniPlayer, NowPlayingScreen } from './NowPlaying'
 import { useOnline } from './online'
 import { useOpmlImport } from './opmlImport'
+import { SCREENS_RESTORED } from './playbackLog'
 import { usePlayer } from './player'
 import { PodcastScreen, type PodcastView } from './PodcastScreen'
 import { PullToRefresh } from './PullToRefresh'
@@ -176,7 +177,7 @@ export function SignedInApp({
   useEffect(() => {
     if (toldLog.current) return
     toldLog.current = true
-    device.playbackLog.record(restored ? 'screens restored from a run iOS closed' : 'screens not restored')
+    device.playbackLog.record(restored ? SCREENS_RESTORED : 'screens not restored')
   }, [device.playbackLog, restored])
   const [screen, setScreen] = useState<Screen>(restored?.screen ?? tabScreens.latest)
   /** Now playing takes the place of the current screen; closing it goes back there. */
@@ -222,6 +223,7 @@ export function SignedInApp({
     takenFromQueue: ({ id, podcastId }, changedAt) => listening.update(id, podcastId, { queueOrder: null }, changedAt),
     localCopyOf: downloads.localCopy,
     whenSaved: listening.whenSaved,
+    whenQueueKnown: listening.whenQueueKnown,
     resumeFrom: (episodeId) => resumePosition(listening.get(episodeId)),
   })
   const loaded = playerState.episode
@@ -314,7 +316,7 @@ export function SignedInApp({
    */
   async function unsubscribe(podcastId: string) {
     if (player.getState().episode?.podcastId === podcastId) stopPlayer()
-    player.forgetChanges(podcastId)
+    player.forgetPodcast(podcastId)
     await data.unsubscribe(podcastId)
     listening.forgetPodcast(podcastId)
     void downloads.removePodcast(podcastId)

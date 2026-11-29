@@ -19,8 +19,8 @@ final class Downloader: NSObject, @unchecked Sendable {
     private static let gathering: TimeInterval = 0.25
 
     /// All that can change is used on this queue alone. iOS reports on it too, so nothing it reports is ever dealt with
-    /// at the same time as anything else, and each file is moved before iOS deletes it. Never wait for another queue
-    /// here: the main one waits for this one.
+    /// at the same time as anything else, and each file is moved before iOS deletes it. Never wait for the main queue
+    /// here, as it waits for this one, nor for any queue that can wait for either. `PlaybackLog`'s waits for neither.
     private let queue = DispatchQueue(label: "com.brandontramos.tincan.downloads")
     private let store = DownloadStore(
         in: URL.applicationSupportDirectory.appending(path: "Downloads"), protect: Downloader.protect
@@ -31,12 +31,16 @@ final class Downloader: NSObject, @unchecked Sendable {
     /// The check couldn't be done, and that has been written. It is tried again each time that the app is opened.
     private var checkHasFailed = false
     private var version = 0
+    /// Only saves making a state that wouldn't be sent: it can be out of date (`isAway`).
     private var isInBackground = true
     private var willTell = false
     /// The episodes whose artwork is being fetched.
     private var fetching: Set<String> = []
     private var onChange: (@MainActor ([String: Any]) -> Void)?
-    private var observers: [NSObjectProtocol] = []
+    /// The app is in the background. Unlike the rest, this is the main queue's, and changes there as the app leaves or
+    /// comes back. So what is about to be sent from there can't be sent in the background.
+    @MainActor private var isAway = true
+    @MainActor private lazy var observers = Observers()
 
     private lazy var session: URLSession = {
         let configuration = URLSessionConfiguration.background(withIdentifier: Self.identifier)
@@ -54,11 +58,14 @@ final class Downloader: NSObject, @unchecked Sendable {
     /// may have launched it to report on them, and does so once the session has been made.
     @MainActor
     func start() {
-        let isInBackground = UIApplication.shared.applicationState == .background
-        observe(UIApplication.didEnterBackgroundNotification) { $0.isInBackground = true }
-        observe(UIApplication.willEnterForegroundNotification) { $0.isInBackground = false }
+        moved(isAway: UIApplication.shared.applicationState == .background)
+        observers.observe(UIApplication.didEnterBackgroundNotification, atOnce: true) { [weak self] _, _ in
+            self?.moved(isAway: true)
+        }
+        observers.observe(UIApplication.willEnterForegroundNotification, atOnce: true) { [weak self] _, _ in
+            self?.moved(isAway: false)
+        }
         queue.async {
-            self.isInBackground = isInBackground
             do {
                 _ = try self.store.downloads()
                 self.check()
@@ -68,6 +75,12 @@ final class Downloader: NSObject, @unchecked Sendable {
             // This makes the session, so iOS reports nothing before the check.
             self.matchTasks {}
         }
+    }
+
+    @MainActor
+    private func moved(isAway: Bool) {
+        self.isAway = isAway
+        queue.async { self.isInBackground = isAway }
     }
 
     /// iOS has woken or launched the app to report on a session. It may suspend the app again once the handler is
@@ -132,7 +145,7 @@ final class Downloader: NSObject, @unchecked Sendable {
         queue.sync { store.artwork(at: address) }
     }
 
-    // MARK: - Everything from here on is only called on `queue`, but `observe` and `protect`
+    // MARK: - Everything from here on is only called on `queue`, but `protect`
 
     private func startTask(for wanted: Download.Wanted) throws {
         guard let (name, resumeData) = try store.start(wanted) else { return }
@@ -248,7 +261,7 @@ final class Downloader: NSObject, @unchecked Sendable {
             let kept: LogDetails = ["kept": .whole(Int(clamping: store.bytes(of: name)))]
             record("download interrupted", about: name.episode, kept + details)
         case .failed(let reason):
-            let why: LogDetails = ["reason": .name(reason.rawValue)]
+            let why: LogDetails = ["reason": .word(reason.word)]
             record("download failed", about: name.episode, why + details)
         case .waiting:
             record("download finished, but the records can't be read yet", about: name.episode, details)
@@ -261,7 +274,7 @@ final class Downloader: NSObject, @unchecked Sendable {
     /// `was` is what it was as it was removed: one that was `downloading` or `interrupted` was cancelled.
     private func tell(of removal: DownloadStore.Removal, for episode: String, _ details: LogDetails = [:]) {
         let removed: LogDetails = [
-            "was": .name(removal.was.rawValue), "bytes": .whole(Int(clamping: removal.bytes))
+            "was": .word(removal.was.word), "bytes": .whole(Int(clamping: removal.bytes))
         ]
         record("download removed", about: episode, removed + details)
     }
@@ -292,7 +305,9 @@ final class Downloader: NSObject, @unchecked Sendable {
 
     private func tellJavaScript() {
         guard !isInBackground, let onChange, let state = try? state() else { return }
-        DispatchQueue.main.async { onChange(state) }
+        DispatchQueue.main.async {
+            if !self.isAway { onChange(state) }
+        }
     }
 
     /// As JavaScript is given it (`NativeDownloadsState`).
@@ -329,16 +344,6 @@ final class Downloader: NSObject, @unchecked Sendable {
     private func callOnMain(_ handlers: [() -> Void]) {
         guard !handlers.isEmpty else { return }
         DispatchQueue.main.async { handlers.forEach { $0() } }
-    }
-
-    @MainActor
-    private func observe(_ name: Notification.Name, _ change: @escaping (Downloader) -> Void) {
-        observers.append(
-            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
-                guard let self else { return }
-                self.queue.async { change(self) }
-            }
-        )
     }
 
     /// It can be used while the phone is locked, once it has been unlocked since it was started, and is left out of

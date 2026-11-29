@@ -9,6 +9,16 @@ struct Download: Codable, Equatable {
         case interrupted
         case downloaded
         case failed
+
+        /// In the playback log.
+        var word: StaticString {
+            switch self {
+            case .downloading: return "downloading"
+            case .interrupted: return "interrupted"
+            case .downloaded: return "downloaded"
+            case .failed: return "failed"
+            }
+        }
     }
 
     /// `DownloadFailure` in `src/services.ts` has what each means.
@@ -16,6 +26,15 @@ struct Download: Codable, Equatable {
         case unavailable
         case noSpace
         case other
+
+        /// In the playback log.
+        var word: StaticString {
+            switch self {
+            case .unavailable: return "unavailable"
+            case .noSpace: return "noSpace"
+            case .other: return "other"
+            }
+        }
     }
 
     /// What is asked for, as JavaScript gave it.

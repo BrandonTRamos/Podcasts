@@ -5,7 +5,6 @@ final class UpcomingQueueTests: XCTestCase {
         let id: String
     }
 
-    private let now = Date(timeIntervalSince1970: 1_000)
     private var queue = UpcomingQueue<Episode>()
 
     private func entry(_ id: String, at position: Double = 0) -> UpcomingQueue<Episode>.Entry {
@@ -103,35 +102,13 @@ final class UpcomingQueueTests: XCTestCase {
         XCTAssertEqual(ids, ["c", "b"])
     }
 
-    // MARK: - What an end is followed by
-
-    func testPlaysTheNextAfterAnEndWhileItWasWanted() {
-        XCTAssertTrue(UpcomingQueue<Episode>.playsNext(isWanted: true, pausedItself: nil, endedAt: now))
-    }
-
-    func testPlaysTheNextThoughThePlayerSaidThatItPausedAsItEnded() {
-        for seconds in [-0.5, 0, 0.5] {
-            XCTAssertTrue(
-                UpcomingQueue<Episode>.playsNext(isWanted: false, pausedItself: now + seconds, endedAt: now)
-            )
-        }
-    }
-
-    func testLeavesTheNextPausedAfterAnyOtherPause() {
-        // The listener, an interruption or a lost output.
-        XCTAssertFalse(UpcomingQueue<Episode>.playsNext(isWanted: false, pausedItself: nil, endedAt: now))
-        XCTAssertFalse(
-            UpcomingQueue<Episode>.playsNext(isWanted: false, pausedItself: now - 5, endedAt: now)
-        )
-    }
-
-    // MARK: - Loading the next one ahead
+    // MARK: - Fetching the next one ahead
 
     private func ahead(position: Double, length: Double?, speed: Double = 1) -> String? {
         queue.ahead(of: "a", position: position, length: length, speed: speed)?.item.id
     }
 
-    func testLoadsTheNextAheadOnlyNearTheEnd() {
+    func testFetchesTheNextAheadOnlyNearTheEnd() {
         set(["a", "b"])
         XCTAssertNil(ahead(position: 100, length: 1000))
         XCTAssertNil(ahead(position: 879, length: 1000))
@@ -143,14 +120,14 @@ final class UpcomingQueueTests: XCTestCase {
         XCTAssertEqual(ahead(position: 100, length: nil), "b")
     }
 
-    func testDoesNotLoadOneAheadAgainThatFailedUntilThereIsReasonTo() {
+    func testDoesNotFetchOneAheadAgainThatFailedUntilThereIsReasonTo() {
         set(["b", "c"])
         queue.failedAhead("b")
         XCTAssertNil(ahead(position: 990, length: 1000))
         // It failed, and did not finish: it is still next, and nothing takes its place.
         XCTAssertEqual(queue.next(after: "a")?.item.id, "b")
 
-        queue.mayLoadAheadAgain()
+        queue.mayFetchAheadAgain()
         XCTAssertEqual(ahead(position: 990, length: 1000), "b")
 
         queue.failedAhead("b")

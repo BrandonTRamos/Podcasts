@@ -48,7 +48,7 @@ Everything that can be done without the phone is done. On GitHub's runners (Xcod
 - which command each headphone button sends. It is in the native records (`remote control`), but nothing in the app shows those until ticket 06
 - that artwork appears, also for an episode started just before locking, and that making it doesn't end the app
 - what happens on a skip past the end, or if the scrubber is moved to the end, while playing. The episode should end as usual
-- whether an episode paused for long plays on at once. If iOS has ended the app by then, nothing in it can answer play. A player that has failed itself isn't made again, and neither is one that iOS stopped by resetting its media services
+- whether an episode paused for long plays on at once. If iOS has ended the app by then, nothing in it can answer play. A player that has failed itself isn't made again. Since ticket 08, one that iOS stopped by resetting its media services is
 
 **For the owner to try** (a build of this branch, with Automatic Updates off; about two minutes locked in all):
 
@@ -60,3 +60,8 @@ Everything that can be done without the phone is done. On GitHub's runners (Xcod
 6. In normal use, with the phone free to use: pause for ten minutes or more, then press play on the lock screen. It plays on at once.
 
 The steps are for whoever guides the owner, who gives them one at a time (`docs/agents/issue-tracker.md`).
+
+### 2026-11-29: after the review of the integration branch
+
+- The lock screen's controls now last as long as the app does, as the player does (ticket 05's note). So a new window can't add a second set of them, with one press acting twice. This is only compiled.
+- How far a skip or the scrubber can move is now decided by `Place.within`, and its unit test moved with it. Nothing else changed.

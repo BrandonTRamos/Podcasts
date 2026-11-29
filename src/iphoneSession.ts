@@ -69,7 +69,7 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
     said.add(line)
   }
 
-  const inTurn = oneAtATime()
+  const inTurn = queueOfActs()
   /**
    * From when the listener asks to sign out until they next sign in, nothing
    * is saved, even if it fails: that could put back what it did remove. Once
@@ -327,7 +327,7 @@ function forgetWebTokens() {
 }
 
 /** Returns what does one thing at a time, in the order given. */
-function oneAtATime() {
+function queueOfActs() {
   let last: Promise<unknown> = Promise.resolve()
   return <T>(act: () => Promise<T>): Promise<T> => {
     const done = last.then(act)

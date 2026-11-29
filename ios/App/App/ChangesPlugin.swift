@@ -19,7 +19,7 @@ public class ChangesPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func remove(_ call: CAPPluginCall) {
         guard let ids = call.getArray("ids", String.self) else {
-            call.reject("No IDs")
+            call.reject("No IDs", "INVALID")
             return
         }
         perform(call) { changes in

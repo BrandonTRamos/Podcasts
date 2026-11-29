@@ -1,4 +1,5 @@
 import { registerPlugin, type PluginListenerHandle } from '@capacitor/core'
+import { stopping } from './capacitorEvents'
 import type { NativeDownloads, NativeDownloadsState } from './downloads'
 
 /** `DownloadsPlugin.swift`, whose `jsName` this must be. */
@@ -12,9 +13,6 @@ export function capacitorDownloads(): NativeDownloads {
     read: () => plugin.read(),
     start: (options) => plugin.start(options),
     remove: (options) => plugin.remove(options),
-    onState(listener) {
-      const added = plugin.addListener('state', listener)
-      return () => void added.then((handle) => handle.remove())
-    },
+    onState: (listener) => stopping(plugin.addListener('state', listener)),
   }
 }

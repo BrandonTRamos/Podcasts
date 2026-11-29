@@ -41,10 +41,7 @@ import {
 } from '../services'
 import { createWebDownloads } from '../downloads'
 import { isInProgress, newestFirst } from '../episodes'
-import { createIphoneDownloads } from '../iphoneDownloads'
-import { createIphoneLog } from '../iphoneLog'
-import { createIphonePlayer } from '../iphonePlayer'
-import { createIphoneSession } from '../iphoneSession'
+import { assembleIphoneServices } from '../iphoneAssembly'
 import { createPlaybackLog, memoryText } from '../playbackLog'
 import { createWebPlayer } from '../player'
 import { wordMatcher } from '../../amplify/feeds/matchWords'
@@ -1398,8 +1395,8 @@ export function fakeWebServices({
 }
 
 /**
- * The iPhone app's services, assembled over fakes as `iphoneServices.ts` does
- * over the real ones. They open a page on the native bridge, so building them
+ * The iPhone app's services, over fakes and not the real ones that
+ * `iphoneServices.ts` gives the same `assembleIphoneServices`. They open a page on the native bridge, so building them
  * again over the same one is that page loaded again.
  */
 export function fakeIphoneServices({
@@ -1413,16 +1410,10 @@ export function fakeIphoneServices({
   native?: FakeNativeBridge
   device?: FakeDevice
 }): Services {
-  const { tokens, ...bridge } = native.openPage()
-  const playbackLog = createIphoneLog(bridge.log, device.logText)
-  const session = createIphoneSession(tokens, playbackLog)
-  const iphone = { ...device, playbackLog }
-  const downloads = createIphoneDownloads(bridge.downloads, iphone)
-  return {
-    auth: session.withTokens(auth),
-    data,
-    player: createIphonePlayer(bridge, playbackLog, downloads.known),
-    device: session.withWaiting(iphone),
-    downloads,
-  }
+  return assembleIphoneServices({
+    bridge: native.openPage(),
+    device,
+    logText: device.logText,
+    backend: () => ({ auth, data }),
+  })
 }

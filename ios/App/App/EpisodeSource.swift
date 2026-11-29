@@ -3,9 +3,6 @@ import Foundation
 /// Which of an episode's files to play: its copy stored on the phone, if it
 /// has one that can be played, and otherwise its stream.
 struct EpisodeSource {
-    /// How far before the end, in seconds, to bring back a place that is at or past it.
-    private static let beforeEnd = 5.0
-
     /// On the publisher's host. Nil if its address isn't valid.
     let stream: URL?
     /// What was last chosen.
@@ -39,17 +36,10 @@ struct EpisodeSource {
         return true
     }
 
-    /// Where to play on from in a file of this length, for a place that may be from another file (`Place.Fit`). A
-    /// stream or a copy can be shorter than the file that it is from, probably as each has its own adverts. At or
-    /// past its end, the episode would end at once, with nothing played.
-    static func place(_ place: Double, length: Double) -> Double {
-        guard length.isFinite, length > 0, place >= length else { return place }
-        return max(length - beforeEnd, 0)
-    }
-
-    /// The same, where the episode did end at once. Its length wasn't known before then, or was wrong.
-    static func broughtBack(_ place: Double, length: Double) -> Double {
-        let isLengthKnown = length.isFinite && length > 0
-        return max((isLengthKnown ? min(place, length) : place) - beforeEnd, 0)
+    /// Whether the network is why what was last chosen has failed, and not the file. With no network, it is, whatever
+    /// the error says. It never is for a copy, which needs none: taken for a lost network, a damaged copy would be
+    /// tried again and again, and the listener never told.
+    func isNetworkAtFault(for failure: Failure, isOnline: Bool) -> Bool {
+        !isCopy && (failure.isNetwork || !isOnline)
     }
 }
