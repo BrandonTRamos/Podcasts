@@ -20,7 +20,9 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "setSpeed", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setSkip", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "stop", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "endHandled", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setQueue", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "next", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "eventsHandled", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getState", returnType: CAPPluginReturnPromise)
     ]
 
@@ -44,24 +46,59 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func load(_ call: CAPPluginCall) {
-        guard let episode = call.getObject("episode"),
-              let id = episode["id"] as? String, let podcastId = episode["podcastId"] as? String,
-              let title = episode["title"] as? String,
-              let address = episode["enclosureUrl"] as? String, let position = call.getDouble("position") else {
+        let copy = Self.copy(call.getString("localCopy"))
+        guard let item = call.getObject("episode").flatMap({ Self.item($0, copy: copy) }),
+              let position = call.getDouble("position") else {
             call.reject("Loading needs a position, and an episode with an id, a podcastId, a title and an enclosureUrl")
             return
         }
         let play = call.getBool("play") ?? false
-        // One whose address is not valid is loaded all the same, and fails as any file that can't be reached does.
-        let item = QueuePlayer.Item(
-            id: id, podcastId: podcastId, url: URL(string: address), copy: copy(in: call), title: title,
-            episode: episode
-        )
         perform(call) { $0.load(item, at: position, play: play) }
     }
 
+    /// Nil if it lacks something. One whose address is not valid is loaded all the same, and fails as any file that
+    /// can't be reached does.
+    private static func item(_ episode: JSObject, copy: URL?) -> QueuePlayer.Item? {
+        guard let id = episode["id"] as? String, let podcastId = episode["podcastId"] as? String,
+              let title = episode["title"] as? String, let address = episode["enclosureUrl"] as? String else {
+            return nil
+        }
+        return QueuePlayer.Item(
+            id: id, podcastId: podcastId, url: URL(string: address), copy: copy, title: title,
+            episode: episode
+        )
+    }
+
+    @objc func setQueue(_ call: CAPPluginCall) {
+        guard let queue = call.getArray("queue", JSObject.self), let known = call.getArray("known", String.self) else {
+            call.reject("No queue, or no IDs of the events that it takes account of")
+            return
+        }
+        let entries = queue.compactMap { entry -> UpcomingQueue<QueuePlayer.Item>.Entry? in
+            let copy = Self.copy(entry["localCopy"] as? String)
+            guard let episode = entry["episode"] as? JSObject, let item = Self.item(episode, copy: copy),
+                  let position = entry["position"] as? Double else { return nil }
+            return UpcomingQueue.Entry(item: item, position: position)
+        }
+        // Not with one left out: the one after it would play in its place.
+        guard entries.count == queue.count else {
+            call.reject("Each in the queue needs what loading one does")
+            return
+        }
+        perform(call) { $0.setQueue(entries, known: Set(known)) }
+    }
+
+    @objc func next(_ call: CAPPluginCall) {
+        perform(call) { $0.next(by: "app") }
+    }
+
+    @objc func eventsHandled(_ call: CAPPluginCall) {
+        let ids = call.getArray("ids", String.self)
+        perform(call) { $0.eventsHandled(ids.map { Set($0) }) }
+    }
+
     @objc func play(_ call: CAPPluginCall) {
-        let copy = copy(in: call)
+        let copy = Self.copy(call.getString("localCopy"))
         perform(call) {
             $0.setCopy(copy)
             $0.play(by: "app")
@@ -108,17 +145,13 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
         perform(call) { $0.stop() }
     }
 
-    @objc func endHandled(_ call: CAPPluginCall) {
-        perform(call) { $0.endHandled() }
-    }
-
     @objc func getState(_ call: CAPPluginCall) {
         DispatchQueue.main.async { call.resolve(self.state) }
     }
 
     /// Where JavaScript says that the episode's stored copy is.
-    private func copy(in call: CAPPluginCall) -> URL? {
-        call.getString("localCopy").flatMap { URL(string: $0) }.flatMap { $0.isFileURL ? $0 : nil }
+    private static func copy(_ address: String?) -> URL? {
+        address.flatMap { URL(string: $0) }.flatMap { $0.isFileURL ? $0 : nil }
     }
 
     /// Does the command on the main queue, then answers with the state. Capacitor

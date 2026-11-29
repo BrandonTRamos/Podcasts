@@ -17,7 +17,9 @@ export function capacitorAudio(): NativeAudio {
     setSpeed: (options) => plugin.setSpeed(options),
     setSkip: (options) => plugin.setSkip(options),
     stop: (options) => plugin.stop(options),
-    endHandled: (options) => plugin.endHandled(options),
+    setQueue: (options) => plugin.setQueue(options),
+    next: (options) => plugin.next(options),
+    eventsHandled: (options) => plugin.eventsHandled(options),
     getState: () => plugin.getState(),
     onState(listener) {
       const added = plugin.addListener('state', listener)

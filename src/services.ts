@@ -438,9 +438,10 @@ export interface PlayerApp {
   saveListeningState: SaveListeningState
   /**
    * The player has taken this episode from the upcoming queue, to play it or
-   * to pass it over: it leaves the queue. `changedAt` is as in `SaveListeningState`.
+   * to pass it over: it leaves the queue, even if this device doesn't know yet
+   * that it is on it. `changedAt` is as in `SaveListeningState`.
    */
-  takenFromQueue(episodeId: string, changedAt?: string): void
+  takenFromQueue(episode: Pick<PlayableEpisode, 'id' | 'podcastId'>, changedAt?: string): void
   localCopyOf: LocalCopyOf
   /**
    * Resolves once the backend has every change made here to the episode's

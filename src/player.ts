@@ -786,7 +786,7 @@ export function createWebPlayer(audio: AudioElement, mediaSession: MediaSessionC
     const [next, ...rest] = upcoming
     // Dropped here first: told of it, the app may say what the queue is now before it returns.
     setUpcoming(rest)
-    app?.takenFromQueue(next.episode.id)
+    app?.takenFromQueue(next.episode)
     return next
   }
 

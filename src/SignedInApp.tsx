@@ -219,7 +219,7 @@ export function SignedInApp({
   const downloads = useDownloads(downloadsService)
   const playerState = usePlayer(player, {
     saveListeningState,
-    takenFromQueue: listening.dequeue,
+    takenFromQueue: ({ id, podcastId }, changedAt) => listening.update(id, podcastId, { queueOrder: null }, changedAt),
     localCopyOf: downloads.localCopy,
     whenSaved: listening.whenSaved,
     resumeFrom: (episodeId) => resumePosition(listening.get(episodeId)),
