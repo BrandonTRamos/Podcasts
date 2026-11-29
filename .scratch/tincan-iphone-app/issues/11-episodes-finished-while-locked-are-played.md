@@ -38,7 +38,7 @@ Everything that can be done without the phone is done. **Nothing here has been t
 
 **Decided, and why**
 
-- **An end and an episode taken from the queue are stored as changes**, in the same file as the places. `events` and `eventsHandled` are gone. Native code only counts the new ones in its state (`eventsStored`), so that JavaScript reads them at once.
+- **An end and an episode taken from the queue are stored as changes**, in the same file as the places. `events` and `eventsHandled` are gone. Native code only counts the new ones in its state (`finishedOrTaken`), so that JavaScript reads them at once.
 - **There is no `started` kind.** `taken` is stored before the episode starts, and that is all the web does as one starts.
 - **Within an episode, no change is stored as earlier than one before it.** An end can be heard of late, and the phone's clock can be put back. It would then lose to a place that the backend already had, and "played" with it. JavaScript also sorts each reading by time. A test showed "played" being lost without that.
 - **JavaScript never changes a time to make a change win**, as it could undo a change from another device.
@@ -76,3 +76,8 @@ Everything that can be done without the phone is done. **Nothing here has been t
 6. **Copy the playback log** from Settings. A and B each have `ended`, and B and C each have `taken from the queue`. There should be no `listening change` or `stored changes not` lines, and no `ended with nothing played`. Keep the log out of the repo.
 
 The steps are for whoever guides the owner, who gives them one at a time (`docs/agents/issue-tracker.md`). Steps 1 and 2 are timed together, so give both at once.
+
+### 2026-11-29: after the review of the integration branch
+
+- `eventsStored` is now `finishedOrTaken`, as it counts those and not places. Nothing stores it.
+- An episode that ended, but was moved before native code heard of it, is still finished, and now plays on from where it was moved. It was left paused (ticket 10's note).

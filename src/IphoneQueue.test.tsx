@@ -457,6 +457,20 @@ describe('a page that iOS loads again beside the queue native code holds', () =>
     await waitFor(() => expect(queued(phone)).toEqual([]))
   })
 
+  it('adds to it once it has run out, though the rest isn’t known', async () => {
+    const phone = await endPage()
+    phone.data.goOffline()
+    const app = await launch(phone)
+    await addToQueue(app.user, first.title)
+    expect(queued(phone)).toEqual([second.title, third.title])
+
+    await act(async () => app.audio.playToEnd())
+    await act(async () => app.audio.playTo(5, 3600))
+    await act(async () => app.audio.playToEnd())
+
+    await waitFor(() => expect(queued(phone)).toEqual([first.title]))
+  })
+
   it('replaces it with what is added, if it has nothing left, though the rest isn’t known', async () => {
     const phone = await endPage()
     act(() => {

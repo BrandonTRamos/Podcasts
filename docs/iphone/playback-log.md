@@ -4,11 +4,11 @@
 
 ## Writing a line
 **`PlaybackLog.shared.record(…)`, described at the top of `ios/App/App/PlaybackLog.swift`.** It works from any thread. `QueuePlayer` and `AudioSession` have a `record` of their own that calls it. `QueuePlayer`'s adds `t=`, the position.
-- **Don't make it take a `String`.** Words are `StaticString`s and values are `LogValue`s (`LogLine.swift`), so a line can't hold an address. For an error, use `.failure(Failure(error))`. `.name` is only for names that Apple chooses. If a branch's line doesn't compile, give it one of those values: never `String(describing:)`, `localizedDescription`, `userInfo`, a path or a header.
+- **Don't make it take a `String`.** Words are `StaticString`s and values are `LogValue`s (`LogLine.swift`), so a line can't hold an address. For an error, use `.failure(Failure(error))`. `.name` is only for names that Apple chooses. TinCan's own cases have a `word`, which is a `StaticString`, and a run's ID is a `.run`. If a branch's line doesn't compile, give it one of those values: never `String(describing:)`, `localizedDescription`, `userInfo`, a path or a header.
 - **The episode** is the one that was loaded at the line's time, even if another has been loaded since. So give `at` the time that it happened, which `Observers` passes on. Name any other episode: `about: .episode(id)` (ticket 13's downloads, or an item of ticket 10's queue). Use TinCan's ID, and never the feed's, which can be an address.
 - **300 lines is little.** Write none that repeats every few seconds. `PlaybackEvents` gives failures and tries a line for the first five of each, until it plays again. Moving the seek slider writes one for each move made.
 - A domain that isn't in `Failure`'s list is written as `other`, as any text can be one. Add Apple's there if they turn up.
-- JavaScript's own lines mustn't hold an error's message either. `refusal` in `iphonePlayer.ts` gives only a code.
+- JavaScript's own lines mustn't hold an error's message either. `refusal` in `src/native/calls.ts` gives only a code. `latestLog.ts` gives only names and codes from its own lists (`native-audio.md`, the Latest section). `withoutPrivate` is only for lines from before: it misses an address with no `https://`, for one.
 
 ## Reading it
 - `native` lines come from Swift, with the time that it happened. Their order among themselves is always right. **Where they meet JavaScript's lines is by time**, so it is a guess if the clock was changed.

@@ -49,7 +49,7 @@ Everything that can be done without the phone is done. On GitHub's runners (Xcod
 
 **What earlier builds of the iPhone app stored** stays on the phone. Nothing is moved or deleted. Those downloads no longer show, and their episodes can be downloaded again. **They go on taking up space, and the app can't free it.** The spec doesn't say to delete them, so that is the owner's choice. `downloads.md` says how it could be done. The installed web app's own downloads aren't touched.
 
-**Left for ticket 14**, as `downloads.md` ("For ticket 14") explains. Cancelling, deleting and unsubscribing use a simple removal, so that the existing screens work, but it has no line in the log, and doesn't clean up if the app is ended part way. At launch, a download with no task shows as interrupted after 5 s, and isn't resumed. **A missing file still has its badge**, though its episode streams.
+**Left for ticket 14**, which has since done it. Cancelling, deleting and unsubscribing use a simple removal, so that the existing screens work, but it has no line in the log, and doesn't clean up if the app is ended part way. At launch, a download with no task shows as interrupted after 5 s, and isn't resumed. **A missing file still has its badge**, though its episode streams.
 
 **The web build**: all 10 files are byte for byte those built from the integration branch (`414cb86`), with and without a configuration.
 
@@ -75,3 +75,9 @@ Everything that can be done without the phone is done. On GitHub's runners (Xcod
 5. If it is easy, download from shows on two or three different hosts. They should all work the same way.
 
 The steps are for whoever guides the owner, who gives them one at a time (`docs/agents/issue-tracker.md`). Steps 2 and 3 need the phone offline, so those go together, to be read first. Step 2 closes TinCan, so **nothing may be downloading then**. A copied log may hold more than is needed, so keep it out of the repo, and record only what it shows. Each is one try, so say so.
+
+### 2026-11-29: after the review of the integration branch
+
+- **What earlier builds stored is still the owner's choice, and nothing has been deleted.** The notes on it, and on how it could be deleted, had been lost from `downloads.md`. They are back, under "Downloads from earlier builds of the iPhone app". The pointer above to its section for ticket 14, which is gone, has been corrected.
+- **A stored copy that breaks part way, offline**, now gives up and shows the message, and isn't tried for ever (ticket 05's note).
+- **Native code could tell JavaScript of a download just after the app had gone to the background**, as it checked on another queue. It now checks on the main thread as it sends. This is only compiled.

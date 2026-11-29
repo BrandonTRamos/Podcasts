@@ -80,3 +80,9 @@ With a made-up `amplify_outputs.json`, the script changes in the same way. There
 7. Copy the playback log from Settings. It should have no lines with `listening change` or `stored changes not`. Keep it out of the repo.
 
 A few minutes locked, as the phone criterion asks, is for normal use. The steps are for whoever guides the owner, who gives them one at a time (`docs/agents/issue-tracker.md`). Only step 5 is done offline, so give all of it together.
+
+### 2026-11-29: after the review of the integration branch
+
+- `forgetChanges` is now `forgetPodcast`, as a podcast is unsubscribed from, and `forgetAll`, as the listener signs out. With one name for both, a missing ID would have stopped playback and forgotten everything.
+- All of native code's lines about these changes now start with `native listening change`, as the notes say. Two didn't.
+- The player that stores the place now outlasts the app's window (ticket 05's note).

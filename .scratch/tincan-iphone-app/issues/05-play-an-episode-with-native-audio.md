@@ -81,6 +81,26 @@ Everything that can be done without the phone is done. The compile, its checks a
 4. Pause part way, play another episode, then go back to the first. It starts from its place. Then pause it, play it again and lock the phone at once: it should still start.
 5. Close TinCan and open it again. The speed is the same, and the episode is ready where it was.
 6. While one plays, turn airplane mode on for about a minute, then off. Once what had loaded runs out, it should stop and then carry on by itself from the same place. A lot may have loaded already, in which case it may not stop at all.
-7. Copy the playback log from Settings. Its `latest …` lines say whether the list came from the backend, and if not, why. It may hold more than is needed, so keep it out of the repo.
+7. Copy the playback log from Settings. Its `latest …` lines say whether the list came from the backend, and if not, why, in names and codes (`native-audio.md` says how to read them). If it has `window disconnected` while an episode played, say what played on after it. It may hold more than is needed, so keep it out of the repo.
 
 The steps are for whoever guides the owner, who gives them one at a time (`docs/agents/issue-tracker.md`). Only step 6 needs the phone offline.
+
+### 2026-11-29: after the review of the integration branch
+
+No phone has run any of this. `QueuePlayer.swift` and `AudioPlugin.swift` are still only compiled.
+
+- **There is one native player for as long as the app runs.** It belonged to the window, so it would have ended with it if iOS took the window's memory back while audio played. It would have stopped without a word, and the native queue would have gone too. The next window's page now joins the player, as a page loaded again does. A command from an older window is refused. `AudioCommands.swift` decides that, with unit tests. The rest is only compiled. iOS can't be made to do this, so no step tries it. Step 7 now looks for it in the log.
+- **Each command about the loaded episode names it**, and native code does nothing to any other. That is `play`, `pause`, `seek`, `adopt`, `next`, and `stop` when it is for one episode. JavaScript then shows what is really loaded. `load` of the episode already loaded leaves it where it is. See ticket 10, whose queue made this matter.
+- **A stored copy's failure is never the network's.** Offline, a copy that broke part way was tried for ever, with no message. It now gives up after three tries, as it does online. The decision has unit tests. A damaged copy can't be made on the phone.
+- **The Latest list's lines had errors' own text in them**, with what looked like an address or a token taken out. Amplify's own client was run over made-up answers, and a made-up identity ID in one of them got through. Now there are only fixed names and codes. Each suspect was run again, and they can be told apart, but for one pair that never could: no network for the credentials, and none to renew the session. `native-audio.md` has both. The query's errors now keep the ones behind them, which were lost before. The criterion stays ticked for the same reason: what was tried is recorded. **The cause still isn't known.**
+- **The shared data service no longer checks which client it is.** It takes an optional listener, which only `iphoneServices.ts` gives. So the code for these lines is no longer left out of the web build altogether. There, the listener is missing, and an error still just reports the failure, as before.
+- **Left until after the phone checks**: splitting `QueuePlayer.swift`, and other changes that would move a lot of Swift that no phone has run. They are in `native-audio.md` ("Follow-ups from the review").
+
+**The web build**, compared with `b5dc69e` with and without a made-up configuration: 3 of its 10 files differ, the same ones as for ticket 09. Without minifying it, and leaving out the order of its code, the script differs only in:
+
+- the unused listener for the Latest list's failures, and the errors kept as a `cause`, which nothing there reads
+- `whenQueueKnown`, which the web never calls, and which shares a function with `whenSaved`
+- `forgetChanges`, which is now `forgetPodcast` and `forgetAll`. Both do nothing there
+- a name for the text of one line in the log, which is the same
+
+Some code has also moved, as the speeds and skips are now in `playerSettings.ts`. So the web app does the same as before.

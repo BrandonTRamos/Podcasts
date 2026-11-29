@@ -80,8 +80,8 @@ export function createIphonePlayer(
   let queueIsNew = false
   /** The app knows what is queued. Until then, what it says is upcoming may lack some of it. */
   let queueIsKnown = false
-  /** Native code had a queue as this page joined it, or may have had. That is better than one the app doesn't know. */
-  let joinedAQueue = false
+  /** Native code still has a queue from before this page, or may have. That is better than one the app doesn't know. */
+  let hasEarlierQueue = false
   /** What was last taken up of the loaded episode, and the command it was from; null until something is. */
   let last: { command: string | undefined; playing: boolean; position: number } | null = null
   /** The episode has played since it was loaded, as far as this page knows. */
@@ -143,6 +143,7 @@ export function createIphonePlayer(
   }
 
   function take(report: NativeAudioState) {
+    if (report.queued === 0) hasEarlierQueue = false
     // At once: they are to reach the backend before any change that the listener makes here.
     if (report.finishedOrTaken !== finishedOrTaken) void takeChanges()
     finishedOrTaken = report.finishedOrTaken
@@ -275,7 +276,7 @@ export function createIphonePlayer(
 
   /** Gives native code the queue, if it has changed. Only `takeChanges` is to do this, once it has taken them all. */
   function giveQueue() {
-    if (waiting || !queueIsNew || (joinedAQueue && !queueIsKnown)) return
+    if (waiting || !queueIsNew || (hasEarlierQueue && !queueIsKnown)) return
     queueIsNew = false
     const queue = upcoming.map(({ episode, startAt, localCopy }) => ({
       episode: forNative(episode),
@@ -439,7 +440,7 @@ export function createIphonePlayer(
         // Disconnected meanwhile.
         if (waiting !== acts) return
         waiting = null
-        joinedAQueue = report?.queued !== 0
+        hasEarlierQueue = true
         if (report) take(report)
         sendSpeed()
         sendSkip()

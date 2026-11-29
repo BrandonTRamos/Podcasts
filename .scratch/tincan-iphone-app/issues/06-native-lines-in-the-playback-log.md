@@ -62,3 +62,10 @@ Everything that can be done without the phone is done. **Nothing here has been t
 4. If it is easy: while an episode plays, turn airplane mode on for about a minute, then off. Look for `offline`, `online`, `stalled`, `failed` and `recovered`. A lot may have loaded already, in which case it may not stall.
 
 The steps are for whoever guides the owner, who gives them one at a time (`docs/agents/issue-tracker.md`). Only step 4 needs the phone offline. A copied log may hold more than is needed, so keep it out of the repo, and record only what it shows. Each is one try, so say so.
+
+### 2026-11-29: after the review of the integration branch
+
+- **"None holds an episode's address, including inside the text of an error" wasn't met.** Ticket 05's lines about the Latest list held errors' own text, and the filter missed addresses with no `https://`. Those lines now have only fixed names and codes. A test gives such text in every field, and checks that none of it is in a line. Every other line in JavaScript already gave only a code. So the criterion is met, and stays ticked.
+- `.name` in `LogLine.swift` is again only for names that Apple chooses. TinCan's own cases have a `word`, and a run's ID has a kind of its own, with a unit test. The lines are the same.
+- Every refused call now has a code for the log.
+- The text of the line that the iPhone's log replaces ("screens restored…") is shared with the screens, so one can't be changed without the other.

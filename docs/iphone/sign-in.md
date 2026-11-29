@@ -58,7 +58,7 @@ A failed copy leaves web storage as it is. The app goes on from memory, and trie
 - **Research: keychain items usually outlast deleting the app, but Apple doesn't promise it.** So to remove access, **sign out before deleting the app**. Never clear the keychain on a "first launch": cleared storage looks the same.
 
 ## Keeping tokens private
-- **Only `iphoneSession.ts` may use `bridge.tokens`.** `iphoneServices()` takes it out of the bridge before passing the rest on. That is kept by the types, not at run time: any script in the page could call the plugin. The page runs only the app's own code.
+- **Only `iphoneSession.ts` may use `bridge.tokens`.** `assembleIphoneServices` (`src/iphoneAssembly.ts`) takes it out of the bridge before passing the rest on. That is kept by the types, not at run time: any script in the page could call the plugin. The page runs only the app's own code.
 - Source: in a debug build, Capacitor logs the start of each answer, and calls in full. Release builds, which are all that reach the phone, don't. `loggingBehavior` in `capacitor.config.json` is now `none`, so that no build does. **Leave it so.**
 - The lines of `iphoneSession.ts` in the playback log are a fixed list, which the types enforce. Swift gives only a status number. Every test checks that no token or username is in the log.
 - The tests make their tokens as they run, and they can't be taken for real ones. Keep it that way.
