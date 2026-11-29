@@ -641,7 +641,7 @@ final class DownloadStoreTests: XCTestCase {
 
         XCTAssertEqual(try finish(task), .stored(bytes: 1000))
         launch()
-        guard case .deleted(files: 2, _) = findings.first else { return XCTFail("\(findings)") }
+        guard case .deleted(files: 2, bytes: _) = findings.first else { return XCTFail("\(findings)") }
         XCTAssertEqual(try endings(earlier), [])
         XCTAssertNotNil(store.copy(of: "one"))
     }
