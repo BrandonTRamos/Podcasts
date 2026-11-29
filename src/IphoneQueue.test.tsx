@@ -235,7 +235,7 @@ describe('when an episode ends', () => {
 
     await setVisibility(phone, 'visible')
 
-    await waitFor(() => expect(app.audio.events).toEqual([]))
+    await waitFor(() => expect(phone.native.changes.stored).toEqual([]))
     expect(phone.data.savedState(phone.firstId)).toMatchObject({ played: false, positionSeconds: 0 })
     expect(phone.data.savedState(phone.secondId)).toMatchObject({ played: true, positionSeconds: 3600, queueOrder: null })
     expect(phone.data.savedState(phone.thirdId)).toMatchObject({ played: false, queueOrder: null })
@@ -301,7 +301,10 @@ describe('skipping to the next episode', () => {
       app.audio.playTo(900)
       app.audio.useControl('next')
     })
-    expect(phone.native.changes.stored).toMatchObject([{ kind: 'position', episodeId: phone.firstId, position: 900 }])
+    expect(phone.native.changes.stored).toMatchObject([
+      { kind: 'position', episodeId: phone.firstId, position: 900 },
+      { kind: 'taken', episodeId: phone.secondId },
+    ])
 
     await setVisibility(phone, 'visible')
 
@@ -336,7 +339,7 @@ describe('an episode that native code has taken from the queue', () => {
     phone.data.holdSaves()
     await act(async () => app.player.skipToNext())
     expect(queued(phone)).toEqual([third.title])
-    expect(app.audio.events).not.toEqual([])
+    expect(phone.native.changes.stored).toContainEqual(expect.objectContaining({ kind: 'taken' }))
 
     await addToQueue(app.user, second.title)
 
@@ -361,7 +364,7 @@ describe('an episode that native code has taken from the queue', () => {
     }
 
     // iOS has cleared web storage, with the app's copy of the queue.
-    const next = open({ ...phone, device: new FakeDevice() })
+    open({ ...phone, device: new FakeDevice() })
     await screen.findByRole('region', { name: 'Mini player' })
     await act(async () => {})
     await waitFor(() => expect(phone.data.savedState(phone.secondId)).toMatchObject({ queueOrder: null }))
@@ -369,7 +372,7 @@ describe('an episode that native code has taken from the queue', () => {
 
     expect(miniPlayer()).toHaveTextContent(second.title)
     await waitFor(() => expect(queued(phone)).toEqual([third.title]))
-    await waitFor(() => expect(next.audio.events).toEqual([]))
+    await waitFor(() => expect(phone.native.changes.stored).toEqual([]))
   })
 
   it('is heard of by the next page if the backend didn’t have it', async () => {
@@ -386,7 +389,7 @@ describe('an episode that native code has taken from the queue', () => {
 
     await waitFor(() => expect(phone.data.savedState(phone.firstId)).toMatchObject({ played: true }))
     await waitFor(() => expect(phone.data.savedState(phone.secondId)).toMatchObject({ queueOrder: null }))
-    await waitFor(() => expect(phone.native.audio.events).toEqual([]))
+    await waitFor(() => expect(phone.native.changes.stored).toEqual([]))
     expect(queued(phone)).toEqual([third.title])
   })
 })
@@ -438,6 +441,6 @@ describe('signing out', () => {
 
     expect(app.audio.loaded).toBeNull()
     expect(app.audio.queue).toEqual([])
-    expect(app.audio.events).toEqual([])
+    expect(phone.native.changes.stored).toEqual([])
   })
 })

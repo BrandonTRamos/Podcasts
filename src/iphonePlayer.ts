@@ -1,7 +1,7 @@
-import type { Command, NativeAudioState, NativeEvent, NativeLoaded } from './native/audio'
+import type { Command, NativeAudioState, NativeLoaded } from './native/audio'
 import type { NativeBridge } from './native/bridge'
 import { overHttps, refusal } from './native/calls'
-import type { StoredChanges } from './native/changes'
+import type { StoredChange, StoredChanges } from './native/changes'
 import {
   isSkipSeconds,
   PLAY_ON_GRACE_MS,
@@ -54,10 +54,9 @@ const forNative = (episode: PlayableEpisode): PlayableEpisode => ({
  * was made, when the web's player would save the position, and whenever
  * JavaScript may have been stopped.
  *
- * Native code holds the queue too, and moves on through it by itself. This
- * gives it each new queue, but only once everything stored has been taken. It
- * passes on to the app what native code says has ended or been taken from the
- * queue, with the times that happened. That doesn't outlast the app (ticket 11).
+ * Native code holds the queue too, and moves on through it by itself. It
+ * stores each episode that ends or is taken from the queue in the same way.
+ * This gives it each new queue, but only once everything stored has been taken.
  *
  * Each time that it has an episode loaded, played or queued, it says where
  * the episode's stored copy is, if it has one, and native code plays that. At
@@ -88,9 +87,11 @@ export function createIphonePlayer(
   /** The app's place for the loaded episode, as last taken account of: any other has come from elsewhere. */
   let knownPlace: number | null = null
   /** The stored changes that this app has been given, by their IDs. */
-  let taken = new Set<string>()
-  /** What native code says has happened that this app has been told of, by their IDs. */
+  let given = new Set<string>()
+  /** Those of them that say what was taken from the queue: the queue that the app then tells takes account of them. */
   let known = new Set<string>()
+  /** What native code last said of how many finished or taken episodes it has stored. */
+  let eventsStored = 0
   /** Those of the changes, and of any app's before it, that the backend has answered: they are to be removed from the phone. */
   const answered = new Set<string>()
   /** Goes up whenever what is being read may be out of date: changes were forgotten, or JavaScript may have been stopped. */
@@ -138,8 +139,10 @@ export function createIphonePlayer(
   }
 
   function take(report: NativeAudioState) {
+    // At once: they are to reach the backend before any change that the listener makes here.
+    if (report.eventsStored !== eventsStored) void takeChanges()
+    eventsStored = report.eventsStored
     show(report)
-    report.events.forEach(happened)
   }
 
   function show({ command, loaded }: NativeAudioState) {
@@ -182,23 +185,6 @@ export function createIphonePlayer(
     hasPlayed = false
     knownPlace = position
     log.record(`player joined native audio, ${status} at ${position.toFixed(1)}`)
-  }
-
-  /** Tells the app, once, of something that native code did by itself, with the time it happened. */
-  function happened(event: NativeEvent) {
-    const to = app
-    if (!to || known.has(event.id)) return
-    // First: told of it, the app may say what the queue is now before it returns.
-    known.add(event.id)
-    const { id, episodeId, podcastId } = event
-    const changedAt = new Date(event.at).toISOString()
-    if (event.kind === 'finished') {
-      if (episodeId === state.episode?.id) knownPlace = event.position
-      to.saveListeningState({ id: episodeId, podcastId }, { positionSeconds: event.position, played: true }, changedAt)
-    } else {
-      to.takenFromQueue({ id: episodeId, podcastId }, changedAt)
-    }
-    void to.whenSaved(episodeId).then(() => send('eventsHandled', (command) => audio.eventsHandled({ ...command, ids: [id] })))
   }
 
   /**
@@ -244,20 +230,35 @@ export function createIphonePlayer(
     // The page can still be hidden once JavaScript runs again, so being shown again isn't the only sign.
     if (readingsOutdated !== outdated || Date.now() - askedAt > READING_LATE_MS) return takeChanges()
     removeChanges(stored.changes.map(({ id }) => id).filter((id) => answered.has(id)))
-    for (const change of stored.changes) {
-      // A later version of the app, since replaced by this one, may have stored kinds that this one doesn't know.
-      if (taken.has(change.id) || change.kind !== 'position') continue
-      taken.add(change.id)
-      if (change.episodeId === state.episode?.id) knownPlace = change.position
-      const episode = { id: change.episodeId, podcastId: change.podcastId }
-      to.saveListeningState(episode, { positionSeconds: change.position }, new Date(change.at).toISOString())
-      void to.whenSaved(change.episodeId).then(() => {
-        answered.add(change.id)
-        removeChanges([change.id])
-      })
+    // In the order they were made. Sent after a later one to the same episode, even one to another field, a change
+    // would lose to it. Native code never stores one as made before another that it has stored for that episode.
+    for (const change of [...stored.changes].sort((a, b) => a.at - b.at)) {
+      if (!given.has(change.id)) give(change, to)
     }
     adopt()
     giveQueue()
+  }
+
+  /** Gives the app a stored change. A kind that only a later version of the app knows, since replaced by this one, stays stored. */
+  function give(change: StoredChange, to: PlayerApp) {
+    const { id, kind, episodeId, podcastId } = change
+    const episode = { id: episodeId, podcastId }
+    const changedAt = new Date(change.at).toISOString()
+    if (kind !== 'position' && kind !== 'finished' && kind !== 'taken') return
+    // First: given it, the app may say what the queue is now before it returns.
+    given.add(id)
+    if (kind === 'taken') {
+      known.add(id)
+      to.takenFromQueue(episode, changedAt)
+    } else {
+      const { position: positionSeconds } = change
+      if (episodeId === state.episode?.id) knownPlace = positionSeconds
+      to.saveListeningState(episode, kind === 'finished' ? { positionSeconds, played: true } : { positionSeconds }, changedAt)
+    }
+    void to.whenSaved(episodeId).then(() => {
+      answered.add(id)
+      removeChanges([id])
+    })
   }
 
   /** Gives native code the queue, if it has changed. Only `takeChanges` is to do this, once it has taken them all. */
@@ -392,7 +393,7 @@ export function createIphonePlayer(
 
     connect(newApp) {
       app = newApp
-      taken = new Set()
+      given = new Set()
       known = new Set()
       const acts: (() => void)[] = []
       waiting = acts
@@ -445,10 +446,10 @@ export function createIphonePlayer(
         load(episode, startAt, true)
       })
     },
-    cue: (episode, startAt) =>
+    cue: (episode) =>
       whenJoined(() => {
-        // Changes may have been taken since this was asked for.
-        if (!state.episode) load(episode, app?.resumeFrom(episode.id) ?? startAt, false)
+        // Not from where the app asked: changes may have been taken since. One that has since finished starts over.
+        if (!state.episode) load(episode, app?.resumeFrom(episode.id) ?? 0, false)
       }),
     resume: () => whenJoined(playOn),
     pause: () =>
@@ -493,7 +494,6 @@ export function createIphonePlayer(
         // Even if it has not been joined yet, so this page doesn't know of anything loaded.
         forget()
         void send('stop', audio.stop)
-        void send('eventsHandled', audio.eventsHandled)
       }
       // After any stop, which stores where the episode got to.
       changes
