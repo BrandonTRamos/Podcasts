@@ -1,6 +1,5 @@
 import { readJson, writeJson } from './localCopy'
-import type { Player } from './player'
-import type { DeviceStorage } from './services'
+import type { DeviceStorage, Player } from './services'
 
 /** While an episode plays, its place is kept on the device this often. */
 export const KEEP_PLACE_MS = 5_000

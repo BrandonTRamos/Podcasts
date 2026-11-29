@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Checks a built App.app, on macOS: that it is TinCan, for iPhone only, from
+# iOS 27, with the icon and the web code in it and no service worker.
+#
+#   scripts/iphone/check-app.sh path/to/App.app
+set -euo pipefail
+
+app=$1
+failed=0
+
+# same WHAT EXPECTED ACTUAL
+same() {
+  if [[ "$2" == "$3" ]]; then
+    echo "ok: $1 is $3"
+  else
+    echo "::error::$1 should be '$2' but is '$3'"
+    failed=1
+  fi
+}
+info() { plutil -extract "$1" raw -o - "$app/Info.plist" 2>/dev/null || echo none; }
+has() { [[ -e "$app/$1" ]] && echo present || echo absent; }
+
+same 'the name' TinCan "$(info CFBundleDisplayName)"
+same 'the bundle ID' com.brandontramos.tincan "$(info CFBundleIdentifier)"
+same 'the minimum iOS' 27.0 "$(info MinimumOSVersion)"
+same 'the number of device families' 1 "$(info UIDeviceFamily)"
+same 'the device family (1 is iPhone)' 1 "$(info UIDeviceFamily.0)"
+same 'the icon' AppIcon "$(info CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName)"
+same 'the compiled icons' present "$(has Assets.car)"
+same 'the page' present "$(has public/index.html)"
+same 'the shell configuration' present "$(has capacitor.config.json)"
+same 'the service worker' absent "$(has public/sw.js)"
+same 'the web app manifest' absent "$(has public/manifest.webmanifest)"
+exit "$failed"

@@ -1,8 +1,8 @@
 import { DownloadPreparing, DownloadProgress } from './DownloadControl'
-import { type StoredDownload, storedBytes } from './downloads'
+import { storedBytes } from './downloads'
 import { ShowNotesButton } from './EpisodeRow'
 import { formatSize } from './format'
-import type { Episode } from './services'
+import type { Episode, StoredDownload } from './services'
 
 /**
  * What is stored on this device, and how much room it takes: downloads

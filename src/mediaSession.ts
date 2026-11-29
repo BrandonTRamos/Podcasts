@@ -1,5 +1,4 @@
-import type { PlayableEpisode, Player } from './player'
-import type { MediaSessionControls, PlaybackLog } from './services'
+import type { MediaSessionControls, PlayableEpisode, PlaybackLog, Player } from './services'
 
 /** How far, in seconds, the position may be from where the OS reckons it before the OS is told again. */
 const POSITION_SLACK = 1
@@ -88,12 +87,11 @@ export function connectMediaSession(session: MediaSessionControls, player: Playe
 
 /**
  * Offers the OS controls' next-track button, which skips to the next queued
- * episode, while something is queued. With nothing queued it is left off, so
- * iOS shows its skip-forward button in that place. Returns a function that
- * takes it away again.
+ * episode. With nothing queued it is to be left off, so iOS shows its
+ * skip-forward button in that place. Returns a function that takes it away
+ * again.
  */
-export function offerNextTrack(session: MediaSessionControls, player: Player, hasNext: boolean): () => void {
-  if (!hasNext) return () => {}
+export function offerNextTrack(session: MediaSessionControls, player: Player): () => void {
   session.setActionHandler('nexttrack', () => player.skipToNext())
   return () => session.setActionHandler('nexttrack', null)
 }

@@ -1,9 +1,11 @@
 /**
- * The client's boundary with the outside world: the backend, the browser's
- * audio element and the OS media controls. The UI depends only on these
- * interfaces; `amplifyServices.ts` implements auth and data against Cognito
- * and the data API, `main.tsx` passes a plain `<audio>` element and the
- * browser's media session, and tests substitute in-memory fakes.
+ * The client's boundary with the outside world: the backend, the player, the
+ * downloads and the device. The UI depends only on these interfaces.
+ * `amplifyServices.ts` implements auth and data against Cognito and the data
+ * API, `device.ts` the device with browser APIs, `player.ts` the web's player
+ * on an `<audio>` element and the browser's media session, and `downloads.ts`
+ * the web's downloads. `main.tsx` assembles them. Tests assemble the same
+ * player and downloads over fakes, and substitute in-memory fakes for the rest.
  */
 
 export interface User {
@@ -354,10 +356,150 @@ export interface DataApi {
   stageDownload(episodeId: string, observer: Observer<StagingState>): () => void
 }
 
+/** How many seconds each skip button moves by. */
+export interface SkipSeconds {
+  back: number
+  forward: number
+}
+
+export type SkipDirection = keyof SkipSeconds
+
+/** What the player needs to play an episode and show what is playing. */
+export interface PlayableEpisode {
+  id: string
+  podcastId: string
+  title: string
+  /** On the publisher's host. Streamed from there when there is no stored copy. */
+  enclosureUrl: string
+  /** From the feed; stands in until the file says how long it is. */
+  durationSeconds: number | null
+  podcastTitle: string | null
+  artworkUrl: string | null
+}
+
+export interface LoadedState {
+  episode: PlayableEpisode
+  playing: boolean
+  /** Seconds from the start. */
+  position: number
+  /** Seconds: the file's own length once known, the feed's until then, null if neither says. */
+  duration: number | null
+  /**
+   * Play was pressed (or the player is trying the file again) and the
+   * position has not moved yet: it is playing in name only, and shown as loading.
+   */
+  loading: boolean
+  /** The publisher's file failed to load, or stopped loading part way. */
+  failed: boolean
+  /** The playback rate: 1 is normal speed. */
+  speed: number
+  skip: SkipSeconds
+}
+
+/** The speed and skips are the listener's choice for every episode, so they stay when none is loaded. */
+export type PlayerState = { episode: null; speed: number; skip: SkipSeconds } | LoadedState
+
+/** What playing changes of an episode's listening state; `played` is set once it reaches the end. */
+export type PlayedTo = { positionSeconds: number; played?: true }
+
+/** Saves what playing has changed of an episode's listening state. */
+export type SaveListeningState = (episode: PlayableEpisode, playedTo: PlayedTo) => void
+
+/** An episode in the upcoming queue, with all it takes to play it: nothing more is asked of the app then. */
+export interface UpcomingEpisode {
+  episode: PlayableEpisode
+  /** Where to start it, in seconds. */
+  startAt: number
+  /** A URL to play its copy stored on this device from, or null when it has none and is streamed. */
+  localCopy: string | null
+}
+
 /**
- * The parts of a plain HTML audio element the player uses. Playback goes
- * through an `<audio>` element, never the Web Audio API, which iOS suspends
- * in the background.
+ * A URL to play the episode's copy stored on this device from, or null when
+ * it has none. Asked for any episode but one taken from the upcoming queue,
+ * and for that one too if its file is loaded again. Must answer at once.
+ */
+export type LocalCopyOf = (episodeId: string) => string | null
+
+/** What the player asks of the app it serves, and tells it. */
+export interface PlayerApp {
+  saveListeningState: SaveListeningState
+  /** The player has taken this episode from the upcoming queue, to play it or to pass it over: it leaves the queue. */
+  takenFromQueue(episodeId: string): void
+  localCopyOf: LocalCopyOf
+}
+
+/**
+ * Plays one episode at a time, on whichever client this is: its stored copy
+ * when it has one, and its stream from the publisher otherwise. It saves the
+ * listener's place as it goes, moves on through the queue by itself, and
+ * answers to the OS media controls (lock screen, headphone and Bluetooth
+ * buttons). The speed and skips last chosen on this device are kept for the
+ * next launch. There is one for the app's whole lifetime.
+ */
+export interface Player {
+  /**
+   * Serves the app from now on, through what it is given here; until then
+   * nothing is to be asked of the player. Takes up whatever else the player
+   * works with: the OS media controls, the app going to the background and
+   * coming back, and the network. Starts from the speed and skips last chosen
+   * on this device. Returns a function that stops the player, as `stop` does,
+   * and lets go of it all; it can then be connected again.
+   */
+  connect(app: PlayerApp): () => void
+  getState(): PlayerState
+  /** Calls the listener whenever the state changes. Returns a function that stops it. */
+  subscribe(listener: () => void): () => void
+  /**
+   * Plays this episode from `startAt` seconds (the start by default),
+   * replacing whatever was loaded. The episode already loaded carries on from
+   * where it is, unless it failed.
+   */
+  play(episode: PlayableEpisode, startAt?: number): void
+  /**
+   * Loads this episode's file, paused at `startAt` seconds, so that it starts
+   * within a moment when played. Played, it plays on as loaded, unless a
+   * stored copy has turned up since: that is loaded instead, at the same
+   * place. Seeking moves where it will start. A file that fails before it is
+   * played shows no failure and saves nothing: it is loaded again when played.
+   * Does nothing if an episode is already loaded.
+   */
+  cue(episode: PlayableEpisode, startAt: number): void
+  resume(): void
+  pause(): void
+  seekTo(seconds: number): void
+  skipBack(): void
+  skipForward(): void
+  /** Moves on to the next queued episode, keeping the place in this one. Does nothing if none is queued. */
+  skipToNext(): void
+  /**
+   * Told the upcoming queue, in the order it is to play, in place of what it
+   * was told before: once connected, then whenever it changes. When an
+   * episode ends, or on `skipToNext`, the player takes the first of what it
+   * was last told, passing over the episode loaded, and asks the app for
+   * nothing: the app may be hidden, or paused altogether. The OS media
+   * controls offer their next button exactly while this is not empty.
+   * Disconnecting empties it.
+   */
+  setUpcoming(upcoming: readonly UpcomingEpisode[]): void
+  /** Plays this and every later episode at this speed (1 is normal), starting now, next launch included. Snapped to the slider's steps and range. */
+  setSpeed(speed: number): void
+  /** Makes this skip move by this many seconds from now on, next launch included. Ignores anything that is not a whole, positive number. */
+  setSkip(direction: SkipDirection, seconds: number): void
+  /**
+   * A position for this episode was saved elsewhere (another device). If it is
+   * the episode loaded, it is paused, and the position differs from what this
+   * player last saved, moves there so that playing on carries on from it.
+   */
+  adoptSavedPosition(episodeId: string, seconds: number): void
+  /** Pauses, unloads the file and forgets the episode. */
+  stop(): void
+}
+
+/**
+ * The parts of a plain HTML audio element the web app's player uses. Playback
+ * goes through an `<audio>` element, never the Web Audio API, which iOS
+ * suspends in the background.
  */
 export interface AudioElement extends EventTarget {
   src: string
@@ -494,24 +636,100 @@ export interface PlaybackLog {
   lines(): string[]
 }
 
+/** Why a download stopped short, other than being interrupted. */
+export type DownloadFailure =
+  /** The publisher's host answered, but not with the file. */
+  | 'unavailable'
+  /** The device has no room left for it. */
+  | 'noSpace'
+  /** The host blocks direct download, and the backend couldn't prepare a copy to download instead. */
+  | 'notPrepared'
+  /** Anything else: storage misbehaved, or the host sent more than it said it would. */
+  | 'other'
+
+/** An episode's download, as this device knows it. */
+export type DownloadState =
+  | { status: 'none' }
+  /**
+   * `bytes` are stored so far, of `total` if the host said how many there are.
+   * `preparing` while the backend makes a copy to download from, as the host
+   * blocks direct download.
+   */
+  | { status: 'downloading'; bytes: number; total: number | null; preparing?: boolean }
+  /** Stopped part way, with `bytes` stored, to resume from there. */
+  | { status: 'interrupted'; bytes: number; total: number | null }
+  /** The whole file, of `bytes`, is stored and its size checked. */
+  | { status: 'downloaded'; bytes: number }
+  /** It was downloaded, but its file has gone since: the OS cleared it, most likely to free space. */
+  | { status: 'lost' }
+  | { status: 'failed'; reason: DownloadFailure }
+
+/** An episode this device holds something of, or has lost the download of. */
+export interface StoredDownload {
+  episodeId: string
+  /** The episode as it was when downloaded; null for a file stored before episodes were recorded with it. */
+  episode: Episode | null
+  state: Extract<DownloadState, { status: 'downloading' | 'interrupted' | 'downloaded' | 'lost' }>
+}
+
 /**
- * The device's own facilities: its file storage, small records, the network,
- * and the screen. `device.ts` implements them with browser APIs; tests
- * substitute fakes.
+ * Episodes' files kept on this device, keyed by episode, for the player to
+ * use in place of streaming. Which episodes are downloaded is this device's
+ * own state.
+ */
+export interface Downloads {
+  get(episodeId: string): DownloadState
+  /**
+   * A URL to play the episode's stored copy from, or null when it has none.
+   * Answers at once, so that playing never waits on it.
+   */
+  localCopy(episodeId: string): string | null
+  /** Downloads the episode, or resumes its download. Does nothing if it is downloading or downloaded. */
+  download(episode: Episode): void
+  /** Every episode this device holds something of, or has lost the download of, oldest download first. */
+  list(): StoredDownload[]
+  /**
+   * Deletes what is stored of the episode, cancelling its download if it is
+   * running, and forgets the download, lost or not. Resolves once done.
+   */
+  remove(episodeId: string): Promise<void>
+  /** Removes the downloads of every episode of the podcast, as `remove` does. */
+  removePodcast(podcastId: string): Promise<void>
+  /**
+   * While the app is open to the listener: does what keeps downloads going as
+   * the app comes and goes and the network does, resuming those interrupted
+   * since they were opened. Returns a function that stops it.
+   */
+  watchDevice(): () => void
+  /** Calls the listener whenever a download's state or stored copy changes, at once. Returns a function that stops it. */
+  subscribe(listener: () => void): () => void
+  /** Changes whenever a download's state or stored copy does. */
+  getVersion(): number
+}
+
+/** Where the app gets its downloads from. There is one for the app's whole lifetime. */
+export interface DownloadsService {
+  /**
+   * Opens the downloads afresh, as the app does each time the listener is
+   * signed in: they start from what is stored on this device, looked for from
+   * now on, and know nothing else of what came before. A download still
+   * running from an earlier opening carries on unseen by this one.
+   */
+  open(): Downloads
+}
+
+/**
+ * The device's own facilities, as the app sees them: its small records, its
+ * log, the network, and loading the app afresh. `device.ts` implements them
+ * with browser APIs; tests substitute fakes.
  */
 export interface Device {
-  files: DeviceFiles
   storage: DeviceStorage
   playbackLog: PlaybackLog
-  fetch: Fetch
   /** Whether the device has a network connection, as the browser judges it. False means certainly offline. */
   isOnline(): boolean
   /** Calls the listener whenever the device goes online or offline. Returns a function that stops it. */
   watchConnectivity(listener: () => void): () => void
-  /** Keeps the screen on until released. Rejects where the browser can't or won't. */
-  keepScreenOn(): Promise<ScreenHold>
-  /** Asks the browser not to clear stored files when space runs low. Resolves to whether it agreed. */
-  persistStorage(): Promise<boolean>
   /**
    * Loads the app afresh, as a browser's reload button does. The installed app
    * has no such button, and a reload is what shows a newly deployed version.
@@ -525,11 +743,20 @@ export interface Device {
   watchForNewVersion(listener: () => void): () => void
 }
 
+/** A browser's facilities: the app's, and those only the web's downloads are built from. */
+export interface BrowserDevice extends Device {
+  files: DeviceFiles
+  fetch: Fetch
+  /** Keeps the screen on until released. Rejects where the browser can't or won't. */
+  keepScreenOn(): Promise<ScreenHold>
+  /** Asks the browser not to clear stored files when space runs low. Resolves to whether it agreed. */
+  persistStorage(): Promise<boolean>
+}
+
 export interface Services {
   auth: AuthService
   data: DataApi
-  /** The one audio element the app plays through, for its whole lifetime. */
-  audio: AudioElement
-  mediaSession: MediaSessionControls
+  player: Player
   device: Device
+  downloads: DownloadsService
 }

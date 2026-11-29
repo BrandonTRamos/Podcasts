@@ -3,9 +3,12 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { amplifyServices } from './amplifyServices'
 import { App } from './App'
+import { IS_IPHONE_APP } from './client'
 import { browserDevice } from './device'
+import { createWebDownloads } from './downloads'
 import { browserMediaSession, claimPlaybackAudioSession } from './mediaSession'
 import { recordLastRun, recordPlayback } from './playbackLog'
+import { createWebPlayer } from './player'
 import { dismissSplash } from './splash'
 import './index.css'
 
@@ -20,7 +23,8 @@ const outputs = Object.values(
 const root = createRoot(document.getElementById('root')!)
 
 // Keeps the app shell on the device, so TinCan opens with no network (see appShell.ts).
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+// The iPhone app opens from its own files, and its build has no worker (see vite.config.ts).
+if (import.meta.env.PROD && !IS_IPHONE_APP && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js').catch(() => {
       // Without it the app still works online; it just can't open offline.
@@ -36,14 +40,15 @@ if (outputs) {
   // Before this launch logs anything, as it reads the last line the run before left.
   recordLastRun(device.playbackLog, device.storage)
   recordPlayback(device.playbackLog, audio)
+  const backend = amplifyServices()
   root.render(
     <StrictMode>
       <App
         services={{
-          ...amplifyServices(),
-          audio,
-          mediaSession: browserMediaSession(device.playbackLog),
+          ...backend,
+          player: createWebPlayer(audio, browserMediaSession(device.playbackLog), device.playbackLog),
           device,
+          downloads: createWebDownloads(device, backend.data),
         }}
       />
     </StrictMode>,

@@ -24,8 +24,8 @@ export function resumePosition(state: EpisodeState | undefined): number | null {
  * relaunches, and sent again by `sendUnsynced` until the backend has it.
  *
  * The queue is the episodes whose state has a queue order, lowest first.
- * Editing it never waits on the network, so the player can take the next
- * episode from it while the app is in the background.
+ * Editing it never waits on the network, so the player can be told of each
+ * change as it is made, even while the app is in the background.
  */
 export interface ListeningStore {
   /** The episode's state as this device knows it, or undefined if it has never been played. */
@@ -59,8 +59,6 @@ export interface ListeningStore {
   moveInQueue(episodeId: string, index: number): void
   /** Takes the episode off the queue, if it is on it. */
   dequeue(episodeId: string): void
-  /** Takes the first episode off the queue and returns it, or null if the queue is empty. Never waits on the network. */
-  takeNext(): Episode | null
   /**
    * Drops everything held for the podcast's episodes, queue places included,
    * once it has been unsubscribed from. Later changes to them, and saves of
@@ -353,12 +351,6 @@ export function createListeningStore(
     },
 
     dequeue,
-
-    takeNext() {
-      const next = queued()[0]?.episode ?? null
-      if (next) dequeue(next.id)
-      return next
-    },
 
     forgetPodcast(podcastId) {
       forgotten.add(podcastId)

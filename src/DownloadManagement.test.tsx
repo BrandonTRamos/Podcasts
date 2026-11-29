@@ -1,8 +1,8 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from './App'
-import { FakeAudio, fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, FakeMediaSession } from './test/fakes'
+import { FakeAudio, fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, FakeMediaSession, fakeWebServices } from './test/fakes'
 import { chooseAction, chooseLibraryAction, openActions, openShowNotes } from './test/ui'
 
 // Managing downloads: what is stored on this device, how much room it takes,
@@ -57,10 +57,11 @@ async function setUp() {
 /** Opens the app, already signed in, at the library, as a fresh launch of it on this device would. */
 async function launch(data: FakeDataApi, device: FakeDevice) {
   const audio = new FakeAudio()
-  const services = { auth: fakeAuth(owner), data, audio, mediaSession: new FakeMediaSession(), device }
+  const mediaSession = new FakeMediaSession()
+  const services = fakeWebServices({ auth: fakeAuth(owner), data, audio, mediaSession, device })
   const { unmount } = render(<App services={services} />)
   await screen.findByRole('navigation', { name: 'Sections' })
-  return { audio, user: userEvent.setup(), unmount }
+  return { audio, mediaSession, user: userEvent.setup(), unmount }
 }
 
 type User = ReturnType<typeof userEvent.setup>
@@ -206,6 +207,22 @@ describe('deleting a download', () => {
     await user.click(within(row(first.title)).getByRole('button', { name: first.title }))
 
     expect(audio.src).toBe(first.enclosureUrl)
+  })
+
+  it('streams the episode when skipped to in the queue while its copy is still being deleted', async () => {
+    const { audio, device, mediaSession, user } = await setUp()
+    await download(user, show.title, first.title)
+    await chooseAction(user, row(first.title), 'Add to queue')
+    await user.click(within(row(second.title)).getByRole('button', { name: second.title }))
+    await openDownloads(user)
+    device.files.holdRemovals()
+    await user.click(within(row(first.title)).getByRole('button', { name: 'Delete download' }))
+
+    act(() => mediaSession.press('nexttrack'))
+
+    expect(audio.src).toBe(first.enclosureUrl)
+    device.files.releaseRemovals()
+    await waitFor(() => expect(device.files.count()).toBe(0))
   })
 
   it('stops the episode if it is playing from the deleted copy', async () => {

@@ -11,7 +11,7 @@ import { readJson, writeJson } from './localCopy'
 import { MiniPlayer, NowPlayingScreen } from './NowPlaying'
 import { useOnline } from './online'
 import { useOpmlImport } from './opmlImport'
-import { type PlayableEpisode, type SaveProgress, type TakeNext, usePlayer } from './player'
+import { usePlayer } from './player'
 import { PodcastScreen, type PodcastView } from './PodcastScreen'
 import { PullToRefresh } from './PullToRefresh'
 import { QueueScreen } from './QueueScreen'
@@ -20,16 +20,19 @@ import { SettingsPill, SettingsScreen } from './SettingsScreen'
 import { type Tab, TabBar } from './TabBar'
 import { UpdateBanner } from './UpdateBanner'
 import type {
-  AudioElement,
   Category,
   DataApi,
   Device,
   DeviceStorage,
+  DownloadsService,
   Episode,
-  MediaSessionControls,
+  PlayableEpisode,
+  Player,
   Podcast,
+  SaveListeningState,
 } from './services'
 import type { Theme } from './theme'
+import { tellUpcoming } from './upcoming'
 
 /** Where the episode last loaded in the player is kept, for the next launch to have it ready. */
 const LAST_EPISODE_KEY = 'lastEpisode'
@@ -137,9 +140,9 @@ type Screen =
 
 export function SignedInApp({
   data: backend,
-  audio,
-  mediaSession,
+  player,
   device,
+  downloads: downloadsService,
   onSignOut,
   sessionExpired = false,
   onSignIn,
@@ -147,9 +150,9 @@ export function SignedInApp({
   onChooseTheme,
 }: {
   data: DataApi
-  audio: AudioElement
-  mediaSession: MediaSessionControls
+  player: Player
   device: Device
+  downloads: DownloadsService
   onSignOut: () => Promise<void>
   /** The session has expired and can't be renewed: nothing syncs until the listener signs in again. */
   sessionExpired?: boolean
@@ -188,7 +191,7 @@ export function SignedInApp({
   const online = useOnline(device)
   // Here rather than on the library, so an import carries on while the listener goes elsewhere.
   const opmlImport = useOpmlImport(backend)
-  const saveProgress = useCallback<SaveProgress>(
+  const saveListeningState = useCallback<SaveListeningState>(
     (episode, { positionSeconds, played }) => {
       listening.update(episode.id, episode.podcastId, played ? { positionSeconds, played } : { positionSeconds })
       // Saved properly now, so the place kept meanwhile is behind it.
@@ -196,40 +199,30 @@ export function SignedInApp({
     },
     [listening, device.storage],
   )
-  // Read when the player moves on by itself, which is outside any render.
-  const podcastsRef = useRef(podcasts)
-  useEffect(() => {
-    podcastsRef.current = podcasts
-  }, [podcasts])
-  const toPlayable = useCallback((episode: Episode): PlayableEpisode => {
-    const podcast = findPodcast(podcastsRef.current, episode.podcastId)
-    return {
-      id: episode.id,
-      podcastId: episode.podcastId,
-      title: episode.title,
-      enclosureUrl: episode.enclosureUrl,
-      durationSeconds: episode.durationSeconds,
-      podcastTitle: podcast?.title ?? null,
-      artworkUrl: podcast?.artworkUrl ?? null,
-    }
-  }, [])
-  const takeNext = useCallback<TakeNext>(() => {
-    const episode = listening.takeNext()
-    if (!episode) return null
-    return { episode: toPlayable(episode), startAt: resumePosition(listening.get(episode.id)) ?? 0 }
-  }, [listening, toPlayable])
-  const downloads = useDownloads(device, backend)
-  const queue = listening.queue()
-  const { player, state: playerState } = usePlayer(
-    audio,
-    mediaSession,
-    saveProgress,
-    takeNext,
-    downloads.localCopy,
-    queue.length > 0,
-    device.playbackLog,
+  const toPlayable = useCallback(
+    (episode: Episode): PlayableEpisode => {
+      const podcast = findPodcast(podcasts, episode.podcastId)
+      return {
+        id: episode.id,
+        podcastId: episode.podcastId,
+        title: episode.title,
+        enclosureUrl: episode.enclosureUrl,
+        durationSeconds: episode.durationSeconds,
+        podcastTitle: podcast?.title ?? null,
+        artworkUrl: podcast?.artworkUrl ?? null,
+      }
+    },
+    [podcasts],
   )
+  const downloads = useDownloads(downloadsService)
+  const playerState = usePlayer(player, {
+    saveListeningState,
+    takenFromQueue: listening.dequeue,
+    localCopyOf: downloads.localCopy,
+  })
   const loaded = playerState.episode
+  // After `usePlayer`, which connects the player: disconnecting it empties what it was told.
+  useEffect(() => tellUpcoming(player, listening, downloads, toPlayable), [player, listening, downloads, toPlayable])
 
   // The episode loaded when the app last closed is ready to play again, paused
   // where the listener left it, its file already loaded so it starts at once.
@@ -247,7 +240,7 @@ export function SignedInApp({
   useEffect(() => keepPlace(player, device.storage), [player, device.storage])
 
   // The queue is kept current for as long as the app is open, so the player
-  // can move on to an episode queued on another device without fetching it then.
+  // is told of an episode queued on another device in time to move on to it.
   useEffect(() => listening.watchQueue(), [listening])
 
   // Keep the loaded episode's state current wherever the listener is, so a
@@ -376,8 +369,7 @@ export function SignedInApp({
     if (!device.isOnline()) throw new Error('Offline')
     listening.refresh()
     setRefreshed({ of: backend, data: { ...backend } })
-    const current = podcastsRef.current
-    const podcastIds = current.status === 'loaded' ? current.items.map((podcast) => podcast.id) : []
+    const podcastIds = podcasts.status === 'loaded' ? podcasts.items.map((podcast) => podcast.id) : []
     const asked = await Promise.allSettled(podcastIds.map((podcastId) => backend.refreshPodcast(podcastId)))
     if (asked.some((result) => result.status === 'rejected')) throw new Error('Some podcasts could not be refreshed')
   }
@@ -450,7 +442,7 @@ export function SignedInApp({
   } else if (screen.name === 'queue') {
     content = (
       <QueueScreen
-        queue={queue}
+        queue={listening.queue()}
         status={listening.queueStatus()}
         podcastTitleOf={(podcastId) => podcastById(podcastId)?.title}
         onPlay={playEpisode}

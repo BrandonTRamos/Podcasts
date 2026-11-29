@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { STALL_MS } from './downloads'
-import { FakeAudio, fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, FakeMediaSession } from './test/fakes'
+import { FakeAudio, fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, FakeMediaSession, fakeWebServices } from './test/fakes'
 import { chooseAction, openActions, openLibrary, openShowNotes } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
@@ -46,13 +46,14 @@ async function setUp({ ranges = true }: { ranges?: boolean } = {}) {
 /** Launches the app on this device and opens the show's page from the library. */
 async function launch(data: FakeDataApi, device: FakeDevice) {
   const audio = new FakeAudio()
-  const services = { auth: fakeAuth(owner), data, audio, mediaSession: new FakeMediaSession(), device }
+  const mediaSession = new FakeMediaSession()
+  const services = fakeWebServices({ auth: fakeAuth(owner), data, audio, mediaSession, device })
   const { unmount } = render(<App services={services} />)
   const user = userEvent.setup()
   await openLibrary(user)
   await user.click(within(await screen.findByRole('list', { name: 'Podcasts' })).getByRole('button', { name: /The Example Show/ }))
   await screen.findByRole('list', { name: 'Episodes' })
-  return { audio, user, unmount }
+  return { audio, mediaSession, user, unmount }
 }
 
 /** The episode's entry in the list on screen. */
@@ -511,6 +512,18 @@ describe('playing a downloaded episode', () => {
     act(() => audio.loadMetadata(3723))
 
     act(() => audio.playToEnd())
+
+    expect(device.files.contentsAt(audio.src)).toEqual(firstFile)
+  })
+
+  it('skips to the stored copy of an episode downloaded since it was queued', async () => {
+    const { audio, device, mediaSession, user } = await setUp()
+    await chooseAction(user, row(first.title), 'Add to queue')
+    await tap(user, second.title)
+    await startDownload(user, first.title)
+    await downloaded(first.title)
+
+    act(() => mediaSession.press('nexttrack'))
 
     expect(device.files.contentsAt(audio.src)).toEqual(firstFile)
   })

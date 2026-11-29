@@ -1,6 +1,6 @@
 # TinCan
 
-A single-user podcast web app. React + TypeScript client (Vite), AWS Amplify Gen 2 backend (Cognito, AppSync + DynamoDB). See `.scratch/tincan-podcast-app/spec.md`.
+A single-user podcast player: a web app, and an iPhone app around the same code. React + TypeScript client (Vite), AWS Amplify Gen 2 backend (Cognito, AppSync + DynamoDB). See `.scratch/tincan-podcast-app/spec.md`.
 
 **Live:** https://main.d1s9jkcv1hp6j9.amplifyapp.com (production, AWS Amplify Hosting app `TinCan`, id `d1s9jkcv1hp6j9`, us-east-1)
 
@@ -60,7 +60,7 @@ Open the printed URL and sign in.
 
 ```sh
 npm run lint        # oxlint
-npm run typecheck   # client, Vite config and amplify/ backend
+npm run typecheck   # client, scripts/, Vite and Vitest config, and amplify/ backend
 npm test            # all tests, once
 npm run check       # all three
 npm run test:watch  # tests in watch mode
@@ -68,10 +68,11 @@ npm run test:watch  # tests in watch mode
 
 ## Tests
 
-Two seams, one per deployable, run as two Vitest projects (`vitest.config.ts`):
+Two seams, one per deployable, and the builds themselves, run as three Vitest projects (`vitest.config.ts`):
 
-- **client** (`src/**/*.test.{ts,tsx}`, jsdom): renders `<App>` and drives it as a user would with Testing Library. The UI talks to the backend only through the `Services` interface in `src/services.ts`; tests pass in-memory fakes from `src/test/fakes.ts`, and production passes `amplifyServices()`.
+- **client** (`src/**/*.test.{ts,tsx}`, jsdom): renders `<App>` and drives it as a user would with Testing Library. The UI reaches the backend, the player, downloads and the device only through the `Services` interface in `src/services.ts`. In production `src/main.tsx` assembles the services: `amplifyServices()` for the backend, the web's player (`createWebPlayer` in `src/player.ts`) on a plain `<audio>` element and the browser's media session, and the web's downloads (`createWebDownloads` in `src/downloads.ts`) over the browser's file storage and `fetch`, opened afresh each time the listener signs in. Tests assemble them with `fakeWebServices` (`src/test/fakes.ts`): in-memory fakes of the backend and the device, with the real player on a fake audio element and fake OS media controls, and the real downloads over the fake device. Build the services again for each relaunch a test makes.
 - **backend** (`amplify/**/*.test.ts`, node): invokes function handlers with an event. Real network access is refused by `amplify/test/setup.ts`. Tests fake outbound HTTP with `fakeHttp` and the data store with `fakeFeedStore` (both in `amplify/test/fakes.ts`; the fake store also plays the request table's stream), and use fixture feeds from `amplify/test/fixtures/`. The fake HTTP answers conditional requests with 304 as a real server would. The download stager's tests use `amplify/test/stagingFakes.ts` instead: a fake audio host that streams files made only as they are read, a fake staging store and a fake bucket. Handlers are built by factories in `amplify/feeds/`, `amplify/directory/` and `amplify/downloads/` that take the store (and, for the stager, the bucket); `amplify/functions/*/handler.ts` wires in the real ones (`amplifyFeedStore.ts` and `amplifyStagingStore.ts`, the AppSync data API; `s3StagingBucket.ts`, S3).
+- **builds** (`scripts/**/*.test.ts`, node): runs the real Vite build of each client and checks what it leaves on disk. Also builds scripts around a made-up backend configuration, and checks that it can be read back out of them. Others make a git history and run `amplify.yml`'s marker command in it, to check what counts as production being this commit. No test deploys anything or uses the network.
 
 `amplify/alerts/alerts.test.ts` (backend project) synthesizes the alerts into a CloudFormation template with the CDK's `Template` assertions and checks the budget, the alarms and the email subscription; it deploys nothing.
 
@@ -102,7 +103,7 @@ Subscribing returns at once and finishes in the background; the client learns th
 
 ## Offline
 
-- **App shell** (`src/appShell.ts`, built to `/sw.js` from `src/serviceWorker.ts` by the plugin in `vite.config.ts`): a service worker, registered in production builds only, stores the page, every built script and style, and the files in `public/` when it installs. Pages come from the network while it answers in time and from the stored shell when it fails or keeps the page waiting two seconds (as on a phone just woken); the other shell files always come from the store. Each build's shell has its own version, and a new worker drops the old one's files.
+- **App shell** (`src/appShell.ts`, built to `/sw.js` from `src/serviceWorker.ts` by the plugin in `vite.config.ts`): a service worker, registered in the web app's production builds only (never in the iPhone app's), stores the page, every built script and style, and the files in `public/` when it installs. Pages come from the network while it answers in time and from the stored shell when it fails or keeps the page waiting two seconds (as on a phone just woken); the other shell files always come from the store. Each build's shell has its own version, and a new worker drops the old one's files.
 - **Local copy** (`src/localCopy.ts`): the data API as the UI sees it keeps the last podcasts, latest episodes, and each opened podcast's episodes and listening state, plus the queue, in device storage (`localStorage`, under `tincan.device.`). Each list shows the copy at once, then the backend's answer. With no network the copy stands, and the list starts observing again once the browser says it is online. Signing out clears it.
 - **Unsynced changes** (`src/listening.ts`): a position, played state or queue change that can't be saved waits on the device, through relaunches, and is sent again when the network comes back. An episode's changes go one at a time, oldest first, so a later one can't make an earlier one lose. Each save carries when the change was made (`changedAt` on `EpisodeState`); the update is conditional, so the backend keeps it only if it holds no change made later. The most recent change wins, by the devices' clocks, even when an older one made offline arrives after it (see `docs/adr/0001-most-recent-listening-change-wins.md`).
 - **Sign-in**: a session that has expired with no network to renew it opens the app on the local copy, with no sign-in prompt; downloaded episodes play. Once online it is renewed, or, if it can't be, the app asks to sign in again and syncs once signed in.
@@ -131,13 +132,86 @@ There is one environment: `main` is production. Development uses the sandbox abo
 - **CD** (AWS Amplify Hosting, `amplify.yml`): Amplify Hosting is connected to this repo's `main` branch. Every push to `main` (a merged pull request) starts a build that:
   1. runs the same lockfile check, `npm run check` and a trial `npm run build`. If either fails, the build stops and **nothing is deployed**, backend or frontend;
   2. deploys the backend (`npx ampx pipeline-deploy`, CloudFormation), which writes `amplify_outputs.json` for this build;
-  3. builds the frontend against it and publishes `dist/`.
+  3. builds the frontend against it, adds `deployed-commit.txt` (the commit deployed, and the SHA-256 of the page built with it; for signed iPhone builds) and publishes `dist/`. Failing to write that file never stops the deploy.
 
   Only `main` is connected. Do not connect other branches or turn on pull-request previews: each connected branch deploys its own backend.
 
   Build logs: AWS console → Amplify → TinCan → `main` → Deployments.
 
 No secrets or personal details live in the repo; the alert address is an Amplify environment variable (see Alerts). Amplify reaches GitHub through its GitHub App, and builds run as the IAM role `AmplifyBackendDeploy-TinCan` (AWS managed policy `AmplifyBackendDeployFullAccess`).
+
+## iPhone app
+
+The iPhone app is the same web code inside a native shell ([Capacitor](https://capacitorjs.com)), in `ios/`. Its web code is bundled, not loaded from the live web app. GitHub's macOS runners build it, and TestFlight delivers it, so no Mac is needed. Spec: `.scratch/tincan-iphone-app/spec.md`.
+
+```sh
+npm run build:iphone   # the web code for the shell, into dist-iphone/
+npm run sync:iphone    # the same, then copied into ios/ (works on Linux)
+```
+
+- `build:iphone` is `vite build --mode iphone`. It leaves out the service worker, the home-screen install pieces and the new-version banner. `npm run build`, the web app's build, is unaffected.
+- Sync writes `ios/App/CapApp-SPM/Package.swift`, which is committed: run `npm run sync:iphone` and commit the result after changing a Capacitor package or the minimum iOS version. Pull requests fail if it is out of date. The rest of what sync writes is git-ignored.
+- After adding an npm package with `npm install <package>`, run `npm run postinstall`, then check `npm ci` works. Naming a package makes npm drop lockfile entries that `npm ci`, CI and the Amplify deploy need, after the repair on install has already run.
+
+### Builds
+
+| Workflow | Runs on | Does |
+| --- | --- | --- |
+| `iphone.yml` | every pull request | Compiles the app unsigned, and checks its name, bundle ID, device, minimum iOS, icon and contents. Uses no secrets and no environment. |
+| `iphone-release.yml` | push to `main`; the 1st and 15th of each month; by hand, from `main` or a `ticket/*` branch | Signs the app and uploads it to TestFlight. |
+| `iphone-web.yml` | called by both | Builds and syncs the web code on Linux, and hands the result over. |
+
+- **Runner**: `xcode-27`. The images named after macOS (`macos-26` and older) stop at Xcode 26, which can't build for iOS 27. It uses the image's default Xcode, so a scheduled build doesn't fail when an older one is removed.
+- **Secrets** are in the `iphone-release` environment, which only `main` and `ticket/*` can use. Only the signing job names it. That job runs no npm, and each step is given only the secrets it uses. Logs are public, so what names the Apple account is masked in them. Never add a `pull_request` trigger to `iphone-release.yml`, or name the environment or a secret in the other two.
+- **The switch**: signed builds are skipped, not failed, unless the repository variable `IPHONE_RELEASE_READY` is `true`. GitHub creates an environment that a job names but that doesn't exist, unprotected, so the variable is set only once the environment is complete. To turn signed builds off: `gh variable set IPHONE_RELEASE_READY --body false`. Turn them off before deleting or renaming the environment.
+- **By hand**: Actions → iPhone release → Run workflow, then choose the branch. GitHub shows that button only once the workflow file is on `main`. A ticket branch must contain the file too.
+- **Build number**: `<run number>.<attempt>`, so every upload is accepted, re-runs included. It comes from the workflow's own count: renaming or replacing `iphone-release.yml` would start it again from 1. If you do that, raise `MARKETING_VERSION` in the Xcode project too.
+- **Production's configuration** (`amplify_outputs.json`) is made by the Amplify deploy and not committed. It holds no secrets: every visitor to the web app is served it. So `scripts/iphone/fetchProductionOutputs.ts` reads it back out of the live web app's script, without running that script, and needs no AWS access. A signed build without the configuration fails. A pull request's build doesn't need it, and the app it makes is never installed. A ticket branch is never deployed, so its build uses production's current configuration, without the wait below.
+- **The wait, on `main`**: a build first waits, up to 40 minutes, until all of this is true (`scripts/iphone/deployed.ts`):
+  1. The live `deployed-commit.txt` names a commit, and everything the backend is made from is the same at that commit, at this one and at every commit between. That is `amplify/`, and the files listed in `BACKEND_INPUTS`, such as `package-lock.json` and `amplify.yml`. Comparing only the two ends would miss a deploy between them that changed the backend but hasn't published its page, or failed before it could. This is why the job checks out the whole history.
+  2. The live page is the one that went out with that file. Its script is named by its contents, so the configuration is from that same deploy. Files from different deploys, as a cache can serve, don't pass.
+  3. Building the web app from this commit, with that configuration, gives exactly that page. So the configuration is whole, and the client is this commit's.
+
+  The page alone is not enough: after a backend-only push it stays the same until the new backend is deployed, and after too, unless the configuration changed. A missing or malformed `deployed-commit.txt` never passes, even if the web app's page is served in its place.
+- **When the wait fails**, its message says which of these is not true. If the Amplify deploy fails, so does the iPhone build. So does a `[skip-cd]` push that changes the web app or anything in `BACKEND_INPUTS`, as it is never deployed, and so do later builds until a deploy includes it: redeploy `main`, then run the build again. A push that changes neither, such as documents only, needs no deploy of its own, so it and the scheduled builds still work.
+- **Rollbacks**: don't start a signed build while Amplify is rolling production back. The marker changes only at the end of a deploy, so until then it still names the newer commit, though the backend may already be older. After a rollback, the check relies on Amplify clearing its CDN at each deploy, which has not been measured. An old copy of the marker could otherwise hide the rollback. Adding something to the address doesn't get past the CDN's copy.
+- **Expiry**: a TestFlight build lasts 90 days, and the schedule makes a new one twice a month. **GitHub turns the schedule off after 60 days with no activity in a public repository**. The last build from before then still lasts up to 90 days. If that happens, re-enable it: Actions → iPhone release → Enable workflow, or `gh workflow enable iphone-release.yml`, then run it by hand.
+
+### Setting up signed builds
+
+These steps are done by hand, once. They need an active Apple Developer Program membership, `gh` signed in as the repo's owner, and OpenSSL. The script walks through all of them, checks what it is given, and can be run again:
+
+```sh
+scripts/iphone/setup.sh
+```
+
+1. Accept any pending agreement, at developer.apple.com and in App Store Connect.
+2. Register the bundle ID `com.brandontramos.tincan`.
+3. Create the app record.
+4. Create a team App Store Connect API key with the **Developer** role, the narrowest that can upload builds. Apple allows its file to be downloaded only once.
+5. Create the Apple Distribution certificate. With no Mac, `openssl` makes the private key and the signing request, and Apple's portal turns the request into the certificate.
+6. Create the App Store Connect provisioning profile.
+7. Create a TestFlight internal group with automatic distribution, and add yourself. Install TestFlight on the iPhone.
+8. The script creates the `iphone-release` environment, limited to `main` and `ticket/*`, and reads the limits back.
+9. The script puts the six secrets in it: `IPHONE_CERTIFICATE_P12`, `IPHONE_CERTIFICATE_PASSWORD`, `IPHONE_PROVISIONING_PROFILE`, `APP_STORE_CONNECT_KEY`, `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`.
+10. Last, the script checks the limits and secrets again and sets `IPHONE_RELEASE_READY` to `true`.
+
+The script keeps the private key, the certificate, the profile and the API key in `~/.config/tincan-iphone/`, readable only by you. **Back that folder up somewhere private. Never copy it into the repo.** `.gitignore` covers these kinds of file, as a safety net.
+
+`ITSAppUsesNonExemptEncryption` is `false` in `Info.plist`, so TestFlight doesn't ask about encryption for each build. That declares that the app uses only exempt encryption, such as HTTPS. Change it if that stops being true.
+
+### Renewing
+
+| What | Lasts | When it runs out |
+| --- | --- | --- |
+| Signing certificate | Until the date the script shows, normally a year | New builds can't be signed. |
+| Provisioning profile | Until the date the script shows. It stops working when its certificate does. | New builds can't be signed. |
+| API key | Until it is revoked | Builds can't be uploaded. |
+| Apple membership | A year | No uploads, and TestFlight stops. |
+
+From 30 days before the certificate expires, each signed build shows a warning. To renew it, the profile or both, run `scripts/iphone/setup.sh` again. It keeps whatever is good for another 30 days and walks through replacing the rest. A new certificate always needs a new profile. The old key and certificate are moved into a `replaced-…` folder. If Apple won't add a second certificate, revoke the old one first. Then start a build by hand to check the result.
+
+To replace the API key (lost, leaked or revoked): revoke it in App Store Connect → Users and Access → Integrations, run the script again, and give it the new file, key ID and issuer ID.
 
 ## Alerts
 

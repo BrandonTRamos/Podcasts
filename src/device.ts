@@ -1,13 +1,14 @@
+import { IS_IPHONE_APP } from './client'
 import { createFileClient } from './opfsFiles'
 import { createPlaybackLog, localStorageText } from './playbackLog'
-import type { Device, DeviceFiles, DeviceStorage, ScreenHold } from './services'
+import type { BrowserDevice, DeviceFiles, DeviceStorage, ScreenHold } from './services'
 
 /**
  * The browser's own facilities: the Origin Private File System, local
  * storage, `fetch` and the browser's view of the network, the screen wake
  * lock and storage persistence.
  */
-export function browserDevice(): Device {
+export function browserDevice(): BrowserDevice {
   return {
     files: originPrivateFiles(),
     storage: localStorageRecords('tincan.device.'),
@@ -31,7 +32,8 @@ export function browserDevice(): Device {
       return (await navigator.storage.persisted()) || navigator.storage.persist()
     },
     reload: () => window.location.reload(),
-    watchForNewVersion,
+    // The iPhone app is updated by TestFlight, and its page is never deployed over.
+    watchForNewVersion: IS_IPHONE_APP ? () => () => {} : watchForNewVersion,
   }
 }
 

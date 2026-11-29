@@ -2,7 +2,7 @@ import react from '@vitejs/plugin-react'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
 
-// Two test seams, one per deployable (see spec "Testing Decisions").
+// One project per deployable (see spec "Testing Decisions"), and one for the builds.
 export default defineConfig({
   test: {
     projects: [
@@ -26,6 +26,14 @@ export default defineConfig({
           environment: 'node',
           include: ['amplify/**/*.test.ts'],
           setupFiles: ['amplify/test/setup.ts'],
+        },
+      },
+      {
+        // What the builds leave on disk, and the scripts that work on it.
+        test: {
+          name: 'builds',
+          environment: 'node',
+          include: ['scripts/**/*.test.ts'],
         },
       },
     ],

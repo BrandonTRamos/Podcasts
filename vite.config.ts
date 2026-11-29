@@ -47,15 +47,37 @@ function appShellServiceWorker(): Plugin {
   }
 }
 
+/** `vite build --mode iphone` builds what the iPhone app's native shell bundles. */
+const IPHONE = 'iphone'
+/** What the page tells a browser so it can install the web app to a home screen. */
+const HOME_SCREEN_TAG = /^ *<(?:link rel="(?:manifest|icon|apple-touch-icon)"|meta name="(?:apple-)?mobile-web-app-[^"]*") .*\n/gm
+
+/** Takes the home-screen install tags out of the page. Their files, in public/, are left out with `publicDir`. */
+function withoutHomeScreenTags(): Plugin {
+  return {
+    name: 'tincan-without-home-screen-tags',
+    transformIndexHtml: { order: 'pre', handler: (html) => html.replace(HOME_SCREEN_TAG, '') },
+  }
+}
+
 // https://vite.dev/config/
-export default defineConfig({
-  plugins: [react(), appShellServiceWorker()],
-  build: {
-    rolldownOptions: {
-      input: { index: PAGE, sw: 'src/serviceWorker.ts' },
-      output: {
-        entryFileNames: (chunk) => (chunk.name === 'sw' ? SERVICE_WORKER : 'assets/[name]-[hash].js'),
+export default defineConfig(({ mode }) =>
+  mode === IPHONE
+    ? {
+        plugins: [react(), withoutHomeScreenTags()],
+        // Holds only the manifest and the home-screen icons.
+        publicDir: false,
+        build: { outDir: 'dist-iphone' },
+      }
+    : {
+        plugins: [react(), appShellServiceWorker()],
+        build: {
+          rolldownOptions: {
+            input: { index: PAGE, sw: 'src/serviceWorker.ts' },
+            output: {
+              entryFileNames: (chunk) => (chunk.name === 'sw' ? SERVICE_WORKER : 'assets/[name]-[hash].js'),
+            },
+          },
+        },
       },
-    },
-  },
-})
+)

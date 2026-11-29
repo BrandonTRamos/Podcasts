@@ -1,19 +1,27 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { connectMediaSession, offerNextTrack } from './mediaSession'
-import { type AudioElement, HAVE_FUTURE_DATA, type MediaSessionControls, type PlaybackLog } from './services'
+import {
+  type AudioElement,
+  HAVE_FUTURE_DATA,
+  type LoadedState,
+  type LocalCopyOf,
+  type MediaSessionControls,
+  type PlayableEpisode,
+  type PlaybackLog,
+  type PlayedTo,
+  type Player,
+  type PlayerApp,
+  type PlayerState,
+  type SaveListeningState,
+  type SkipSeconds,
+  type UpcomingEpisode,
+} from './services'
 
 /** How far each skip moves until the listener picks otherwise. */
 export const DEFAULT_SKIP: SkipSeconds = { back: 15, forward: 30 }
 /** The amounts a skip can be set to, in seconds. */
 export const SKIP_CHOICES = [5, 10, 15, 30, 45, 60, 90] as const
 
-/** How many seconds each skip button moves by. */
-export interface SkipSeconds {
-  back: number
-  forward: number
-}
-
-export type SkipDirection = keyof SkipSeconds
 /** While playing, the position is saved no more often than this. Each save is a write to the backend. */
 export const SAVE_INTERVAL_MS = 60_000
 /** A file played again that has not moved after this long is stuck. One that plays starts within a second or so. */
@@ -48,73 +56,21 @@ export function toSpeedStep(speed: number): number {
   return Math.min(MAX_SPEED, Math.max(MIN_SPEED, snapped))
 }
 
-/** What the player needs to play an episode and show what is playing. */
-export interface PlayableEpisode {
-  id: string
-  podcastId: string
-  title: string
-  /** On the publisher's host. Streamed from there when there is no stored copy. */
-  enclosureUrl: string
-  /** From the feed; stands in until the file says how long it is. */
-  durationSeconds: number | null
-  podcastTitle: string | null
-  artworkUrl: string | null
-}
-
-export interface LoadedState {
-  episode: PlayableEpisode
-  playing: boolean
-  /** Seconds from the start. */
-  position: number
-  /** Seconds: the file's own length once known, the feed's until then, null if neither says. */
-  duration: number | null
-  /**
-   * Play was pressed (or the player is trying the file again) and the
-   * position has not moved yet: it is playing in name only, and shown as loading.
-   */
-  loading: boolean
-  /** The publisher's file failed to load, or stopped loading part way. */
-  failed: boolean
-  /** The playback rate: 1 is normal speed. */
-  speed: number
-  skip: SkipSeconds
-}
-
-/** The speed and skips are the listener's choice for every episode, so they stay when none is loaded. */
-export type PlayerState = { episode: null; speed: number; skip: SkipSeconds } | LoadedState
-
-/** Where the listener has got to in an episode; `played` is set once it reaches the end. */
-export type Progress = { positionSeconds: number; played?: true }
-
-/** Where the player keeps the listener's place. */
-export type SaveProgress = (episode: PlayableEpisode, progress: Progress) => void
-
 /**
- * Takes the next episode off the queue, with where to start it, or returns
- * null if nothing is queued. Called from the audio element's `ended` event,
- * so it must answer at once: iOS throttles scripts while the screen is
- * locked, and awaiting anything there can stall the queue.
- */
-export type TakeNext = () => { episode: PlayableEpisode; startAt: number } | null
-
-/**
- * A URL to play the episode's copy stored on this device from, or null when
- * it has none. Must answer at once, for the same reason as `TakeNext`.
- */
-export type LocalCopyOf = (episodeId: string) => string | null
-
-/**
- * The player engine: plays one episode at a time through a plain audio
- * element and reports what it is doing. It plays the episode's stored copy
- * when there is one, and streams it from the publisher otherwise. The element's own events are the
- * source of truth for playing, position and length.
+ * The player engine behind the web app's player: plays one episode at a time
+ * through a plain audio element and reports what it is doing. It plays the
+ * episode's stored copy when there is one, and streams it from the publisher
+ * otherwise. The element's own events are the source of truth for playing,
+ * position and length.
  *
  * It saves the position on pause, at the end (marking the episode played),
  * when another episode replaces it, when told the app is going to the
  * background, and while playing at most once every `SAVE_INTERVAL_MS`.
  *
- * When an episode plays to the end, it takes the next from the queue and
- * plays that, setting its source within the `ended` event itself.
+ * When an episode plays to the end, it takes the next from the upcoming queue
+ * and plays that, setting its source within the `ended` event itself: iOS
+ * throttles scripts while the screen is locked, and awaiting anything there
+ * can stall the queue.
  *
  * A loaded file played again (after a pause) whose position has not moved
  * `STUCK_MS` later is loaded afresh at that position and played, once. On an
@@ -155,37 +111,7 @@ export type LocalCopyOf = (episodeId: string) => string | null
  * the playback log which episode is loaded, by its ID, so that every line
  * names it without the log reading the element.
  */
-export interface Player {
-  getState(): PlayerState
-  /** Calls the listener whenever the state changes. Returns a function that stops it. */
-  subscribe(listener: () => void): () => void
-  /**
-   * Plays this episode from `startAt` seconds (the start by default),
-   * replacing whatever was loaded. The episode already loaded carries on from
-   * where it is, unless it failed.
-   */
-  play(episode: PlayableEpisode, startAt?: number): void
-  /**
-   * Loads this episode's file, paused at `startAt` seconds, asking the browser
-   * for no more than its metadata, so that it starts within a moment when
-   * played. Played, it plays on as loaded, unless a stored copy has turned up
-   * since: that is loaded instead, at the same place. Seeking moves where it
-   * will start. A file that fails before it is played shows no failure and
-   * saves nothing: it is loaded again when played. Does nothing if an episode
-   * is already loaded.
-   */
-  cue(episode: PlayableEpisode, startAt: number): void
-  resume(): void
-  pause(): void
-  seekTo(seconds: number): void
-  skipBack(): void
-  skipForward(): void
-  /** Moves on to the next queued episode, keeping the place in this one. Does nothing if none is queued. */
-  skipToNext(): void
-  /** Plays this and every later episode at this speed (1 is normal), starting now. Snapped to the slider's steps and range. */
-  setSpeed(speed: number): void
-  /** Makes this skip move by this many seconds from now on. Ignores anything that is not a whole, positive number. */
-  setSkip(direction: SkipDirection, seconds: number): void
+interface PlayerEngine extends Omit<Player, 'connect' | 'setUpcoming'> {
   /**
    * The app has gone to the background (true) or come back (false). Going
    * there saves the position, if it has moved since it was last saved, as iOS
@@ -194,31 +120,24 @@ export interface Player {
   inBackground(hidden: boolean): void
   /** A file waiting to be tried again is tried at once: the network is back, or the listener is. */
   retryNow(): void
-  /**
-   * A position for this episode was saved elsewhere (another device). If it is
-   * the episode loaded, it is paused, and the position differs from what this
-   * player last saved, moves there so that playing on carries on from it.
-   */
-  adoptSavedPosition(episodeId: string, seconds: number): void
-  /** Pauses, unloads the file and forgets the episode. */
-  stop(): void
 }
 
 /** Whether the page is hidden now, as the browser says, whether or not the player has been told yet. */
 const pageHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden'
 
-export function createPlayer(
+function createPlayerEngine(
   audio: AudioElement,
-  saveProgress: SaveProgress,
+  saveListeningState: SaveListeningState,
   initialSpeed: number,
-  takeNext: TakeNext,
+  /** Takes the first episode from the upcoming queue, or returns null if it is empty. */
+  takeNext: () => UpcomingEpisode | null,
   localCopyOf: LocalCopyOf,
   initialSkip: SkipSeconds = DEFAULT_SKIP,
   /** Told, in a line, when the player steps in to rescue playback, or when nobody asked for a pause. */
   report: (line: string) => void = () => {},
   /** Told the episode loaded, by its ID, whenever that changes; null when none is. */
   loaded: (episodeId: string | null) => void = () => {},
-): Player {
+): PlayerEngine {
   let state: PlayerState = { episode: null, speed: initialSpeed, skip: initialSkip }
   const listeners = new Set<() => void>()
   /** Bumped whenever a new file loads or the player stops, so a late answer about an earlier one is ignored. */
@@ -309,12 +228,12 @@ export function createPlayer(
     return pendingStart !== null && audio.currentTime === 0 ? pendingStart : audio.currentTime
   }
 
-  function save(progress: Progress = { positionSeconds: currentPosition() }) {
+  function save(playedTo: PlayedTo = { positionSeconds: currentPosition() }) {
     if (!state.episode || state.failed) return
-    if (!progress.played && progress.positionSeconds === savedPosition) return
-    savedPosition = progress.positionSeconds
+    if (!playedTo.played && playedTo.positionSeconds === savedPosition) return
+    savedPosition = playedTo.positionSeconds
     lastSaveAt = Date.now()
-    saveProgress(state.episode, progress)
+    saveListeningState(state.episode, playedTo)
   }
 
   const handlers: Record<string, () => void> = {
@@ -352,9 +271,9 @@ export function createPlayer(
     },
     ended: () => {
       save({ positionSeconds: audio.currentTime, played: true })
-      // Straight away, with nothing awaited: see `TakeNext`.
+      // Straight away, with nothing awaited.
       const next = takeNextOther()
-      if (next) load(next.episode, next.startAt)
+      if (next) loadNext(next)
     },
     canplay: () => tryWhileWaiting(),
     timeupdate: () => {
@@ -437,7 +356,7 @@ export function createPlayer(
 
   function retry() {
     retryTimer = null
-    if (state.episode) load(state.episode, state.position, true)
+    if (state.episode) load(state.episode, state.position, { recovery: true })
   }
 
   function stopRetrying() {
@@ -524,7 +443,7 @@ export function createPlayer(
     // An ended file plays again from the start, which loading it at its end would not.
     if (idle >= STALE_PAUSE_MS && audio.readyState < HAVE_FUTURE_DATA && !audio.ended) {
       report(`paused ${Math.round(idle / 1000)}s in the background: loading afresh`)
-      load(state.episode, currentPosition(), true)
+      load(state.episode, currentPosition(), { recovery: true })
       return
     }
     attemptPlay()
@@ -538,7 +457,7 @@ export function createPlayer(
       stuckTimer = null
       if (!state.episode || state.failed || fileFailed || audio.paused || audio.currentTime !== from) return
       report(`stuck at ${from.toFixed(1)}: loading afresh`)
-      load(state.episode, from, true)
+      load(state.episode, from, { recovery: true })
     }, STUCK_MS)
   }
 
@@ -547,29 +466,47 @@ export function createPlayer(
     stuckTimer = null
   }
 
-  /** The next queued episode other than the one loaded, which, if queued too, leaves the queue. */
+  /** The next upcoming episode other than the one loaded, which, if queued too, leaves the queue. */
   function takeNextOther() {
     let next = takeNext()
     while (next && next.episode.id === state.episode?.id) next = takeNext()
     return next
   }
 
+  /** Loads an episode taken from the upcoming queue, and starts it, from all that came with it. */
+  function loadNext({ episode, startAt, localCopy }: UpcomingEpisode) {
+    load(episode, startAt, { localCopy })
+  }
+
   /**
    * Loads the episode in place of whatever is loaded, and starts it. A
    * `recovery` is the player loading again an episode that had got going.
    */
-  function load(episode: PlayableEpisode, startAt: number, recovery = false) {
-    loadFile(episode, startAt, 'auto', recovery)
+  function load(
+    episode: PlayableEpisode,
+    startAt: number,
+    { recovery = false, localCopy = localCopyOf(episode.id) }: { recovery?: boolean; localCopy?: string | null } = {},
+  ) {
+    loadFile(episode, startAt, { preload: 'auto', recovery, localCopy })
     if (!recovery) lastSaveAt = Date.now()
     attemptPlay()
   }
 
   /**
-   * Points the element at the episode's file, paused at `startAt` seconds, in
-   * place of whatever is loaded, forgetting all the player knew of the file
-   * before. A `recovery` keeps the tries made and the position last saved.
+   * Points the element at the episode's stored copy if it has one, and its
+   * stream otherwise, paused at `startAt` seconds, in place of whatever is
+   * loaded, forgetting all the player knew of the file before. A `recovery`
+   * keeps the tries made and the position last saved.
    */
-  function loadFile(episode: PlayableEpisode, startAt: number, preload: AudioElement['preload'], recovery: boolean) {
+  function loadFile(
+    episode: PlayableEpisode,
+    startAt: number,
+    {
+      preload,
+      recovery,
+      localCopy,
+    }: { preload: AudioElement['preload']; recovery: boolean; localCopy: string | null },
+  ) {
     loadCount++
     stopWatchingForStuck()
     stopRetrying()
@@ -592,15 +529,10 @@ export function createPlayer(
     // A recovery starts where the episode had got to, which may be past what was last saved.
     if (!recovery) savedPosition = start
     audio.preload = preload
-    setSource(episode)
+    source = localCopy ?? episode.enclosureUrl
+    audio.src = source
     applySpeed()
     startFrom(start)
-  }
-
-  /** Points the element at the episode's stored copy if there is one, and its stream otherwise. */
-  function setSource(episode: PlayableEpisode) {
-    source = localCopyOf(episode.id) ?? episode.enclosureUrl
-    audio.src = source
   }
 
   /** Has the file just loaded start this far in, once the browser lets it. */
@@ -666,7 +598,7 @@ export function createPlayer(
     cue(episode, startAt) {
       if (state.episode) return
       // Only so much as to know the file: the rest waits until it is played.
-      loadFile(episode, startAt, 'metadata', false)
+      loadFile(episode, startAt, { preload: 'metadata', recovery: false, localCopy: localCopyOf(episode.id) })
       primed = true
     },
 
@@ -704,7 +636,10 @@ export function createPlayer(
 
     skipToNext() {
       const next = takeNextOther()
-      if (next) play(next.episode, next.startAt)
+      if (!next) return
+      // The element is about to be reused, as in `play`.
+      save()
+      loadNext(next)
     },
 
     setSpeed(requested) {
@@ -759,6 +694,8 @@ export function createPlayer(
       audio.pause()
       audio.removeAttribute('src')
       audio.load()
+      // Nothing is saved yet of whatever is loaded next. After pausing, as that can save.
+      lastSaveAt = 0
       set({ episode: null, speed: state.speed, skip: state.skip })
     },
   }
@@ -813,62 +750,112 @@ function storeSkip(skip: SkipSeconds) {
 }
 
 /**
- * A player for this audio element, for the life of the calling component,
- * shown on and controlled from the OS media controls. It is told whenever the
- * app goes to the background or comes back, and when the network does, and
- * keeps the chosen speed and skips on this device for the next launch.
- * `saveProgress`, `takeNext`, `localCopyOf` and `log` are taken once, when the
- * player is made, so later values are ignored. `hasNext` says whether anything
- * is queued, for the OS controls' next button.
+ * The web app's player: the player engine on this audio element, shown on and
+ * controlled from the OS media controls. While connected, it is told whenever
+ * the app goes to the background or comes back, and when the network does.
+ * The speed and skips are read as last chosen on this device each time it is
+ * connected, and are kept on it as they are chosen.
+ */
+export function createWebPlayer(audio: AudioElement, mediaSession: MediaSessionControls, log: PlaybackLog): Player {
+  let app: PlayerApp | null = null
+  /** What it was last told of the upcoming queue, less what it has taken since. */
+  let upcoming: readonly UpcomingEpisode[] = []
+  /** Takes the OS controls' next button away again, while it is offered. */
+  let withdrawNext: (() => void) | null = null
+  const { inBackground, retryNow, ...engine } = createPlayerEngine(
+    audio,
+    (episode, playedTo) => app?.saveListeningState(episode, playedTo),
+    storedSpeed(),
+    takeNext,
+    (episodeId) => app?.localCopyOf(episodeId) ?? null,
+    storedSkip(),
+    (line) => log.record(`player ${line}`),
+    (episodeId) => log.loaded(episodeId),
+  )
+
+  /** Keeps the upcoming queue, and has the OS controls offer their next button exactly while it is not empty. */
+  function setUpcoming(next: readonly UpcomingEpisode[]) {
+    upcoming = next
+    if ((upcoming.length > 0) === (withdrawNext !== null)) return
+    withdrawNext?.()
+    withdrawNext = upcoming.length > 0 ? offerNextTrack(mediaSession, player) : null
+  }
+
+  function takeNext(): UpcomingEpisode | null {
+    if (upcoming.length === 0) return null
+    const [next, ...rest] = upcoming
+    // Dropped here first: told of it, the app may say what the queue is now before it returns.
+    setUpcoming(rest)
+    app?.takenFromQueue(next.episode.id)
+    return next
+  }
+
+  /** Tells the engine of the page showing and hiding, and of the network. Returns a function that stops it. */
+  function watchPage() {
+    const visibilityChanged = () => inBackground(document.visibilityState === 'hidden')
+    const leaving = () => inBackground(true)
+    visibilityChanged()
+    document.addEventListener('visibilitychange', visibilityChanged)
+    window.addEventListener('pagehide', leaving)
+    window.addEventListener('online', retryNow)
+    return () => {
+      document.removeEventListener('visibilitychange', visibilityChanged)
+      window.removeEventListener('pagehide', leaving)
+      window.removeEventListener('online', retryNow)
+    }
+  }
+
+  const player: Player = {
+    ...engine,
+
+    connect(newApp) {
+      app = newApp
+      // They may have been chosen in another tab since the player last looked.
+      const skip = storedSkip()
+      engine.setSpeed(storedSpeed())
+      engine.setSkip('back', skip.back)
+      engine.setSkip('forward', skip.forward)
+      const disconnectMediaSession = connectMediaSession(mediaSession, player)
+      const stopWatchingPage = watchPage()
+      return () => {
+        // Stopped while the app and the OS controls can still be told of it.
+        engine.stop()
+        disconnectMediaSession()
+        setUpcoming([])
+        stopWatchingPage()
+        app = null
+      }
+    },
+
+    setUpcoming,
+
+    setSpeed(speed) {
+      engine.setSpeed(speed)
+      storeSpeed(engine.getState().speed)
+    },
+
+    setSkip(direction, seconds) {
+      engine.setSkip(direction, seconds)
+      storeSkip(engine.getState().skip)
+    },
+  }
+  return player
+}
+
+/**
+ * Connects the app to its player for the life of the calling component.
+ * `app` is taken once, so later values are ignored.
  *
  * The state returned stands still while the app is hidden, but for changes
  * other than the position moving on: nothing is drawn then, and rendering the
  * app several times a second behind a locked screen only costs battery.
  */
-export function usePlayer(
-  audio: AudioElement,
-  mediaSession: MediaSessionControls,
-  saveProgress: SaveProgress,
-  takeNext: TakeNext,
-  localCopyOf: LocalCopyOf,
-  hasNext: boolean,
-  log: PlaybackLog,
-): { player: Player; state: PlayerState } {
-  // The engine attaches to the element only while subscribed, so a discarded
-  // instance (React may call the initialiser twice) leaves nothing behind.
-  const [player] = useState(() =>
-    createPlayer(
-      audio,
-      saveProgress,
-      storedSpeed(),
-      takeNext,
-      localCopyOf,
-      storedSkip(),
-      (line) => log.record(`player ${line}`),
-      (episodeId) => log.loaded(episodeId),
-    ),
-  )
-  const [shown] = useState(() => stateWhileVisible(player))
+export function usePlayer(player: Player, app: PlayerApp): PlayerState {
+  const [firstApp] = useState(app)
+  const shown = useMemo(() => stateWhileVisible(player), [player])
   const state = useSyncExternalStore(shown.subscribe, shown.getState)
-  useEffect(() => () => player.stop(), [player])
-  useEffect(() => connectMediaSession(mediaSession, player), [mediaSession, player])
-  useEffect(() => offerNextTrack(mediaSession, player, hasNext), [mediaSession, player, hasNext])
-  useEffect(() => storeSpeed(state.speed), [state.speed])
-  useEffect(() => storeSkip(state.skip), [state.skip])
-  useEffect(() => {
-    const visibilityChanged = () => player.inBackground(document.visibilityState === 'hidden')
-    const leaving = () => player.inBackground(true)
-    visibilityChanged()
-    document.addEventListener('visibilitychange', visibilityChanged)
-    window.addEventListener('pagehide', leaving)
-    window.addEventListener('online', player.retryNow)
-    return () => {
-      document.removeEventListener('visibilitychange', visibilityChanged)
-      window.removeEventListener('pagehide', leaving)
-      window.removeEventListener('online', player.retryNow)
-    }
-  }, [player])
-  return { player, state }
+  useEffect(() => player.connect(firstApp), [player, firstApp])
+  return state
 }
 
 /** Whether nothing differs between the two states but how far the same episode has played. */
