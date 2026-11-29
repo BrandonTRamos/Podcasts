@@ -372,6 +372,59 @@ describe('syncing what was played offline', () => {
     expect(within(app.row(first.title)).getByText('Played')).toBeInTheDocument()
   })
 
+  describe('when one reported late, at launch, was made before another still waiting', () => {
+    const at = (time: string) => vi.setSystemTime(new Date(`2026-11-14T${time}:00.000Z`))
+
+    /** Closes the app, which is found at its next launch to have got to 5:00 in the first episode at 10:00. */
+    async function relaunchWithEarlierPlace(
+      app: ReturnType<typeof launch>,
+      { data, device, podcastId, firstId }: { data: FakeDataApi; device: FakeDevice; podcastId: string; firstId: string },
+    ) {
+      app.unmount()
+      const place = { episodeId: firstId, podcastId, positionSeconds: 300, at: '2026-11-14T10:00:00.000Z' }
+      device.storage.set('place', JSON.stringify(place))
+      at('10:10')
+      const relaunched = launch(data, device)
+      await relaunched.openShow()
+      return relaunched
+    }
+
+    it('keeps the later one, if both changed the same thing', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      const backend = await backendWithShow()
+      const { data, firstId } = backend
+      const device = new FakeDevice()
+      const app = await prepareForFlight(data, device)
+      goOffline(data, device)
+      at('10:05')
+      await app.tap(first.title)
+      act(() => app.audio.progressTo(600))
+      await app.user.click(within(app.miniPlayer()).getByRole('button', { name: 'Pause' }))
+
+      const relaunched = await relaunchWithEarlierPlace(app, { ...backend, device })
+      expect(within(relaunched.row(first.title)).getByText('35 min left')).toBeInTheDocument()
+      goOnline(data, device)
+
+      await waitFor(() => expect(data.savedState(firstId)).toMatchObject({ positionSeconds: 600 }))
+    })
+
+    it('keeps both, if they changed different things', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      const backend = await backendWithShow()
+      const { data, firstId } = backend
+      const device = new FakeDevice()
+      const app = await prepareForFlight(data, device)
+      goOffline(data, device)
+      at('10:05')
+      await chooseAction(app.user, app.row(first.title), 'Mark played')
+
+      await relaunchWithEarlierPlace(app, { ...backend, device })
+      goOnline(data, device)
+
+      await waitFor(() => expect(data.savedState(firstId)).toMatchObject({ positionSeconds: 300, played: true }))
+    })
+  })
+
   it('shows changes made on other devices meanwhile once back online', async () => {
     const { data, podcastId, secondId } = await backendWithShow()
     const device = new FakeDevice()

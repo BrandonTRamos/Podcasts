@@ -200,15 +200,24 @@ export function createListeningStore(
     return state
   }
 
-  function update(episodeId: string, podcastId: string, change: EpisodeStateChange, changedAt = new Date().toISOString()) {
+  function update(episodeId: string, podcastId: string, change: EpisodeStateChange, changedAt?: string) {
     if (forgotten.has(podcastId)) return
-    const entry: LocalChange = { podcastId, change, changedAt, sending: false }
-    // An earlier change still waiting whose every field this one sets again
-    // is outdone by it either way, so only this one need be sent.
-    const earlier = (local.get(episodeId) ?? []).filter(
-      (other) => other.sending || !Object.keys(other.change).every((field) => field in change),
-    )
-    local.set(episodeId, [...earlier, entry])
+    const entries = local.get(episodeId) ?? []
+    // One made now goes last, whatever the clock says. One made earlier goes
+    // after those made by then: laid over a later one, it would undo it here,
+    // and sent after one, it would lose to it, even one to another field.
+    const place =
+      changedAt === undefined
+        ? entries.length
+        : entries.findLastIndex((other) => Date.parse(other.changedAt) <= Date.parse(changedAt)) + 1
+    const entry: LocalChange = { podcastId, change, changedAt: changedAt ?? new Date().toISOString(), sending: false }
+    const later = entries.slice(place)
+    // A change whose every field a later one sets again is outdone by it
+    // either way, so it need not be sent, unless it is already on its way.
+    const outdone = (one: LocalChange, by: LocalChange) => Object.keys(one.change).every((field) => field in by.change)
+    if (later.some((other) => outdone(entry, other))) return
+    const earlier = entries.slice(0, place).filter((other) => other.sending || !outdone(other, entry))
+    local.set(episodeId, [...earlier, entry, ...later])
     storeUnsynced()
     changed()
     sendNext(episodeId)
