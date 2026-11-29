@@ -1,0 +1,37 @@
+import XCTest
+
+final class FailureTests: XCTestCase {
+    private func failure(_ domain: String, _ code: Int, behind: NSError? = nil) -> NSError {
+        NSError(domain: domain, code: code, userInfo: behind.map { [NSUnderlyingErrorKey: $0] } ?? [:])
+    }
+
+    func testTellsANetworkFailureFromAFileThatCannotBePlayed() {
+        XCTAssertTrue(Failure(URLError(.notConnectedToInternet)).isNetwork)
+        XCTAssertTrue(Failure(URLError(.networkConnectionLost)).isNetwork)
+        XCTAssertFalse(Failure(URLError(.fileDoesNotExist)).isNetwork)
+        // What iOS says of a plain http address.
+        XCTAssertFalse(Failure(URLError(.appTransportSecurityRequiresSecureConnection)).isNetwork)
+        XCTAssertFalse(Failure(failure("AVFoundationErrorDomain", NSURLErrorTimedOut)).isNetwork)
+        XCTAssertFalse(Failure(nil).isNetwork)
+    }
+
+    func testFindsANetworkFailureBehindAnother() {
+        let behind = failure(NSURLErrorDomain, NSURLErrorTimedOut)
+        let error = Failure(failure("AVFoundationErrorDomain", -11800, behind: behind))
+        XCTAssertTrue(error.isNetwork)
+        XCTAssertEqual(error.summary, "AVFoundationErrorDomain -11800 < NSURLErrorDomain -1001")
+    }
+
+    func testNeverHoldsAnAddress() {
+        let address = "https://media.example.com/episode.mp3?key=secret"
+        let error = URLError(.badServerResponse, userInfo: [
+            NSURLErrorFailingURLErrorKey: URL(string: address) as Any,
+            NSLocalizedDescriptionKey: "No answer from \(address)"
+        ])
+        XCTAssertEqual(Failure(error).summary, "NSURLErrorDomain -1011")
+    }
+
+    func testCopesWithNoReason() {
+        XCTAssertEqual(Failure(nil).summary, "no reason given")
+    }
+}

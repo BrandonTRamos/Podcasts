@@ -33,8 +33,10 @@ final class AudioRecords: @unchecked Sendable {
             (UIApplication.willResignActiveNotification, "inactive"),
             (UIApplication.didEnterBackgroundNotification, "background"),
             (UIApplication.willEnterForegroundNotification, "foreground"),
-            // iOS sends these a few seconds after the phone locks, and as it
-            // unlocks, when the phone has a passcode.
+            // Only on a phone with a passcode. As the owner locks theirs, the
+            // first comes before anything else: then inactive, a brief active,
+            // inactive again, and background, all within about 0.1 s. The
+            // second often comes twice (docs/iphone/native-audio.md).
             (UIApplication.protectedDataWillBecomeUnavailableNotification, "locked"),
             (UIApplication.protectedDataDidBecomeAvailableNotification, "unlocked"),
             (UIApplication.didReceiveMemoryWarningNotification, "memory warning"),

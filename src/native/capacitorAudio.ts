@@ -1,0 +1,25 @@
+import { registerPlugin, type PluginListenerHandle } from '@capacitor/core'
+import type { NativeAudio, NativeAudioState } from './audio'
+
+/** `AudioPlugin.swift`, whose `jsName` this must be. */
+interface AudioPlugin extends Omit<NativeAudio, 'onState'> {
+  addListener(event: 'state', listener: (state: NativeAudioState) => void): Promise<PluginListenerHandle>
+}
+
+export function capacitorAudio(): NativeAudio {
+  const plugin = registerPlugin<AudioPlugin>('Audio')
+  return {
+    load: (options) => plugin.load(options),
+    play: (options) => plugin.play(options),
+    pause: (options) => plugin.pause(options),
+    seek: (options) => plugin.seek(options),
+    setSpeed: (options) => plugin.setSpeed(options),
+    stop: (options) => plugin.stop(options),
+    saved: (options) => plugin.saved(options),
+    getState: () => plugin.getState(),
+    onState(listener) {
+      const added = plugin.addListener('state', listener)
+      return () => void added.then((handle) => handle.remove())
+    },
+  }
+}

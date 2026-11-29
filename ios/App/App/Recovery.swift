@@ -1,0 +1,72 @@
+import Foundation
+
+/// Decides what to do when the loaded episode's file fails, or goes nowhere.
+/// `QueuePlayer` does it. Nothing here waits for JavaScript, which may be stopped.
+struct Recovery {
+    enum Step: Equatable {
+        /// Load the file afresh, where it had got to, after this many seconds.
+        case tryAgain(after: TimeInterval)
+        /// Load it afresh when it is next played. Nothing is lost meanwhile.
+        case whenPlayed
+        case giveUp
+    }
+
+    /// The wait before each try, when a file that had got going fails.
+    static let waits: [TimeInterval] = [1, 4, 10]
+    /// The wait before each try after those, for as long as the network is at fault.
+    static let networkWait: TimeInterval = 30
+    /// The wait before loading a file afresh that has stopped, with a network: longer each time, up to the last.
+    static let stuckWaits: [TimeInterval] = [20, 40, 60]
+    /// The same, once the network has come back.
+    static let stuckWaitOnline: TimeInterval = 5
+    /// A file that has played on for this many seconds has settled: what happens next is dealt with from the start.
+    static let settledSeconds = 10.0
+    /// A position further on than this from the last is a seek, not playback.
+    private static let longestTick = 5.0
+
+    /// The file has been ready to play since the listener had it loaded, though it may have failed since.
+    private(set) var hasGotGoing = false
+    private var tries = 0
+    private var timesStuck = 0
+    private var lastPosition: Double?
+    private var playedOn = 0.0
+
+    mutating func becameReady() {
+        hasGotGoing = true
+    }
+
+    /// The file has failed. `wanted` is whether it was playing, or waiting to.
+    mutating func failed(wanted: Bool, network: Bool) -> Step {
+        lastPosition = nil
+        playedOn = 0
+        guard wanted else { return .whenPlayed }
+        guard hasGotGoing else { return .giveUp }
+        tries += 1
+        if tries <= Self.waits.count { return .tryAgain(after: Self.waits[tries - 1]) }
+        return network ? .tryAgain(after: Self.networkWait) : .giveUp
+    }
+
+    /// How long to give a file that has just stopped, before loading it afresh. Nil to leave it alone: it has
+    /// never got going, and a slow network is no reason to start over.
+    var stuckWait: TimeInterval? {
+        hasGotGoing ? Self.stuckWaits[min(timesStuck, Self.stuckWaits.count - 1)] : nil
+    }
+
+    /// It was still stopped after that, and is being loaded afresh.
+    mutating func wasStuck() {
+        timesStuck += 1
+        lastPosition = nil
+        playedOn = 0
+    }
+
+    /// It is playing, and has got to here.
+    mutating func played(to position: Double) {
+        let moved = lastPosition.map { position - $0 } ?? 0
+        lastPosition = position
+        guard moved > 0, moved < Self.longestTick else { return }
+        playedOn += moved
+        guard playedOn >= Self.settledSeconds else { return }
+        tries = 0
+        timesStuck = 0
+    }
+}

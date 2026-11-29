@@ -18,8 +18,19 @@
 		83E5157139CF4074A7C2555E /* AudioRecords.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E71E2659C6C43C5A69F64DE /* AudioRecords.swift */; };
 		DEDBA9CE51C84260867BC7CC /* QueuePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 262870D930D64DCD9D9C72E6 /* QueuePlayer.swift */; };
 		0DC82E168AA041B4B8110086 /* AudioPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5042292547924297ABB9D288 /* AudioPlugin.swift */; };
-		03985509227741DA8E179C8B /* AudioSpikePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = D516BD15AD7D432491E104E2 /* AudioSpikePlugin.swift */; };
 		9ED8E0009FF24D5EB849801B /* TinCanViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8325A8CA4088476A8F571638 /* TinCanViewController.swift */; };
+		02AA0FC86E0A72303F9F9194 /* AudioSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6911DC3F67D4A54D6FF21276 /* AudioSession.swift */; };
+		B4F7E6B415B29D9520F9E54C /* LockScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3034C01DA3D67A22456E60E6 /* LockScreen.swift */; };
+		6FF43CDD9D1E1C3336741678 /* Place.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93838A15A9C5F3D8A2AD7072 /* Place.swift */; };
+		E7691C565E28809AA6EB36EB /* Recovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52B9CFEAE0DEF6D75BF4BA4F /* Recovery.swift */; };
+		13304254282E43C7FFA8D818 /* Failure.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80DDDF644EF3D7208B8FD08E /* Failure.swift */; };
+		C3DD5817D899712784BA0020 /* Observers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 270EA1C97AC01E7F67C24D78 /* Observers.swift */; };
+		6F838A89EB51613CA79EEAB6 /* Place.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93838A15A9C5F3D8A2AD7072 /* Place.swift */; };
+		DEB8EAD08C507A158527332F /* Recovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52B9CFEAE0DEF6D75BF4BA4F /* Recovery.swift */; };
+		F6CA82622530980F9E828F42 /* Failure.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80DDDF644EF3D7208B8FD08E /* Failure.swift */; };
+		DC7FDA70100EDB04DF479313 /* PlaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29659A9787032C39FCA3048F /* PlaceTests.swift */; };
+		16A85A2D1D67A5EA9482A3EA /* RecoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 481A76FCEB88DCCFE52FA2DB /* RecoveryTests.swift */; };
+		E031803AEF5ABE825E05810D /* FailureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 315A4C1274A0FA34D76E718E /* FailureTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -36,8 +47,17 @@
 		5E71E2659C6C43C5A69F64DE /* AudioRecords.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioRecords.swift; sourceTree = "<group>"; };
 		262870D930D64DCD9D9C72E6 /* QueuePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueuePlayer.swift; sourceTree = "<group>"; };
 		5042292547924297ABB9D288 /* AudioPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioPlugin.swift; sourceTree = "<group>"; };
-		D516BD15AD7D432491E104E2 /* AudioSpikePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioSpikePlugin.swift; sourceTree = "<group>"; };
 		8325A8CA4088476A8F571638 /* TinCanViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TinCanViewController.swift; sourceTree = "<group>"; };
+		6911DC3F67D4A54D6FF21276 /* AudioSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioSession.swift; sourceTree = "<group>"; };
+		3034C01DA3D67A22456E60E6 /* LockScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockScreen.swift; sourceTree = "<group>"; };
+		93838A15A9C5F3D8A2AD7072 /* Place.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Place.swift; sourceTree = "<group>"; };
+		52B9CFEAE0DEF6D75BF4BA4F /* Recovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Recovery.swift; sourceTree = "<group>"; };
+		80DDDF644EF3D7208B8FD08E /* Failure.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Failure.swift; sourceTree = "<group>"; };
+		270EA1C97AC01E7F67C24D78 /* Observers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Observers.swift; sourceTree = "<group>"; };
+		29659A9787032C39FCA3048F /* PlaceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaceTests.swift; sourceTree = "<group>"; };
+		481A76FCEB88DCCFE52FA2DB /* RecoveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoveryTests.swift; sourceTree = "<group>"; };
+		315A4C1274A0FA34D76E718E /* FailureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FailureTests.swift; sourceTree = "<group>"; };
+		B1BFA2AFEF054E554597FD62 /* AppTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -57,6 +77,7 @@
 			children = (
 				958DCC722DB07C7200EA8C5F /* debug.xcconfig */,
 				504EC3061FED79650016851F /* App */,
+				11D876EB246193B4671114BA /* AppTests */,
 				504EC3051FED79650016851F /* Products */,
 			);
 			sourceTree = "<group>";
@@ -65,6 +86,7 @@
 			isa = PBXGroup;
 			children = (
 				504EC3041FED79650016851F /* App.app */,
+				B1BFA2AFEF054E554597FD62 /* AppTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -83,10 +105,25 @@
 				5E71E2659C6C43C5A69F64DE /* AudioRecords.swift */,
 				262870D930D64DCD9D9C72E6 /* QueuePlayer.swift */,
 				5042292547924297ABB9D288 /* AudioPlugin.swift */,
-				D516BD15AD7D432491E104E2 /* AudioSpikePlugin.swift */,
 				8325A8CA4088476A8F571638 /* TinCanViewController.swift */,
+				6911DC3F67D4A54D6FF21276 /* AudioSession.swift */,
+				3034C01DA3D67A22456E60E6 /* LockScreen.swift */,
+				93838A15A9C5F3D8A2AD7072 /* Place.swift */,
+				52B9CFEAE0DEF6D75BF4BA4F /* Recovery.swift */,
+				80DDDF644EF3D7208B8FD08E /* Failure.swift */,
+				270EA1C97AC01E7F67C24D78 /* Observers.swift */,
 			);
 			path = App;
+			sourceTree = "<group>";
+		};
+		11D876EB246193B4671114BA /* AppTests */ = {
+			isa = PBXGroup;
+			children = (
+				29659A9787032C39FCA3048F /* PlaceTests.swift */,
+				481A76FCEB88DCCFE52FA2DB /* RecoveryTests.swift */,
+				315A4C1274A0FA34D76E718E /* FailureTests.swift */,
+			);
+			path = AppTests;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -111,6 +148,21 @@
 			productName = App;
 			productReference = 504EC3041FED79650016851F /* App.app */;
 			productType = "com.apple.product-type.application";
+		};
+		C468A3753AC4869BAE2E24C6 /* AppTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D8428777D86DF51197C0D8B4 /* Build configuration list for PBXNativeTarget "AppTests" */;
+			buildPhases = (
+				471BD66ADBF7C78471D45DF1 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = AppTests;
+			productName = AppTests;
+			productReference = B1BFA2AFEF054E554597FD62 /* AppTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
 		};
 /* End PBXNativeTarget section */
 
@@ -145,6 +197,7 @@
 			projectRoot = "";
 			targets = (
 				504EC3031FED79650016851F /* App */,
+				C468A3753AC4869BAE2E24C6 /* AppTests */,
 			);
 		};
 /* End PBXProject section */
@@ -174,8 +227,26 @@
 				83E5157139CF4074A7C2555E /* AudioRecords.swift in Sources */,
 				DEDBA9CE51C84260867BC7CC /* QueuePlayer.swift in Sources */,
 				0DC82E168AA041B4B8110086 /* AudioPlugin.swift in Sources */,
-				03985509227741DA8E179C8B /* AudioSpikePlugin.swift in Sources */,
 				9ED8E0009FF24D5EB849801B /* TinCanViewController.swift in Sources */,
+				02AA0FC86E0A72303F9F9194 /* AudioSession.swift in Sources */,
+				B4F7E6B415B29D9520F9E54C /* LockScreen.swift in Sources */,
+				6FF43CDD9D1E1C3336741678 /* Place.swift in Sources */,
+				E7691C565E28809AA6EB36EB /* Recovery.swift in Sources */,
+				13304254282E43C7FFA8D818 /* Failure.swift in Sources */,
+				C3DD5817D899712784BA0020 /* Observers.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		471BD66ADBF7C78471D45DF1 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6F838A89EB51613CA79EEAB6 /* Place.swift in Sources */,
+				DEB8EAD08C507A158527332F /* Recovery.swift in Sources */,
+				F6CA82622530980F9E828F42 /* Failure.swift in Sources */,
+				DC7FDA70100EDB04DF479313 /* PlaceTests.swift in Sources */,
+				16A85A2D1D67A5EA9482A3EA /* RecoveryTests.swift in Sources */,
+				E031803AEF5ABE825E05810D /* FailureTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -349,6 +420,36 @@
 			};
 			name = Release;
 		};
+		A0437BEB8E381DF7943FBA95 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.brandontramos.tincan.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = macosx;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		EC97A35F4F3C6B8369912E2D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.brandontramos.tincan.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = macosx;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -369,6 +470,15 @@
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
+		};
+		D8428777D86DF51197C0D8B4 /* Build configuration list for PBXNativeTarget "AppTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A0437BEB8E381DF7943FBA95 /* Debug */,
+				EC97A35F4F3C6B8369912E2D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
 		};
 /* End XCConfigurationList section */
 

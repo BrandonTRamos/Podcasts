@@ -1,4 +1,4 @@
-# Compiles the iPhone app, unsigned, on every pull request. Code from anyone's
+# Compiles the iPhone app, unsigned, and runs the Swift unit tests, on every pull request. Code from anyone's
 # fork runs here, so nothing here or in what it calls may name a secret or an
 # environment. Signed builds are iphone-release.yml, which pull requests can't start.
 name: iPhone
@@ -43,3 +43,23 @@ jobs:
             CODE_SIGNING_ALLOWED=NO
       - name: The app is what it should be
         run: scripts/iphone/check-app.sh "$RUNNER_TEMP/build/Build/Products/Release-iphoneos/App.app"
+
+  # The Swift that needs no iPhone: it is compiled for macOS and tested there,
+  # so this needs no web code, simulator or signing (docs/iphone/capacitor-and-swift.md).
+  test:
+    name: Swift tests
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Test
+        run: |
+          set -o pipefail
+          time xcodebuild test \
+            -project ios/App/App.xcodeproj -scheme AppTests \
+            -destination 'platform=macOS' \
+            -derivedDataPath "$RUNNER_TEMP/tests" | tee "$RUNNER_TEMP/tests.log"
+          # xcodebuild also passes when it finds no tests to run.
+          grep -Eq 'Executed [1-9][0-9]* tests?, with 0 failures' "$RUNNER_TEMP/tests.log"

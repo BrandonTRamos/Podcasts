@@ -41,9 +41,13 @@ import {
 } from '../services'
 import { createWebDownloads } from '../downloads'
 import { isInProgress, newestFirst } from '../episodes'
+import { createIphonePlayer } from '../iphonePlayer'
 import { createPlaybackLog, memoryText } from '../playbackLog'
 import { createWebPlayer } from '../player'
 import { wordMatcher } from '../../amplify/feeds/matchWords'
+import { FakeNativeBridge } from './fakeNativeBridge'
+
+export { FakeNativeBridge }
 
 const SESSION_KEY = 'fake-auth-session'
 
@@ -1379,6 +1383,32 @@ export function fakeWebServices({
     auth,
     data,
     player: createWebPlayer(audio, mediaSession, device.playbackLog),
+    device,
+    downloads: createWebDownloads(device, data),
+  }
+}
+
+/**
+ * The iPhone app's services, assembled over fakes as `iphoneServices.ts` does
+ * over the real ones. They open a page on the native bridge, so building them
+ * again over the same one is that page loaded again.
+ */
+export function fakeIphoneServices({
+  auth,
+  data,
+  native = new FakeNativeBridge(),
+  device = new FakeDevice(),
+}: {
+  auth: AuthService
+  data: DataApi
+  native?: FakeNativeBridge
+  device?: BrowserDevice
+}): Services {
+  const bridge = native.openPage()
+  return {
+    auth,
+    data,
+    player: createIphonePlayer(bridge.audio, device.playbackLog),
     device,
     downloads: createWebDownloads(device, data),
   }

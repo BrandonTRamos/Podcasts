@@ -155,14 +155,20 @@ npm run sync:iphone    # the same, then copied into ios/ (works on Linux)
 
 ### Native code
 
+JavaScript reaches native code only through the native bridge (`src/native/bridge.ts`). `src/iphoneServices.ts` builds the iPhone app's services on it, and the web app's build has none of it. Each part of the bridge has its own file there, its own Swift plugin, and its own fake beside `src/test/fakeNativeBridge.ts`.
+
+- **The iPhone's player** (`src/iphonePlayer.ts`) takes what native code reports as the truth. It shows a control's effect at once, and passes over reports from before that command. iOS can end the web process alone: the page then loads again, and joins the player that is already playing.
+- **Every episode is streamed, for now.** The iPhone app's downloads are still the web app's, which native code can't play, so **an episode downloaded in the iPhone app doesn't play offline**. Ticket 13 changes this.
+- **An episode at an `http://` address** is asked for over `https://`. iOS refuses plain `http`, and browsers do the same for audio on an `https` page. A host with no `https` shows the message that the file can't be played. Why is in `docs/iphone/native-audio.md`.
+- **The queue needs JavaScript, for now.** If an episode ends while the phone is locked, playback stops there. The episode is marked played, and the next one starts, when the app is next opened. Tickets 10 and 11 change this.
+
 The Swift is in `ios/App/App/`, and only the cloud builds compile it.
 
-- `QueuePlayer.swift` plays a queue with Apple's queue player and moves on by itself. `AudioPlugin.swift` lets JavaScript call it. The app may play in the background (`UIBackgroundModes` in `Info.plist`).
-- `AudioRecords.swift` writes what the app and the player do, as it happens, to a file on the phone. JavaScript can't write records of its own, but the test screen gives the name of each check to record, and can clear the file (`AudioSpikePlugin.swift`). Normal use adds to the file too: each launch, and each time the app's state changes or the phone locks or unlocks. Nothing limits its size yet.
+- `QueuePlayer.swift` plays the episode, and `AudioPlugin.swift` lets JavaScript call it. `AudioSession.swift` is the app's use of the phone's audio, and `LockScreen.swift` the controls there. The app may play in the background (`UIBackgroundModes` in `Info.plist`).
+- When a stream drops, native code loads it again from where it was, without JavaScript. `Recovery.swift` decides when, and when to give up. `Place.swift` keeps the episode's place meanwhile. `Failure.swift` tells a network failure from a file that can't be played, and describes it without its address.
+- `AudioRecords.swift` writes what the app and the player do, as it happens, to a file on the phone. Nothing shows it or limits its size yet (ticket 06).
 - `TinCanViewController.swift` registers the plugins. Capacitor does not find ones in the app by itself.
-- A new Swift file is compiled only once `ios/App/App.xcodeproj/project.pbxproj` lists it, in four places. Copy what it has for `QueuePlayer.swift`, with new IDs.
-
-**Temporary**: the iPhone app has an **Audio test** button, which opens ticket 02's test screen. Its checks are done: the results are in `.scratch/tincan-iphone-app/issues/02-native-audio-spike.md` and ADR 2. Ticket 05 replaces the normal web player in the iPhone app with a native one, and removes the test screen. How to remove it is in `src/audioSpike/index.tsx`. The web app has none of it.
+- `ios/App/AppTests/` has the unit tests. How they run, and how to add a Swift file or a test, is in `docs/iphone/capacitor-and-swift.md`.
 
 Notes for agents, with what the owner's iPhone did and how to run a check on it, are in [`docs/iphone/`](docs/iphone/README.md).
 
@@ -170,7 +176,7 @@ Notes for agents, with what the owner's iPhone did and how to run a check on it,
 
 | Workflow | Runs on | Does |
 | --- | --- | --- |
-| `iphone.yml` | every pull request | Compiles the app unsigned, and checks its name, bundle ID, device, minimum iOS, icon, background audio and contents. Uses no secrets and no environment. |
+| `iphone.yml` | every pull request | Compiles the app unsigned, and checks its name, bundle ID, device, minimum iOS, icon, background audio and contents. Also runs the Swift unit tests. Uses no secrets and no environment. |
 | `iphone-release.yml` | push to `main`; the 1st and 15th of each month; by hand, from `main` or a `ticket/*` branch | Signs the app and uploads it to TestFlight. |
 | `iphone-web.yml` | called by both | Builds and syncs the web code on Linux, and hands the result over. |
 

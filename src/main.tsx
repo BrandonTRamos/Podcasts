@@ -32,18 +32,16 @@ if (import.meta.env.PROD && !IS_IPHONE_APP && 'serviceWorker' in navigator) {
   })
 }
 
-// Ticket 02's audio test screen, in the iPhone app alone: see src/audioSpike/ to remove it. It has the
-// page to itself, so that no web audio runs beside the native audio it tests.
-// The mode is checked here and not with IS_IPHONE_APP, which would leave the screen in the web app's build.
-const showsAudioSpike = import.meta.env.MODE === 'iphone' && window.location.search === '?audio-test'
-if (import.meta.env.MODE === 'iphone') {
-  void import('./audioSpike').then((spike) =>
-    showsAudioSpike ? spike.showAudioSpike(root, outputs) : spike.addAudioSpikeButton(),
+// The mode is checked here and not with IS_IPHONE_APP, which would leave native code's half in the web app's build.
+if (import.meta.env.MODE === 'iphone' && outputs) {
+  Amplify.configure(outputs)
+  void import('./iphoneServices').then(({ iphoneServices }) =>
+    root.render(
+      <StrictMode>
+        <App services={iphoneServices()} />
+      </StrictMode>,
+    ),
   )
-}
-
-if (showsAudioSpike) {
-  // Shown above.
 } else if (outputs) {
   Amplify.configure(outputs)
   claimPlaybackAudioSession()
