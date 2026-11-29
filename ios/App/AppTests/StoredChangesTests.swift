@@ -27,6 +27,18 @@ final class StoredChangesTests: XCTestCase {
         )
     }
 
+    private func addFinished(_ position: Double, _ episode: String, to changes: StoredChanges, after seconds: Double) {
+        changes.addFinished(
+            position, episodeId: episode, podcastId: "podcast of \(episode)", at: noon.addingTimeInterval(seconds)
+        )
+    }
+
+    private func addTaken(_ episode: String, to changes: StoredChanges, after seconds: Double = 0) {
+        changes.addTaken(
+            episodeId: episode, podcastId: "podcast of \(episode)", at: noon.addingTimeInterval(seconds)
+        )
+    }
+
     /// Adds this to the end of the file, as it is.
     private func append(_ text: String, to file: URL) throws {
         let handle = try FileHandle(forWritingTo: file)
@@ -65,6 +77,106 @@ final class StoredChangesTests: XCTestCase {
         XCTAssertEqual(change["podcastId"] as? String, "podcast of a")
         XCTAssertEqual(change["position"] as? Double, 750.123456789012)
         XCTAssertEqual(change["at"] as? Int, 1_794_657_601_500)
+    }
+
+    func testReadsWhatEveryEarlierVersionStored() throws {
+        let file = newFile()
+        try FileManager.default.createDirectory(
+            at: file.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        // As ticket 09's builds wrote it: never change this line.
+        let line = """
+        {"id":"0B5E8F4C-6C0B-4B39-9E0E-6A1C1C0F5A11","at":1794657600000,"kind":"position","episodeId":"a",\
+        "podcastId":"podcast of a","position":750.25}
+        """
+        try Data("\n\(line)\n\n".utf8).write(to: file)
+        let changes = store(file)
+        addTaken("b", to: changes)
+
+        XCTAssertEqual(try given(changes), ["a position 750.25", "b taken"])
+        XCTAssertEqual(try given(store(file)), ["a position 750.25", "b taken"])
+        XCTAssertEqual(reported, [])
+    }
+
+    func testStoresWhatFinishedAndWhatWasTakenInOrderWithTheirTimes() throws {
+        let file = newFile()
+        let changes = store(file)
+        add(3590, in: "a", to: changes)
+        addFinished(3600.5, "a", to: changes, after: 10.25)
+        addTaken("b", to: changes, after: 10.5)
+        add(5, in: "b", to: changes, after: 15)
+        addFinished(60, "b", to: changes, after: 70)
+
+        let read = try store(file).read()
+        XCTAssertEqual(try given(store(file)), [
+            "a position 3590.0", "a finished 3600.5", "b taken", "b position 5.0", "b finished 60.0"
+        ])
+        XCTAssertEqual(read.compactMap { $0["at"] as? Int }, [0, 10_250, 10_500, 15_000, 70_000].map {
+            1_794_657_600_000 + $0
+        })
+        XCTAssertEqual(read.compactMap { $0["podcastId"] as? String }, [
+            "podcast of a", "podcast of a", "podcast of b", "podcast of b", "podcast of b"
+        ])
+    }
+
+    func testKeepsAnEndThoughTheEpisodeIsMovedAndPlayedAgainAfterIt() throws {
+        let file = newFile()
+        let changes = store(file)
+        addFinished(60, "a", to: changes, after: 0)
+        add(30, in: "a", to: changes, after: 1)
+        add(0, in: "a", to: changes, after: 2)
+        addFinished(60, "a", to: changes, after: 62)
+        add(10, in: "a", to: changes, after: 72)
+
+        XCTAssertEqual(try given(store(file)), [
+            "a finished 60.0", "a position 0.0", "a finished 60.0", "a position 10.0"
+        ])
+    }
+
+    /// Otherwise, one sent after a later one to the same episode would lose to it.
+    func testIsNeverMadeBeforeAnEarlierChangeToTheSameEpisode() throws {
+        let file = newFile()
+        let changes = store(file)
+        add(3590, in: "a", to: changes, after: 10)
+        add(5, in: "b", to: changes, after: 20)
+        // It was heard of late, or the phone's clock has been put back.
+        addFinished(3600, "a", to: changes, after: 8)
+        addTaken("c", to: changes, after: 9)
+        func times(_ changes: StoredChanges) throws -> [Int] {
+            try changes.read().compactMap { $0["at"] as? Int }.map { ($0 - 1_794_657_600_000) / 1000 }
+        }
+        XCTAssertEqual(try times(changes), [10, 20, 10, 9])
+
+        // The backend can have what has been removed, and what an earlier run stored can still be here.
+        try changes.remove(Set(ids(changes).prefix(2)))
+        addTaken("b", to: changes, after: 15)
+        XCTAssertEqual(try times(changes), [10, 9, 20])
+        let next = store(file)
+        addTaken("a", to: next, after: 5)
+        XCTAssertEqual(try times(next), [10, 9, 20, 10])
+    }
+
+    func testTellsWhatWasTakenEvenByAnEarlierRunOfTheAppButForWhatIsKnown() throws {
+        let file = newFile()
+        let earlier = store(file)
+        addTaken("a", to: earlier)
+        addFinished(60, "a", to: earlier, after: 1)
+        addTaken("b", to: earlier)
+        add(5, in: "b", to: earlier)
+        let first = try XCTUnwrap(try ids(earlier).first)
+
+        // The first thing that it is asked.
+        XCTAssertEqual(store(file).taken(except: []), ["a", "b"])
+        let changes = store(file)
+        addTaken("c", to: changes)
+        XCTAssertEqual(changes.taken(except: [first, "unknown"]), ["b", "c"])
+        // Taken again since.
+        addTaken("a", to: changes)
+        XCTAssertEqual(changes.taken(except: [first]), ["a", "b", "c"])
+
+        // The backend has them.
+        try changes.remove(Set(ids(changes)))
+        XCTAssertEqual(changes.taken(except: []), [])
     }
 
     func testAPlaceReplacesOnlyTheOneDirectlyBeforeItInTheSameEpisode() throws {
@@ -126,13 +238,19 @@ final class StoredChangesTests: XCTestCase {
         let file = newFile()
         let changes = store(file)
         add(1, in: "a", to: changes)
+        addFinished(60, "a", to: changes, after: 1)
+        addTaken("a", to: changes, after: 2)
         add(2, in: "b", to: changes)
+        addFinished(60, "b", to: changes, after: 1)
+        addTaken("b", to: changes, after: 2)
 
         try changes.forget(podcastId: "podcast of a")
-        XCTAssertEqual(try given(store(file)), ["b position 2.0"])
+        XCTAssertEqual(try given(store(file)), ["b position 2.0", "b finished 60.0", "b taken"])
+        XCTAssertEqual(changes.taken(except: []), ["b"])
 
         try changes.forget(podcastId: nil)
         XCTAssertEqual(try given(store(file)), [])
+        XCTAssertEqual(changes.taken(except: []), [])
         add(3, in: "c", to: changes)
         XCTAssertEqual(try given(store(file)), ["c position 3.0"])
     }

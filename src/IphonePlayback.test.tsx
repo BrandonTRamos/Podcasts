@@ -428,7 +428,7 @@ describe('the end of an episode', () => {
     await playTo(app, 2000)
     await act(async () => app.audio.playToEnd())
     expect(app.audio.loaded).toMatchObject({ status: 'paused', position: 2712 })
-    expect(app.audio.events).toEqual([])
+    expect(app.native.changes.stored).toEqual([])
     expect(app.data.stateWrites().filter((write) => write.played)).toEqual([{ positionSeconds: 2712, played: true }])
 
     await press(app.user, 'Play')

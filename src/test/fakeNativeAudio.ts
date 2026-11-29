@@ -1,14 +1,12 @@
-import type { NativeAudio, NativeAudioState, NativeEvent, NativeLoaded, QueuedEpisode } from '../native/audio'
-import type { FakeNativeChanges } from './fakeNativeChanges'
+import type { NativeAudio, NativeAudioState, NativeLoaded, QueuedEpisode } from '../native/audio'
+import type { FakeNativeChanges, NewChange } from './fakeNativeChanges'
 import type { SkipSeconds } from '../services'
-
-type NewEvent = NativeEvent extends infer Event ? (Event extends NativeEvent ? Omit<Event, 'id' | 'at'> : never) : never
-let eventsMade = 0
 
 /**
  * Stands in for `AudioPlugin.swift` and the player behind it. Answers a tick
- * later, as native code does. It stores the place wherever it plays to, as if
- * it were always time to.
+ * later, as native code does. It stores each episode that finishes or is taken
+ * from the queue, and the place wherever it plays to, as if it were always
+ * time to.
  */
 export class FakeNativeAudio {
   /** What is loaded, or null. */
@@ -17,8 +15,6 @@ export class FakeNativeAudio {
   queue: QueuedEpisode[] = []
   /** Each queue that native code was given, oldest first. */
   readonly queuesGiven: QueuedEpisode[][] = []
-  /** What JavaScript has not said that it has handled. */
-  events: NativeEvent[] = []
   /** Where the stored copy is that native code was last told of, for what is loaded. */
   localCopy: string | null = null
   speed = 1
@@ -34,6 +30,7 @@ export class FakeNativeAudio {
   readonly #changes: FakeNativeChanges
   /** The place as last stored, or as loaded or adopted. */
   #storedPlace = 0
+  #eventsStored = 0
 
   constructor(changes: FakeNativeChanges) {
     this.#changes = changes
@@ -93,14 +90,10 @@ export class FakeNativeAudio {
       setQueue: ({ command: id, queue, known }) =>
         command('setQueue', id, () => {
           this.queuesGiven.push(queue)
-          const unknown = this.events.filter((event) => event.kind === 'taken' && !known.includes(event.id))
+          const unknown = this.#changes.stored.filter((change) => change.kind === 'taken' && !known.includes(change.id))
           this.queue = queue.filter(({ episode }) => !unknown.some(({ episodeId }) => episodeId === episode.id))
         }),
       next: ({ command: id }) => command('next', id, () => this.#moveOn()),
-      eventsHandled: ({ command: id, ids }) =>
-        command('eventsHandled', id, () => {
-          this.events = ids ? this.events.filter((event) => !ids.includes(event.id)) : []
-        }),
       getState: async () => (page.open ? this.#state() : gone()),
       onState: (listener) => {
         this.#listeners.add(listener)
@@ -161,8 +154,14 @@ export class FakeNativeAudio {
     const position = this.loaded.duration ?? 0
     this.#storedPlace = position
     this.#change({ status: 'paused', position })
-    this.#happened({ kind: 'finished', episodeId, podcastId, position })
+    this.#store({ kind: 'finished', at: Date.now(), episodeId, podcastId, position })
     this.#moveOn()
+    this.#report({})
+  }
+
+  /** Native code only now hears that this episode had ended, just before another was loaded. */
+  hearOfEnd({ id: episodeId, podcastId }: { id: string; podcastId: string }, position: number) {
+    this.#store({ kind: 'finished', at: Date.now(), episodeId, podcastId, position })
     this.#report({})
   }
 
@@ -185,7 +184,7 @@ export class FakeNativeAudio {
   /** A state from before the latest command arrives late. */
   reportLate(state: Partial<NativeLoaded>) {
     if (!this.loaded) throw new Error('Nothing is loaded')
-    const late = { command: 'an earlier command', loaded: { ...this.loaded, ...state }, events: [] }
+    const late = { command: 'an earlier command', loaded: { ...this.loaded, ...state }, eventsStored: this.#eventsStored }
     this.#listeners.forEach((listener) => listener(late))
   }
 
@@ -213,15 +212,17 @@ export class FakeNativeAudio {
     for (;;) {
       const next = this.queue.shift()
       if (!next) return false
-      this.#happened({ kind: 'taken', episodeId: next.episode.id, podcastId: next.episode.podcastId })
+      const { id: episodeId, podcastId } = next.episode
+      this.#store({ kind: 'taken', at: Date.now(), episodeId, podcastId })
       if (next.episode.id === this.loaded?.episode.id) continue
       this.#load(next, true)
       return true
     }
   }
 
-  #happened(event: NewEvent) {
-    this.events.push({ ...event, id: `event-${++eventsMade}`, at: Date.now() })
+  #store(event: Exclude<NewChange, { kind: 'position' }>) {
+    this.#changes.store(event)
+    this.#eventsStored++
   }
 
   /** Stores the place, if it has moved. Nothing is stored for a failed episode. */
@@ -246,6 +247,6 @@ export class FakeNativeAudio {
   }
 
   #state(): NativeAudioState {
-    return { command: this.#command, loaded: this.loaded ? { ...this.loaded } : undefined, events: [...this.events] }
+    return { command: this.#command, loaded: this.loaded ? { ...this.loaded } : undefined, eventsStored: this.#eventsStored }
   }
 }

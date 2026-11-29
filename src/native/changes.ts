@@ -23,7 +23,7 @@ export interface StoredChanges {
  * `AnyStoredChange`, and whatever else it needs (`docs/iphone/listening-changes.md`).
  * A kind that JavaScript doesn't know is left stored.
  */
-export type StoredChange = StoredPosition
+export type StoredChange = StoredPosition | EpisodeFinished | EpisodeTaken
 
 interface AnyStoredChange {
   /** Unlike any other change's, whichever run of the app stored it. */
@@ -39,4 +39,16 @@ export interface StoredPosition extends AnyStoredChange {
   kind: 'position'
   /** Seconds from the start. */
   position: number
+}
+
+/** The episode played to its end, which was here. */
+export interface EpisodeFinished extends AnyStoredChange {
+  kind: 'finished'
+  /** Seconds from the start. */
+  position: number
+}
+
+/** Native code took the episode from the queue, as it started it or passed it over. */
+export interface EpisodeTaken extends AnyStoredChange {
+  kind: 'taken'
 }

@@ -133,4 +133,84 @@ final class PlaceTests: XCTestCase {
         place.lostFile()
         XCTAssertNil(place.takeChange())
     }
+
+    // MARK: - What an end means
+
+    func testAnEndThatItPlayedToIsOne() {
+        var place = Place(at: 3590)
+        place.played(to: 3590.02, at: noon)
+        place.played(to: 3590.52, at: after(0.5))
+        XCTAssertEqual(place.end(at: after(10), length: 3600), .here)
+        // However the player's pause and its end are told of.
+        place.stay(at: 3600)
+        XCTAssertEqual(place.end(at: after(10), length: nil), .here)
+    }
+
+    func testAnEndWithNothingPlayedIsNotOne() {
+        // Its file is shorter than the one that the place is from, so the player is put at its end.
+        var place = Place(at: 1690)
+        XCTAssertEqual(place.end(at: noon, length: 1671), .unplayed)
+        place.played(to: 1671, at: noon)
+        place.played(to: 1671.02, at: after(0.1))
+        XCTAssertEqual(place.end(at: after(0.2), length: 1671), .unplayed)
+        place.stay(at: 1671.02)
+        XCTAssertEqual(place.end(at: after(0.2), length: nil), .unplayed)
+    }
+
+    func testAnEndWithNothingPlayedInAFileLoadedAfreshIsNotOne() {
+        var place = Place(at: 0)
+        place.played(to: 1, at: noon)
+        place.played(to: 1690, at: after(1689))
+        XCTAssertEqual(place.fit, .known)
+        place.lostFile()
+        XCTAssertEqual(place.end(at: after(1700), length: 1671), .unplayed)
+    }
+
+    func testAnEndIsOneIfItEndsAtOnceAgainAfterItWasBroughtBack() {
+        var place = Place(at: 1690)
+        let move = place.move(to: 1685, fit: .broughtBack, at: noon)
+        XCTAssertTrue(place.arrived(move))
+        XCTAssertEqual(place.end(at: after(1), length: nil), .here)
+
+        // Put somewhere else since, it is asked of that place.
+        let next = place.move(to: 1700, at: after(2))
+        XCTAssertTrue(place.arrived(next))
+        XCTAssertEqual(place.end(at: after(3), length: nil), .unplayed)
+    }
+
+    func testAnEndIsOneIfTheListenerMovedThere() {
+        var place = Place(at: 0)
+        let move = place.move(to: 3600, fit: .known, at: noon)
+        // Told of before the move was.
+        XCTAssertEqual(place.end(at: after(0.1), length: 3600), .here)
+        XCTAssertTrue(place.arrived(move))
+        XCTAssertEqual(place.end(at: after(0.1), length: 3600), .here)
+    }
+
+    func testAnEndIsStillOneIfItWasMovedFromThereBeforeItWasToldOf() {
+        var place = Place(at: 0)
+        place.played(to: 3599, at: noon)
+        place.played(to: 3599.5, at: after(0.5))
+        // At 0.75, it ended. Skipped back twice.
+        _ = place.move(to: 3584.5, fit: .known, at: after(1))
+        _ = place.move(to: 3569.5, fit: .known, at: after(2))
+        XCTAssertEqual(place.end(at: after(0.75), length: 3600), .since(3599.5))
+        XCTAssertEqual(place.position(player: 3600), 3569.5)
+    }
+
+    func testAnEndIsNotOneIfItHadAlreadyBeenMovedElsewhere() {
+        var place = Place(at: 0)
+        place.played(to: 3599, at: noon)
+        place.played(to: 3599.5, at: after(0.5))
+        _ = place.move(to: 600, fit: .known, at: after(1))
+        // It played on to its end before the player moved.
+        XCTAssertEqual(place.end(at: after(1.1), length: 3600), .elsewhere)
+        XCTAssertEqual(place.end(at: after(1.1), length: nil), .elsewhere)
+    }
+
+    func testAnEndWithNothingPlayedIsNotOneThoughItWasMovedSince() {
+        var place = Place(at: 1690)
+        _ = place.move(to: 600, fit: .known, at: after(1))
+        XCTAssertEqual(place.end(at: noon, length: 1671), .elsewhere)
+    }
 }

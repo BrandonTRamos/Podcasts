@@ -20,6 +20,8 @@ final class StoredChanges {
         var position: Double?
 
         static let position = "position"
+        static let finished = "finished"
+        static let taken = "taken"
 
         /// This is all that is left to know once it has followed the other directly.
         func replaces(_ other: Change) -> Bool {
@@ -40,6 +42,8 @@ final class StoredChanges {
     private let file: URL
     /// Every change, oldest first, once the file has been read. Until then, those made since, to go after them.
     private var entries: [Entry] = []
+    /// When each episode's latest change was made, by its ID, of those read or made in this run.
+    private var latest: [String: Int] = [:]
     /// The file has been read. One that can't be, as before the phone is first unlocked, is not an empty one.
     private var isRead = false
     /// The file still has changes that were to be removed.
@@ -58,10 +62,24 @@ final class StoredChanges {
 
     /// The listener's place in the episode got here at this time.
     func addPosition(_ position: Double, episodeId: String, podcastId: String, at: Date) {
-        add(Change(
-            id: UUID().uuidString, at: Int((at.timeIntervalSince1970 * 1000).rounded()), kind: Change.position,
-            episodeId: episodeId, podcastId: podcastId, position: position
-        ))
+        add(Change.position, position, episodeId: episodeId, podcastId: podcastId, at: at)
+    }
+
+    /// The episode played to its end, which was here, at this time.
+    func addFinished(_ position: Double, episodeId: String, podcastId: String, at: Date) {
+        add(Change.finished, position, episodeId: episodeId, podcastId: podcastId, at: at)
+    }
+
+    /// The episode was taken from the queue, to play it or to pass it over, at this time.
+    func addTaken(episodeId: String, podcastId: String, at: Date) {
+        add(Change.taken, nil, episodeId: episodeId, podcastId: podcastId, at: at)
+    }
+
+    /// The episodes that were taken from the queue, by any change still stored but these, by their IDs. An earlier
+    /// run of the app can have stored some. If they can't be read, only those taken in this run are known.
+    func taken(except known: Set<String>) -> Set<String> {
+        try? orReport("listening changes not read") { try readFile() }
+        return Set(entries.map(\.change).filter { $0.kind == Change.taken && !known.contains($0.id) }.map(\.episodeId))
     }
 
     /// Every change, oldest first, as JavaScript is given it.
@@ -89,21 +107,29 @@ final class StoredChanges {
                 // Even if they can't be read.
                 isRead = true
                 entries = []
+                latest = [:]
                 hasRemoved = true
                 try writeAfresh()
             }
         }
     }
 
-    private func add(_ change: Change) {
+    /// It is never made before one already made to the same episode. Sent to the backend after a later one, even one
+    /// to another field, it would lose to it. An end can be heard of late, and the phone's clock can be put back.
+    private func add(_ kind: String, _ position: Double?, episodeId: String, podcastId: String, at date: Date) {
+        // First, for the times in it. If it can't be read, the change waits here, as one that can't be written does.
+        try? orReport("listening changes not read") { try readFile() }
+        let at = Int((date.timeIntervalSince1970 * 1000).rounded())
+        let change = Change(
+            id: UUID().uuidString, at: max(at, latest[episodeId] ?? at), kind: kind,
+            episodeId: episodeId, podcastId: podcastId, position: position
+        )
         do {
             insert(Entry(change: change, line: try JSONEncoder().encode(change), isWritten: false))
-            // If the file can't be read, the change waits here, as one that can't be written does.
-            try readFile()
-            write()
         } catch {
-            failed("listening changes not read", error)
+            failed("a listening change was not made", error)
         }
+        if isRead { write() }
     }
 
     private func orReport(_ what: StaticString, _ action: () throws -> Void) throws {
@@ -121,8 +147,10 @@ final class StoredChanges {
     }
 
     private func insert(_ entry: Entry) {
-        if let last = entries.last, entry.change.replaces(last.change) { entries.removeLast() }
+        let change = entry.change
+        if let last = entries.last, change.replaces(last.change) { entries.removeLast() }
         entries.append(entry)
+        latest[change.episodeId] = max(change.at, latest[change.episodeId] ?? change.at)
     }
 
     private func keep(_ isKept: (Change) -> Bool) throws {

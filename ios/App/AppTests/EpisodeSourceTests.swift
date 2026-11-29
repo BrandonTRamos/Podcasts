@@ -44,27 +44,26 @@ final class EpisodeSourceTests: XCTestCase {
         XCTAssertTrue(source.shouldChange(to: another))
     }
 
-    func testThePlaceIsKeptAsItIsUnlessItIsPastTheCopysEnd() {
-        var source = EpisodeSource(stream: stream)
-        _ = source.choose(copy: copy)
-        XCTAssertEqual(source.place(1500, length: 1671), 1500)
-        XCTAssertEqual(source.place(1670.9, length: 1671), 1670.9)
-        // It was in the last seconds of a stream that is 28 s longer.
-        XCTAssertEqual(source.place(1690, length: 1671), 1666)
-        XCTAssertEqual(source.place(1671, length: 1671), 1666)
-        XCTAssertEqual(source.place(10, length: 3), 0)
+    func testThePlaceIsKeptAsItIsUnlessItIsAtOrPastTheFilesEnd() {
+        XCTAssertEqual(EpisodeSource.place(1500, length: 1671), 1500)
+        XCTAssertEqual(EpisodeSource.place(1670.9, length: 1671), 1670.9)
+        // It was in the last seconds of a file that is 28 s longer.
+        XCTAssertEqual(EpisodeSource.place(1690, length: 1671), 1666)
+        XCTAssertEqual(EpisodeSource.place(1671, length: 1671), 1666)
+        XCTAssertEqual(EpisodeSource.place(10, length: 3), 0)
     }
 
     func testThePlaceIsKeptIfTheLengthIsNotKnown() {
-        var source = EpisodeSource(stream: stream)
-        _ = source.choose(copy: copy)
-        XCTAssertEqual(source.place(1690, length: .nan), 1690)
-        XCTAssertEqual(source.place(1690, length: 0), 1690)
+        XCTAssertEqual(EpisodeSource.place(1690, length: .nan), 1690)
+        XCTAssertEqual(EpisodeSource.place(1690, length: .infinity), 1690)
+        XCTAssertEqual(EpisodeSource.place(1690, length: 0), 1690)
     }
 
-    func testAStreamsPlaceIsLeftAlone() {
-        var source = EpisodeSource(stream: stream)
-        _ = source.choose(copy: nil)
-        XCTAssertEqual(source.place(1690, length: 1671), 1690)
+    func testAPlaceWhereTheFileEndedAtOnceIsBroughtBackWhateverItsLength() {
+        // Its length wasn't known, or was a guess that was too long.
+        XCTAssertEqual(EpisodeSource.broughtBack(1690, length: .nan), 1685)
+        XCTAssertEqual(EpisodeSource.broughtBack(1690, length: 3400), 1685)
+        XCTAssertEqual(EpisodeSource.broughtBack(1690, length: 1671), 1666)
+        XCTAssertEqual(EpisodeSource.broughtBack(2, length: 1671), 0)
     }
 }

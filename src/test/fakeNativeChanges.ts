@@ -1,6 +1,6 @@
 import type { NativeChanges, StoredChange } from '../native/changes'
 
-type NewChange = StoredChange extends infer Change ? (Change extends StoredChange ? Omit<Change, 'id'> : never) : never
+export type NewChange = StoredChange extends infer Change ? (Change extends StoredChange ? Omit<Change, 'id'> : never) : never
 
 /** Stands in for `ChangesPlugin.swift` and the file behind it, which outlasts the app. Answers a tick later, as native code does. */
 export class FakeNativeChanges {

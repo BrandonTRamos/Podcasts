@@ -3,8 +3,9 @@ import type { PlayableEpisode, SkipSeconds } from '../services'
 /**
  * Native audio (`AudioPlugin.swift`). It plays on while JavaScript is stopped
  * or its page is loaded again, so what it reports is the truth, and not what
- * JavaScript last asked of it. It stores the listener's place as it moves, as
- * listening changes (`changes.ts`). JavaScript never saves one of its own.
+ * JavaScript last asked of it. It stores the listener's place as it moves, and
+ * each episode that finishes or is taken from the queue, as listening changes
+ * (`changes.ts`). JavaScript never saves a place of its own.
  *
  * Commands are done in the order given. Each answers with the state once it
  * has been taken up, which for a seek may be before the audio has moved: the
@@ -35,10 +36,11 @@ export interface NativeAudio {
   stop(options: Command): Promise<NativeAudioState>
   /**
    * The upcoming queue, in the order it is to play, in place of the one
-   * before. Native code moves on through it by itself, and says so in an
-   * event. `known` names the events that this queue takes account of. Native
-   * code leaves out of it any episode that another event says was taken, so
-   * one given late can't bring that back.
+   * before. Native code moves on through it by itself, and stores each episode
+   * that it takes. `known` has the IDs of those changes that this queue takes
+   * account of. Native code leaves out of it any episode that another one still
+   * stored says was taken, even by an earlier run of the app. So a queue given
+   * late can't bring that back.
    *
    * To be given only once everything stored has been taken
    * (`NativeChanges.read`), or where an episode starts could be out of date.
@@ -46,8 +48,6 @@ export interface NativeAudio {
   setQueue(options: Command & { queue: QueuedEpisode[]; known: string[] }): Promise<NativeAudioState>
   /** Plays the next queued episode, other than the one loaded, in its place. Does nothing if there is none. */
   next(options: Command): Promise<NativeAudioState>
-  /** The backend has what these events changed, by their IDs, so they can be forgotten. With no IDs, all are. */
-  eventsHandled(options: Command & { ids?: string[] }): Promise<NativeAudioState>
   getState(): Promise<NativeAudioState>
   /**
    * Calls the listener as the state changes, and about twice a second while
@@ -76,8 +76,9 @@ export interface QueuedEpisode extends Copy {
 
 /**
  * Which of an episode's files to play: its stored copy, or its stream if it
- * has none. The place in the episode is kept, but for one past a shorter
- * stored copy's end: it is brought back a little before that end, once played.
+ * has none. The place in the episode is kept, but for one from another file
+ * that is at or past this one's end: it is brought back a little before that
+ * end, once played.
  */
 export interface Copy {
   /**
@@ -94,34 +95,12 @@ export interface NativeAudioState {
   command?: string
   /** Missing when nothing is loaded. */
   loaded?: NativeLoaded
-  /** Oldest first: every event since the app started that has not been said to be handled. */
-  events: NativeEvent[]
-}
-
-/**
- * Something that native code did by itself, for JavaScript to deal with. It is
- * kept for a page that joins later, but doesn't outlast the app (ticket 11).
- */
-export type NativeEvent = EpisodeFinished | EpisodeTaken
-
-interface AnyNativeEvent {
-  /** Unlike any other event's, whichever run of the app it was in. */
-  id: string
-  /** When it happened, in whole milliseconds since 1970, by the phone's clock. */
-  at: number
-  episodeId: string
-  podcastId: string
-}
-
-/** The episode played to its end, which was here, in seconds. */
-export interface EpisodeFinished extends AnyNativeEvent {
-  kind: 'finished'
-  position: number
-}
-
-/** Native code took the episode from the queue, to play it or to pass it over. */
-export interface EpisodeTaken extends AnyNativeEvent {
-  kind: 'taken'
+  /**
+   * How many episodes native code has stored as finished, or as taken from the
+   * queue, since the app started. When this changes, there is a new one to take
+   * (`NativeChanges.read`).
+   */
+  eventsStored: number
 }
 
 export interface NativeLoaded {
