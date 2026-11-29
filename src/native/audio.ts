@@ -58,7 +58,7 @@ export interface NativeAudio {
    * To be given only once everything stored has been taken
    * (`NativeChanges.read`), or where an episode starts could be out of date.
    */
-  setQueue(options: Command & { queue: QueuedEpisode[]; known: string[] }): Promise<NativeAudioState>
+  setQueue(options: Command & { queue: NativeUpcomingEpisode[]; known: string[] }): Promise<NativeAudioState>
   /** Plays the next queued episode, other than the one loaded, in its place. Does nothing if there is none. */
   next(options: ForEpisode): Promise<NativeAudioState>
   getState(): Promise<NativeAudioState>
@@ -89,7 +89,7 @@ export interface ForEpisode extends Command {
 }
 
 /** An episode in the queue that native code holds, as it would be given to `load`. */
-export interface QueuedEpisode extends Copy {
+export interface NativeUpcomingEpisode extends Copy {
   episode: PlayableEpisode
   /** Where to start it, in seconds. */
   position: number

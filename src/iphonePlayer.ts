@@ -11,7 +11,7 @@ import {
   storeSkip,
   storeSpeed,
   toSpeedStep,
-} from './player'
+} from './playerSettings'
 import type {
   LoadedState,
   PlayableEpisode,
@@ -93,7 +93,7 @@ export function createIphonePlayer(
   /** The stored changes that this app has been given, by their IDs. */
   let given = new Set<string>()
   /** Those of them that say what was taken from the queue: the queue that the app then tells takes account of them. */
-  let known = new Set<string>()
+  let knownTaken = new Set<string>()
   /** What native code last said of how many finished or taken episodes it has stored. */
   let finishedOrTaken = 0
   /** Those of the changes, and of any app's before it, that the backend has answered: they are to be removed from the phone. */
@@ -245,19 +245,27 @@ export function createIphonePlayer(
 
   /** Gives the app a stored change. A kind that only a later version of the app knows, since replaced by this one, stays stored. */
   function give(change: StoredChange, to: PlayerApp) {
-    const { id, kind, episodeId, podcastId } = change
+    const { id, episodeId, podcastId } = change
     const episode = { id: episodeId, podcastId }
     const changedAt = new Date(change.at).toISOString()
-    if (kind !== 'position' && kind !== 'finished' && kind !== 'taken') return
-    // First: given it, the app may say what the queue is now before it returns.
-    given.add(id)
-    if (kind === 'taken') {
-      known.add(id)
-      to.takenFromQueue(episode, changedAt)
-    } else {
-      const { position: positionSeconds } = change
-      if (episodeId === state.episode?.id) knownPlace = positionSeconds
-      to.saveListeningState(episode, kind === 'finished' ? { positionSeconds, played: true } : { positionSeconds }, changedAt)
+    // Before the app is told: it may say what the queue is now before it returns.
+    switch (change.kind) {
+      case 'position':
+      case 'finished': {
+        const { position: positionSeconds } = change
+        const playedTo = change.kind === 'finished' ? { positionSeconds, played: true as const } : { positionSeconds }
+        given.add(id)
+        if (episodeId === state.episode?.id) knownPlace = positionSeconds
+        to.saveListeningState(episode, playedTo, changedAt)
+        break
+      }
+      case 'taken':
+        given.add(id)
+        knownTaken.add(id)
+        to.takenFromQueue(episode, changedAt)
+        break
+      default:
+        return
     }
     void to.whenSaved(episodeId).then(() => {
       answered.add(id)
@@ -274,7 +282,7 @@ export function createIphonePlayer(
       position: Math.max(startAt, 0),
       localCopy,
     }))
-    void send('setQueue', (command) => audio.setQueue({ ...command, queue, known: [...known] })).then((done) => {
+    void send('setQueue', (command) => audio.setQueue({ ...command, queue, known: [...knownTaken] })).then((done) => {
       if (!done) queueIsNew = true
     })
   }
@@ -370,6 +378,12 @@ export function createIphonePlayer(
     void send('stop', audio.stop)
   }
 
+  /** Forgets what is stored on the phone: a podcast's changes, or every one. What is being read may have some of it. */
+  function forgetStored(which: { podcastId?: string }) {
+    readingsOutdated++
+    changes.forget(which).catch((error: unknown) => log.record(`stored changes not forgotten: ${refusal(error)}`))
+  }
+
   function sendSpeed() {
     const { speed } = state
     void send('setSpeed', (command) => audio.setSpeed({ ...command, speed }))
@@ -408,7 +422,7 @@ export function createIphonePlayer(
     connect(newApp) {
       app = newApp
       given = new Set()
-      known = new Set()
+      knownTaken = new Set()
       queueIsKnown = false
       void newApp.whenQueueKnown().then(() => {
         if (app !== newApp) return
@@ -511,13 +525,11 @@ export function createIphonePlayer(
 
     adoptSavedPosition: () => whenJoined(() => void takeChanges()),
     stop: () => whenJoined(stop),
-    forgetChanges(podcastId) {
-      readingsOutdated++
-      if (podcastId === undefined) stopWhateverIsLoaded()
-      // After any stop, which stores where the episode got to.
-      changes
-        .forget({ podcastId })
-        .catch((error: unknown) => log.record(`stored changes not forgotten: ${refusal(error)}`))
+    forgetPodcast: (podcastId) => forgetStored({ podcastId }),
+    stopAndForget() {
+      // First, as it stores where the episode got to.
+      stopWhateverIsLoaded()
+      forgetStored({})
     },
   }
 }

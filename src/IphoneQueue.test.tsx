@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import type { EpisodeStateChange } from './services'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
-import { chooseAction, chooseLibraryAction, openLibrary } from './test/ui'
+import { chooseAction, chooseLibraryAction, openLibrary, setIphoneVisibility } from './test/ui'
 
 // The iPhone app's queue. Native code holds it, and moves on through it
 // whether or not JavaScript is running: these are what it is told, and what
@@ -80,14 +80,6 @@ const queued = ({ native }: Phone) => native.audio.queue.map(({ episode }) => ep
 const saveElsewhere = ({ data, podcastId }: { data: FakeDataApi; podcastId: string }, episodeId: string, change: EpisodeStateChange, at = Date.now()) =>
   act(async () => void (await data.anotherDevice().saveEpisodeState(episodeId, podcastId, change, new Date(at).toISOString())))
 
-/** The app goes to the background, where JavaScript is stopped, or comes back. */
-function setVisibility({ native }: Phone, state: 'hidden' | 'visible') {
-  // Native code is told first, as it is on the phone.
-  native.audio.background(state === 'hidden')
-  Object.defineProperty(document, 'visibilityState', { configurable: true, value: state })
-  return act(async () => void document.dispatchEvent(new Event('visibilitychange')))
-}
-
 const at = (time: string) => Date.parse(`2026-11-29T${time}:00.000Z`)
 
 afterEach(() => {
@@ -157,7 +149,7 @@ describe('the queue native code holds', () => {
     expect(phone.native.audio.calls).not.toContain('setQueue')
 
     phone.native.changes.refuseReading = false
-    await setVisibility(phone, 'visible')
+    await setIphoneVisibility(phone, 'visible')
 
     await waitFor(() => expect(phone.native.audio.queue).toMatchObject([{ episode: { id: episodeId }, position: 900 }]))
     expect(phone.native.audio.calls.filter((call) => call === 'setQueue')).toHaveLength(1)
@@ -170,7 +162,7 @@ describe('the queue native code holds', () => {
     await addToQueue(user, first.title)
     expect(queued(phone)).toEqual([])
 
-    await setVisibility(phone, 'hidden')
+    await setIphoneVisibility(phone, 'hidden')
 
     expect(queued(phone)).toEqual([first.title])
   })
@@ -194,7 +186,7 @@ describe('when an episode ends', () => {
     await saveElsewhere(phone, phone.thirdId, { positionSeconds: 1200 })
     const app = await launchAndPlay(phone)
     const calls = app.audio.calls.length
-    await setVisibility(phone, 'hidden')
+    await setIphoneVisibility(phone, 'hidden')
 
     act(() => {
       app.audio.playToEnd()
@@ -206,7 +198,7 @@ describe('when an episode ends', () => {
     expect(app.audio.calls.slice(calls)).not.toContain('load')
     expect(miniPlayer()).toHaveTextContent(first.title)
 
-    await setVisibility(phone, 'visible')
+    await setIphoneVisibility(phone, 'visible')
 
     expect(miniPlayer()).toHaveTextContent(third.title)
     expect(within(miniPlayer()).getByRole('button', { name: 'Pause' })).toBeInTheDocument()
@@ -220,7 +212,7 @@ describe('when an episode ends', () => {
     vi.setSystemTime(at('09:00'))
     const phone = await setUp()
     const app = await launchAndPlay(phone)
-    await setVisibility(phone, 'hidden')
+    await setIphoneVisibility(phone, 'hidden')
     vi.setSystemTime(at('10:00'))
     act(() => {
       app.audio.playToEnd()
@@ -233,7 +225,7 @@ describe('when an episode ends', () => {
     await saveElsewhere(phone, phone.secondId, { played: false, positionSeconds: 60 }, at('10:30'))
     vi.setSystemTime(at('12:00'))
 
-    await setVisibility(phone, 'visible')
+    await setIphoneVisibility(phone, 'visible')
 
     await waitFor(() => expect(phone.native.changes.stored).toEqual([]))
     expect(phone.data.savedState(phone.firstId)).toMatchObject({ played: false, positionSeconds: 0 })
@@ -247,7 +239,7 @@ describe('when an episode ends', () => {
     vi.setSystemTime(at('09:00'))
     const phone = await setUp()
     const app = await launchAndPlay(phone)
-    await setVisibility(phone, 'hidden')
+    await setIphoneVisibility(phone, 'hidden')
     act(() => {
       app.audio.playToEnd()
       app.audio.playTo(5, 3600)
@@ -257,7 +249,7 @@ describe('when an episode ends', () => {
       app.audio.playToEnd()
     })
 
-    await setVisibility(phone, 'visible')
+    await setIphoneVisibility(phone, 'visible')
 
     expect(miniPlayer()).toHaveTextContent(third.title)
     expect(within(miniPlayer()).getByRole('button', { name: 'Play' })).toBeInTheDocument()
@@ -296,7 +288,7 @@ describe('skipping to the next episode', () => {
   it('from the lock screen while JavaScript is stopped stores that place, and shows on return', async () => {
     const phone = await setUp()
     const app = await launchAndPlay(phone)
-    await setVisibility(phone, 'hidden')
+    await setIphoneVisibility(phone, 'hidden')
     act(() => {
       app.audio.playTo(900)
       app.audio.useControl('next')
@@ -306,7 +298,7 @@ describe('skipping to the next episode', () => {
       { kind: 'taken', episodeId: phone.secondId },
     ])
 
-    await setVisibility(phone, 'visible')
+    await setIphoneVisibility(phone, 'visible')
 
     expect(miniPlayer()).toHaveTextContent(second.title)
     expect(phone.data.savedState(phone.firstId)).toMatchObject({ positionSeconds: 900, played: false })
@@ -318,7 +310,7 @@ describe('an episode that native code has taken from the queue', () => {
   it('is not put back by a queue from before JavaScript knew', async () => {
     const phone = await setUp()
     const app = await launchAndPlay(phone)
-    await setVisibility(phone, 'hidden')
+    await setIphoneVisibility(phone, 'hidden')
     act(() => {
       app.audio.playToEnd()
       app.audio.playTo(5, 3600)
@@ -329,13 +321,13 @@ describe('an episode that native code has taken from the queue', () => {
     await saveElsewhere(phone, phone.firstId, { queueOrder: 9 })
 
     expect(queued(phone)).toEqual([first.title])
-    await setVisibility(phone, 'visible')
+    await setIphoneVisibility(phone, 'visible')
     expect(queued(phone)).toEqual([first.title])
   })
 
   // The place must not be sent first: it was made later, so what was taken would lose to it and be queued again.
   it.each([
-    ['the app comes back', (phone: Phone) => setVisibility(phone, 'visible')],
+    ['the app comes back', (phone: Phone) => setIphoneVisibility(phone, 'visible')],
     // As it starts again, what JavaScript was told before it was stopped can come first.
     [
       'the queue changes elsewhere, before the page shows',
@@ -346,7 +338,7 @@ describe('an episode that native code has taken from the queue', () => {
     vi.setSystemTime(at('09:00'))
     const phone = await setUp()
     const app = await launchAndPlay(phone)
-    await setVisibility(phone, 'hidden')
+    await setIphoneVisibility(phone, 'hidden')
     vi.setSystemTime(at('10:00'))
     act(() => app.audio.playToEnd())
     vi.setSystemTime(at('10:05'))
@@ -443,14 +435,14 @@ describe('a page that iOS loads again beside the queue native code holds', () =>
     expect(miniPlayer()).toHaveTextContent(first.title)
     // Part of the queue is no better than none of it.
     await addToQueue(app.user, first.title)
-    await setVisibility(phone, 'hidden')
+    await setIphoneVisibility(phone, 'hidden')
 
     expect(phone.native.audio.queuesGiven.slice(given)).toEqual([])
     act(() => app.audio.playToEnd())
     expect(app.audio.loaded).toMatchObject({ episode: { title: second.title }, status: 'waiting' })
 
     phone.data.goOnline()
-    await setVisibility(phone, 'visible')
+    await setIphoneVisibility(phone, 'visible')
     // Where it was added goes by what the app knew then.
     await waitFor(() => expect(queued(phone)).toEqual([first.title, third.title]))
   })
@@ -543,7 +535,7 @@ describe('a command given before the app has heard that native code moved on', (
     await chooseAction(app.user, row(first.title), 'Download')
     act(() => app.downloads.finish(first.title))
     await act(async () => app.player.pause())
-    await setVisibility(phone, 'hidden')
+    await setIphoneVisibility(phone, 'hidden')
     act(() => {
       app.audio.useControl('next')
       app.audio.useControl('pause')
@@ -552,7 +544,7 @@ describe('a command given before the app has heard that native code moved on', (
     // As the app comes back, with the answer to what is loaded still on its way.
     app.audio.holdReports()
     phone.native.changes.holdReads()
-    await setVisibility(phone, 'visible')
+    await setIphoneVisibility(phone, 'visible')
     expect(miniPlayer()).toHaveTextContent(first.title)
     await app.user.click(within(miniPlayer()).getByRole('button', { name: 'Play' }))
 
@@ -596,7 +588,7 @@ describe('a command given before the app has heard that native code moved on', (
   it.each(['playing', 'paused'])('to play the next episode, which is already %s, carries on from where it is', async (status) => {
     const phone = await setUp()
     const app = await launchAndPlay(phone)
-    await setVisibility(phone, 'hidden')
+    await setIphoneVisibility(phone, 'hidden')
     act(() => {
       app.audio.playToEnd()
       if (status === 'playing') app.audio.playTo(1800, 3600)
@@ -604,7 +596,7 @@ describe('a command given before the app has heard that native code moved on', (
     })
     app.audio.holdReports()
     phone.native.changes.holdReads()
-    await setVisibility(phone, 'visible')
+    await setIphoneVisibility(phone, 'visible')
 
     await app.user.click(within(screen.getByRole('list', { name: 'Episodes' })).getByRole('button', { name: second.title }))
 
@@ -664,7 +656,7 @@ describe('where a queued episode starts', () => {
 
     phone.native.changes.holdReads()
     await playNext(app.user, third.title)
-    await setVisibility(phone, 'hidden')
+    await setIphoneVisibility(phone, 'hidden')
     vi.setSystemTime(at('10:00'))
     act(() => {
       app.audio.playTo(900)

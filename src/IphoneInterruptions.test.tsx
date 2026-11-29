@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
 import { App } from './App'
 import { fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
-import { openLibrary } from './test/ui'
+import { openLibrary, setIphoneVisibility } from './test/ui'
 
 // The iPhone app when a call, an alarm or another app takes the audio, or the
 // output is lost. Native code decides what to do, without JavaScript
@@ -35,18 +35,10 @@ async function renderPlaying(position: number) {
   await act(async () => native.audio.playTo(position, 2712))
   const miniPlayer = screen.getByRole('region', { name: 'Mini player' })
   await user.click(within(miniPlayer).getByRole('button', { name: new RegExp(first.title) }))
-  return { audio: native.audio, user, saves: () => data.stateWrites().map((write) => write.positionSeconds) }
+  return { native, audio: native.audio, user, saves: () => data.stateWrites().map((write) => write.positionSeconds) }
 }
 
 type Running = Awaited<ReturnType<typeof renderPlaying>>
-
-/** The app goes to the background, where JavaScript hears nothing, or comes back. */
-function setVisibility(app: Running, state: 'hidden' | 'visible') {
-  // Native code is told first, as it is on the phone.
-  app.audio.background(state === 'hidden')
-  Object.defineProperty(document, 'visibilityState', { configurable: true, value: state })
-  return act(async () => void document.dispatchEvent(new Event('visibilitychange')))
-}
 
 afterEach(() => void Reflect.deleteProperty(document, 'visibilityState'))
 
@@ -122,11 +114,11 @@ describe('a pause that native code makes while the app is open', () => {
 describe('what happened while JavaScript was stopped, on return', () => {
   it('shows as paused, with the position saved, where native code paused it', async () => {
     const app = await renderPlaying(750)
-    await setVisibility(app, 'hidden')
+    await setIphoneVisibility(app, 'hidden')
 
     act(() => app.audio.pauseByItself(900))
     expect(button('Pause')).toBeInTheDocument()
-    await setVisibility(app, 'visible')
+    await setIphoneVisibility(app, 'visible')
 
     expect(button('Play')).toBeInTheDocument()
     expect(seekBar()).toHaveValue('900')
@@ -135,14 +127,14 @@ describe('what happened while JavaScript was stopped, on return', () => {
 
   it('shows as playing, with the position saved, where native code carried on', async () => {
     const app = await renderPlaying(750)
-    await setVisibility(app, 'hidden')
+    await setIphoneVisibility(app, 'hidden')
 
     act(() => {
       app.audio.pauseByItself(900)
       app.audio.carryOn()
       app.audio.playTo(960)
     })
-    await setVisibility(app, 'visible')
+    await setIphoneVisibility(app, 'visible')
 
     expect(button('Pause')).toBeInTheDocument()
     expect(seekBar()).toHaveValue('960')
@@ -152,10 +144,10 @@ describe('what happened while JavaScript was stopped, on return', () => {
   it('shows as playing where it had been paused as the app was left', async () => {
     const app = await renderPlaying(750)
     await act(async () => app.audio.pauseByItself(752))
-    await setVisibility(app, 'hidden')
+    await setIphoneVisibility(app, 'hidden')
 
     act(() => app.audio.carryOn())
-    await setVisibility(app, 'visible')
+    await setIphoneVisibility(app, 'visible')
 
     expect(button('Pause')).toBeInTheDocument()
     expect(seekBar()).toHaveValue('752')

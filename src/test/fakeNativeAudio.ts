@@ -1,4 +1,4 @@
-import type { NativeAudio, NativeAudioState, NativeLoaded, QueuedEpisode } from '../native/audio'
+import type { NativeAudio, NativeAudioState, NativeLoaded, NativeUpcomingEpisode } from '../native/audio'
 import type { FakeNativeChanges, NewChange } from './fakeNativeChanges'
 import type { SkipSeconds } from '../services'
 
@@ -12,9 +12,9 @@ export class FakeNativeAudio {
   /** What is loaded, or null. */
   loaded: NativeLoaded | null = null
   /** The upcoming queue that native code holds. */
-  queue: QueuedEpisode[] = []
+  queue: NativeUpcomingEpisode[] = []
   /** Each queue that native code was given, oldest first. */
-  readonly queuesGiven: QueuedEpisode[][] = []
+  readonly queuesGiven: NativeUpcomingEpisode[][] = []
   /** Where the stored copy is that native code was last told of, for what is loaded. */
   localCopy: string | null = null
   speed = 1
@@ -228,7 +228,7 @@ export class FakeNativeAudio {
     await new Promise<void>((resolve) => (this.#held ? this.#held.push(resolve) : resolve()))
   }
 
-  #load({ episode, position, localCopy }: QueuedEpisode, play: boolean) {
+  #load({ episode, position, localCopy }: NativeUpcomingEpisode, play: boolean) {
     this.#storePlace()
     this.localCopy = localCopy
     // Queued again, the one left starts from where it was left, or from the start if it has ended.

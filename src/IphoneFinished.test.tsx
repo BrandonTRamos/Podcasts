@@ -13,7 +13,7 @@ import {
   fakeWebServices,
 } from './test/fakes'
 import type { FakeNativeAudio } from './test/fakeNativeAudio'
-import { chooseAction, chooseLibraryAction, openLibrary } from './test/ui'
+import { chooseAction, chooseLibraryAction, openLibrary, setIphoneVisibility } from './test/ui'
 
 // Episodes that end, or are taken from the queue, while the iPhone's
 // JavaScript is stopped. Native code stores each as it happens, so it outlasts
@@ -123,21 +123,13 @@ async function checkScreens(user: User) {
   expect(within(inProgress).getAllByRole('heading').map((heading) => heading.textContent)).toEqual(['Three'])
 }
 
-/** The app goes to the background, where JavaScript is stopped, or comes back. */
-function setVisibility({ native }: Phone, state: 'hidden' | 'visible') {
-  // Native code is told first, as it is on the phone.
-  native.audio.background(state === 'hidden')
-  Object.defineProperty(document, 'visibilityState', { configurable: true, value: state })
-  return act(async () => void document.dispatchEvent(new Event('visibilitychange')))
-}
-
 /**
  * Locks the phone with the first episode playing and the rest queued. It ends
  * at 10:00, the second at 11:00, and the third plays to 5:00. It is then 12:00.
  */
 async function finishTwoLocked(phone: Phone) {
   const app = await launchAndPlay(phone)
-  await setVisibility(phone, 'hidden')
+  await setIphoneVisibility(phone, 'hidden')
   setTime('10:00')
   act(() => {
     app.audio.playToEnd()
@@ -291,7 +283,7 @@ describe('an episode that finished', () => {
     before.data.goOffline()
     const app = await launchAndPlay(before, [])
     // So the next launch knows of this place before it has taken what was stored after it.
-    await setVisibility(before, 'hidden')
+    await setIphoneVisibility(before, 'hidden')
     setTime('10:00')
     act(() => app.audio.playToEnd())
     const phone = endApp(before, app)
@@ -327,7 +319,7 @@ describe('an episode that finished', () => {
   ])('stays played though it was then %s on the lock screen, and the app ended', async (_, use) => {
     const before = await setUp()
     const app = await launchAndPlay(before, [])
-    await setVisibility(before, 'hidden')
+    await setIphoneVisibility(before, 'hidden')
     setTime('10:00')
     act(() => app.audio.playToEnd())
     setTime('10:01')
@@ -346,7 +338,7 @@ describe('an episode that finished', () => {
   it('stays unplayed if it was marked so later on another device, whatever is done here before that arrives', async () => {
     const before = await setUp()
     const app = await launchAndPlay(before, [])
-    await setVisibility(before, 'hidden')
+    await setIphoneVisibility(before, 'hidden')
     setTime('10:00')
     act(() => app.audio.playToEnd())
     const phone = endApp(before, app)
@@ -406,7 +398,7 @@ describe('an episode taken from the queue by an earlier run of the app', () => {
     await launch(phone)
     expect(phone.native.audio.queuesGiven).toEqual([])
     phone.native.changes.refuseReading = false
-    await setVisibility(phone, 'visible')
+    await setIphoneVisibility(phone, 'visible')
 
     await waitFor(() => expect(queued(phone)).toEqual(['Four']))
     for (const queue of phone.native.audio.queuesGiven) expect(queue.map(({ episode }) => episode.title)).toEqual(['Four'])

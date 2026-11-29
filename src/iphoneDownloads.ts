@@ -7,7 +7,7 @@ import type { Device, DownloadFailure, Downloads, DownloadsService, DownloadStat
 /** The iPhone app's downloads service. */
 export interface IphoneDownloads extends DownloadsService {
   /** Resolves once native code has said what is stored, or that it can't. Until then, no episode has a stored copy. */
-  known: Promise<void>
+  copiesKnown: Promise<void>
 }
 
 /**
@@ -175,7 +175,7 @@ export function createIphoneDownloads(
 
   // Before asking for the state, so that no change after that is missed.
   native.onState(take)
-  const known = refresh()
+  const copiesKnown = refresh()
 
   const downloads: Downloads = {
     get,
@@ -191,7 +191,7 @@ export function createIphoneDownloads(
     },
     remove,
     async removePodcast(podcastId) {
-      await known
+      await copiesKnown
       const all = [...reported.downloads, ...starting.values()].map(({ episode }) => episode)
       const ids = all.filter((episode) => episode.podcastId === podcastId).map(({ id }) => id)
       await Promise.all(ids.map(remove))
@@ -224,7 +224,7 @@ export function createIphoneDownloads(
   }
 
   return {
-    known,
+    copiesKnown,
     open() {
       refused.clear()
       return downloads

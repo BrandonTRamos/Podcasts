@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { App } from './App'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { storedAt } from './test/fakeNativeDownloads'
-import { chooseAction, chooseLibraryAction, openActions } from './test/ui'
+import { chooseAction, chooseLibraryAction, openActions, setIphoneVisibility } from './test/ui'
 
 // Managing downloads in the iPhone app, over a fake of its native code and of
 // iOS's background downloads: what is stored, freeing it, and what is found
@@ -105,15 +105,6 @@ const pressIn = (title: string, name: string, user: User) =>
   user.click(within(row(title)).getByRole('button', { name }))
 
 const miniPlayer = () => screen.queryByRole('region', { name: 'Mini player' })
-
-/** The app goes to the background, where JavaScript hears nothing, or comes back. */
-async function setVisibility(app: Running, state: 'hidden' | 'visible') {
-  // Native code is told first, as it is on the phone.
-  app.audio.background(state === 'hidden')
-  app.downloads.background(state === 'hidden')
-  Object.defineProperty(document, 'visibilityState', { configurable: true, value: state })
-  await act(async () => void document.dispatchEvent(new Event('visibilitychange')))
-}
 
 afterEach(() => {
   Reflect.deleteProperty(document, 'visibilityState')
@@ -518,11 +509,11 @@ describe('coming back to TinCan', () => {
     const app = await setUp()
     await startDownload(app, first.title)
     await startDownload(app, second.title)
-    await setVisibility(app, 'hidden')
+    await setIphoneVisibility(app, 'hidden')
     app.downloads.interrupt(first.title, 0)
     const reported = app.downloads.awaitReports()
 
-    await setVisibility(app, 'visible')
+    await setIphoneVisibility(app, 'visible')
     expect(app.downloads.started).toHaveLength(2)
     await act(async () => {
       app.downloads.interrupt(second.title, 0)

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { App } from './App'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { storedAt } from './test/fakeNativeDownloads'
-import { chooseAction, chooseLibraryAction, openLibrary } from './test/ui'
+import { chooseAction, chooseLibraryAction, openLibrary, setIphoneVisibility } from './test/ui'
 
 // The iPhone app's downloads, which native code and iOS do, over a fake of both.
 
@@ -77,15 +77,6 @@ async function download(app: Running, title: string) {
 /** Taps the episode in the show's list, as opposed to the mini player. */
 async function tap({ user }: Pick<Running, 'user'>, title: string) {
   await user.click(within(row(title)).getByRole('button', { name: title }))
-}
-
-/** The app goes to the background, where JavaScript hears nothing, or comes back. */
-async function setVisibility(app: Running, state: 'hidden' | 'visible') {
-  // Native code is told first, as it is on the phone.
-  app.audio.background(state === 'hidden')
-  app.downloads.background(state === 'hidden')
-  Object.defineProperty(document, 'visibilityState', { configurable: true, value: state })
-  await act(async () => void document.dispatchEvent(new Event('visibilitychange')))
 }
 
 afterEach(() => {
@@ -283,11 +274,11 @@ describe('a download while the app is in the background', () => {
     await startDownload(app, first.title)
     await startDownload(app, second.title)
 
-    await setVisibility(app, 'hidden')
+    await setIphoneVisibility(app, 'hidden')
     app.downloads.finish(first.title)
     app.downloads.arrive(second.title, 600, 1000)
     expect(within(row(first.title)).queryByText('Downloaded')).not.toBeInTheDocument()
-    await setVisibility(app, 'visible')
+    await setIphoneVisibility(app, 'visible')
 
     expect(within(row(first.title)).getByText('Downloaded')).toBeInTheDocument()
     expect(within(row(second.title)).getByText('60%')).toBeInTheDocument()
@@ -299,10 +290,10 @@ describe('a download while the app is in the background', () => {
     await startDownload(app, first.title)
     act(() => app.downloads.arrive(first.title, 400, 1000))
 
-    await setVisibility(app, 'hidden')
+    await setIphoneVisibility(app, 'hidden')
     app.downloads.interrupt(first.title, 350)
     expect(app.downloads.started).toHaveLength(1)
-    await setVisibility(app, 'visible')
+    await setIphoneVisibility(app, 'visible')
 
     expect(app.downloads.started).toHaveLength(2)
     expect(app.downloads.of(first.title)).toMatchObject({ status: 'downloading', bytes: 350 })
@@ -359,8 +350,8 @@ describe('a download that iOS gives up on while the app is open', () => {
 
     expect(app.downloads.started).toHaveLength(1)
     expect(within(row(first.title)).getByRole('button', { name: 'Resume download' })).toBeInTheDocument()
-    await setVisibility(app, 'hidden')
-    await setVisibility(app, 'visible')
+    await setIphoneVisibility(app, 'hidden')
+    await setIphoneVisibility(app, 'visible')
     expect(app.downloads.started).toHaveLength(2)
   })
 })
@@ -450,8 +441,8 @@ describe('downloads that can’t be read', () => {
     expect(next.audio.loaded).toMatchObject({ episode: { title: second.title }, status: 'waiting' })
 
     native.downloads.unreadable(false)
-    await setVisibility(next, 'hidden')
-    await setVisibility(next, 'visible')
+    await setIphoneVisibility(next, 'hidden')
+    await setIphoneVisibility(next, 'visible')
     expect(within(row(first.title)).getByText('Downloaded')).toBeInTheDocument()
   })
 })

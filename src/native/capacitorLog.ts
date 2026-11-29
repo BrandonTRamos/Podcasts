@@ -1,4 +1,5 @@
 import { registerPlugin, type PluginListenerHandle } from '@capacitor/core'
+import { stopping } from './capacitorEvents'
 import type { NativeLog } from './log'
 
 /** `PlaybackLogPlugin.swift`, whose `jsName` this must be. */
@@ -11,9 +12,6 @@ export function capacitorLog(): NativeLog {
   return {
     read: () => plugin.read(),
     stored: (options) => plugin.stored(options),
-    onLines(listener) {
-      const added = plugin.addListener('lines', listener)
-      return () => void added.then((handle) => handle.remove())
-    },
+    onLines: (listener) => stopping(plugin.addListener('lines', listener)),
   }
 }

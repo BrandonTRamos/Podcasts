@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { LONG_PRESS_MS } from './longPress'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
-import { openLibrary } from './test/ui'
+import { openLibrary, setIphoneVisibility } from './test/ui'
 
 // The iPhone app's lock screen, Control Center, and headphone and Bluetooth
 // buttons. Native code does all of it, without JavaScript: these are what it
@@ -52,14 +52,6 @@ async function playTo(app: Running, position: number) {
   await act(async () => app.audio.playTo(position, 2712))
   const miniPlayer = screen.getByRole('region', { name: 'Mini player' })
   await app.user.click(within(miniPlayer).getByRole('button', { name: new RegExp(first.title) }))
-}
-
-/** The app goes to the background, where JavaScript hears nothing, or comes back. */
-function setVisibility(app: Running, state: 'hidden' | 'visible') {
-  // Native code is told first, as it is on the phone.
-  app.audio.background(state === 'hidden')
-  Object.defineProperty(document, 'visibilityState', { configurable: true, value: state })
-  return act(async () => void document.dispatchEvent(new Event('visibilitychange')))
 }
 
 afterEach(() => void Reflect.deleteProperty(document, 'visibilityState'))
@@ -149,7 +141,7 @@ describe('a control used on the lock screen, or a button on headphones', () => {
   it('works while JavaScript is stopped, and shows on return, where it paused the episode', async () => {
     const app = await renderShow()
     await playTo(app, 750)
-    await setVisibility(app, 'hidden')
+    await setIphoneVisibility(app, 'hidden')
 
     act(() => {
       app.audio.useControl('skipForward')
@@ -157,7 +149,7 @@ describe('a control used on the lock screen, or a button on headphones', () => {
       app.audio.useControl('pause')
     })
     expect(screen.getByRole('button', { name: 'Pause' })).toBeInTheDocument()
-    await setVisibility(app, 'visible')
+    await setIphoneVisibility(app, 'visible')
 
     expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument()
     expect(seekBar()).toHaveValue('810')
@@ -169,18 +161,18 @@ describe('a control used on the lock screen, or a button on headphones', () => {
     await playTo(app, 750)
     await app.user.click(screen.getByRole('button', { name: 'Pause' }))
 
-    await setVisibility(app, 'hidden')
+    await setIphoneVisibility(app, 'hidden')
     act(() => app.audio.scrubTo(1800))
-    await setVisibility(app, 'visible')
+    await setIphoneVisibility(app, 'visible')
     expect(seekBar()).toHaveValue('1800')
     expect(lastSave(app)).toEqual({ positionSeconds: 1800 })
 
-    await setVisibility(app, 'hidden')
+    await setIphoneVisibility(app, 'hidden')
     act(() => {
       app.audio.useControl('play')
       app.audio.playTo(1900)
     })
-    await setVisibility(app, 'visible')
+    await setIphoneVisibility(app, 'visible')
     expect(screen.getByRole('button', { name: 'Pause' })).toBeInTheDocument()
     expect(seekBar()).toHaveValue('1900')
   })

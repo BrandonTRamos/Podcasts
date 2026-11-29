@@ -5,7 +5,6 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { iphoneServices } from './iphoneServices'
-import type { NativeBridge } from './native/bridge'
 import { FakeCognito, fakeOutputs } from './test/fakeCognito'
 import { type FakeDataApi, fakeDataApi, FakeNativeBridge } from './test/fakes'
 import { chooseLibraryAction, openLibrary } from './test/ui'
@@ -13,9 +12,6 @@ import { chooseLibraryAction, openLibrary } from './test/ui'
 // Staying signed in on the iPhone. The services are the iPhone app's own, with
 // Amplify's own sign-in, as it is Amplify that reads, renews and clears the
 // tokens. Native code, Cognito and the data API are fakes.
-
-const bridge = vi.hoisted(() => ({ current: null as unknown as NativeBridge }))
-vi.mock('./native/capacitorBridge', () => ({ capacitorBridge: () => bridge.current }))
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 
@@ -58,9 +54,9 @@ function needingTokens(api: FakeDataApi): FakeDataApi {
 
 /** Launches the app as `main.tsx` does, or loads its page again. */
 function launch(native: FakeNativeBridge) {
-  bridge.current = native.openPage()
+  const bridge = native.openPage()
   Amplify.configure(fakeOutputs)
-  const services = { ...iphoneServices(), data: needingTokens(data) }
+  const services = { ...iphoneServices(bridge), data: needingTokens(data) }
   logs.push(() => services.device.playbackLog.lines())
   const { unmount } = render(<App services={services} />)
   return { services, unmount, user: userEvent.setup() }

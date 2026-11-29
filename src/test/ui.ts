@@ -1,5 +1,6 @@
-import { screen, within } from '@testing-library/react'
+import { act, screen, within } from '@testing-library/react'
 import type userEvent from '@testing-library/user-event'
+import type { FakeNativeBridge } from './fakeNativeBridge'
 
 type User = ReturnType<typeof userEvent.setup>
 
@@ -29,4 +30,15 @@ export async function openShowNotes(user: User, row: HTMLElement) {
 export async function chooseLibraryAction(user: User, name: string) {
   await user.click(await screen.findByRole('button', { name: 'More actions' }))
   await user.click(screen.getByRole('button', { name }))
+}
+
+/**
+ * The iPhone app goes to the background, where JavaScript is stopped, or
+ * comes back. Native code is told first, as it is on the phone. Delete
+ * `document.visibilityState` after each test that uses this.
+ */
+export async function setIphoneVisibility({ native }: { native: FakeNativeBridge }, state: 'hidden' | 'visible') {
+  native.background(state === 'hidden')
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: state })
+  await act(async () => void document.dispatchEvent(new Event('visibilitychange')))
 }

@@ -1,5 +1,5 @@
 import type { NativeLine, NativeLines, NativeLog } from './native/log'
-import { LOG_LINES, stamp, type TextStore } from './playbackLog'
+import { LOG_LINES, SCREENS_RESTORED, stamp, type TextStore } from './playbackLog'
 import type { PlaybackLog } from './services'
 
 interface Line {
@@ -22,7 +22,7 @@ interface Kept {
  * They only know that they were left hidden, whoever ended the app. Native
  * code says what iOS tells of that.
  */
-const SAID_INSTEAD = new Map([['screens restored from a run iOS closed', 'screens restored as they were left']])
+const SAID_INSTEAD = new Map([[SCREENS_RESTORED, 'screens restored as they were left']])
 
 /**
  * The iPhone app's playback log: at most `LOG_LINES` lines, as the web app's
@@ -64,7 +64,7 @@ export function createIphoneLog(native: NativeLog, store: TextStore): PlaybackLo
     if (save()) await native.stored({ log, through: last.number })
   }
 
-  const takeNative = oneAtATime(async () => take(await native.read()))
+  const takeNative = onceMoreIfAsked(async () => take(await native.read()))
   native.onLines(takeNative)
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') takeNative()
@@ -154,7 +154,7 @@ function fromBefore(line: unknown): Line[] {
 }
 
 /** Returns what does this one at a time. Asked again meanwhile, it does it once more after. If it fails, that's all. */
-function oneAtATime(act: () => Promise<void>): () => void {
+function onceMoreIfAsked(act: () => Promise<void>): () => void {
   let running = false
   let again = false
   return async () => {
