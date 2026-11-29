@@ -192,8 +192,9 @@ export function SignedInApp({
   // Here rather than on the library, so an import carries on while the listener goes elsewhere.
   const opmlImport = useOpmlImport(backend)
   const saveListeningState = useCallback<SaveListeningState>(
-    (episode, { positionSeconds, played }) => {
-      listening.update(episode.id, episode.podcastId, played ? { positionSeconds, played } : { positionSeconds })
+    (episode, { positionSeconds, played }, changedAt) => {
+      const change = played ? { positionSeconds, played } : { positionSeconds }
+      listening.update(episode.id, episode.podcastId, change, changedAt)
       // Saved properly now, so the place kept meanwhile is behind it.
       forgetKeptPlace(device.storage)
     },
@@ -219,6 +220,7 @@ export function SignedInApp({
     saveListeningState,
     takenFromQueue: listening.dequeue,
     localCopyOf: downloads.localCopy,
+    whenSaved: listening.whenSaved,
   })
   const loaded = playerState.episode
   // After `usePlayer`, which connects the player: disconnecting it empties what it was told.

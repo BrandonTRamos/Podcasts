@@ -1,0 +1,30 @@
+import type { NativeChanges, StoredChange } from '../native/changes'
+
+type NewChange = StoredChange extends infer Change ? (Change extends StoredChange ? Omit<Change, 'id'> : never) : never
+
+/** Stands in for `ChangesPlugin.swift` and the file behind it, which outlasts the app. Answers a tick later, as native code does. */
+export class FakeNativeChanges {
+  /** What is stored, oldest first. */
+  stored: StoredChange[] = []
+  #made = 0
+
+  /** Native code stores a change. */
+  store(change: NewChange) {
+    const last = this.stored.at(-1)
+    if (last?.kind === 'position' && last.episodeId === change.episodeId && change.kind === 'position') this.stored.pop()
+    this.stored.push({ ...change, id: `change-${++this.#made}` })
+  }
+
+  /** The stored changes as one page sees them, until that page is no longer open. */
+  forPage(page: { open: boolean }): NativeChanges {
+    const answer = async <T>(act: () => T): Promise<T> => (page.open ? act() : new Promise<T>(() => {}))
+    return {
+      read: () => answer(() => ({ changes: this.stored.map((change) => ({ ...change })) })),
+      remove: ({ ids }) => answer(() => void (this.stored = this.stored.filter(({ id }) => !ids.includes(id)))),
+      forget: ({ podcastId }) =>
+        answer(() => {
+          this.stored = podcastId === undefined ? [] : this.stored.filter((change) => change.podcastId !== podcastId)
+        }),
+    }
+  }
+}

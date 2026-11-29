@@ -394,6 +394,80 @@ describe('the position', () => {
   })
 })
 
+describe('a change that native code stored while JavaScript was stopped', () => {
+  const at = (time: string) => Date.parse(`2026-11-14T${time}:00.000Z`)
+  afterEach(() => void vi.useRealTimers())
+
+  /** Launches the app at 11:00, with a place at 15:00 in the first episode stored at 10:00. */
+  async function launchWithStoredPlace(
+    elsewhere?: { time: string; positionSeconds: number },
+    prepare: (data: FakeDataApi, device: FakeDevice) => void = () => {},
+  ) {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(at('09:00'))
+    const data = fakeDataApi()
+    const podcastId = data.seedPodcast('https://feeds.example.com/show.xml', show)
+    const [firstId] = data.ingest(podcastId, [first, second, third])
+    await fakeAuth(owner).signIn(owner.email, owner.password)
+    const native = new FakeNativeBridge()
+    native.changes.store({ kind: 'position', at: at('10:00'), episodeId: firstId, podcastId, position: 900 })
+    const saveElsewhere = (time: string, positionSeconds: number) =>
+      data.anotherDevice().saveEpisodeState(firstId, podcastId, { positionSeconds }, new Date(at(time)).toISOString())
+    if (elsewhere) await saveElsewhere(elsewhere.time, elsewhere.positionSeconds)
+    vi.setSystemTime(at('11:00'))
+    const device = new FakeDevice()
+    // Opened once before, so that it has its copy of the library.
+    ;(await launch(data, new FakeNativeBridge(), device)).unmount()
+    prepare(data, device)
+    return { ...(await launch(data, native, device)), data, firstId, saveElsewhere }
+  }
+
+  it('is saved at launch, with the time it was made', async () => {
+    const { data, firstId, saveElsewhere } = await launchWithStoredPlace({ time: '09:30', positionSeconds: 100 })
+    await waitFor(() => expect(data.savedState(firstId)).toMatchObject({ positionSeconds: 900 }))
+
+    // Made after it, though before it was sent.
+    await act(async () => void (await saveElsewhere('10:30', 1200)))
+
+    expect(data.savedState(firstId)).toMatchObject({ positionSeconds: 1200 })
+  })
+
+  it('loses to one made later on another device', async () => {
+    const { data, firstId } = await launchWithStoredPlace({ time: '10:30', positionSeconds: 1200 })
+    await waitFor(() => expect(data.stateWrites()).toContainEqual({ positionSeconds: 900 }))
+
+    expect(data.savedState(firstId)).toMatchObject({ positionSeconds: 1200 })
+    expect(within(row(first.title)).getByText('25 min left')).toBeInTheDocument()
+  })
+
+  it('waits for the network, and is then saved and removed from the phone', async () => {
+    const app = await launchWithStoredPlace(undefined, (data) => data.goOffline())
+    expect(await within(row(first.title)).findByText('30 min left')).toBeInTheDocument()
+
+    app.data.goOnline()
+    act(() => app.device.goOnline())
+
+    await waitFor(() => expect(app.data.savedState(app.firstId)).toMatchObject({ positionSeconds: 900 }))
+    await waitFor(() => expect(app.native.changes.stored).toEqual([]))
+  })
+
+  it('stays on the phone until the backend has it, as web storage can fail or be written late', async () => {
+    const app = await launchWithStoredPlace(undefined, (data, device) => {
+      data.goOffline()
+      device.storage.full = true
+    })
+    expect(await within(row(first.title)).findByText('30 min left')).toBeInTheDocument()
+    const native = app.native.endApp()
+    app.unmount()
+
+    app.data.goOnline()
+    const next = await launch(app.data, native, app.device)
+
+    await waitFor(() => expect(app.data.savedState(app.firstId)).toMatchObject({ positionSeconds: 900 }))
+    await waitFor(() => expect(next.native.changes.stored).toEqual([]))
+  })
+})
+
 describe('the end of an episode', () => {
   it('marks it played and plays the next one queued, from its own place', async () => {
     const app = await renderShow()

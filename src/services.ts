@@ -402,8 +402,15 @@ export type PlayerState = { episode: null; speed: number; skip: SkipSeconds } | 
 /** What playing changes of an episode's listening state; `played` is set once it reaches the end. */
 export type PlayedTo = { positionSeconds: number; played?: true }
 
-/** Saves what playing has changed of an episode's listening state. */
-export type SaveListeningState = (episode: PlayableEpisode, playedTo: PlayedTo) => void
+/**
+ * Saves what playing has changed of an episode's listening state: now, unless
+ * `changedAt` (ISO 8601) says that it was earlier and is only now being reported.
+ */
+export type SaveListeningState = (
+  episode: Pick<PlayableEpisode, 'id' | 'podcastId'>,
+  playedTo: PlayedTo,
+  changedAt?: string,
+) => void
 
 /** An episode in the upcoming queue, with all it takes to play it: nothing more is asked of the app then. */
 export interface UpcomingEpisode {
@@ -424,9 +431,17 @@ export type LocalCopyOf = (episodeId: string) => string | null
 /** What the player asks of the app it serves, and tells it. */
 export interface PlayerApp {
   saveListeningState: SaveListeningState
-  /** The player has taken this episode from the upcoming queue, to play it or to pass it over: it leaves the queue. */
-  takenFromQueue(episodeId: string): void
+  /**
+   * The player has taken this episode from the upcoming queue, to play it or
+   * to pass it over: it leaves the queue. `changedAt` is as in `SaveListeningState`.
+   */
+  takenFromQueue(episodeId: string, changedAt?: string): void
   localCopyOf: LocalCopyOf
+  /**
+   * Resolves once the backend has every change made here to the episode's
+   * listening state, or has a later one. Until then, the app may yet lose them.
+   */
+  whenSaved(episodeId: string): Promise<void>
 }
 
 /**

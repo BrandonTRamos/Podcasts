@@ -1,5 +1,6 @@
 import type { NativeBridge } from '../native/bridge'
 import { FakeNativeAudio } from './fakeNativeAudio'
+import { FakeNativeChanges } from './fakeNativeChanges'
 
 /**
  * Stands in for the iPhone's native code, whose state outlasts the page.
@@ -8,8 +9,13 @@ import { FakeNativeAudio } from './fakeNativeAudio'
  * drive: it makes the part report something, then reads the screen.
  */
 export class FakeNativeBridge {
+  readonly changes: FakeNativeChanges
   readonly audio = new FakeNativeAudio()
   #endPage = () => {}
+
+  constructor(changes = new FakeNativeChanges()) {
+    this.changes = changes
+  }
 
   /**
    * Connects a page to native code, in place of the one before. `endPage`
@@ -23,11 +29,21 @@ export class FakeNativeBridge {
       page.open = false
       this.audio.forgetListeners()
     }
-    return { audio: this.audio.forPage(page) }
+    return { audio: this.audio.forPage(page), changes: this.changes.forPage(page) }
   }
 
   /** iOS ends the web process. Native code carries on. */
   endPage() {
     this.#endPage()
+  }
+
+  /**
+   * The app ends, and its page with it: iOS ends it, the listener swipes it
+   * away, or the phone is restarted. Returns native code as the next launch
+   * starts it, with only what is stored on the phone.
+   */
+  endApp(): FakeNativeBridge {
+    this.#endPage()
+    return new FakeNativeBridge(this.changes)
   }
 }

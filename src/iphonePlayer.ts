@@ -1,4 +1,6 @@
-import type { Command, NativeAudio, NativeAudioState, NativeLoaded } from './native/audio'
+import type { Command, NativeAudioState, NativeLoaded } from './native/audio'
+import type { NativeBridge } from './native/bridge'
+import type { StoredChanges } from './native/changes'
 import {
   isSkipSeconds,
   PLAY_ON_GRACE_MS,
@@ -55,7 +57,7 @@ function forNative(episode: PlayableEpisode): PlayableEpisode {
  * Every episode is streamed: until ticket 13, stored copies are the web's,
  * which native code can't play.
  */
-export function createIphonePlayer(audio: NativeAudio, log: PlaybackLog): Player {
+export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio' | 'changes'>, log: PlaybackLog): Player {
   let state: PlayerState = { episode: null, speed: storedSpeed(), skip: storedSkip() }
   const listeners = new Set<() => void>()
   let app: PlayerApp | null = null
@@ -74,6 +76,8 @@ export function createIphonePlayer(audio: NativeAudio, log: PlaybackLog): Player
   /** The loaded episode's position as last saved, or as it was opened at. */
   let savedPosition = 0
   let lastSaveAt = 0
+  /** The stored changes that this app has been given, by their IDs. */
+  let taken = new Set<string>()
   /** Runs out when an episode that had played has been silent for long enough to show as loading. */
   let graceTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -210,6 +214,30 @@ export function createIphonePlayer(audio: NativeAudio, log: PlaybackLog): Player
     send('saved', (command) => audio.saved({ ...command, position, ended }))
   }
 
+  /**
+   * Gives the app the changes stored on the phone that it hasn't had yet, each
+   * with its own time. Each is removed from the phone once the backend has it.
+   */
+  async function takeChanges() {
+    const to = app
+    if (!to) return
+    let stored: StoredChanges
+    try {
+      stored = await changes.read()
+    } catch (error) {
+      log.record(`stored changes not read: ${error instanceof Error ? error.message : 'no reason given'}`)
+      return
+    }
+    if (app !== to) return
+    for (const change of stored.changes) {
+      if (taken.has(change.id)) continue
+      taken.add(change.id)
+      const episode = { id: change.episodeId, podcastId: change.podcastId }
+      to.saveListeningState(episode, { positionSeconds: change.position }, new Date(change.at).toISOString())
+      void to.whenSaved(change.episodeId).then(() => changes.remove({ ids: [change.id] }))
+    }
+  }
+
   function forget() {
     silent(false)
     last = null
@@ -285,6 +313,7 @@ export function createIphonePlayer(audio: NativeAudio, log: PlaybackLog): Player
   return {
     connect(newApp) {
       app = newApp
+      taken = new Set()
       const acts: (() => void)[] = []
       waiting = acts
       // They may have been chosen since the player was last connected.
@@ -299,7 +328,9 @@ export function createIphonePlayer(audio: NativeAudio, log: PlaybackLog): Player
         sendSpeed()
         acts.forEach((act) => act())
       }
-      audio.getState().then(joinWith, () => joinWith(null))
+      takeChanges()
+        .then(() => audio.getState())
+        .then(joinWith, () => joinWith(null))
       const stopWatchingPage = watchPage()
       return () => {
         waiting = null

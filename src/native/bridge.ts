@@ -1,4 +1,5 @@
 import type { NativeAudio } from './audio'
+import type { NativeChanges } from './changes'
 
 /**
  * The iPhone app's one way to native code: nothing else in the app touches
@@ -8,4 +9,5 @@ import type { NativeAudio } from './audio'
  */
 export interface NativeBridge {
   audio: NativeAudio
+  changes: NativeChanges
 }
