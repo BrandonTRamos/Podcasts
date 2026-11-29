@@ -1,6 +1,7 @@
 import { generateClient } from 'aws-amplify/data'
 import { getCurrentUser, signIn, signOut } from 'aws-amplify/auth'
 import { LATEST_LISTING } from '../amplify/data/latestEpisodes'
+import { IS_IPHONE_APP } from './client'
 import { isInProgress, newestFirst } from './episodes'
 import type { Schema } from '../amplify/data/resource'
 import {
@@ -23,6 +24,21 @@ const episodeFields = ['id', 'podcastId', 'title', 'publishedAt', 'durationSecon
 const stateFields = ['id', 'podcastId', 'positionSeconds', 'played', 'queueOrder', 'addedAt', 'updatedAt'] as const
 const podcastFields = ['id', 'title', 'author', 'artworkUrl', 'lastFetchedAt', 'lastFetchError', 'categoryId', 'libraryOrder', 'favoriteOrder'] as const
 const categoryFields = ['id', 'name'] as const
+
+/** Told which of the four calls behind the latest episodes failed, and why. */
+type LatestFailed = (call: 'query' | 'new' | 'changed' | 'deleted', reason: unknown) => void
+
+/** For `onLatestFailed`, which is apart from `amplifyServices` so that the web app's build has none of it. */
+let latestFailed: LatestFailed = () => {}
+
+/**
+ * Tells `listener` whenever loading or following the latest episodes fails.
+ * In the iPhone app alone, whose failures there have no known cause: see
+ * `docs/iphone/native-audio.md`.
+ */
+export function onLatestFailed(listener: LatestFailed) {
+  latestFailed = listener
+}
 
 /** Production auth and data: Cognito for auth, the AppSync data API for data. */
 export function amplifyServices(): Pick<Services, 'auth' | 'data'> {
@@ -191,6 +207,10 @@ export function amplifyServices(): Pick<Services, 'auth' | 'data'> {
         const fail = () => {
           if (!closed) observer.error()
         }
+        const failIn = (call: Parameters<LatestFailed>[0]) => (reason: unknown) => {
+          if (!closed) latestFailed(call, reason)
+          fail()
+        }
         const deliver = () => {
           if (closed || !synced) return
           const dated = newestFirst([...latest.values()].filter((episode) => episode.publishedAt !== null))
@@ -204,8 +224,8 @@ export function amplifyServices(): Pick<Services, 'auth' | 'data'> {
         }
         const selectionSet = [...episodeFields]
         const subscriptions = [
-          client.models.Episode.onCreate({ selectionSet }).subscribe({ next: take, error: fail }),
-          client.models.Episode.onUpdate({ selectionSet }).subscribe({ next: take, error: fail }),
+          client.models.Episode.onCreate({ selectionSet }).subscribe({ next: take, error: IS_IPHONE_APP ? failIn('new') : fail }),
+          client.models.Episode.onUpdate({ selectionSet }).subscribe({ next: take, error: IS_IPHONE_APP ? failIn('changed') : fail }),
           client.models.Episode.onDelete({ selectionSet }).subscribe({
             next: (record) => {
               latest.delete(record.id)
@@ -213,7 +233,7 @@ export function amplifyServices(): Pick<Services, 'auth' | 'data'> {
               // Fill the gap from the index with episodes that were past the limit.
               load()
             },
-            error: fail,
+            error: IS_IPHONE_APP ? failIn('deleted') : fail,
           }),
         ]
 
@@ -237,7 +257,7 @@ export function amplifyServices(): Pick<Services, 'auth' | 'data'> {
               synced = true
               deliver()
             })
-            .catch(fail)
+            .catch(IS_IPHONE_APP ? failIn('query') : fail)
             .finally(() => {
               loading = false
               if (loadAgain && !closed) {

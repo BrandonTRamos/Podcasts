@@ -704,7 +704,7 @@ function createPlayerEngine(
 const SPEED_KEY = 'tincan.playbackSpeed'
 
 /** The speed last chosen on this device, or normal speed. */
-function storedSpeed(): number {
+export function storedSpeed(): number {
   try {
     const speed = Number(localStorage.getItem(SPEED_KEY))
     return Number.isFinite(speed) && speed > 0 ? toSpeedStep(speed) : 1
@@ -713,7 +713,7 @@ function storedSpeed(): number {
   }
 }
 
-function storeSpeed(speed: number) {
+export function storeSpeed(speed: number) {
   try {
     localStorage.setItem(SPEED_KEY, String(speed))
   } catch {
@@ -723,11 +723,11 @@ function storeSpeed(speed: number) {
 
 const SKIP_KEY = 'tincan.skipSeconds'
 
-const isSkipSeconds = (seconds: unknown): seconds is number =>
+export const isSkipSeconds = (seconds: unknown): seconds is number =>
   typeof seconds === 'number' && Number.isInteger(seconds) && seconds > 0
 
 /** The skips last chosen on this device, or the defaults. */
-function storedSkip(): SkipSeconds {
+export function storedSkip(): SkipSeconds {
   try {
     const stored: unknown = JSON.parse(localStorage.getItem(SKIP_KEY) ?? 'null')
     if (typeof stored !== 'object' || stored === null) return DEFAULT_SKIP
@@ -741,7 +741,7 @@ function storedSkip(): SkipSeconds {
   }
 }
 
-function storeSkip(skip: SkipSeconds) {
+export function storeSkip(skip: SkipSeconds) {
   try {
     localStorage.setItem(SKIP_KEY, JSON.stringify(skip))
   } catch {

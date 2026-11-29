@@ -1,0 +1,11 @@
+import type { NativeAudio } from './audio'
+
+/**
+ * The iPhone app's one way to native code: nothing else in the app touches
+ * it. `capacitorBridge.ts` implements it over the Swift plugins, and tests use
+ * `FakeNativeBridge`. Each part has its own file here, its own Swift plugin
+ * and its own file beside the fake.
+ */
+export interface NativeBridge {
+  audio: NativeAudio
+}
