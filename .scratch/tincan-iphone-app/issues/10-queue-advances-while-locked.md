@@ -4,13 +4,13 @@
 
 **Blocked by:** 04, 05, 06, 07, 09
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Read first:** ADR 1, ADR 2, `docs/iphone/listening-changes.md` and `docs/iphone/native-audio.md`: JavaScript can stop within a second of the app leaving the foreground. For the human step, `docs/iphone/phone-checks.md`.
 
 **Human step:** the owner installs a build of this branch from TestFlight and tries it on the iPhone. Stop and say exactly what to try.
 
-- [ ] Whenever the iPhone's player is told the upcoming queue, it hands it to native code
+- [x] Whenever the iPhone's player is told the upcoming queue, it hands it to native code
 - [ ] When an episode ends, native code starts the next one without JavaScript
 - [ ] Each queued episode starts from its saved position
 - [ ] The lock screen shows the new episode's artwork and titles after an advance
@@ -20,7 +20,60 @@
 - [ ] When the queue is empty, playback stops at the end of the episode
 - [ ] On return, the app shows the episode now playing and its position
 - [ ] Each advance is a line in the playback log
-- [ ] A queue change made on another device while the phone is locked is not seen until JavaScript next runs; that is accepted and noted in the README
-- [ ] Tests drive the whole app over the fake native bridge: every queue change reaches native code, and an advance native code reports shows on screen
-- [ ] The Swift that orders the queue has unit tests that run on the macOS runner
+- [x] A queue change made on another device while the phone is locked is not seen until JavaScript next runs; that is accepted and noted in the README
+- [x] Tests drive the whole app over the fake native bridge: every queue change reaches native code, and an advance native code reports shows on screen
+- [x] The Swift that orders the queue has unit tests that run on the macOS runner
 - [ ] On the phone: the queue advances three times in a row with the phone locked. Result recorded under `## Comments`
+
+## Comments
+
+### 2026-11-29: built, waiting for the phone
+
+Everything that can be done without the phone is done. **Nothing here has been tried on a phone.** How it works, what was measured on a Mac and what ticket 11 needs are in `docs/iphone/listening-changes.md`. What happens if something interrupts as one episode ends is in `docs/iphone/interruptions.md`.
+
+**Not ticked**, as only a phone can show them. All are built:
+
+- Native code starting the next episode while locked, **from its saved position**.
+- The new episode's artwork and titles on the lock screen. They are shown by the same code as before. A picture that wasn't kept with a download is fetched only once its episode is loaded.
+- The next button: whether iOS draws it, when it is on, and whether it works.
+- A skip keeping the place in the one left, stored while locked. The fake stores it, and tests show it being saved. The app's own skip (`next`) is tested too, but no screen has a button for it.
+- A queue change made in the app being followed while locked. The tests show only that native code gets it.
+- Stopping at the end with nothing queued, what the app shows on return, and each advance's line in the log. Tests over the fake cover the first two, but not Apple's player. The line (`moved on`) is only compiled.
+- The phone check.
+
+`QueuePlayer.swift`, `LockScreen.swift` and `AudioPlugin.swift` are only compiled. `UpcomingQueue` and the change to `Recovery` have unit tests.
+
+**Decided, and why**
+
+- **Apple's player never moves on by itself.** It pauses at each end, and native code changes its file. On a Mac, left to itself, it dropped files that failed without a word. It also changed its file up to 14 s after the end. And it would start the next one without ticket 08's check of the output. **The cost is a longer gap on a slow network**: 3 s at 64 KB a second on the Mac, where the player by itself had none. **The spike's advance on the phone was by the player itself, so it doesn't show that this way works while locked.** Background time is asked for at the end, and held until the next one plays. What to look at if that fails is in the notes.
+- **The next file is moved to its place before the player has it**, with no completion handler. On a Mac, that always started in the right place. Moving it only once it was ready didn't: at 3x, the player said that it was playing at 0:00 first. It isn't played until it is ready and says that it is in its place, so this doesn't depend on that working.
+- **It is fetched ahead only in the last 2 minutes of listening.** Earlier, the address that a host redirects to could stop working before its turn.
+- **An episode that fails is never finished, and the next doesn't replace it.** In the web's player, an episode from the queue whose file fails shows as failed, and nothing plays after it. This does the same. If it fails while being fetched ahead, it stays next, and is loaded afresh at its turn. **One difference**: if the network is at fault, an episode that follows an end keeps being tried, as nobody may be looking.
+- **The place left is never read from another episode's file.** The player's position counts only if its current file is the loaded episode's.
+- **A queue is given only once the stored changes have been read and taken.** If they can't be read, native code keeps its old one. Each queue names the events that it takes account of. Native code leaves out whatever any other event took, so a late queue can't put back a finished or passed-over episode. One that is queued again stays. A read that took over 5 s is done again, as JavaScript was probably stopped meanwhile. In a test, acting on that read gave native code an older place.
+- **JavaScript deals with ends and with what was taken from the queue**, with the times that they happened, as it did before. This replaces `endedAt` and `endHandled`. An end is no longer lost if the episode is moved or played again before JavaScript runs. Native code keeps each event until the backend has what it changed, but **only for as long as the app runs**. `QueuePlayer.happened` is where ticket 11 stores them.
+- **If something stopped the last one, the next one is loaded and left paused.** The player's own pause at the end doesn't count. An interruption that is open can still carry on, with the next one. A lost output can't. If iOS says why only after the end, the next one can be heard for a moment before it is paused.
+- **Next plays even from a pause**, as on the web. It is on only with another episode to move on to. The web's is also on if only the loaded episode is queued, when it would play nothing.
+- **Both skip buttons stay on with next.** iOS may draw only one pair. Only the phone can show what it draws, and then the owner chooses.
+- **Stored copies** are used as ticket 13 does, and looked for again at each episode's turn.
+- **`takenFromQueue` works before this device knows what is queued.** Otherwise, a page that iOS loaded again could lose it, and play the episode again (shown by a test). `dequeue` no longer takes a time, as nothing gave it one.
+
+**The web build**: compared with `fe43dc9` without a configuration, 3 of its 10 files differ: the script, and the page and service worker, which hold its name. The script has one difference: the web's player gives `takenFromQueue` the episode, not just its ID, and the change is saved even if this device doesn't know that the episode is queued. The web's player only takes what the app has just told it is queued, so **the web app does the same as before**. `dequeue` has also lost its unused time. Not compared with a configuration.
+
+**One of ticket 13's tests changed**: "moves on to the stored copy of the next queued episode…" ended the episode before the new queue could reach native code. It now waits for native code to have the copy, so it checks that too. On the phone, native code also looks for the copy itself.
+
+**A temporary workflow** ran `AVQueuePlayer` on a macOS runner twice, with made-up silent files and no secrets. It ran only on pushes to this branch and has been removed. Its commits are in the notes.
+
+**Not verified, and only a phone can show it**: everything not ticked, and the list in the notes ("Not known until a phone shows it").
+
+**For the owner to try** (a build of this branch, with Automatic Updates off). It needs four episodes, A to D. They can be long: before each lock, A is moved to near its end, and B and C are left near theirs first. No lock is longer than about two minutes.
+
+1. **Get ready.** At 1x, play B, move it to about 30 s before its end and pause it. Do the same with C. Play D to a place well in, such as 10 minutes, and pause it. Don't download any of them. Queue B, C and D in that order, then play A and move it to about 30 s before its end.
+2. **Three in a row.** Lock the phone at once, with the screen turned away, and leave it locked for about two minutes. It should move on to B, then C, then D, with no touching. **Each must start at its saved place and never at the beginning, even for a moment.** Note any silence between them. D should be heard from its 10-minute place, and play on for a few seconds. Before unlocking, look at the lock screen: it shows D's titles, artwork and position.
+3. **On return**, the app shows D playing, at the place heard. A, B and C are marked played, and the queue is empty.
+4. **The next button.** Queue A and B, and lock the phone. Note which buttons are on the lock screen and in Control Center, and whether next is one of them. If it is, press it. Then try the headphones' next (two presses on AirPods), even if there is no button. Each time it works, the next episode plays. Open the app: the episodes left keep their places. With nothing left to move on to, next has gone.
+5. **A change to the queue.** With A playing and B queued, make C play next, then move A to about 20 s before its end and lock the phone at once. C plays, and not B. Then remove what is left in the queue, move C to near its end and lock again: it stops at its end.
+6. **Paused as it ends.** If it is easy, with headphones: move an episode to about 10 s before its end, with another queued, and lock. Take the headphones out as it ends. Nothing plays from the phone's speaker.
+7. **Copy the playback log** from Settings. Each advance should have `ended`, `taken from the queue`, `moved on after=end`, then `playing`. Compare the times of `ended` and `playing`, and look for `background time ran out` and `player moved on by itself`. Presses of next have `remote control control=next`. Keep the log out of the repo.
+
+The steps are for whoever guides the owner, who gives them one at a time (`docs/agents/issue-tracker.md`). Steps 2, 5 and 6 are timed, so give each whole. If a build can't be made until later, check first that the episodes used are still unplayed.

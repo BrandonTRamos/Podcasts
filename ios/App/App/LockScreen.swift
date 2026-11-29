@@ -19,6 +19,7 @@ final class LockScreen {
         case skipForward(offered: Double)
         /// The scrubber was moved here, in seconds.
         case seek(to: Double)
+        case next
 
         /// What its line in the playback log says.
         var details: LogDetails {
@@ -29,6 +30,7 @@ final class LockScreen {
             case .skipBack(let offered): return ["control": "skip-back", "offered": .seconds(offered)]
             case .skipForward(let offered): return ["control": "skip-forward", "offered": .seconds(offered)]
             case .seek(let seconds): return ["control": "seek", "to": .seconds(seconds)]
+            case .next: return ["control": "next"]
             }
         }
     }
@@ -39,6 +41,8 @@ final class LockScreen {
     /// Those that are on while an episode is loaded.
     private var commands: [MPRemoteCommand] = []
     private var areOn = false
+    /// There is an episode to move on to.
+    private var hasNext = false
     private var nowPlaying: NowPlaying?
     private var toldAt = Date()
     private var artwork = Artwork<MPMediaItemArtwork>()
@@ -65,12 +69,13 @@ final class LockScreen {
                   position.isFinite else { return nil }
             return .seek(to: position)
         }
+        // iOS may not draw this beside the skips, which stay on with it: read docs/iphone/native-audio.md. Not among
+        // `commands`, as it is on only while there is something to move on to.
+        handle(center.nextTrackCommand) { _ in .next }
         // Commands start on, with or without a handler, and iOS may draw buttons for them in place of the skips.
-        // **Ticket 10's next button**: take `nextTrackCommand` from here, `add` it above, and turn it on in `turn` only
-        // while something is queued. iOS may not draw it beside the skips: read docs/iphone/native-audio.md first.
         let unused: [MPRemoteCommand] = [
-            center.nextTrackCommand, center.previousTrackCommand, center.seekForwardCommand,
-            center.seekBackwardCommand, center.stopCommand, center.changePlaybackRateCommand
+            center.previousTrackCommand, center.seekForwardCommand, center.seekBackwardCommand, center.stopCommand,
+            center.changePlaybackRateCommand
         ]
         unused.forEach { $0.isEnabled = false }
     }
@@ -79,6 +84,12 @@ final class LockScreen {
     func setSkips(back: Double, forward: Double) {
         center.skipBackwardCommand.preferredIntervals = [NSNumber(value: back)]
         center.skipForwardCommand.preferredIntervals = [NSNumber(value: forward)]
+    }
+
+    /// Whether there is an episode to move on to, for the next button.
+    func setHasNext(_ hasNext: Bool) {
+        self.hasNext = hasNext
+        turnNext()
     }
 
     /// Shows this, with the picture at this address once it has been fetched. Nil when nothing is loaded.
@@ -107,6 +118,12 @@ final class LockScreen {
         guard on != areOn else { return }
         areOn = on
         commands.forEach { $0.isEnabled = on }
+        turnNext()
+    }
+
+    private func turnNext() {
+        let isOn = areOn && hasNext
+        if center.nextTrackCommand.isEnabled != isOn { center.nextTrackCommand.isEnabled = isOn }
     }
 
     /// Everything each time, so that nothing of an earlier episode is left.
@@ -138,10 +155,15 @@ final class LockScreen {
         }
     }
 
-    /// `control` is which control an event is, or nil for one that says nothing to act on.
+    /// One that is on while an episode is loaded.
     private func add(_ command: MPRemoteCommand, _ control: @escaping @Sendable (MPRemoteCommandEvent) -> Control?) {
-        command.isEnabled = false
         commands.append(command)
+        handle(command, control)
+    }
+
+    /// `control` is which control an event is, or nil for one that says nothing to act on.
+    private func handle(_ command: MPRemoteCommand, _ control: @escaping @Sendable (MPRemoteCommandEvent) -> Control?) {
+        command.isEnabled = false
         let use = use
         // Apple doesn't say which thread this is called on.
         command.addTarget { @Sendable event in

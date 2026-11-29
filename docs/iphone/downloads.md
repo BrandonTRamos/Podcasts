@@ -114,14 +114,12 @@ Each names its episode, and none has an address, host or path.
 
 **To show that a download finished while locked**, find its `download finished` between `phone locked` and `app to foreground`, and compare the times.
 
-## For ticket 10
-Use an `EpisodeSource` for each item in the queue, and `downloads.copy(of:)` as it is made. A copy can come after the queue was handed over, with JavaScript stopped. So for a stream item that is already in the queue, check again before it starts. Use `putInPlace` for the place: `startAt` can be past a copy's end.
+## Queued episodes (ticket 10)
+Each queued episode is given with its `localCopy`. The one fetched ahead has its own `EpisodeSource`, with `downloads.copy(of:)` looked up as it is made **and again when its turn comes**. If a copy has come or gone since, it is loaded afresh. If the copy fails ahead, its stream is fetched instead. `putInPlace` sets its place, so one past a copy's end goes back to 5 s before that end once it plays.
 
-**A copy can also go** (ticket 14). JavaScript says so at once: as a removal is asked for, `localCopy` gives null, and the new upcoming queue is sent after the request to remove. `downloads.copy(of:)` then waits for the removal, so it finds none. **An item already made from that copy has to be replaced then**, as it isn't the loaded episode, which is all that `removeDownload` stops. A copy can also be found lost, with no removal. So check `copy(of:)` again before a queued item starts.
+**A removed copy is let go of at once** (ticket 14), as an open file may keep its space (inferred). The app stops the episode if it is loaded. As a removal is asked for, JavaScript's `localCopy` gives null, so it sends the queue again. If the next episode's copy has been opened ahead and is no longer there, `setQueue` drops it, also while paused. That can't come before the removal: `downloads.copy(of:)` waits for it. The stream is then fetched ahead instead. This is only compiled.
 
-## Downloads from earlier builds of the iPhone app
-Before ticket 13, the iPhone app used the web's downloads, kept in the page's own storage (OPFS, with `download:` records in web storage). Native code can't play them. **They are neither moved nor deleted.** They no longer show, their episodes can be downloaded again, and **they go on taking up space that the app can't free**. The spec says not to move the installed web app's, but says nothing of deleting these. So deleting them needs the owner's say. To do that, remove every file in OPFS and the `download:` records, in the iPhone app only. The installed web app has storage of its own, which none of this touches. **Don't suggest deleting the app**: that deletes the new downloads too.
-
+## Signing out, and the space shown
 Signing out keeps downloads, as on the web. Those interrupted are resumed only once the listener is signed in. **The space shown is the audio alone**, as on the web: not the artwork or records, nor a file that is lost but still partly there.
 
 ## Not known until a phone shows it

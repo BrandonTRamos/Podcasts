@@ -24,6 +24,9 @@ struct Recovery {
     /// A position further on than this from the last is a seek, not playback.
     private static let longestTick = 5.0
 
+    /// Native code moved on to it, and the listener may not be looking. So a lost network isn't a reason to give up on
+    /// it, even if it has never got going.
+    var isMovedOnTo = false
     /// The file has been ready to play since the listener had it loaded, though it may have failed since.
     private(set) var hasGotGoing = false
     private var tries = 0
@@ -40,7 +43,7 @@ struct Recovery {
         lastPosition = nil
         playedOn = 0
         guard wanted else { return .whenPlayed }
-        guard hasGotGoing else { return .giveUp }
+        guard hasGotGoing || (isMovedOnTo && network) else { return .giveUp }
         tries += 1
         if tries <= Self.waits.count { return .tryAgain(after: Self.waits[tries - 1]) }
         return network ? .tryAgain(after: Self.networkWait) : .giveUp

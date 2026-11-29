@@ -45,11 +45,12 @@ Those in the code are marked **provisional** there. When the phone shows one, re
 - **iOS may suspend the app during a long interruption**, and need not wake it to recommend resuming. A late recommendation is followed, however long after. `after=` in `carrying on` says how long. Set a limit only if the phone shows that it starts at a surprising time.
 - Reported by one developer, for iOS 27.0: after Siri, the end and the recommendation came only when Siri's card was dismissed (research: https://developer.apple.com/forums/thread/849429).
 
-## For ticket 10
-- **Use the same checks to start the next item.** An advance isn't the listener's play, so don't call `listenerPlayed`. With `.advance`, `AVQueuePlayer` starts the next item without `startIfAble`, so its check of the output doesn't run. Listen for a change of output between the two.
-- **`ended` calls `interruptions.forget()`**, as nothing follows the end yet. Once something does, an interruption or a lost output as one episode ends has to keep the next paused. Then an interruption may carry on with the next one, and a lost output may not.
-- **Known gap until then**: after an episode ends while locked, JavaScript starts the next as the app is opened (`load` with `play`). Native code takes that for the listener's own play. If the headphones went meanwhile, it plays on the speaker.
-- Keep `pauseIfStartedByItself` true of advances: it goes by `isTold`.
+## As one episode ends and the next starts (ticket 10)
+- **The player never starts the next one by itself** (`.pause` at the end). `startIfAble` starts it, so the output is checked then, even if it changed between the two. `listenerPlayed` isn't called, and the session isn't made active again: that could take the audio back from whatever has just interrupted.
+- **If it was stopped for a known reason, the next one is loaded and left paused.** `ended` calls `interruptions.forget()` only with nothing to follow. So an open interruption may still carry on, with the next one. A lost output can't.
+- **The player's own pause at the end isn't a reason.** It can be heard of before the end, and looks like a pause with no known cause. So a pause with no known cause within 1 s of the end (`UpcomingQueue.playsNext`) lets the next one play. `halt` forgets that pause once a cause is known. **If iOS gives the cause only after the end, the next one starts and is then paused.** Between those, it could be heard for a moment. A lost output that `isOnPhone` shows by then doesn't start at all.
+- Pressing next, in the app or on the lock screen, is the listener's play.
+- **The gap noted by ticket 08 is closed**: JavaScript no longer starts the next episode as the app is opened.
 
 ## Reading the log after a check
 Each is written with its time, and the session's own lines also have `output` and `volume`. Copy the log after each try. If a line isn't there, say "not seen", and not that iOS never sends it.

@@ -8,6 +8,8 @@ export class FakeNativeChanges {
   stored: StoredChange[] = []
   /** Removing changes fails, as with no room to write to. */
   refuseRemoving = false
+  /** What is stored can't be read, as before the phone is first unlocked. */
+  refuseReading = false
   #made = 0
   #heldReads: (() => void)[] | null = null
 
@@ -34,7 +36,10 @@ export class FakeNativeChanges {
     const answer = async <T>(act: () => T): Promise<T> => (page.open ? act() : new Promise<T>(() => {}))
     return {
       read: () =>
-        answer(() => ({ changes: this.stored.map((change) => ({ ...change })) })).then(async (read) => {
+        answer(() => {
+          if (this.refuseReading) throw new Error('Not read')
+          return { changes: this.stored.map((change) => ({ ...change })) }
+        }).then(async (read) => {
           if (this.#heldReads) await new Promise<void>((resolve) => this.#heldReads!.push(resolve))
           return read
         }),

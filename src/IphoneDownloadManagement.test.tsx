@@ -319,7 +319,9 @@ describe('deleting a download', () => {
     act(() => app.audio.playTo(100, 3723))
     const removed = app.downloads.holdRemoving()
     await openDownloads(app.user)
+    expect(app.audio.queue).toMatchObject([{ localCopy: storedAt(first.title) }])
     await pressIn(first.title, 'Delete download', app.user)
+    await waitFor(() => expect(app.audio.queue).toMatchObject([{ localCopy: null }]))
 
     await act(async () => app.audio.playToEnd())
 

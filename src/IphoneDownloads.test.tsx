@@ -195,7 +195,9 @@ describe('playing a downloaded episode', () => {
     await chooseAction(app.user, row(first.title), 'Add to queue')
     await tap(app, second.title)
     act(() => app.audio.playTo(100, 3723))
+    await waitFor(() => expect(app.audio.queue).toMatchObject([{ localCopy: null }]))
     await download(app, first.title)
+    await waitFor(() => expect(app.audio.queue).toMatchObject([{ localCopy: storedAt(first.title) }]))
 
     await act(async () => app.audio.playToEnd())
 

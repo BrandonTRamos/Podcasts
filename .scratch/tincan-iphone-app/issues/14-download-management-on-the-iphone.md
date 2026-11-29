@@ -43,7 +43,7 @@ Everything that can be done without the phone is done. On GitHub's runners, the 
 
 **What earlier builds of the iPhone app stored with the web's downloads is untouched.** Nothing here looks at it. Deleting it is still the owner's choice (`downloads.md`).
 
-**Left for ticket 10**: a queued item already made from a stored copy that is then removed. `downloads.md` ("For ticket 10") says what JavaScript does, and what the queue must do. Its branch doesn't have ticket 13's copies yet.
+**With ticket 10, which was merged meanwhile**: the next queued episode's stored copy can be open already when it is removed, and then may keep its space until that episode's turn. Native code now drops that file as the queue is sent again, which a removal causes. It is one line in `QueuePlayer.swift`, and only compiled.
 
 **Found while building**
 

@@ -225,8 +225,9 @@ struct Interruptions {
         wasElsewhere = !isOnPhone
     }
 
-    /// Another episode is loaded or none is, it has ended, or iOS has restarted what plays audio. None of those is
-    /// to start anything later.
+    /// The listener has loaded another episode or none is loaded, it has ended with nothing to follow, or iOS has
+    /// restarted what plays audio. None of those is to start anything later. If another follows an end, this isn't
+    /// called: what is open may still carry on with that one.
     mutating func forget() {
         open = nil
         ownPause = nil

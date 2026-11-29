@@ -7,11 +7,20 @@ import UIKit
 /// JavaScript: what must happen while the phone is locked happens here. So it
 /// stores the listener's place too, for JavaScript to take when it next runs.
 ///
-/// An episode stays loaded at its end. Native code doesn't have the upcoming
-/// queue yet: JavaScript loads the next episode (ticket 10).
+/// It holds the upcoming queue, as JavaScript last gave it. When an episode
+/// ends, this moves on to the next one itself. Apple's player never does: it
+/// pauses at each end. By itself, it would drop a file that failed and play
+/// the one after it, start one with no check of where the sound goes, and
+/// change its file at a time of its own, when its position is no longer the
+/// old one's. So it changes its file only here, once it is stopped and the
+/// place of the episode left is settled. `startIfAble` starts the next one
+/// only once its file is where it is to start. The next file is fetched
+/// ahead, to be quicker to start. With nothing queued, an episode stays
+/// loaded at its end.
 ///
 /// What can be told without Apple's audio classes is decided elsewhere, where
-/// it is unit tested: where the episode is (`Place`), and what to do when its
+/// it is unit tested: which episode is next, and what follows an end
+/// (`UpcomingQueue`), where the episode is (`Place`), and what to do when its
 /// file fails (`Recovery`, `Failure`), whether to carry on after something
 /// else has stopped it (`Interruptions`), and which changes are worth a line
 /// in the log (`PlaybackEvents`).
@@ -22,7 +31,7 @@ import UIKit
 /// just as the player pauses for no known reason.
 @MainActor
 final class QueuePlayer {
-    struct Item {
+    struct Item: QueueItem {
         let id: String
         let podcastId: String
         /// Its stream's, which is `https`. Nil if the address given was not valid.
@@ -44,6 +53,8 @@ final class QueuePlayer {
         let since: Date
         /// Its file, or nil while there is none: it has failed, and not been loaded afresh since.
         var file: AVPlayerItem?
+        /// The file was moved to where the episode was to start before the player had it.
+        var wasMovedAhead = false
         /// The file may start: it is where the episode is.
         var isInPlace = false
         /// Which of its files that is.
@@ -55,8 +66,6 @@ final class QueuePlayer {
         /// The player has been told to play the file. If it stops after that, nobody here asked it to.
         var isTold = false
         var isAtEnd = false
-        /// When it reached its end, until JavaScript has dealt with that.
-        var endedAt: Date?
         var hasFailed = false
         var place: Place
         var recovery = Recovery()
@@ -70,6 +79,25 @@ final class QueuePlayer {
         var stoppedBy: StaticString = "listener"
     }
 
+    /// The next episode's file, which the player has after the loaded one's.
+    private struct Ahead {
+        let item: Item
+        /// Which of the episode's files it is.
+        let source: EpisodeSource
+        let file: AVPlayerItem
+        /// Where the file was moved to, in seconds.
+        let position: Double
+        let observations: [NSKeyValueObservation]
+    }
+
+    /// What was loaded before, in case it is only now heard that it had already ended.
+    private struct Left {
+        weak var file: AVPlayerItem?
+        let item: Item
+        let position: Double
+        let at: Date
+    }
+
     static let speeds: ClosedRange<Float> = 0.5...3
 
     /// How often to keep where it is while it plays, for the log to say if this run ends without a word.
@@ -81,6 +109,9 @@ final class QueuePlayer {
     /// The player can say that it has paused just before it says that its file has failed. A pause this short a
     /// time before a failure, in seconds, was part of it: the episode is still wanted.
     private static let pauseBeforeFailure: TimeInterval = 1
+    /// A file moved ahead of time has to say that it is this close to where it is to start, in seconds. Otherwise it
+    /// is moved again before it plays.
+    private static let closeEnough = 0.5
 
     /// Called soon after the state changes, and as the position moves on, but never in the background: JavaScript
     /// is stopped there, and would be told of it all at once when the app comes back.
@@ -106,6 +137,11 @@ final class QueuePlayer {
         use: { [weak self] control in self?.use(control) }
     )
     private var loaded: Loaded?
+    private var queue = UpcomingQueue<Item>()
+    private var ahead: Ahead?
+    private var left: Left?
+    /// Between one episode and the next, when there is no sound, and nothing is wanted yet.
+    private var isMovingOn = false
     private var events = PlaybackEvents()
     private var speed: Float = 1
     /// How many seconds the lock screen's skip buttons move by. JavaScript gives the listener's own as it starts.
@@ -145,19 +181,45 @@ final class QueuePlayer {
 
     /// Loads the episode in place of whatever is loaded, at this position.
     func load(_ item: Item, at position: Double, play: Bool) {
-        storePlace()
-        let place = position.isFinite ? max(position, 0) : 0
-        // Where the one that this takes the place of had got to.
-        if loaded != nil { record("replaced") }
-        events.stopped()
+        if play { queue.played(item.id) }
         interruptions.forget()
-        let now = Date()
-        log.loaded(item.id, at: now)
-        loaded = Loaded(item: item, since: now, source: EpisodeSource(stream: item.url), place: Place(at: place))
-        record("loading", ["from": storedCopy == nil ? "stream" : "stored"])
-        loadFile()
+        replaceLoaded(with: item, at: position)
+        loadNewFile()
         if play { self.play(by: "app") }
         changed()
+    }
+
+    /// Puts this episode in place of the one loaded, paused, and with no file yet. The place of the one loaded is
+    /// stored first, while the player still has its file.
+    private func replaceLoaded(with item: Item, at position: Double) {
+        storePlace()
+        player.pause()
+        // Any wait is for that one's file.
+        cancelRetry()
+        stuck?.cancel()
+        stuck = nil
+        let place = self.position
+        if let loaded {
+            if !loaded.isAtEnd, !loaded.hasFailed { queue.left(loaded.item.id, at: place) }
+            // Where the one that this takes the place of had got to.
+            record("replaced")
+        }
+        events.stopped()
+        let now = Date()
+        left = nil
+        if let loaded, let file = loaded.file, !loaded.isAtEnd, !loaded.place.isMoving {
+            left = Left(file: file, item: loaded.item, position: place, at: now)
+        }
+        log.loaded(item.id, at: now)
+        loaded = Loaded(
+            item: item, since: now, source: EpisodeSource(stream: item.url),
+            place: Place(at: position.isFinite ? max(position, 0) : 0)
+        )
+    }
+
+    private func loadNewFile() {
+        record("loading", ["from": storedCopy == nil ? "stream" : "stored"])
+        loadFile()
     }
 
     func play(by source: StaticString) {
@@ -247,11 +309,13 @@ final class QueuePlayer {
         case .togglePlayPause:
             // By what was asked for, and not by what is heard: while it loads, this pauses it.
             if loaded?.isWanted == true { pause(by: "remote") } else { play(by: "remote") }
+        case .next:
+            next(by: "remote")
         // By the listener's own intervals, whatever iOS offers, as on the web.
         case .skipBack:
             skip(by: -skips.back)
         case .skipForward:
-            // At its end, there is nowhere further, and moving would lose that it has ended.
+            // At its end, there is nowhere further.
             if loaded?.isAtEnd == false { skip(by: skips.forward) }
         case .seek(let seconds):
             seek(to: NowPlaying.within(seconds, length: loaded?.duration))
@@ -316,24 +380,34 @@ final class QueuePlayer {
         changed()
     }
 
-    /// JavaScript has dealt with the end.
-    func endHandled() {
-        loaded?.endedAt = nil
-    }
-
     /// The state as JavaScript is given it (`NativeAudioState` in `src/native/audio.ts`), but for its command.
     /// Positions are not rounded: JavaScript compares them with those it gave.
     var state: [String: Any] {
-        guard let loaded else { return [:] }
+        let events = queue.events.map { event -> [String: Any] in
+            var details: [String: Any] = [
+                "id": event.id,
+                "at": Int((event.at.timeIntervalSince1970 * 1000).rounded()),
+                "episodeId": event.episodeId,
+                "podcastId": event.podcastId
+            ]
+            switch event.kind {
+            case .finished(let position):
+                details["kind"] = "finished"
+                details["position"] = position
+            case .taken:
+                details["kind"] = "taken"
+            }
+            return details
+        }
+        guard let loaded else { return ["events": events] }
         var state: [String: Any] = [
             "episode": loaded.item.episode,
             "status": status,
             "position": position
         ]
-        if let endedAt = loaded.endedAt { state["endedAt"] = Int((endedAt.timeIntervalSince1970 * 1000).rounded()) }
         if let duration = loaded.duration { state["duration"] = duration }
         if let failure = loaded.failure { state["error"] = failure.summary }
-        return ["loaded": state]
+        return ["events": events, "loaded": state]
     }
 
     private var status: String {
@@ -344,15 +418,185 @@ final class QueuePlayer {
     }
 
     private var position: Double {
-        loaded?.place.position(player: player.currentTime().seconds) ?? 0
+        let seconds = playerSeconds
+        return loaded?.place.position(player: seconds) ?? 0
+    }
+
+    /// Where the player says that the loaded episode's file is. Not a number if it has another file, or none, so that
+    /// another episode's position is never taken for this one's: `Place` then keeps to what it last had.
+    private var playerSeconds: Double {
+        guard let file = loaded?.file, player.currentItem === file else { return .nan }
+        return player.currentTime().seconds
+    }
+
+    // MARK: - The queue
+
+    /// The queue, as JavaScript has it once it has dealt with these events, by their IDs.
+    func setQueue(_ entries: [UpcomingQueue<Item>.Entry], known: Set<String>) {
+        let before = queue.entries.count
+        queue.set(entries, known: known)
+        let after = queue.entries.count
+        // Not each time that only an order or a place changes.
+        if after != before || after != entries.count {
+            record("queue changed", ["episodes": .whole(after), "left-out": .whole(entries.count - after)])
+        }
+        // Its copy has been removed, and may take up its space for as long as it is open.
+        if let ahead, ahead.source.isCopy, storedCopy(of: ahead.item) == nil { removeFileAhead() }
+        changed()
+    }
+
+    /// The backend has what these events changed, by their IDs. All of them, if nil.
+    func eventsHandled(_ ids: Set<String>?) {
+        queue.handled(ids)
+    }
+
+    /// Plays the next queued episode in place of the one loaded, if there is one, keeping the place in that one.
+    func next(by source: StaticString) {
+        record("asked for the next", ["by": .word(source)])
+        // Before anything that takes time, as in `play`.
+        askForBackgroundTime()
+        let hasMovedOn = moveOn(after: "skip")
+        // The listener has asked for it, whatever stopped the one before.
+        if hasMovedOn { play(by: source) } else { changed() }
+    }
+
+    /// Takes the next episode from the queue, and loads it in place of the one loaded, paused where it is to start.
+    /// False if there is none.
+    private func moveOn(after what: StaticString) -> Bool {
+        isMovingOn = true
+        defer { isMovingOn = false }
+        // Its place goes first, and then what was taken, in the order that they happened.
+        storePlace()
+        let (next, taking) = queue.take(after: loaded?.item.id, at: Date())
+        for event in taking { happened(event) }
+        guard let next else { return false }
+        let ahead = ahead
+        replaceLoaded(with: next.item, at: next.position)
+        let isFetched = takeFile(from: ahead)
+        record("moved on", ["after": .word(what), "fetched-ahead": .flag(isFetched)])
+        if !isFetched { loadNewFile() }
+        return true
+    }
+
+    /// **Ticket 11's hook**: what native code did by itself comes here at once, each thing in the order that it was
+    /// found to have happened, for JavaScript to deal with. `queue` keeps them only for as long as the app runs.
+    private func happened(_ event: QueueEvent) {
+        switch event.kind {
+        case .finished:
+            // It has a line already.
+            break
+        case .taken:
+            log.record("taken from the queue", at: event.at, about: .episode(event.episodeId))
+        }
+    }
+
+    /// Has the player fetch the next episode's file as the loaded one nears its end. It doesn't change what plays.
+    private func fetchAhead() {
+        guard let loaded, let file = loaded.file, loaded.isTold, loaded.hasBeenReady, player.currentItem === file else {
+            return
+        }
+        let next = queue.next(after: loaded.item.id)
+        // Something else is next now. If only its place or its copy has changed, that is seen to when its turn comes.
+        if let ahead, !isSame(ahead.item, as: next?.item) { removeFileAhead() }
+        guard ahead == nil, let entry = queue.ahead(
+            of: loaded.item.id, position: position, length: loaded.duration, speed: Double(speed)
+        ) else { return }
+        fetch(entry, from: EpisodeSource(stream: entry.item.url), after: file)
+    }
+
+    private func fetch(_ entry: UpcomingQueue<Item>.Entry, from source: EpisodeSource, after file: AVPlayerItem) {
+        var source = source
+        guard let url = source.choose(copy: storedCopy(of: entry.item)) else {
+            // It fails when its turn comes, as any other does.
+            queue.failedAhead(entry.item.id)
+            return
+        }
+        let new = makeFile(url)
+        guard player.canInsert(new, after: file) else { return }
+        let start = entry.position.isFinite ? max(entry.position, 0) : 0
+        if start > 0 {
+            // Moved before the player has it, it starts from there, whether or not it is ready once it is the
+            // player's current file. With no completion handler, as it isn't ready (docs/iphone/listening-changes.md).
+            new.seek(
+                to: CMTime(seconds: start, preferredTimescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero,
+                completionHandler: nil
+            )
+        }
+        ahead = Ahead(
+            item: entry.item, source: source, file: new, position: start, observations: observe(new)
+        )
+        player.insert(new, after: file)
+        log.record("fetching ahead", about: .episode(entry.item.id), [
+            "from": source.isCopy ? "stored" : "stream", "at": .seconds(start)
+        ])
+    }
+
+    private func isSame(_ item: Item, as other: Item?) -> Bool {
+        item.id == other?.id && item.url == other?.url
+    }
+
+    private func removeFileAhead() {
+        guard let file = ahead?.file else { return }
+        ahead = nil
+        // Removing its current file would make it move on. It may have dropped this one already, if it failed.
+        if player.currentItem !== file, player.items().contains(file) { player.remove(file) }
+    }
+
+    /// Makes the file fetched ahead the loaded episode's, if it is the one to play and hasn't failed. If not, it is to
+    /// be loaded afresh. The player is paused, and stays so as it moves on: only `startIfAble` starts it.
+    private func takeFile(from fetched: Ahead?) -> Bool {
+        // A stored copy can have come, or gone, since it was fetched.
+        let copy = storedCopy
+        guard let fetched, ahead?.file === fetched.file, isSame(fetched.item, as: loaded?.item),
+              fetched.file.status != .failed, !fetched.source.shouldChange(to: copy),
+              copy != nil || !fetched.source.isCopy else { return false }
+        player.advanceToNextItem()
+        guard player.currentItem === fetched.file else { return false }
+        ahead = nil
+        fileObservations = fetched.observations
+        let isAtStart = position == 0 && fetched.position == 0
+        loaded?.source = fetched.source
+        loaded?.file = fetched.file
+        loaded?.wasMovedAhead = true
+        loaded?.isInPlace = isAtStart
+        // It may have been ready for some time.
+        if fetched.file.status == .readyToPlay { fileStatusChanged(fetched.file, at: Date()) }
+        return true
+    }
+
+    /// The next episode's file failed before its turn. It hasn't been played, so it is neither finished nor passed
+    /// over: its file is loaded afresh once it is its turn. It is fetched ahead again if its stream is still to be
+    /// tried, or once the network is back.
+    private func fileAheadFailed(_ failed: Ahead, at: Date) {
+        log.record("failed ahead", at: at, about: .episode(failed.item.id), [
+            "error": .failure(Failure(failed.file.error)), "online": .flag(isOnline)
+        ])
+        removeFileAhead()
+        var source = failed.source
+        if source.neverBecameReady(), let file = loaded?.file, player.currentItem === file,
+           let next = queue.next(after: loaded?.item.id), isSame(failed.item, as: next.item) {
+            fetch(next, from: source, after: file)
+        } else {
+            queue.failedAhead(failed.item.id)
+        }
+    }
+
+    /// Apple's player is said to drop a file that fails, and it could then play the one after it. That is a failure
+    /// of the loaded episode, and not its end.
+    private func currentFileChanged(at: Date) {
+        guard let ahead, player.currentItem === ahead.file, let file = loaded?.file else { return }
+        player.pause()
+        record("player moved on by itself, so paused", at: at)
+        fileFailed(file.error, at: at)
     }
 
     // MARK: - The file
 
     /// The episode's copy on the phone, if there is one now. JavaScript may not have run since it came, or went, so
     /// what JavaScript says is looked at only if native code knows of none.
-    private var storedCopy: URL? {
-        guard let item = loaded?.item else { return nil }
+    private var storedCopy: URL? { loaded.flatMap { storedCopy(of: $0.item) } }
+
+    private func storedCopy(of item: Item) -> URL? {
         // The same file as the same URL, however it was written.
         let copies = [downloads.copy(of: item.id), item.copy].compactMap { $0 }.map { URL(filePath: $0.path) }
         return copies.first { FileManager.default.fileExists(atPath: $0.path) }
@@ -380,14 +624,24 @@ final class QueuePlayer {
             fileFailed(URLError(.badURL), at: Date())
             return
         }
-        let file = AVPlayerItem(url: url)
-        // Keeps speech clear and at its own pitch, at any speed the app offers.
-        file.audioTimePitchAlgorithm = .timeDomain
+        let file = makeFile(url)
         // At the start, there is nowhere to move to first.
         let isInPlace = position == 0
         loaded?.file = file
         loaded?.isInPlace = isInPlace
-        fileObservations = [
+        fileObservations = observe(file)
+        player.insert(file, after: nil)
+    }
+
+    private func makeFile(_ url: URL) -> AVPlayerItem {
+        let file = AVPlayerItem(url: url)
+        // Keeps speech clear and at its own pitch, at any speed the app offers.
+        file.audioTimePitchAlgorithm = .timeDomain
+        return file
+    }
+
+    private func observe(_ file: AVPlayerItem) -> [NSKeyValueObservation] {
+        [
             file.observe(\.status) { [weak self] file, _ in
                 let at = Date()
                 DispatchQueue.main.async { self?.fileStatusChanged(file, at: at) }
@@ -396,14 +650,15 @@ final class QueuePlayer {
                 DispatchQueue.main.async { self?.durationChanged(file) }
             }
         ]
-        player.insert(file, after: nil)
     }
 
-    /// Stops the player and takes the file from it, keeping the place. Told of nothing more, it can't fail later.
+    /// Stops the player and takes its files from it, keeping the place. Told of nothing more, they can't fail later.
     private func removeFile() {
         fileObservations = []
+        ahead = nil
         loaded?.place.lostFile()
         loaded?.isTold = false
+        loaded?.wasMovedAhead = false
         loaded?.isInPlace = false
         loaded?.file = nil
         player.pause()
@@ -415,7 +670,7 @@ final class QueuePlayer {
         // First, so that the player pausing is known to have been asked for.
         loaded?.isTold = false
         player.pause()
-        let seconds = player.currentTime().seconds
+        let seconds = playerSeconds
         loaded?.place.stay(at: seconds)
     }
 
@@ -439,7 +694,6 @@ final class QueuePlayer {
     /// say when it has, may end the app (docs/iphone/native-audio.md).
     private func move(to seconds: Double) {
         loaded?.isAtEnd = false
-        loaded?.endedAt = nil
         guard let move = loaded?.place.move(to: seconds) else { return }
         guard let file = loaded?.file, file.status == .readyToPlay else {
             // Whatever it was about to play is not from here.
@@ -463,7 +717,14 @@ final class QueuePlayer {
         let place = position
         let fitting = loaded.source.place(place, length: file.duration.seconds)
         if fitting == place {
-            if !loaded.isInPlace { move(to: place) }
+            guard !loaded.isInPlace else { return }
+            let isThere = abs(file.currentTime().seconds - place) <= Self.closeEnough
+            if loaded.wasMovedAhead, !loaded.place.isMoving, isThere {
+                self.loaded?.isInPlace = true
+                startIfAble()
+            } else {
+                move(to: place)
+            }
         } else if loaded.isWanted {
             record("past the stored copy's end, so moved back", ["to": .seconds(fitting)])
             events.moved()
@@ -481,9 +742,12 @@ final class QueuePlayer {
     }
 
     private func fileStatusChanged(_ file: AVPlayerItem, at: Date) {
+        if let ahead, file === ahead.file, file.status == .failed { fileAheadFailed(ahead, at: at) }
         guard file === loaded?.file else { return }
         switch file.status {
         case .readyToPlay:
+            // One fetched ahead may have been ready already.
+            guard loaded?.hasBeenReady == false else { return }
             loaded?.recovery.becameReady()
             loaded?.hasBeenReady = true
             // Without these, Apple promises only 1x to 2x.
@@ -508,19 +772,45 @@ final class QueuePlayer {
         changed()
     }
 
+    /// This file played to its end. That alone makes its episode finished: a failure or a skip doesn't.
     private func ended(_ file: AVPlayerItem, at: Date) {
-        // Moved from its end meanwhile, it has not ended.
-        guard file === loaded?.file, loaded?.place.isMoving == false else { return }
+        // Told of this only once another had taken its place, as when the listener skips just as it ends.
+        if let left, left.file === file, at <= left.at {
+            self.left = nil
+            log.record("ended", at: at, about: .episode(left.item.id), ["t": .seconds(left.position)])
+            happened(queue.finished(left.item, position: left.position, at: at))
+            tellOfChange()
+            return
+        }
+        // Moved from its end meanwhile, it has not ended. Nor is it told of twice.
+        guard let item = loaded?.item, file === loaded?.file, loaded?.isAtEnd == false,
+              loaded?.place.isMoving == false else { return }
+        // Before anything that takes time. There is no sound until the next one starts, and iOS could suspend the app
+        // before then. It is held until that plays (`changed`).
+        askForBackgroundTime()
         record("ended", at: at)
         events.stopped()
-        interruptions.forget()
+        // Anything known to have stopped it leaves the next one paused. `halt` forgets when the player paused itself.
+        let playsNext = UpcomingQueue<Item>.playsNext(
+            isWanted: loaded?.isWanted == true, pausedItself: loaded?.pausedItself, endedAt: at
+        )
         stopFile()
         loaded?.isWanted = false
         loaded?.isAtEnd = true
-        loaded?.endedAt = at
-        // JavaScript saves this place, as that of an episode that has been played (ticket 11 changes this).
+        // Its place is part of the event, and is not stored by itself.
         loaded?.place.takeChange()
-        changed()
+        let place = position
+        happened(queue.finished(item, position: place, at: at))
+        guard moveOn(after: "end") else {
+            // Nothing follows, so nothing is to start later.
+            interruptions.forget()
+            changed()
+            return
+        }
+        loaded?.recovery.isMovedOnTo = true
+        // This isn't the listener's play, so what is known of interruptions and of the output stands. If it is left
+        // paused, an interruption that is open may still carry on with it, and a lost output can't.
+        if playsNext { start() } else { changed() }
     }
 
     /// The file failed to load, or to play on.
@@ -622,6 +912,7 @@ final class QueuePlayer {
         self.isOnline = isOnline
         record(isOnline ? "online" : "offline")
         guard isOnline else { return }
+        queue.mayLoadAheadAgain()
         lockScreen.fetchMissingArtwork()
         if retry != nil { tryAgain() } else { watchForStuck(wait: Recovery.stuckWaitOnline) }
     }
@@ -629,7 +920,7 @@ final class QueuePlayer {
     // MARK: - What the player reports
 
     private func observePlayer() {
-        // Left loaded at its end, for JavaScript to see, and to be played again.
+        // It never moves on by itself (see the top).
         player.actionAtItemEnd = .pause
         player.defaultRate = speed
         lastStatus = .paused
@@ -637,6 +928,10 @@ final class QueuePlayer {
             player.observe(\.timeControlStatus) { [weak self] _, _ in
                 let at = Date()
                 DispatchQueue.main.async { self?.playerStatusChanged(at: at) }
+            },
+            player.observe(\.currentItem) { [weak self] _, _ in
+                let at = Date()
+                DispatchQueue.main.async { self?.currentFileChanged(at: at) }
             },
             // It can come after the status.
             player.observe(\.reasonForWaitingToPlay) { [weak self] _, _ in
@@ -651,8 +946,8 @@ final class QueuePlayer {
             }
         ]
         let interval = CMTime(seconds: Self.positionSeconds, preferredTimescale: 1000)
-        positionObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
-            MainActor.assumeIsolated { self?.played(to: time.seconds) }
+        positionObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.played() }
         }
     }
 
@@ -727,8 +1022,10 @@ final class QueuePlayer {
         }
     }
 
-    private func played(to seconds: Double) {
+    /// Takes up where it is now, if it is playing.
+    private func played() {
         guard status == "playing" else { return }
+        let seconds = playerSeconds
         loaded?.place.played(to: seconds)
         // Read first: the next line can't look at what it is changing.
         let position = position
@@ -736,6 +1033,7 @@ final class QueuePlayer {
         let now = Date()
         record(events.played(to: position, at: now), at: now)
         if let nowPlaying { lockScreen.played(to: nowPlaying) }
+        fetchAhead()
         tellOfChange()
     }
 
@@ -907,7 +1205,7 @@ final class QueuePlayer {
     /// stored for an episode whose file can't be played, wherever it is moved to.
     private func storePlace() {
         // Where it is now, if it is playing, and not where it was last seen.
-        played(to: player.currentTime().seconds)
+        played()
         guard let item = loaded?.item, loaded?.hasFailed == false, let place = loaded?.place.takeChange() else { return }
         changes.addPosition(place.seconds, episodeId: item.id, podcastId: item.podcastId, at: place.at)
     }
@@ -934,8 +1232,13 @@ final class QueuePlayer {
         if status == "waiting", retry == nil, changeToCopy() { startIfAble() }
         noteStatus(at: at)
         // Before the app can be suspended.
-        if status == "waiting" || interruptions.isWaiting { askForBackgroundTime() } else { endBackgroundTime() }
+        if status == "waiting" || interruptions.isWaiting || isMovingOn {
+            askForBackgroundTime()
+        } else {
+            endBackgroundTime()
+        }
         watchForStuck()
+        fetchAhead()
         showOnLockScreen()
         tellOfChange()
     }
@@ -951,6 +1254,7 @@ final class QueuePlayer {
     }
 
     private func showOnLockScreen() {
+        lockScreen.setHasNext(queue.next(after: loaded?.item.id) != nil)
         lockScreen.show(nowPlaying, artwork: loaded?.item.artwork)
     }
 
