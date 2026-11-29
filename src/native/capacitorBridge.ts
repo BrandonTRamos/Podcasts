@@ -3,6 +3,7 @@ import { capacitorAudio } from './capacitorAudio'
 import { capacitorChanges } from './capacitorChanges'
 import { capacitorDownloads } from './capacitorDownloads'
 import { capacitorLog } from './capacitorLog'
+import { capacitorTokens } from './capacitorTokens'
 
 /**
  * The native bridge over the Swift plugins. Only this and the files it is made
@@ -14,5 +15,6 @@ export function capacitorBridge(): NativeBridge {
     changes: capacitorChanges(),
     downloads: capacitorDownloads(),
     log: capacitorLog(),
+    tokens: capacitorTokens(),
   }
 }
