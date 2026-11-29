@@ -7,21 +7,48 @@ final class DownloadStoreTests: XCTestCase {
     private let cancelled = Failure(URLError(.cancelled))
     private let lostConnection = Failure(URLError(.networkConnectionLost))
     private var protected: [String] = []
+    private var findings: [DownloadStore.Finding] = []
     private var store: DownloadStore!
+
+    private var records: URL { folder.appending(path: "downloads.json") }
 
     override func setUp() {
         launch()
     }
 
     override func tearDown() {
+        try? allow(0o700, at: folder)
         try? FileManager.default.removeItem(at: folder)
         try? FileManager.default.removeItem(at: arrived)
     }
 
-    /// The app is launched, with what is in the folder.
+    /// The app is launched, with what is in the folder, and checks it.
     private func launch() {
         store = DownloadStore(in: folder) { [weak self] in self?.protected.append($0.lastPathComponent) }
-        _ = try? store.downloads()
+        findings = (try? store.check()) ?? []
+    }
+
+    private func allow(_ permissions: Int, at url: URL) throws {
+        try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: url.path)
+    }
+
+    /// Puts something in the folder, as bytes of this length, if it isn't given.
+    private func put(_ name: String, _ contents: Data = Data(count: 5)) throws {
+        try contents.write(to: folder.appending(path: name))
+    }
+
+    /// The endings of the download's files.
+    private func endings(_ name: String) throws -> [String] {
+        try files().filter { $0.hasPrefix(name) }.map { String($0.dropFirst(name.count + 1)) }
+    }
+
+    private func damaged() throws -> [String] { try files().filter { $0.hasPrefix("downloads-damaged-") } }
+
+    /// What is in `downloads.json`, for a test to change it as a build of the app wouldn't.
+    private func changeRecords(_ change: (inout [[String: Any]]) -> Void) throws {
+        var all = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: records)) as? [[String: Any]])
+        change(&all)
+        try JSONSerialization.data(withJSONObject: all).write(to: records)
     }
 
     private func wanted(_ episode: String = "one") -> Download.Wanted {
@@ -108,16 +135,48 @@ final class DownloadStoreTests: XCTestCase {
 
     func testAFileThatAnEarlierLaunchCouldNotRecordIsReplaced() throws {
         let task = try start()
-        try Data(count: 5).write(to: folder.appending(path: "\(try download().name).mp3"))
+        try put("\(try download().name).mp3")
         XCTAssertEqual(try finish(task), .stored(bytes: 1000))
         XCTAssertEqual(try Data(contentsOf: try XCTUnwrap(store.copy(of: "one"))).count, 1000)
     }
 
-    func testACopyThatHasGoneIsNotOneToPlay() throws {
+    // MARK: - Files that have gone
+
+    func testOneWhoseFileHasGoneIsLostIsToldOfOnceAndCanBeDownloadedAgain() throws {
         XCTAssertEqual(try finish(try start()), .stored(bytes: 1000))
+        XCTAssertFalse(store.isLost(try download()))
+        XCTAssertEqual(store.newlyLost(), [])
         try FileManager.default.removeItem(at: try XCTUnwrap(store.copy(of: "one")))
+
+        launch()
+        XCTAssertTrue(store.isLost(try download()))
         XCTAssertNil(store.copy(of: "one"))
-        XCTAssertNotNil(try store.start(wanted()))
+        XCTAssertEqual(store.newlyLost(), ["one"])
+        launch()
+        XCTAssertEqual(store.newlyLost(), [])
+
+        XCTAssertEqual(try finish(try start()), .stored(bytes: 1000))
+        XCTAssertFalse(store.isLost(try download()))
+        try FileManager.default.removeItem(at: try XCTUnwrap(store.copy(of: "one")))
+        XCTAssertEqual(store.newlyLost(), ["one"])
+    }
+
+    func testOneThatIsNotWholeAnyMoreIsLostAndIsNeverTakenForANewOne() throws {
+        _ = try finish(try start())
+        let file = try XCTUnwrap(store.copy(of: "one"))
+        try Data(count: 400).write(to: file)
+
+        launch()
+        XCTAssertTrue(store.isLost(try download()))
+        XCTAssertNil(store.copy(of: "one"))
+        // It is left there until the listener does something about it.
+        XCTAssertTrue(try files().contains(file.lastPathComponent))
+
+        _ = try start()
+        launch()
+        XCTAssertEqual(findings, [])
+        XCTAssertEqual(try download().state, .downloading)
+        XCTAssertFalse(try files().contains(file.lastPathComponent))
     }
 
     // MARK: - Starting, stopping and going on
@@ -156,7 +215,7 @@ final class DownloadStoreTests: XCTestCase {
 
         // iOS has it now, so it is never used for another.
         store.hasStarted(next.task)
-        XCTAssertEqual(try files(), ["downloads.json"])
+        XCTAssertEqual(try endings(try download().name), ["record"])
         _ = store.stopped(next.task, cancelled, isCancelled: true, bytes: 500, resumeData: nil)
         XCTAssertEqual(try download().bytes, 0)
         XCTAssertNil(try XCTUnwrap(store.start(wanted())).resumeData)
@@ -183,6 +242,36 @@ final class DownloadStoreTests: XCTestCase {
         XCTAssertEqual(try stopped(cancelled, isCancelled: true), .interrupted)
         XCTAssertEqual(try stopped(Failure(URLError(.appTransportSecurityRequiresSecureConnection))), .failed(.other))
         XCTAssertEqual(try stopped(Failure(CocoaError(.fileWriteOutOfSpace))), .failed(.noSpace))
+    }
+
+    func testOneThatCannotGoOnFromWhatIOSGaveStartsAgainOnceAndCanThenFail() throws {
+        let badData = Failure(CocoaError(.fileReadNoSuchFile))
+        let given = Data("go on from here".utf8)
+        _ = store.stopped(try start(), lostConnection, isCancelled: false, bytes: 400, resumeData: given)
+        XCTAssertNil(try download().startsAgain)
+
+        XCTAssertEqual(
+            store.stopped(try start(), badData, isCancelled: false, bytes: 400, resumeData: nil), .interrupted
+        )
+        XCTAssertEqual(try download().startsAgain, true)
+        XCTAssertEqual(try download().bytes, 0)
+
+        let next = try XCTUnwrap(store.start(wanted()))
+        XCTAssertNil(next.resumeData)
+        XCTAssertNil(try download().startsAgain)
+        XCTAssertEqual(
+            store.stopped(next.task, badData, isCancelled: false, bytes: 0, resumeData: nil), .failed(.other)
+        )
+    }
+
+    func testAHostThatHasNoMoreOfItHasItStartAgainOnlyIfItWasGoingOn() throws {
+        XCTAssertEqual(try finish(try start(), status: 416, total: nil), .interrupted)
+        XCTAssertNil(try download().startsAgain)
+
+        let given = Data("go on from here".utf8)
+        _ = store.stopped(try start(), lostConnection, isCancelled: false, bytes: 400, resumeData: given)
+        XCTAssertEqual(try finish(try start(), status: 416, total: nil), .interrupted)
+        XCTAssertEqual(try download().startsAgain, true)
     }
 
     func testHowMuchHasArrivedCanGoDownAsWhenIOSHasToStartAgain() throws {
@@ -237,9 +326,11 @@ final class DownloadStoreTests: XCTestCase {
         let task = try start()
         _ = try finish(task)
         store.keepArtwork(Data(count: 5), for: "one")
-        XCTAssertEqual(try files().count, 3)
+        XCTAssertEqual(try endings(try download().name), ["artwork", "mp3", "record"])
 
-        try store.remove("one")
+        let removal = try XCTUnwrap(store.remove("one"))
+        XCTAssertEqual(removal.was, .downloaded)
+        XCTAssertGreaterThanOrEqual(removal.bytes, 1005)
         XCTAssertEqual(try files(), ["downloads.json"])
         XCTAssertNil(store.copy(of: "one"))
         XCTAssertFalse(store.isWanted(task))
@@ -248,34 +339,364 @@ final class DownloadStoreTests: XCTestCase {
         store.keepArtwork(Data(count: 5), for: "one")
         XCTAssertEqual(try files(), ["downloads.json"])
         launch()
+        XCTAssertEqual(findings, [])
         XCTAssertEqual(try store.downloads(), [])
+        XCTAssertNil(try store.remove("one"))
+    }
+
+    func testCancellingLeavesNothingThoughItFinishesMeanwhileOrWasInterrupted() throws {
+        let task = try start()
+        XCTAssertEqual(try store.remove("one")?.was, .downloading)
+        XCTAssertEqual(store.missing(from: []), [])
+        XCTAssertEqual(store.cutOff(task), .none)
+        XCTAssertEqual(try finish(task), .none)
+        XCTAssertEqual(try files(), ["downloads.json"])
+
+        let given = Data("go on from here".utf8)
+        _ = store.stopped(try start(), lostConnection, isCancelled: false, bytes: 400, resumeData: given)
+        XCTAssertEqual(try store.remove("one")?.was, .interrupted)
+        XCTAssertEqual(try files(), ["downloads.json"])
+        XCTAssertNil(try XCTUnwrap(store.start(wanted())).resumeData)
+    }
+
+    func testRemovingDeletesNoOtherDownloadsFilesAndNothingElse() throws {
+        _ = try finish(try start("one"))
+        _ = try finish(try start("two"))
+        let other = try download("two").name
+        try put("something-else.mp3")
+
+        _ = try store.remove("one")
+        XCTAssertEqual(try endings(other), ["mp3", "record"])
+        XCTAssertNotNil(store.copy(of: "two"))
+        XCTAssertEqual(try files().count, 4)
+    }
+
+    func testOneWhoseFilesCannotBeDeletedIsKeptWithItsAudio() throws {
+        _ = try finish(try start())
+        try allow(0o500, at: folder)
+        XCTAssertThrowsError(try store.remove("one"))
+        XCTAssertNotNil(store.copy(of: "one"))
+        try allow(0o700, at: folder)
+
+        launch()
+        XCTAssertEqual(findings, [])
+        XCTAssertNotNil(store.copy(of: "one"))
+        XCTAssertNotNil(try store.remove("one"))
+        XCTAssertEqual(try files(), ["downloads.json"])
+    }
+
+    func testARemovalThatTheAppEndedInTheMiddleOfIsFinishedAtTheNextLaunch() throws {
+        _ = try finish(try start("one"))
+        let running = try start("two")
+        _ = try finish(try start("three"))
+        // It had marked two of them, and deleted one's audio.
+        try changeRecords {
+            $0[0]["isRemoved"] = true
+            $0[1]["isRemoved"] = true
+        }
+        try FileManager.default.removeItem(at: try XCTUnwrap(store.copy(of: "one")))
+
+        launch()
+        XCTAssertEqual(findings.count, 2)
+        guard case .removed("one", let first) = findings[0], case .removed("two", let second) = findings[1] else {
+            return XCTFail("\(findings)")
+        }
+        XCTAssertEqual(first.was, .downloaded)
+        XCTAssertEqual(second.was, .downloading)
+        XCTAssertEqual(try store.downloads().map(\.wanted.episode), ["three"])
+        XCTAssertNotNil(store.copy(of: "three"))
+        XCTAssertEqual(try files().count, 3)
+        // So its task is cancelled, and not taken if it finishes first.
+        XCTAssertFalse(store.isWanted(running))
+        XCTAssertEqual(try finish(running), .none)
     }
 
     func testRemovingOneLeavesTheOthersInTheOrderTheyWereAskedFor() throws {
         for episode in ["one", "two", "three"] { _ = try start(episode) }
         _ = store.cutOff(try download("one").task)
         _ = try start("one")
-        try store.remove("two")
+        _ = try store.remove("two")
         XCTAssertEqual(try store.downloads().map(\.wanted.episode), ["one", "three"])
     }
 
     // MARK: - Records
 
-    func testRecordsThatCannotBeReadAreNotAnEmptyListAndAreLeftAlone() throws {
+    func testRecordsThatCannotBeReadAreNotAnEmptyListAndNothingIsChanged() throws {
         _ = try finish(try start())
-        let records = folder.appending(path: "downloads.json")
-        let before = Data("not records".utf8)
-        try before.write(to: records)
+        let copy = try XCTUnwrap(store.copy(of: "one"))
+        try put("\(UUID().uuidString).mp3")
+        let before = try files()
+        let contents = try Data(contentsOf: records)
+        try allow(0o000, at: records)
 
         launch()
+        XCTAssertThrowsError(try store.check())
         XCTAssertThrowsError(try store.downloads())
         XCTAssertThrowsError(try store.start(wanted("two")))
         XCTAssertThrowsError(try store.remove("one"))
         XCTAssertNil(store.copy(of: "one"))
-        XCTAssertEqual(try finish(DownloadTask(attempt: "a", episode: "one")), .failed(.other))
-        XCTAssertEqual(try Data(contentsOf: records), before)
-        XCTAssertEqual(try files().count, 2)
+        XCTAssertEqual(store.newlyLost(), [])
+        XCTAssertEqual(try finish(DownloadTask(attempt: "not-one-of-ours", episode: "one")), .failed(.other))
+        XCTAssertEqual(try files(), before)
+
+        // As once the phone has been unlocked.
+        try allow(0o600, at: records)
+        XCTAssertEqual(try Data(contentsOf: records), contents)
+        XCTAssertEqual(store.copy(of: "one"), copy)
     }
+
+    func testDamagedRecordsAreSetAsideAndEveryDownloadIsRecovered() throws {
+        _ = try finish(try start("one"))
+        let running = try start("two")
+        let given = Data("go on from here".utf8)
+        _ = store.stopped(try start("three"), lostConnection, isCancelled: false, bytes: 400, resumeData: given)
+        XCTAssertEqual(try finish(try start("four"), status: 404), .failed(.unavailable))
+        let audio = try XCTUnwrap(store.copy(of: "one"))
+        func byName() throws -> [Download] { try store.downloads().sorted { $0.name < $1.name } }
+        let all = try byName()
+
+        for contents in [Data("[{\"name\":".utf8), Data(), Data("{}".utf8)] {
+            try contents.write(to: records)
+            launch()
+            XCTAssertEqual(findings, [.recovered(4)])
+            XCTAssertEqual(try byName(), all)
+            XCTAssertEqual(store.copy(of: "one"), audio)
+            XCTAssertTrue(store.isWanted(running))
+            XCTAssertTrue(try damaged().contains {
+                try Data(contentsOf: folder.appending(path: $0)) == contents
+            })
+            // What is recovered is in the file from then on.
+            launch()
+            XCTAssertEqual(findings, [])
+            XCTAssertEqual(try byName(), all)
+        }
+        XCTAssertEqual(try damaged().count, 3)
+        XCTAssertTrue(protected.contains(try XCTUnwrap(try damaged().first)))
+        XCTAssertEqual(try XCTUnwrap(store.start(wanted("three"))).resumeData, given)
+    }
+
+    func testRecordsThatHaveGoneAreRecoveredToo() throws {
+        _ = try finish(try start())
+        try FileManager.default.removeItem(at: records)
+        launch()
+        XCTAssertEqual(findings, [.recovered(1)])
+        XCTAssertNotNil(store.copy(of: "one"))
+        XCTAssertEqual(try damaged().count, 1)
+    }
+
+    func testOnceRecordsHaveBeenDamagedNoFileIsEverDeletedForHavingNone() throws {
+        _ = try finish(try start("one"))
+        _ = try finish(try start("two"))
+        let audio = try XCTUnwrap(store.copy(of: "one"))
+        // Nothing is left to say what this one is.
+        try put("\(try download("one").name).record", Data("damaged too".utf8))
+        try Data("damaged".utf8).write(to: records)
+
+        for launches in 1...3 {
+            launch()
+            let leftAlone = DownloadStore.Finding.leftAlone(files: 2, bytes: 1011)
+            XCTAssertEqual(findings, launches == 1 ? [.recovered(1), leftAlone] : [leftAlone])
+            XCTAssertEqual(try Data(contentsOf: audio).count, 1000)
+            XCTAssertNotNil(store.copy(of: "two"))
+        }
+        _ = try store.remove("two")
+        try FileManager.default.removeItem(at: records)
+        launch()
+        XCTAssertEqual(try Data(contentsOf: audio).count, 1000)
+    }
+
+    func testIfDamagedRecordsCannotBeSetAsideOrACopyCannotBeReadNothingIsChanged() throws {
+        _ = try finish(try start())
+        let contents = Data("damaged".utf8)
+        try contents.write(to: records)
+        let copy = folder.appending(path: "\(try download().name).record")
+        let before = try files()
+
+        try allow(0o500, at: folder)
+        launch()
+        XCTAssertThrowsError(try store.downloads())
+        try allow(0o700, at: folder)
+        try allow(0o000, at: copy)
+        launch()
+        XCTAssertThrowsError(try store.downloads())
+        XCTAssertEqual(try files(), before)
+        XCTAssertEqual(try Data(contentsOf: records), contents)
+
+        try allow(0o600, at: copy)
+        launch()
+        XCTAssertEqual(findings, [.recovered(1)])
+        XCTAssertNotNil(store.copy(of: "one"))
+    }
+
+    func testARemovalIsNotUndoneByRecoveringTheRecords() throws {
+        _ = try finish(try start("one"))
+        _ = try finish(try start("two"))
+        _ = try store.remove("one")
+        try Data("damaged".utf8).write(to: records)
+        launch()
+        XCTAssertEqual(findings, [.recovered(1)])
+        XCTAssertEqual(try store.downloads().map(\.wanted.episode), ["two"])
+    }
+
+    func testARecordThatCannotBeMadeOutIsKeptWithItsFilesAndTheRestCarryOn() throws {
+        _ = try finish(try start("one"))
+        _ = try finish(try start("two"))
+        let audio = try XCTUnwrap(store.copy(of: "one"))
+        // As a later build might have left it.
+        try changeRecords { $0[0]["state"] = "somethingNew" }
+        try put("\(UUID().uuidString).mp3")
+
+        launch()
+        XCTAssertEqual(findings.count, 1)
+        guard case .leftAlone = findings.first else { return XCTFail("\(findings)") }
+        XCTAssertEqual(try store.downloads().map(\.wanted.episode), ["two"])
+        _ = try start("three")
+        _ = try store.remove("two")
+
+        XCTAssertEqual(try Data(contentsOf: audio).count, 1000)
+        XCTAssertEqual(try damaged(), [])
+        try changeRecords { all in
+            XCTAssertEqual(all.count, 2)
+            for index in all.indices where all[index]["state"] as? String == "somethingNew" {
+                all[index]["state"] = "downloaded"
+            }
+        }
+        launch()
+        XCTAssertEqual(Set(try store.downloads().map(\.wanted.episode)), ["one", "three"])
+        XCTAssertEqual(store.copy(of: "one"), audio)
+    }
+
+    func testRecordsFromBeforeTicket14CanBeReadAndAreGivenTheirCopies() throws {
+        _ = try finish(try start())
+        let name = try download().name
+        try FileManager.default.removeItem(at: folder.appending(path: "\(name).record"))
+        try changeRecords { all in
+            let known = ["wanted", "name", "attempt", "state", "bytes", "total", "file", "reason"]
+            all[0] = all[0].filter { known.contains($0.key) }
+        }
+
+        launch()
+        XCTAssertEqual(findings, [])
+        XCTAssertNotNil(store.copy(of: "one"))
+        XCTAssertEqual(try endings(name), ["mp3", "record"])
+        XCTAssertTrue(protected.contains("\(name).record"))
+        try Data().write(to: records)
+        launch()
+        XCTAssertNotNil(store.copy(of: "one"))
+    }
+
+    // MARK: - Files with no record
+
+    func testFilesWithNoRecordAreDeletedAtLaunchButOnlyOnesNamedAsADownloadsAre() throws {
+        _ = try finish(try start("one"))
+        let running = try start("two")
+        let given = Data("go on from here".utf8)
+        _ = store.stopped(try start("three"), lostConnection, isCancelled: false, bytes: 400, resumeData: given)
+        for episode in ["one", "two", "three"] { store.keepArtwork(Data(count: 5), for: episode) }
+        for other in ["notes.mp3", "something", "downloads.json.new", "1234.mp3"] { try put(other) }
+        try FileManager.default.createDirectory(
+            at: folder.appending(path: "\(UUID().uuidString).mp3"), withIntermediateDirectories: true
+        )
+        let before = try files()
+        let gone = UUID().uuidString
+        for ending in ["mp3", "resume", "artwork", "record"] { try put("\(gone).\(ending)") }
+
+        launch()
+        XCTAssertEqual(findings, [.deleted(files: 4, bytes: 20)])
+        XCTAssertEqual(try files(), before)
+        // One that finishes after the check is stored, and is safe at the next.
+        XCTAssertEqual(try finish(running), .stored(bytes: 1000))
+        launch()
+        XCTAssertEqual(findings, [])
+        XCTAssertNotNil(store.copy(of: "one"))
+        XCTAssertNotNil(store.copy(of: "two"))
+    }
+
+    func testAudioWithItsOwnRecordIsTakenUpAgainAndNotDeleted() throws {
+        _ = try finish(try start("one"))
+        _ = try finish(try start("two"))
+        try changeRecords { _ = $0.removeFirst() }
+
+        launch()
+        XCTAssertEqual(findings, [.recovered(1)])
+        XCTAssertNotNil(store.copy(of: "one"))
+        XCTAssertNotNil(store.copy(of: "two"))
+        launch()
+        XCTAssertEqual(findings, [])
+        XCTAssertNotNil(store.copy(of: "one"))
+    }
+
+    func testAudioWithItsOwnRecordIsLeftOverOnlyOnceItsEpisodesOtherDownloadIsStored() throws {
+        _ = try finish(try start())
+        let earlier = try download().name
+        try changeRecords { $0.removeAll() }
+        // Without the check, so that it is downloaded under another name.
+        store = DownloadStore(in: folder)
+        let task = try start()
+        XCTAssertNotEqual(try download().name, earlier)
+
+        launch()
+        XCTAssertEqual(findings, [])
+        XCTAssertEqual(try endings(earlier), ["mp3", "record"])
+
+        XCTAssertEqual(try finish(task), .stored(bytes: 1000))
+        launch()
+        guard case .deleted(files: 2, bytes: _) = findings.first else { return XCTFail("\(findings)") }
+        XCTAssertEqual(try endings(earlier), [])
+        XCTAssertNotNil(store.copy(of: "one"))
+    }
+
+    func testAFileThatWasStoredButNotRecordedIsTakenUpAtTheNextLaunch() throws {
+        let task = try start("one")
+        _ = try finish(task)
+        let second = try start("two")
+        _ = store.cutOff(second)
+        // The app ended before either could be recorded.
+        try changeRecords {
+            $0[0]["state"] = "downloading"
+            $0[0]["bytes"] = 0
+            $0[0]["file"] = nil
+        }
+        try put("\(try download("two").name).m4a", Data(count: 700))
+
+        launch()
+        XCTAssertEqual(findings, [.stored(episode: "one", bytes: 1000), .stored(episode: "two", bytes: 700)])
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(store.copy(of: "one"))).count, 1000)
+        XCTAssertEqual(store.copy(of: "two")?.pathExtension, "m4a")
+        // So if it has a task, that is cancelled.
+        XCTAssertFalse(store.isWanted(task))
+        launch()
+        XCTAssertEqual(findings, [])
+        XCTAssertNotNil(store.copy(of: "two"))
+    }
+
+    func testOneThatFinishesWhileTheRecordsCannotBeReadIsKeptAndTakenUpOnceTheyCan() throws {
+        let wanted = try start("one")
+        let removed = try start("two")
+        _ = try store.remove("two")
+        try allow(0o000, at: records)
+        launch()
+        XCTAssertEqual(try finish(wanted), .waiting)
+        XCTAssertEqual(try finish(removed), .waiting)
+        XCTAssertEqual(try finish(try XCTUnwrap(DownloadTask("\(UUID().uuidString) one")), status: 404), .failed(.other))
+        // The app ends, and is launched again with them still unreadable.
+        launch()
+        XCTAssertEqual(try endings(wanted.attempt), ["mp3"])
+        XCTAssertTrue(protected.contains("\(wanted.attempt).mp3"))
+
+        try allow(0o600, at: records)
+        launch()
+        XCTAssertEqual(findings, [.stored(episode: "one", bytes: 1000), .deleted(files: 1, bytes: 1000)])
+        let copy = try XCTUnwrap(store.copy(of: "one"))
+        XCTAssertEqual(try Data(contentsOf: copy).count, 1000)
+        XCTAssertEqual(try endings(try download().name), ["mp3", "record"])
+        XCTAssertEqual(try files().count, 3)
+        launch()
+        XCTAssertEqual(findings, [])
+        XCTAssertEqual(store.copy(of: "one"), copy)
+    }
+
+    // MARK: - Writing
 
     func testIfItCannotBeRecordedItIsNotStarted() throws {
         _ = try store.downloads()
@@ -285,6 +706,18 @@ final class DownloadStoreTests: XCTestCase {
         )
         XCTAssertThrowsError(try store.start(wanted()))
         XCTAssertEqual(try store.downloads(), [])
+    }
+
+    func testOneCanBeRemovedThoughThatCannotBeRecorded() throws {
+        _ = try finish(try start())
+        // In the way of the records, as a full phone would be.
+        try FileManager.default.removeItem(at: records)
+        try FileManager.default.createDirectory(
+            at: folder.appending(path: "downloads.json/inside"), withIntermediateDirectories: true
+        )
+        XCTAssertNotNil(try store.remove("one"))
+        XCTAssertEqual(try store.downloads(), [])
+        XCTAssertEqual(try files(), ["downloads.json"])
     }
 
     // MARK: - Artwork

@@ -44,6 +44,7 @@ import { isInProgress, newestFirst } from '../episodes'
 import { createIphoneDownloads } from '../iphoneDownloads'
 import { createIphoneLog } from '../iphoneLog'
 import { createIphonePlayer } from '../iphonePlayer'
+import { createIphoneSession } from '../iphoneSession'
 import { createPlaybackLog, memoryText } from '../playbackLog'
 import { createWebPlayer } from '../player'
 import { wordMatcher } from '../../amplify/feeds/matchWords'
@@ -97,6 +98,7 @@ export function fakeAuth(account: { email: string; password: string }, { device 
     },
     async signOut() {
       localStorage.removeItem(SESSION_KEY)
+      return { ok: true }
     },
     /**
      * The stored session's tokens expire, as they do an hour after they were
@@ -1411,15 +1413,16 @@ export function fakeIphoneServices({
   native?: FakeNativeBridge
   device?: FakeDevice
 }): Services {
-  const bridge = native.openPage()
+  const { tokens, ...bridge } = native.openPage()
   const playbackLog = createIphoneLog(bridge.log, device.logText)
+  const session = createIphoneSession(tokens, playbackLog)
   const iphone = { ...device, playbackLog }
   const downloads = createIphoneDownloads(bridge.downloads, iphone)
   return {
-    auth,
+    auth: session.withTokens(auth),
     data,
     player: createIphonePlayer(bridge, playbackLog, downloads.known),
-    device: iphone,
+    device: session.withWaiting(iphone),
     downloads,
   }
 }

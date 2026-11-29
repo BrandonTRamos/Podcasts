@@ -2,6 +2,7 @@ import type { NativeAudio } from './audio'
 import type { NativeChanges } from './changes'
 import type { NativeDownloads } from './downloads'
 import type { NativeLog } from './log'
+import type { NativeTokens } from './tokens'
 
 /**
  * The iPhone app's one way to native code: nothing else in the app touches
@@ -14,4 +15,6 @@ export interface NativeBridge {
   changes: NativeChanges
   downloads: NativeDownloads
   log: NativeLog
+  /** For signing in alone (`iphoneSession.ts`). Nothing else may be given this. */
+  tokens: NativeTokens
 }

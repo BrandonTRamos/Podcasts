@@ -70,6 +70,8 @@ So branches conflict only in those shared lists. What the audio part must do is 
 - **Capacitor's reset** (`CapacitorBridge.reset`, when iOS ends the web process) takes away the plugins' listeners but keeps the plugins. Read in its source, and not tried on a phone.
 - `loaded?.x.change(to: y)`, where `y` also reads `loaded`, may stop the app: Swift checks for overlapping access as it runs, in release builds too. Read `y` into a constant first.
 
+**Capacitor's logging is off in every build** (`loggingBehavior`). In a debug build, it would print bridge calls and answers, sign-in tokens among them: see [sign-in.md](sign-in.md).
+
 ## The shell as a page
 - The page's origin is `capacitor://localhost`, not the web app's.
 - The S3 staging bucket's CORS allows only the live web app and localhost:5173 (`amplify/backend.ts`). So the web app's download fallback for blocked hosts will not work in the shell. The spec doesn't use it on the iPhone, and the backend must not change.

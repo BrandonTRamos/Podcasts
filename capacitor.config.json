@@ -3,6 +3,7 @@
   "appName": "TinCan",
   "webDir": "dist-iphone",
   "backgroundColor": "#1f3a5f",
+  "loggingBehavior": "none",
   "experimental": {
     "ios": {
       "spm": {

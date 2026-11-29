@@ -134,6 +134,7 @@ export function amplifyServices(): Pick<Services, 'auth' | 'data'> {
 
       async signOut() {
         await signOut()
+        return { ok: true }
       },
     },
 
