@@ -19,6 +19,8 @@ export class FakeNativeAudio {
   readonly queuesGiven: QueuedEpisode[][] = []
   /** What JavaScript has not said that it has handled. */
   events: NativeEvent[] = []
+  /** Where the stored copy is that native code was last told of, for what is loaded. */
+  localCopy: string | null = null
   speed = 1
   /** What the lock screen's skip buttons move by, or null until native code is told. */
   skip: SkipSeconds | null = null
@@ -53,13 +55,14 @@ export class FakeNativeAudio {
       return this.#state()
     }
     return {
-      load: ({ command: id, episode, position, play }) =>
+      load: ({ command: id, episode, position, play, localCopy }) =>
         command('load', id, () => {
           if (play) this.queue = this.queue.filter((queued) => queued.episode.id !== episode.id)
-          this.#load({ episode, position }, play)
+          this.#load({ episode, position, localCopy }, play)
         }),
-      play: ({ command: id }) =>
+      play: ({ command: id, localCopy }) =>
         command('play', id, () => {
+          this.localCopy = localCopy
           if (!this.loaded) return
           if (this.#refuseAudio) {
             this.#refuseAudio = false
@@ -192,8 +195,9 @@ export class FakeNativeAudio {
     this.#inBackground = hidden
   }
 
-  #load({ episode, position }: QueuedEpisode, play: boolean) {
+  #load({ episode, position, localCopy }: QueuedEpisode, play: boolean) {
     this.#storePlace()
+    this.localCopy = localCopy
     // Queued again, the one left starts from where it was left, or from the start if it has ended.
     const left = this.loaded
     if (left) {

@@ -1,5 +1,6 @@
 import Foundation
 import ImageIO
+import UniformTypeIdentifiers
 
 /// Which picture is shown for the episode loaded. Nothing waits for one, and
 /// no episode is ever shown with another's. `LockScreen` does the fetching.
@@ -74,6 +75,23 @@ enum ArtworkFile {
             return nil
         }
         return picture(from: data)
+    }
+
+    /// The picture that was kept in this file, if any, or else fetched from its address.
+    static func load(_ address: URL, kept: URL?) async -> CGImage? {
+        if let kept, let data = try? Data(contentsOf: kept), let picture = picture(from: data) { return picture }
+        return await fetch(address)
+    }
+
+    /// A file to keep this picture in. Made afresh, as the publisher's own can be far larger.
+    static func jpeg(_ picture: CGImage) -> Data? {
+        let data = NSMutableData()
+        let type = UTType.jpeg.identifier as CFString
+        guard let file = CGImageDestinationCreateWithData(data, type, 1, nil) else { return nil }
+        CGImageDestinationAddImage(
+            file, picture, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary
+        )
+        return CGImageDestinationFinalize(file) ? data as Data : nil
     }
 
     /// The picture in this file, no larger than it needs to be. It is decoded now, so that showing it later takes no

@@ -20,7 +20,9 @@ Measured on npm 10.9.9.
 - Keep `project.pbxproj`. Don't convert to Xcode 27.2's JSON project format: sync then logs an error but exits 0, and Package.swift goes stale: https://github.com/ionic-team/capacitor/issues/8607
 - In 9.0.0-rc.0, sync broke plugins' Package.swift when the app's target was iOS 18 or later. Fixed in rc.1. Check this before moving to 9: https://github.com/ionic-team/capacitor/issues/8730
 
-## Capacitor plugins from npm (ticket 13)
+## Capacitor plugins from npm
+**There are none.** Ticket 13 wrote its own Swift instead: see [downloads.md](downloads.md). A later ticket that wants one has this to do:
+
 Sync adds an npm plugin to Package.swift as a path into `node_modules`. **The macOS jobs don't run npm, so that path won't exist and the build will fail.** Add a step to both macOS jobs, before any step that has secrets, with no secrets in its `env`. The signing job runs no npm today, by the rule in the README and `iphone-release.yml`, so change both with it, for the owner to review:
 
     npm ci --ignore-scripts

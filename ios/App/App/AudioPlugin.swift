@@ -28,7 +28,7 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
 
     /// Made when first used, as it takes over the lock screen's controls. Use it on the main queue only.
     @MainActor private lazy var player: QueuePlayer = {
-        let player = QueuePlayer(log: .shared, changes: .shared)
+        let player = QueuePlayer(log: .shared, changes: .shared, downloads: .shared)
         player.onChange = { [weak self] in
             guard let self else { return }
             self.notifyListeners("state", data: self.state)
@@ -46,7 +46,9 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func load(_ call: CAPPluginCall) {
-        guard let item = call.getObject("episode").flatMap(Self.item), let position = call.getDouble("position") else {
+        let copy = Self.copy(call.getString("localCopy"))
+        guard let item = call.getObject("episode").flatMap({ Self.item($0, copy: copy) }),
+              let position = call.getDouble("position") else {
             call.reject("Loading needs a position, and an episode with an id, a podcastId, a title and an enclosureUrl")
             return
         }
@@ -56,13 +58,14 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
 
     /// Nil if it lacks something. One whose address is not valid is loaded all the same, and fails as any file that
     /// can't be reached does.
-    private static func item(_ episode: JSObject) -> QueuePlayer.Item? {
+    private static func item(_ episode: JSObject, copy: URL?) -> QueuePlayer.Item? {
         guard let id = episode["id"] as? String, let podcastId = episode["podcastId"] as? String,
               let title = episode["title"] as? String, let address = episode["enclosureUrl"] as? String else {
             return nil
         }
         return QueuePlayer.Item(
-            id: id, podcastId: podcastId, url: URL(string: address), title: title, episode: episode
+            id: id, podcastId: podcastId, url: URL(string: address), copy: copy, title: title,
+            episode: episode
         )
     }
 
@@ -72,7 +75,8 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         let entries = queue.compactMap { entry -> UpcomingQueue<QueuePlayer.Item>.Entry? in
-            guard let episode = entry["episode"] as? JSObject, let item = Self.item(episode),
+            let copy = Self.copy(entry["localCopy"] as? String)
+            guard let episode = entry["episode"] as? JSObject, let item = Self.item(episode, copy: copy),
                   let position = entry["position"] as? Double else { return nil }
             return UpcomingQueue.Entry(item: item, position: position)
         }
@@ -94,7 +98,11 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func play(_ call: CAPPluginCall) {
-        perform(call) { $0.play(by: "app") }
+        let copy = Self.copy(call.getString("localCopy"))
+        perform(call) {
+            $0.setCopy(copy)
+            $0.play(by: "app")
+        }
     }
 
     @objc func pause(_ call: CAPPluginCall) {
@@ -139,6 +147,11 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func getState(_ call: CAPPluginCall) {
         DispatchQueue.main.async { call.resolve(self.state) }
+    }
+
+    /// Where JavaScript says that the episode's stored copy is.
+    private static func copy(_ address: String?) -> URL? {
+        address.flatMap { URL(string: $0) }.flatMap { $0.isFileURL ? $0 : nil }
     }
 
     /// Does the command on the main queue, then answers with the state. Capacitor

@@ -6,7 +6,7 @@
 
 **Status:** ready-for-agent
 
-**Read first:** `docs/iphone/builds-and-signing.md`, "Signing without a Mac": the app's own keychain access needs no new entitlement, but a sharing group would, and may need a new provisioning profile from the owner. And `docs/iphone/capacitor-and-swift.md`, on npm plugins: ticket 13 says what one means for the signing job. For the human step, `docs/iphone/phone-checks.md`.
+**Read first:** `docs/iphone/builds-and-signing.md`, "Signing without a Mac": the app's own keychain access needs no new entitlement, but a sharing group would, and may need a new provisioning profile from the owner. And `docs/iphone/capacitor-and-swift.md`, on npm plugins: there are none so far, and it says what one would mean for the signing job. For the human step, `docs/iphone/phone-checks.md`.
 
 **Human step:** the owner installs a build of this branch from TestFlight and tries it on the iPhone. Stop and say exactly what to try.
 

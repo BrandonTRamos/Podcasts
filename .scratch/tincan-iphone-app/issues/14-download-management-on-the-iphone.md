@@ -6,7 +6,7 @@
 
 **Status:** ready-for-agent
 
-**Read first:** ticket 13's comments, and `docs/iphone/README.md`. For the human step, `docs/iphone/phone-checks.md`.
+**Read first:** ticket 13's comments, `docs/iphone/README.md`, and `docs/iphone/downloads.md`, "For ticket 14": what works already and what doesn't. For the human step, `docs/iphone/phone-checks.md`.
 
 **Human step:** the owner installs a build of this branch from TestFlight and tries it on the iPhone. Stop and say exactly what to try.
 

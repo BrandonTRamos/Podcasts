@@ -8,6 +8,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         PlaybackLog.shared.start()
         crashReports.start()
+        Downloader.shared.start()
         removeAudioTestFiles()
         return true
     }
@@ -27,6 +28,13 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                                           sessionRole: connectingSceneSession.role)
         config.delegateClass = SceneDelegate.self
         return config
+    }
+
+    /// iOS has woken or launched the app as its background downloads are done. That may be without its window.
+    func application(_ application: UIApplication,
+                     handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void) {
+        Downloader.shared.handleEvents(for: identifier, completionHandler)
     }
 
     /// The listener has closed the app from the app switcher, or, says Apple, iOS can no longer show the window. If the

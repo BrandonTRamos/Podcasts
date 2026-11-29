@@ -184,7 +184,7 @@ The first version does what TinCan does today and nothing more. It is done when 
 ### Native downloads
 
 - Background transfers by iOS, which carry on while the app is suspended.
-- Start with an existing Capacitor download plugin behind the downloads service. Write our own only if it fails on the phone: the Swift written without a compiler goes to audio first.
+- Our own Swift, not a Capacitor plugin (ticket 13). The plan was to start with a plugin and write our own only if it failed on the phone. But the code of each free plugin found showed that it couldn't do what tickets 13 and 14 ask. `docs/iphone/downloads.md` has the reasons. So no npm package goes into the signed build.
 - Files are kept in the app's own support directory: not visible in the Files app, not in a cache iOS may clear, not backed up to iCloud.
 - Native audio is given the stored file's location directly.
 - The download fallback for blocked hosts is not used on the iPhone: native requests are not subject to the browser rule that made it necessary. It stays for the web app.
@@ -304,6 +304,6 @@ Each ticket names the tickets that block it. The next ticket is the lowest-numbe
   - The fallback is weaker than it looks: Expo's own audio stops at 2x, and the usual alternative is now commercially licensed, free for personal use on terms not checked.
   - Settled since, in tickets 01 and 02: sync runs on Linux, Apple accepts a signing request made with `openssl`, and JavaScript stops when the phone locks (ADR 2). Ticket 01 has the build times.
 - **Decided by the owner in discussion**: the goal, no Mac, web app stays, phone only, no new features, keeping the installed web app until replaced, preferring the shell, bundling, the device, the name and bundle ID, interruption behaviour, the playback log, the public repo and its guards, the spike gate, owning the audio plugin, and recording listening changes natively.
-- **Taken from the agent's recommendations without discussion**, open to change as they come up: the seams, the queue hand-over, starting downloads with an existing plugin, where files are kept, TestFlight as the install route, how signing is first set up, token storage, the testing split, the order of work, and signed builds from `ticket/*` branches.
+- **Taken from the agent's recommendations without discussion**, open to change as they come up: the seams, the queue hand-over, starting downloads with an existing plugin (changed in ticket 13), where files are kept, TestFlight as the install route, how signing is first set up, token storage, the testing split, the order of work, and signed builds from `ticket/*` branches.
 - That last one loosens what was agreed (signing on `main` only). Without it, Swift could be tried on the phone only after merging it, and every merge also deploys the web app.
 - Ticket 17 of the first spec (the installed web app's offline check) still has one item open, downloads present after several days. It was left as it is; the same check is in this spec's on-device check.

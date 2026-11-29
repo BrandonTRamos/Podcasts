@@ -41,6 +41,7 @@ import {
 } from '../services'
 import { createWebDownloads } from '../downloads'
 import { isInProgress, newestFirst } from '../episodes'
+import { createIphoneDownloads } from '../iphoneDownloads'
 import { createIphoneLog } from '../iphoneLog'
 import { createIphonePlayer } from '../iphonePlayer'
 import { createPlaybackLog, memoryText } from '../playbackLog'
@@ -1412,11 +1413,13 @@ export function fakeIphoneServices({
 }): Services {
   const bridge = native.openPage()
   const playbackLog = createIphoneLog(bridge.log, device.logText)
+  const iphone = { ...device, playbackLog }
+  const downloads = createIphoneDownloads(bridge.downloads, iphone)
   return {
     auth,
     data,
-    player: createIphonePlayer(bridge, playbackLog),
-    device: { ...device, playbackLog },
-    downloads: createWebDownloads(device, data),
+    player: createIphonePlayer(bridge, playbackLog, downloads.known),
+    device: iphone,
+    downloads,
   }
 }

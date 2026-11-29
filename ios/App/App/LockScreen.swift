@@ -37,6 +37,7 @@ final class LockScreen {
 
     private let center = MPRemoteCommandCenter.shared()
     private let use: @MainActor @Sendable (Control) -> Void
+    private let keptArtwork: @MainActor (URL) -> URL?
     /// Those that are on while an episode is loaded.
     private var commands: [MPRemoteCommand] = []
     private var areOn = false
@@ -47,8 +48,12 @@ final class LockScreen {
     private var artwork = Artwork<MPMediaItemArtwork>()
 
     /// Takes over the controls. `use` is called with each one used. Make only one of these: each adds its own
-    /// handlers, so with two, one press would act twice.
-    init(use: @escaping @MainActor @Sendable (Control) -> Void) {
+    /// handlers, so with two, one press would act twice. `keptArtwork` finds a picture that was kept on the phone, by
+    /// its address.
+    init(
+        keptArtwork: @escaping @MainActor (URL) -> URL?, use: @escaping @MainActor @Sendable (Control) -> Void
+    ) {
+        self.keptArtwork = keptArtwork
         self.use = use
         add(center.playCommand) { _ in .play }
         add(center.pauseCommand) { _ in .pause }
@@ -143,8 +148,9 @@ final class LockScreen {
 
     private func fetch(_ address: URL?) {
         guard let address else { return }
+        let kept = keptArtwork(address)
         Task {
-            let picture = await ArtworkFile.fetch(address)
+            let picture = await ArtworkFile.load(address, kept: kept)
             if artwork.fetched(picture.map(itemArtwork), from: address), nowPlaying != nil { tell() }
         }
     }

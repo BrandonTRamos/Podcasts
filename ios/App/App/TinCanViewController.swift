@@ -5,6 +5,7 @@ class TinCanViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(AudioPlugin())
         bridge?.registerPluginInstance(ChangesPlugin())
+        bridge?.registerPluginInstance(DownloadsPlugin())
         bridge?.registerPluginInstance(PlaybackLogPlugin())
     }
 }

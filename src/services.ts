@@ -4,8 +4,10 @@
  * `amplifyServices.ts` implements auth and data against Cognito and the data
  * API, `device.ts` the device with browser APIs, `player.ts` the web's player
  * on an `<audio>` element and the browser's media session, and `downloads.ts`
- * the web's downloads. `main.tsx` assembles them. Tests assemble the same
- * player and downloads over fakes, and substitute in-memory fakes for the rest.
+ * the web's downloads. `main.tsx` assembles them. `iphonePlayer.ts` and
+ * `iphoneDownloads.ts` are the iPhone app's, on native code, and
+ * `iphoneServices.ts` assembles those. Tests assemble the same players and
+ * downloads over fakes, and substitute in-memory fakes for the rest.
  */
 
 export interface User {
@@ -744,8 +746,9 @@ export interface DownloadsService {
   /**
    * Opens the downloads afresh, as the app does each time the listener is
    * signed in: they start from what is stored on this device, looked for from
-   * now on, and know nothing else of what came before. A download still
-   * running from an earlier opening carries on unseen by this one.
+   * now on, and know nothing else of what came before. On the web, a
+   * download still running from an earlier opening carries on unseen by this
+   * one. On the iPhone, where iOS runs them, it is seen.
    */
   open(): Downloads
 }
