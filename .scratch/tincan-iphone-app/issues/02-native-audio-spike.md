@@ -213,3 +213,23 @@ Build 5.1. The stored file was check A's first item, which the screen gave as 26
 - **Question 3 again**: JavaScript did not run in any of these times in the background, of about 20 s each. Native audio played through most of the first two.
 - **Not tried**: 1.25x and the slider (step 21).
 
+### 2026-11-29: checks C and E on the owner's iPhone
+
+**Check C: not tested. Sound started before the lock.** Build 5.1, with an item not played or stored here before. The owner was asked to turn Wi-Fi off and use mobile data, which the records can't show. The times are in seconds from the second tap below (15:00:11.9 UTC), from the native records. The report's own "First sound" line says UNCLEAR (see check A's comment).
+
+| Seconds | What |
+| --- | --- |
+| -2.7 | The button was tapped. Nothing had played when it was tapped again |
+| 0.0 | Tapped again, which started the same item afresh |
+| 2.17 | Playing |
+| 2.74 | Locked, and in the background 0.06 s later |
+| 70.56 | Unlocked |
+
+- Sound started **0.57 s before** the lock. So this doesn't show whether an item that is still loading starts once the phone is locked. The step asks for more tries after BEFORE, up to three. Only one was done. It is recorded but is not needed to pass, and ticket 16 already has the same check for the finished app. The agent's advice is to leave it to that. If it fails there, the fix is expected to be in the Swift, not in the choice of a shell.
+- **More for question 1**: it then played through **68 s** locked without a break. The regular records show the position moving on 10 s every 10 s. There were no errors. The owner said that it sounded good, and took 2 to 3 seconds to start.
+- **Question 3 again**: JavaScript wrote nothing from before the lock until the app came back, 70 s later.
+
+**Check E: partly done.** Before check C, the owner swiped TinCan away, with the player paused, and opened it again at 14:57:14. The results of checks A and D were still there, for the owner and in the copied results. Swiping it away **while it plays** was tried only in the simulator.
+
+**Still open**: the title on the lock screen, the owner's verdict on question 4, and whether the spike passes.
+
