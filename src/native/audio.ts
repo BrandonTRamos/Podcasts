@@ -3,7 +3,8 @@ import type { PlayableEpisode, SkipSeconds } from '../services'
 /**
  * Native audio (`AudioPlugin.swift`). It plays on while JavaScript is stopped
  * or its page is loaded again, so what it reports is the truth, and not what
- * JavaScript last asked of it.
+ * JavaScript last asked of it. It stores the listener's place as it moves, as
+ * listening changes (`changes.ts`). JavaScript never saves one of its own.
  *
  * Commands are done in the order given. Each answers with the state once it
  * has been taken up, which for a seek may be before the audio has moved: the
@@ -16,17 +17,20 @@ export interface NativeAudio {
   play(options: Command): Promise<NativeAudioState>
   pause(options: Command): Promise<NativeAudioState>
   seek(options: Command & { position: number }): Promise<NativeAudioState>
+  /**
+   * Moves to a place that was saved on another device, unless it is playing.
+   * That is no change made here, so none is stored: with the time now, it
+   * would win over anything changed elsewhere since.
+   */
+  adopt(options: Command & { position: number }): Promise<NativeAudioState>
   /** The speed of this and every later episode. */
   setSpeed(options: Command & { speed: number }): Promise<NativeAudioState>
   /** How many seconds the lock screen's skip buttons move by. Native code skips by them without JavaScript. */
   setSkip(options: Command & SkipSeconds): Promise<NativeAudioState>
   /** Stops, and forgets the episode. */
   stop(options: Command): Promise<NativeAudioState>
-  /**
-   * JavaScript has saved this position, and, with `ended`, has dealt with the
-   * episode's end. Kept beside the episode, for a page that joins later.
-   */
-  saved(options: Command & { position: number; ended: boolean }): Promise<NativeAudioState>
+  /** JavaScript has dealt with the episode's end. Kept beside the episode, for a page that joins later. */
+  endHandled(options: Command): Promise<NativeAudioState>
   getState(): Promise<NativeAudioState>
   /**
    * Calls the listener as the state changes, and about twice a second while
@@ -65,10 +69,11 @@ export interface NativeLoaded {
   position: number
   /** The file's own length in seconds. Missing until it is known. */
   duration?: number
-  /** It has played to its end since it was last played, and JavaScript has not dealt with that yet (`saved`). */
-  ended: boolean
-  /** Where it was loaded, or last `saved`. */
-  savedPosition: number
+  /**
+   * When it played to its end, in whole milliseconds since 1970. Missing if it
+   * has been played or moved since, or JavaScript has dealt with it (`endHandled`).
+   */
+  endedAt?: number
   /** The latest failure's domain and code, which hold no address. Missing if there was none. */
   error?: string
 }

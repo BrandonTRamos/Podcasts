@@ -1,8 +1,7 @@
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { App } from './App'
-import { SAVE_INTERVAL_MS } from './player'
 import { fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { openLibrary } from './test/ui'
 
@@ -49,14 +48,12 @@ function setVisibility(app: Running, state: 'hidden' | 'visible') {
   return act(async () => void document.dispatchEvent(new Event('visibilitychange')))
 }
 
-afterEach(() => {
-  Reflect.deleteProperty(document, 'visibilityState')
-  vi.useRealTimers()
-})
+afterEach(() => void Reflect.deleteProperty(document, 'visibilityState'))
 
 const seekBar = () => screen.getByRole('slider', { name: 'Seek' })
 const button = (name: 'Play' | 'Pause') => screen.getByRole('button', { name })
-const commands = ({ audio }: Running) => audio.calls.filter((call) => call !== 'saved')
+/** What the app has asked of native code. */
+const commands = ({ audio }: Running) => [...audio.calls]
 
 describe('a pause that native code makes while the app is open', () => {
   it('shows, with the position saved, and the app asks nothing of native code', async () => {
@@ -137,7 +134,6 @@ describe('what happened while JavaScript was stopped, on return', () => {
   })
 
   it('shows as playing, with the position saved, where native code carried on', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
     const app = await renderPlaying(750)
     await setVisibility(app, 'hidden')
 
@@ -146,7 +142,6 @@ describe('what happened while JavaScript was stopped, on return', () => {
       app.audio.carryOn()
       app.audio.playTo(960)
     })
-    vi.setSystemTime(Date.now() + SAVE_INTERVAL_MS)
     await setVisibility(app, 'visible')
 
     expect(button('Pause')).toBeInTheDocument()

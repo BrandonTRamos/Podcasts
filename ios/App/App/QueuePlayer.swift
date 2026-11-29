@@ -4,7 +4,8 @@ import UIKit
 
 /// Plays one episode at a time, streamed or stored on the phone, with Apple's
 /// queue player, and writes what happens in the playback log. It never waits for
-/// JavaScript: what must happen while the phone is locked happens here.
+/// JavaScript: what must happen while the phone is locked happens here. So it
+/// stores the listener's place too, for JavaScript to take when it next runs.
 ///
 /// An episode stays loaded at its end. Native code doesn't have the upcoming
 /// queue yet: JavaScript loads the next episode (ticket 10).
@@ -23,6 +24,7 @@ import UIKit
 final class QueuePlayer {
     struct Item {
         let id: String
+        let podcastId: String
         /// An `https` or a `file` URL. Nil if the address given was not valid.
         let url: URL?
         let title: String
@@ -47,13 +49,12 @@ final class QueuePlayer {
         /// The player has been told to play the file. If it stops after that, nobody here asked it to.
         var isTold = false
         var isAtEnd = false
-        /// It has reached its end, and JavaScript has not dealt with that yet.
-        var hasUnsavedEnd = false
+        /// When it reached its end, until JavaScript has dealt with that.
+        var endedAt: Date?
         var hasFailed = false
         var place: Place
         var recovery = Recovery()
         var duration: Double?
-        var savedPosition: Double
         var failure: Failure?
         /// The last that its line in the log gave.
         var networkError: String?
@@ -67,6 +68,8 @@ final class QueuePlayer {
 
     /// How often to keep where it is while it plays, for the log to say if this run ends without a word.
     private static let tickSeconds = 10
+    /// How often to store the place, in seconds: how much can be lost if the app is ended.
+    private static let storeSeconds = 5
     /// How often to look at the position while playing, in seconds of the episode.
     private static let positionSeconds = 0.5
     /// The player can say that it has paused just before it says that its file has failed. A pause this short a
@@ -80,6 +83,7 @@ final class QueuePlayer {
     /// Made again if iOS restarts what plays audio.
     private var player = AVQueuePlayer()
     private let log: PlaybackLog
+    private let changes: StoredChanges
     private let observers = Observers()
     private let network = NWPathMonitor()
     private lazy var session: AudioSession = AudioSession(
@@ -103,6 +107,7 @@ final class QueuePlayer {
     private var fileObservations: [NSKeyValueObservation] = []
     private var positionObserver: Any?
     private var ticks: DispatchSourceTimer?
+    private var storing: DispatchSourceTimer?
     /// Loads a failed file afresh when its wait runs out.
     private var retry: DispatchWorkItem?
     /// Loads a file afresh that has stopped for too long.
@@ -110,8 +115,9 @@ final class QueuePlayer {
     private var willTellOfChange = false
     private var backgroundTime = UIBackgroundTaskIdentifier.invalid
 
-    init(log: PlaybackLog) {
+    init(log: PlaybackLog, changes: StoredChanges) {
         self.log = log
+        self.changes = changes
         setUpSession()
         observePlayer()
         observeRate()
@@ -119,6 +125,7 @@ final class QueuePlayer {
         observeApp()
         observeNetwork()
         startTicks()
+        startStoring()
         lockScreen.setSkips(back: skips.back, forward: skips.forward)
         showOnLockScreen()
     }
@@ -127,6 +134,7 @@ final class QueuePlayer {
 
     /// Loads the episode in place of whatever is loaded, at this position.
     func load(_ item: Item, at position: Double, play: Bool) {
+        storePlace()
         let place = position.isFinite ? max(position, 0) : 0
         // Where the one that this takes the place of had got to.
         if loaded != nil { record("replaced") }
@@ -134,7 +142,7 @@ final class QueuePlayer {
         interruptions.forget()
         let now = Date()
         log.loaded(item.id, at: now)
-        loaded = Loaded(item: item, since: now, place: Place(at: place), savedPosition: place)
+        loaded = Loaded(item: item, since: now, place: Place(at: place))
         record("loading", ["from": item.url?.isFileURL == true ? "stored" : "stream"])
         loadFile()
         if play { self.play(by: "app") }
@@ -207,6 +215,7 @@ final class QueuePlayer {
             loaded?.isWanted = false
             stopFile()
         }
+        storePlace()
         changed(at: at)
     }
 
@@ -231,6 +240,8 @@ final class QueuePlayer {
         case .seek(let seconds):
             seek(to: NowPlaying.within(seconds, length: loaded?.duration))
         }
+        // Now, as a paused app can be suspended again at once.
+        storePlace()
     }
 
     /// From where a move still being made is to end, so that quick presses add up. Only the file's own length
@@ -262,8 +273,19 @@ final class QueuePlayer {
         changed()
     }
 
+    /// Moves to a place saved on another device, unless it is playing. That is no change made here.
+    func adopt(_ seconds: Double) {
+        guard loaded?.isWanted == false, seconds.isFinite else { return }
+        record("moved to a place saved elsewhere", ["to": .seconds(seconds)])
+        events.moved()
+        move(to: max(seconds, 0))
+        loaded?.place.takeChange()
+        changed()
+    }
+
     func stop() {
         record("stopped")
+        storePlace()
         events.stopped()
         interruptions.forget()
         cancelRetry()
@@ -273,10 +295,9 @@ final class QueuePlayer {
         changed()
     }
 
-    /// JavaScript has saved this position, and, with `ended`, has dealt with the end.
-    func saved(_ position: Double, ended: Bool) {
-        loaded?.savedPosition = position
-        if ended { loaded?.hasUnsavedEnd = false }
+    /// JavaScript has dealt with the end.
+    func endHandled() {
+        loaded?.endedAt = nil
     }
 
     /// The state as JavaScript is given it (`NativeAudioState` in `src/native/audio.ts`), but for its command.
@@ -286,10 +307,9 @@ final class QueuePlayer {
         var state: [String: Any] = [
             "episode": loaded.item.episode,
             "status": status,
-            "position": position,
-            "ended": loaded.hasUnsavedEnd,
-            "savedPosition": loaded.savedPosition
+            "position": position
         ]
+        if let endedAt = loaded.endedAt { state["endedAt"] = Int((endedAt.timeIntervalSince1970 * 1000).rounded()) }
         if let duration = loaded.duration { state["duration"] = duration }
         if let failure = loaded.failure { state["error"] = failure.summary }
         return ["loaded": state]
@@ -376,7 +396,7 @@ final class QueuePlayer {
     /// say when it has, may end the app (docs/iphone/native-audio.md).
     private func move(to seconds: Double) {
         loaded?.isAtEnd = false
-        loaded?.hasUnsavedEnd = false
+        loaded?.endedAt = nil
         guard let move = loaded?.place.move(to: seconds) else { return }
         guard let file = loaded?.file, file.status == .readyToPlay else {
             // Whatever it was about to play is not from here.
@@ -437,7 +457,9 @@ final class QueuePlayer {
         stopFile()
         loaded?.isWanted = false
         loaded?.isAtEnd = true
-        loaded?.hasUnsavedEnd = true
+        loaded?.endedAt = at
+        // JavaScript saves this place, as that of an episode that has been played (ticket 11 changes this).
+        loaded?.place.takeChange()
         changed()
     }
 
@@ -454,6 +476,7 @@ final class QueuePlayer {
         if failure.isRestart { interruptions.forget() }
         // This takes the file away, so that a second report of the same failure is not another one.
         removeFile()
+        storePlace()
         let step = self.loaded?.recovery.failed(wanted: isWanted, network: isNetwork)
         self.loaded?.failure = failure
         var details: LogDetails = ["error": .failure(failure), "online": .flag(isOnline)]
@@ -798,12 +821,34 @@ final class QueuePlayer {
         changed(at: at)
     }
 
+    // MARK: - The place, stored
+
+    private func startStoring() {
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + .seconds(Self.storeSeconds), repeating: .seconds(Self.storeSeconds))
+        timer.setEventHandler { [weak self] in
+            MainActor.assumeIsolated { self?.storePlace() }
+        }
+        timer.resume()
+        storing = timer
+    }
+
+    /// Stores the place as a listening change, if it has moved since it was last stored, or was loaded. Nothing is
+    /// stored for an episode whose file can't be played, wherever it is moved to.
+    private func storePlace() {
+        // Where it is now, if it is playing, and not where it was last seen.
+        played(to: player.currentTime().seconds)
+        guard let item = loaded?.item, loaded?.hasFailed == false, let place = loaded?.place.takeChange() else { return }
+        changes.addPosition(place.seconds, episodeId: item.id, podcastId: item.podcastId, at: place.at)
+    }
+
     // MARK: - The app
 
     private func observeApp() {
         // The phone sends one "active" as it is locked, so these two alone say whether the app has left.
         observers.observe(UIApplication.didEnterBackgroundNotification) { [weak self] _, _ in
             self?.isInBackground = true
+            self?.storePlace()
         }
         observers.observe(UIApplication.willEnterForegroundNotification) { [weak self] _, _ in
             self?.isInBackground = false

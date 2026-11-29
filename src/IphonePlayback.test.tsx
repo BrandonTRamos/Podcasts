@@ -320,21 +320,17 @@ describe('the position', () => {
   })
 
   it('is saved at intervals while playing', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    const start = Date.parse('2026-11-14T09:00:00.000Z')
-    vi.setSystemTime(start)
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
     const app = await renderShow()
     await playTo(app, 0.5)
 
     for (let seconds = 1; seconds <= 130; seconds++) {
-      vi.setSystemTime(start + seconds * 1000)
       await act(async () => app.audio.playTo(seconds))
+      await act(async () => void vi.advanceTimersByTime(1000))
     }
 
-    expect(app.data.stateWrites()).toEqual([
-      { positionSeconds: SAVE_INTERVAL_MS / 1000 },
-      { positionSeconds: (2 * SAVE_INTERVAL_MS) / 1000 },
-    ])
+    expect(app.data.stateWrites()).toHaveLength(Math.floor(130_000 / SAVE_INTERVAL_MS))
+    expect(lastSave(app.data)?.positionSeconds).toBeGreaterThan(110)
   })
 
   it('is saved as the app goes to the background, and is the true one at once on return', async () => {
@@ -431,8 +427,8 @@ describe('the end of an episode', () => {
     const app = await renderShow()
     await playTo(app, 2000)
     await act(async () => app.audio.playToEnd())
-    expect(app.audio.loaded).toMatchObject({ position: 2712, ended: false })
-    expect(app.data.stateWrites()).toEqual([{ positionSeconds: 2712, played: true }])
+    expect(app.audio.loaded).toMatchObject({ position: 2712, endedAt: undefined })
+    expect(app.data.stateWrites().filter((write) => write.played)).toEqual([{ positionSeconds: 2712, played: true }])
 
     await press(app.user, 'Play')
 

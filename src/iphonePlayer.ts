@@ -1,4 +1,6 @@
-import type { Command, NativeAudio, NativeAudioState, NativeLoaded } from './native/audio'
+import type { Command, NativeAudioState, NativeLoaded } from './native/audio'
+import type { NativeBridge } from './native/bridge'
+import type { StoredChanges } from './native/changes'
 import {
   isSkipSeconds,
   PLAY_ON_GRACE_MS,
@@ -13,7 +15,6 @@ import type {
   LoadedState,
   PlayableEpisode,
   PlaybackLog,
-  PlayedTo,
   Player,
   PlayerApp,
   PlayerState,
@@ -57,15 +58,20 @@ function refusal(error: unknown): string {
  * native audio that plays on. So, once connected, the player first asks what
  * is loaded and takes that up. What it is told to do meanwhile waits.
  *
- * It saves the position when the web's player does. What native code did
- * while JavaScript was stopped is saved when JavaScript next hears of it. An
- * episode that ended then is marked played, and the next one starts, only
- * then too (tickets 09 to 11 change this).
+ * Native code stores the listener's place on the phone as it moves, and that
+ * is the only source of positions: one from here could be out of date. This
+ * gives the app what is stored (`takeChanges`), each change with the time it
+ * was made, when the web's player would save the position, and whenever
+ * JavaScript may have been stopped.
+ *
+ * An episode that ended while JavaScript was stopped is marked played, with
+ * the time that it ended, and the next one starts, only when JavaScript next
+ * hears of it (tickets 10 and 11 change this).
  *
  * Every episode is streamed: until ticket 13, stored copies are the web's,
  * which native code can't play.
  */
-export function createIphonePlayer(audio: NativeAudio, log: PlaybackLog): Player {
+export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio' | 'changes'>, log: PlaybackLog): Player {
   let state: PlayerState = { episode: null, speed: storedSpeed(), skip: storedSkip() }
   const listeners = new Set<() => void>()
   let app: PlayerApp | null = null
@@ -76,14 +82,21 @@ export function createIphonePlayer(audio: NativeAudio, log: PlaybackLog): Player
   /** What it was last told of the upcoming queue, less what it has taken since. */
   let upcoming: readonly UpcomingEpisode[] = []
   /** What was last taken up of the loaded episode, and the command it was from; null until something is. */
-  let last: { command: string | undefined; playing: boolean; position: number; ended: boolean } | null = null
+  let last: { command: string | undefined; playing: boolean; position: number; endedAt: number | undefined } | null = null
   /** The episode has played since it was loaded, as far as this page knows. */
   let hasPlayed = false
   /** The file's own length, once native code knows it. Only this bounds a seek: the feed's can be wrong. */
   let fileDuration: number | null = null
-  /** The loaded episode's position as last saved, or as it was opened at. */
-  let savedPosition = 0
-  let lastSaveAt = 0
+  /** The app's place for the loaded episode, as last taken account of: any other has come from elsewhere. */
+  let knownPlace: number | null = null
+  /** The stored changes that this app has been given, by their IDs. */
+  let taken = new Set<string>()
+  /** Those of them, and of any app before it, that the backend has answered: they are to be removed from the phone. */
+  const answered = new Set<string>()
+  /** Goes up whenever what is being read may be out of date: changes were forgotten, or JavaScript may have been stopped. */
+  let readingsOutdated = 0
+  /** The last reading failed. Only the first in a row is worth a line. */
+  let readingFails = false
   /** Runs out when an episode that had played has been silent for long enough to show as loading. */
   let graceTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -97,10 +110,11 @@ export function createIphonePlayer(audio: NativeAudio, log: PlaybackLog): Player
     if (state.episode) set({ ...state, ...patch })
   }
 
-  function send(name: string, call: (options: Command) => Promise<NativeAudioState>) {
+  /** Gives native code a command. Resolves once it has been taken up, or is not to be. */
+  function send(name: string, call: (options: Command) => Promise<NativeAudioState>): Promise<void> {
     const command = `${PAGE}-${++commandsGiven}`
     lastCommand = command
-    call({ command }).then(heard, (error: unknown) => {
+    return call({ command }).then(heard, (error: unknown) => {
       log.record(`native ${name} not done: ${refusal(error)}`)
       if (lastCommand !== command) return
       // No report will name it, so show what native code is really doing.
@@ -126,8 +140,8 @@ export function createIphonePlayer(audio: NativeAudio, log: PlaybackLog): Player
     const joining = state.episode?.id !== episode.id
     const before = joining ? null : last
     const failed = status === 'failed'
-    const failedNow = failed && (joining || !(state.episode && state.failed))
-    last = { command, playing, position, ended: loaded.ended }
+    const failedBefore = !joining && state.episode !== null && state.failed
+    last = { command, playing, position, endedAt: loaded.endedAt }
     if (joining) joined(loaded)
     if (status === 'playing') hasPlayed = true
     fileDuration = duration ?? null
@@ -137,40 +151,33 @@ export function createIphonePlayer(audio: NativeAudio, log: PlaybackLog): Player
       position,
       duration: fileDuration ?? episode.durationSeconds,
       loading: silent(status === 'waiting'),
-      failed: failed && !failedNow,
+      failed,
       speed: state.speed,
       skip: state.skip,
     })
-    if (failedNow) {
+    if (failed && !failedBefore) {
       log.record(`player failed at ${position.toFixed(1)}: ${loaded.error ?? 'no reason given'}`)
-      // Nothing is saved for a failed episode, so its place is saved first.
-      save()
-      update({ failed })
-      return
     }
-    if (loaded.ended) {
-      // Once, even if native code can't be told that it has been dealt with.
-      if (!before?.ended) ended(position)
-      return
-    }
-    // It moved with no command to move it, as it does while JavaScript is stopped.
+    // It moved with no command to move it, as the lock screen's controls do.
     const movedByItself = before !== null && before.command === command && before.position !== position
-    if (!playing && (joining || before?.playing || movedByItself)) save()
-    else if (playing && Date.now() - lastSaveAt >= SAVE_INTERVAL_MS) save()
+    if (!playing && (before?.playing || movedByItself)) void takeChanges()
+    // Once, even if native code can't be told that it has been dealt with.
+    if (loaded.endedAt !== undefined && loaded.endedAt !== before?.endedAt) ended(episode, position, loaded.endedAt)
   }
 
   /** The player takes up an episode that native code has loaded, in place of any it showed. */
-  function joined({ status, position, savedPosition: saved }: NativeLoaded) {
+  function joined({ status, position }: NativeLoaded) {
     silent(false)
     hasPlayed = false
-    savedPosition = saved
-    lastSaveAt = 0
+    knownPlace = position
     log.record(`player joined native audio, ${status} at ${position.toFixed(1)}`)
   }
 
   /** The episode has played to its end: it is played, and the next one queued starts. */
-  function ended(position: number) {
-    save({ positionSeconds: position, played: true })
+  function ended(episode: PlayableEpisode, position: number, endedAt: number) {
+    knownPlace = position
+    app?.saveListeningState(episode, { positionSeconds: position, played: true }, new Date(endedAt).toISOString())
+    void send('endHandled', audio.endHandled)
     const next = takeNextOther()
     if (next) load(next.episode, next.startAt, true)
   }
@@ -205,19 +212,62 @@ export function createIphonePlayer(audio: NativeAudio, log: PlaybackLog): Player
     return isSilent
   }
 
-  /** Saves the place, if it has moved since it was last saved, and has native code keep that it is. */
-  function save(playedTo?: PlayedTo) {
-    if (!state.episode || state.failed) return
-    const positionSeconds = playedTo?.positionSeconds ?? state.position
-    if (!playedTo?.played && positionSeconds === savedPosition) return
-    lastSaveAt = Date.now()
-    app?.saveListeningState(state.episode, playedTo ?? { positionSeconds })
-    noteSaved(positionSeconds, playedTo?.played ?? false)
+  /**
+   * Gives the app the changes stored on the phone that it hasn't had yet, each
+   * with its own time. Each is removed from the phone once the backend has
+   * answered. Once the app has them all, its place for the episode can be
+   * taken up (`adopt`): until then, it could be older than one stored.
+   */
+  async function takeChanges() {
+    const to = app
+    const outdated = readingsOutdated
+    if (!to) return
+    let stored: StoredChanges
+    try {
+      stored = await changes.read()
+      readingFails = false
+    } catch (error) {
+      if (!readingFails) log.record(`stored changes not read: ${refusal(error)}`)
+      readingFails = true
+      return
+    }
+    if (app !== to) return
+    if (readingsOutdated !== outdated) return takeChanges()
+    removeChanges(stored.changes.map(({ id }) => id).filter((id) => answered.has(id)))
+    for (const change of stored.changes) {
+      // A later version of the app, since replaced by this one, may have stored kinds that this one doesn't know.
+      if (taken.has(change.id) || change.kind !== 'position') continue
+      taken.add(change.id)
+      if (change.episodeId === state.episode?.id) knownPlace = change.position
+      const episode = { id: change.episodeId, podcastId: change.podcastId }
+      to.saveListeningState(episode, { positionSeconds: change.position }, new Date(change.at).toISOString())
+      void to.whenSaved(change.episodeId).then(() => {
+        answered.add(change.id)
+        removeChanges([change.id])
+      })
+    }
+    adopt()
   }
 
-  function noteSaved(position: number, ended: boolean) {
-    savedPosition = position
-    send('saved', (command) => audio.saved({ ...command, position, ended }))
+  /** Removes changes from the phone. Any that can't be are removed when they are next read. */
+  function removeChanges(ids: string[]) {
+    if (ids.length === 0) return
+    changes.remove({ ids }).catch((error: unknown) => log.record(`stored changes not removed: ${refusal(error)}`))
+  }
+
+  /**
+   * Moves a paused episode to its place as the app has it, if that has come
+   * from elsewhere. Not while the page is hidden: as JavaScript starts again,
+   * it is first given what was read before it was stopped.
+   */
+  function adopt() {
+    if (!app || waiting || !state.episode || state.playing || state.failed) return
+    if (document.visibilityState === 'hidden') return
+    const position = app.resumeFrom(state.episode.id)
+    if (position === null || position === knownPlace) return
+    knownPlace = position
+    update({ position })
+    void send('adopt', (command) => audio.adopt({ ...command, position }))
   }
 
   function forget() {
@@ -237,8 +287,7 @@ export function createIphonePlayer(audio: NativeAudio, log: PlaybackLog): Player
     last = null
     hasPlayed = false
     fileDuration = null
-    savedPosition = position
-    lastSaveAt = Date.now()
+    knownPlace = app?.resumeFrom(episode.id) ?? null
     set({
       episode,
       playing: play,
@@ -249,58 +298,68 @@ export function createIphonePlayer(audio: NativeAudio, log: PlaybackLog): Player
       speed: state.speed,
       skip: state.skip,
     })
-    send('load', (command) => audio.load({ ...command, episode: forNative(episode), position, play }))
+    // Native code has then stored where the one before got to.
+    void send('load', (command) => audio.load({ ...command, episode: forNative(episode), position, play })).then(takeChanges)
   }
 
   function playOn() {
     if (!state.episode || state.playing) return
     if (state.failed) hasPlayed = false
     update({ playing: true, loading: silent(true), failed: false })
-    send('play', audio.play)
+    void send('play', audio.play)
   }
 
   function seekTo(seconds: number) {
     if (!state.episode) return
     const position = Math.min(Math.max(seconds, 0), fileDuration ?? Infinity)
     update({ position })
-    send('seek', (command) => audio.seek({ ...command, position }))
+    void send('seek', (command) => audio.seek({ ...command, position }))
   }
 
   function stop() {
     if (!state.episode) return
     forget()
-    send('stop', audio.stop)
+    void send('stop', audio.stop).then(takeChanges)
   }
 
   function sendSpeed() {
     const { speed } = state
-    send('setSpeed', (command) => audio.setSpeed({ ...command, speed }))
+    void send('setSpeed', (command) => audio.setSpeed({ ...command, speed }))
   }
 
   /** Native code skips by these from the lock screen, while JavaScript is stopped. */
   function sendSkip() {
     const { skip } = state
-    send('setSkip', (command) => audio.setSkip({ ...command, ...skip }))
+    void send('setSkip', (command) => audio.setSkip({ ...command, ...skip }))
   }
 
-  /** Saves the place as the app goes to the background, and asks where native audio has got to as it comes back. */
+  /**
+   * Takes what is stored as the app goes to the background and as it comes
+   * back, when it also asks where native audio has got to, and every so often
+   * in between, or in the background if iOS lets JavaScript run there.
+   */
   function watchPage() {
-    const leaving = () => whenJoined(save)
     const visibilityChanged = () => {
-      if (document.visibilityState === 'hidden') leaving()
-      else audio.getState().then(heard, () => {})
+      if (document.visibilityState !== 'hidden') readingsOutdated++
+      void takeChanges()
+      if (document.visibilityState !== 'hidden') audio.getState().then(heard, () => {})
     }
+    const timer = setInterval(takeChanges, SAVE_INTERVAL_MS)
     document.addEventListener('visibilitychange', visibilityChanged)
-    window.addEventListener('pagehide', leaving)
+    window.addEventListener('pagehide', takeChanges)
     return () => {
+      clearInterval(timer)
       document.removeEventListener('visibilitychange', visibilityChanged)
-      window.removeEventListener('pagehide', leaving)
+      window.removeEventListener('pagehide', takeChanges)
     }
   }
 
   return {
+    keepsPlace: true,
+
     connect(newApp) {
       app = newApp
+      taken = new Set()
       const acts: (() => void)[] = []
       waiting = acts
       // They may have been chosen since the player was last connected.
@@ -316,7 +375,10 @@ export function createIphonePlayer(audio: NativeAudio, log: PlaybackLog): Player
         sendSkip()
         acts.forEach((act) => act())
       }
-      audio.getState().then(joinWith, () => joinWith(null))
+      // First, so that what waits, such as an episode to load, starts from the place last stored.
+      takeChanges()
+        .then(() => audio.getState())
+        .then(joinWith, () => joinWith(null))
       const stopWatchingPage = watchPage()
       return () => {
         waiting = null
@@ -324,7 +386,7 @@ export function createIphonePlayer(audio: NativeAudio, log: PlaybackLog): Player
         stopWatchingPage()
         // Even if it has not been joined yet, so this page doesn't know of anything loaded.
         forget()
-        send('stop', audio.stop)
+        void send('stop', audio.stop)
         upcoming = []
         app = null
       }
@@ -342,18 +404,21 @@ export function createIphonePlayer(audio: NativeAudio, log: PlaybackLog): Player
           playOn()
           return
         }
-        save()
         load(episode, startAt, true)
       })
     },
-    cue: (episode, startAt) => whenJoined(() => state.episode || load(episode, startAt, false)),
+    cue: (episode, startAt) =>
+      whenJoined(() => {
+        // Changes may have been taken since this was asked for.
+        if (!state.episode) load(episode, app?.resumeFrom(episode.id) ?? startAt, false)
+      }),
     resume: () => whenJoined(playOn),
     pause: () =>
       whenJoined(() => {
         if (!state.episode || state.failed) return
         silent(false)
         update({ playing: false, loading: false })
-        send('pause', audio.pause)
+        void send('pause', audio.pause)
       }),
     seekTo: (seconds) => whenJoined(() => seekTo(seconds)),
     skipBack: () => whenJoined(() => state.episode && seekTo(state.position - state.skip.back)),
@@ -362,7 +427,6 @@ export function createIphonePlayer(audio: NativeAudio, log: PlaybackLog): Player
       whenJoined(() => {
         const next = takeNextOther()
         if (!next) return
-        save()
         load(next.episode, next.startAt, true)
       }),
     setUpcoming(next) {
@@ -382,13 +446,19 @@ export function createIphonePlayer(audio: NativeAudio, log: PlaybackLog): Player
       whenJoined(sendSkip)
     },
 
-    adoptSavedPosition: (episodeId, seconds) =>
-      whenJoined(() => {
-        if (!state.episode || state.episode.id !== episodeId || state.playing || state.failed) return
-        if (seconds === savedPosition) return
-        seekTo(seconds)
-        noteSaved(seconds, false)
-      }),
+    adoptSavedPosition: () => whenJoined(() => void takeChanges()),
     stop: () => whenJoined(stop),
+    forgetChanges(podcastId) {
+      readingsOutdated++
+      if (podcastId === undefined) {
+        // Even if it has not been joined yet, so this page doesn't know of anything loaded.
+        forget()
+        void send('stop', audio.stop)
+      }
+      // After any stop, which stores where the episode got to.
+      changes
+        .forget({ podcastId })
+        .catch((error: unknown) => log.record(`stored changes not forgotten: ${refusal(error)}`))
+    },
   }
 }

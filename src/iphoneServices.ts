@@ -34,7 +34,7 @@ export function iphoneServices(): Services {
   return {
     auth,
     data: recordLatestLoads(data, log),
-    player: createIphonePlayer(bridge.audio, log),
+    player: createIphonePlayer(bridge, log),
     device,
     // Until ticket 13. Native audio can't play the copies these store, so the iPhone's player streams every episode.
     downloads: createWebDownloads(device, data),
