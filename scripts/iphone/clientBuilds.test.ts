@@ -58,6 +58,7 @@ describe('the iPhone app', () => {
   it('calls native code', () => {
     expect(iphone.scripts.includes('Capacitor')).toBe(true)
     expect(iphone.scripts.includes('player joined native audio')).toBe(true)
+    expect(iphone.scripts.includes('screens restored as they were left')).toBe(true)
   })
 })
 
@@ -80,5 +81,6 @@ describe('the web app', () => {
     expect(web.scripts.includes('Capacitor')).toBe(false)
     expect(web.scripts.includes('player joined native audio')).toBe(false)
     expect(web.scripts.includes('latest loaded from the backend')).toBe(false)
+    expect(web.scripts.includes('screens restored as they were left')).toBe(false)
   })
 })

@@ -36,6 +36,12 @@ function forNative(episode: PlayableEpisode): PlayableEpisode {
   return { ...episode, enclosureUrl: url.href }
 }
 
+/** Why a command was refused: Capacitor's code for it, if it gave one. Not its message, which could hold an address. */
+function refusal(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code
+  return typeof code === 'string' && /^[A-Z_]{1,40}$/.test(code) ? code : 'no reason given'
+}
+
 /**
  * The iPhone app's player, built on native audio.
  *
@@ -91,7 +97,7 @@ export function createIphonePlayer(audio: NativeAudio, log: PlaybackLog): Player
     const command = `${PAGE}-${++commandsGiven}`
     lastCommand = command
     call({ command }).then(heard, (error: unknown) => {
-      log.record(`native ${name} not done: ${error instanceof Error ? error.message : 'no reason given'}`)
+      log.record(`native ${name} not done: ${refusal(error)}`)
       if (lastCommand !== command) return
       // No report will name it, so show what native code is really doing.
       lastCommand = null

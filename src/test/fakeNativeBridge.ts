@@ -1,5 +1,6 @@
 import type { NativeBridge } from '../native/bridge'
 import { FakeNativeAudio } from './fakeNativeAudio'
+import { FakeNativeLog } from './fakeNativeLog'
 
 /**
  * Stands in for the iPhone's native code, whose state outlasts the page.
@@ -9,6 +10,7 @@ import { FakeNativeAudio } from './fakeNativeAudio'
  */
 export class FakeNativeBridge {
   readonly audio = new FakeNativeAudio()
+  readonly log = new FakeNativeLog()
   #endPage = () => {}
 
   /**
@@ -22,8 +24,9 @@ export class FakeNativeBridge {
     this.#endPage = () => {
       page.open = false
       this.audio.forgetListeners()
+      this.log.forgetListeners()
     }
-    return { audio: this.audio.forPage(page) }
+    return { audio: this.audio.forPage(page), log: this.log.forPage(page) }
   }
 
   /** iOS ends the web process. Native code carries on. */
