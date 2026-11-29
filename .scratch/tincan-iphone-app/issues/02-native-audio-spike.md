@@ -12,17 +12,17 @@
 
 The questions:
 
-1. Does native audio play, and advance to the next item by itself, through an hour with the phone locked?
+1. Does native audio play, and advance to the next item by itself, with the phone locked for about two minutes? (It was an hour until 2026-11-29: see the last comment.)
 2. Does a file stored on the phone play at 3x and at 0.5x?
 3. Does JavaScript in the shell keep running while the phone is locked and native audio plays, and if so for how long?
 4. Is writing Swift with no local compiler, through cloud builds, tolerable?
 
 - [x] The plugin is Swift in this repo, compiled by the pipeline from ticket 01; no community or paid audio plugin
 - [x] The test screen can queue a remote episode followed by a second item, and a file stored on the phone, and set the speed
-- [ ] With the phone locked for an hour, playback continues and the second item starts by itself (question 1)
+- [ ] With the phone locked for about two minutes, playback continues and the second item starts by itself (question 1)
 - [ ] Play pressed and the phone locked at once: the item starts, or it does not, and which is recorded
 - [ ] The stored file plays at 3x and at 0.5x (question 2)
-- [ ] JavaScript writes a timestamp every few seconds to somewhere that survives; after the locked hour the test screen shows the gaps, which answer question 3
+- [ ] JavaScript writes a timestamp every few seconds to somewhere that survives; after the two minutes locked the test screen shows any gaps, which answer question 3 for that long only
 - [ ] The lock screen shows a title, and play and pause work from it
 - [ ] The number of cloud builds this ticket took, and the time from push to running on the phone, are recorded (question 4)
 - [ ] Results and the owner's verdict on question 4 are recorded under `## Comments`
@@ -89,7 +89,7 @@ Pushing the rest of the review fixes makes build 8. No Swift changed there eithe
 
 **The owner's checks, in this order**
 
-Nothing here needs a Mac or a code change. Allow about two and a half hours, one of them with the phone locked and left alone. Do it at home: with Stolen Device Protection on, iOS can require Face ID and an hour's wait to change some security settings elsewhere. Results stay on the phone if iOS ends the app, and when the app is updated. **Deleting TinCan deletes them.**
+Nothing here needs a Mac or a code change. No check needs the phone locked for more than about two minutes. Check A is first. The others are short, and can be done on other days. Results stay on the phone if iOS ends the app, and when the app is updated. **Deleting TinCan deletes them.**
 
 *Get the build*
 
@@ -106,39 +106,29 @@ Nothing here needs a Mac or a code change. Allow about two and a half hours, one
 3. In TestFlight, open TinCan's page. Under App Information, **record** whether Automatic Updates is on, and turn it **off**. Otherwise a push to `main`, or the scheduled build on the 1st or 15th, could replace the test build. Find the build numbered `<run number>.<attempt>`: for run #12, `12.1`, or `12.2` if that run was run again. If TestFlight shows another build, choose this one under Previous Builds. Install and open it, then **record** time C. Don't tap Update, or merge anything to `main`, until you have finished. The page can show a newer build than the installed one, so step 11 checks the one that is running.
 4. Make sure only you can interrupt it:
    - The phone must have a passcode, as iOS reports the lock only then. After any restart, unlock it once.
-   - **Turn off unlocking with Face ID**, as a glance could unlock the phone: Settings → Face ID & Passcode → under "Use Face ID For", turn off the one for unlocking the iPhone. Older versions of Apple's guide call it **iPhone Unlock**, so the name may differ. **Record** its name. If unlocking with an Apple Watch is on, turn that off there too. If Require Passcode is there, it must say **Immediately**. **Record** what you changed. Don't turn the passcode off or reset Face ID. Lock the phone, wake it and look at it: it must stay locked and ask for the passcode. If it doesn't, **stop and report it**.
+   - While the phone is locked in a check, **don't look at it or pick it up** except where a step says so, as Face ID could unlock it. Face ID can stay on. The results show any unlock. If the phone was unlocked too early, run that check again.
    - **Turn off every alarm, and cancel every timer**, that could go off during the checks. Do Not Disturb doesn't silence alarms. **Record** which to turn back on. Then turn on a Focus that silences calls and notifications.
    - Charge the phone past 50% or plug it in. Turn the volume up. Swipe any other audio app away.
 5. Open TinCan and sign in. Tap **Audio test**, top right. The page loads again and shows "Audio test". The Player section should say "Nothing loaded". If it says "Native code has not answered" for more than a few seconds, **stop and report it**.
-6. Under Items, choose the first and second items. Choose two episodes longer than 40 minutes, from different podcasts. Episode lengths are in the list. If there is no list, paste the address of each audio file. It must start with `https://`.
+6. Under Items, choose the first and second items. Choose two episodes longer than 15 minutes, from different podcasts. Episode lengths are in the list. If there is no list, paste the address of each audio file. It must start with `https://`.
 7. Tap **Store the first item on the phone** and keep the app open until it says "Stored on the phone" with a size. **Record** the size. If it fails, choose another first item.
 
-*Check A: a two-minute rehearsal*
+*Check A: about two minutes locked (questions 1 and 3)*
 
 8. Set "Minutes of the first item to play" to `1`. Tap **Start: an hour locked**. Expect: sound within a few seconds. **Before locking, look under Player**: the first item must be about one minute from its end. If it is near 0:00, moving to that place failed: **record** that, and tap **Start: an hour locked** again. If it fails again, choose another first item.
-9. Lock the phone as soon as you have seen that. Wake the screen without unlocking. Expect: the first item's title. Press pause there: the sound stops. Press play within a few seconds: it starts again. **Record** all three.
-10. Leave it locked until the second item has played for 30 seconds. Expect: it starts with nothing pressed, and the lock screen shows its title. **Record** both. Don't press play after the first item ends, or the report says "NOT by itself".
+9. Lock the phone as soon as you have seen that, and put it face down. Don't look at it, wake it or press anything. Listen: the first item ends after about a minute. Expect: the second starts with nothing pressed. **Record** whether it did, and any silence. If it doesn't start within a minute, go to step 11 without pressing play, or the report says "NOT by itself".
+10. When the second item has played for a minute, pick up the phone and wake the screen, but don't swipe up. It is fine if Face ID unlocks it now. Expect: the lock screen shows the second item's title. Press pause there: the sound stops. Press play within a few seconds: it starts again. **Record** all three.
 11. Unlock, return to TinCan and tap **Refresh** under Results. Expect:
    - "on build" with the number from step 3. If it is another number, **stop**: install the right build and start again from step 5.
    - "Moving to …: got to …", without "FAILED". If it failed, run check A again.
-   - "First sound: BEFORE" (here and in checks B, D and E). Only check C uses that line.
+   - "First sound: BEFORE" (here and in checks D and E). Only check C uses that line.
    - "second started BY ITSELF", "phone locked".
-   - "Longest playback with the phone locked" of more than 30 seconds. If it says the phone was not locked although it was, **record** that: the app being in the background is then the only evidence.
-   - One line saying "The phone was UNLOCKED", at the time you unlocked it. If it was unlocked before that, put step 4 right and run check A again before check B.
+   - "Longest playback with the phone locked" of more than a minute. If it says the phone was not locked although it was, **record** that: the app being in the background is then the only evidence.
+   - No line saying "The phone was UNLOCKED" from before you picked it up in step 10. If there is one, run check A again. Later ones don't matter.
 
-*Check B: an hour locked (questions 1 and 3)*
+   For question 3, **record** every line that starts "In the background", and every "JavaScript gap" line under it. That covers these two minutes only. If it ran THROUGHOUT, it may still stop later. Any answer is fine: the spec already assumes JavaScript stops. If it says "the test screen was not open", it says nothing about question 3. **Record** every error, and every line with "STOPPED RUNNING", "LOADED AGAIN" or "No native records". Then tap **Copy everything**, paste it into a note and save it. If a call or anything else interrupted it, run check A again: this first cut does not start again after an interruption. Ticket 08 adds that.
 
-12. Set the minutes to `30`. Tap **Start: an hour locked** and wait for sound. It goes back to 1x by itself. **Before locking, look under Player**: the first item must be about 30 minutes from its end, and its time moving on. If it is near 0:00, don't lock the phone: tap **Start: an hour locked** again. If it fails again, choose another first item.
-13. Lock the phone and note the time. **For at least 65 minutes, don't unlock it, press anything, connect or disconnect headphones, or use the app.** Expect: the second item starts after 30 minutes, with nothing pressed. Listen then if you can, without touching the phone, and note any silence. Both items must be long enough to play throughout.
-14. Wake the screen without unlocking. **Record** whether there is still sound, and the title shown. **Note the time**, unlock, open TinCan, and wait 10 seconds. If the normal app shows instead of the test screen, **record** that (the app may have stopped running, or its page may have loaded again), and tap **Audio test**.
-15. Tap **Refresh**, then **Copy everything**. Paste it into a note and save it. For question 1, expect:
-   - "on build" with the number from step 3, and "Moving to …" without "FAILED".
-   - "second started BY ITSELF" with "phone locked".
-   - "Longest playback with the phone locked" of 1:00:00 or more.
-   - No line saying "The phone was UNLOCKED" before the time you noted in step 14. If there is one, the phone was not locked all along: run check B again. Later ones don't matter.
-
-   For question 3, **record** every line that starts "In the background" from that hour, and every "JavaScript gap" line under it. The first says whether JavaScript ran THROUGHOUT, STOPPED, PAUSED AND RESUMED or ran SLOWLY, or did NOT run. It also says if its page LOADED AGAIN, and gives the number of gaps, their total and the longest. STOPPED means it did not run again before the time that line covers ended. Any of these answers is fine: the spec already assumes JavaScript stops. If it says "the test screen was not open", it says nothing about question 3. If that covers the hour and no other line answers question 3, run check B again. **Record** every error, and every line with "STOPPED RUNNING", "LOADED AGAIN" or "No native records".
-16. If a call or anything else interrupted it, or you touched the controls, run check B again. This first cut does not start again after an interruption: ticket 08 adds that.
+*Check B, an hour locked, was dropped on 2026-11-29 (see the last comment). It was steps 12 to 16. The other steps keep their numbers.*
 
 *Check C: play, then lock at once*
 
@@ -166,7 +156,19 @@ Nothing here needs a Mac or a code change. Allow about two and a half hours, one
 *Finish*
 
 24. Tap **Copy everything** again, and save it. If it is too long to paste somewhere, **Copy summary** has the facts and the events without the regular records. Show titles and addresses appear in it, so remove any you don't want in this public repo. Send it with the results to the agent, or paste the summary below.
-25. Swipe TinCan away before using the normal app again. Until then, the lock screen's buttons still belong to the test. Then put back what you changed in steps 3 and 4: **unlocking with Face ID** (and with an Apple Watch), Require Passcode, the alarms, the Focus, and TestFlight's **Automatic Updates** for TinCan. Turning updates on can replace the test build with one from `main`, so do that only once no check has to be run again.
+25. Swipe TinCan away before using the normal app again. Until then, the lock screen's buttons still belong to the test. Then put back what you changed in steps 3 and 4: the alarms, the Focus, and TestFlight's **Automatic Updates** for TinCan. Turning updates on can replace the test build with one from `main`, so do that only once no check has to be run again.
 26. Give your **verdict on question 4**: after the number of cloud builds and the times recorded here, is writing Swift this way tolerable?
 
-**Pass**: check B reaches an hour locked and the second item starts by itself, and check D plays at both speeds. Whether it passes is the owner's decision. Check C and question 3 are recorded either way. After that, one session ticks the remaining criteria, writes ADR 2 and revises the tickets, or records the failure. Only then is the pull request merged.
+**Pass**: in check A, playback continues with the phone locked and the second item starts by itself, and check D plays at both speeds. Whether it passes is the owner's decision. Check C and question 3 are recorded either way. After that, one session ticks the remaining criteria, writes ADR 2 and revises the tickets, or records the failure. Only then is the pull request merged.
+
+### 2026-11-29: the hour locked is dropped, by the owner's decision
+
+Leaving the phone locked and untouched for 65 minutes was not practical for the owner. Offered the hour overnight, or no hour, the owner chose the two-minute check. If longer playback turns out to have a problem, it will be dealt with then.
+
+- **What changed**: check A, about two minutes locked with the second item starting by itself, now answers question 1. Check B is gone. The spec, this ticket's criteria and steps, and ticket 16 say so. Turning off unlocking with Face ID is no longer a step: the results show any unlock. As waking the screen can now unlock it, check A tries the lock screen's title, play and pause at the end. Checks C, D and E have not changed.
+- **What is not shown before tickets 05 to 17 are built**: that playback survives more than about two minutes locked, or that a long item does, or that iOS leaves the app's web process alone for that long. Longer listening is tried in normal use once native playback is in the app. A problem that takes longer to show would be found then, and could mean redoing some of that work.
+- **Question 3** is answered for about two minutes only. Later tickets must still assume that JavaScript stops while the phone is locked.
+- **Ticket 16** no longer sets aside an hour. Its two items about an hour locked are now about normal use. The stories in the spec about an hour of locked listening are unchanged: that is still what the app should do.
+
+**Where the checks are**: steps 1 to 3 are done. Build 5.1 (`85203c7`) is installed, and its times are in the pull request's description. TestFlight's Automatic Updates was on and is now off. Next is step 4. Commits after `85203c7` change only documents and the setup script, nothing in the app. So build 5.1 is still the one to test, and no new signed build is needed for them. The test screen's button is still called "Start: an hour locked", but it plays only as many minutes of the first item as are set.
+- **Cloud builds**: pushing this change makes one more unsigned build, the tenth cloud build. It changes only documents and the setup script, so it needs no push to phone time.

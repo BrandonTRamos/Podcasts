@@ -223,7 +223,7 @@ The first version does what TinCan does today and nothing more. It is done when 
 ### Order of work
 
 1. **Pipeline skeleton** (ticket 01): the existing web app, bundled in a shell, signed in the cloud, on the phone through TestFlight. Kept.
-2. **Audio spike** (ticket 02): a first minimal cut of the Swift audio plugin behind a bare test screen. It measures whether native audio plays and advances for an hour locked, whether a stored file plays at 3x, whether JavaScript runs while locked, and whether writing Swift through cloud builds is tolerable. This is a gate.
+2. **Audio spike** (ticket 02): a first minimal cut of the Swift audio plugin behind a bare test screen. It measures whether native audio plays and advances by itself during about two minutes locked (an hour until 2026-11-29, when the owner shortened it: see the ticket), whether a stored file plays at 3x, whether JavaScript runs while locked, and whether writing Swift through cloud builds is tolerable. This is a gate.
 3. **If the spike passes**: ADR 2 records the shell-over-rewrite decision with what was measured, and tickets 05 to 17 are revised wherever a measurement contradicts them. They were written before the spike ran.
 4. **If it fails**: the tickets not yet done from 05 on are set to `wontfix`. The fallback is rewriting the screens in React Native, and that is a new discussion.
 5. **Web-only prefactors** (03, 04, 12): the services hand the app a player and a downloads service, and the player is told the upcoming queue. Nothing changes for the listener. They need neither the pipeline nor the spike, so they can be done while tickets 01 and 02 wait on the owner, and they keep their value if the spike fails.
@@ -277,7 +277,7 @@ Each ticket names the tickets that block it. The next ticket is the lowest-numbe
 
 ### The on-device check
 
-- Ticket 26 of the first spec, carried over: play then lock at once; an hour locked; a long pause then play from the lock screen; other apps swiped away; the log saying how the last run ended; every line naming its episode.
+- Ticket 26 of the first spec, carried over: play then lock at once; listening with the phone locked, in normal use; a long pause then play from the lock screen; other apps swiped away; the log saying how the last run ended; every line naming its episode.
 - Added: the queue advancing three times in a row while locked; 3x on a stream and on a download; a call, an alarm and unplugged headphones; a download finishing with the phone locked; downloads still present after several days; airplane mode from a cold start; the desktop showing the phone's position after the app is opened.
 - The first version is done when this passes.
 

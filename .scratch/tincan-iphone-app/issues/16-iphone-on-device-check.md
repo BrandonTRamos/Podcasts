@@ -9,7 +9,7 @@
 Playback:
 
 - [ ] Play pressed and the phone locked at once: the episode starts by itself
-- [ ] An episode plays for an hour with the phone locked
+- [ ] Episodes keep playing with the phone locked, in normal use. No set length of time, and no hour set aside for it: the owner's decision of 2026-11-29, in ticket 02
 - [ ] An episode paused for ten minutes with the phone locked plays on at once from the lock screen
 - [ ] With TinCan playing, swiping other apps away leaves it playing
 - [ ] 3x and 0.5x work on a stream
@@ -20,7 +20,7 @@ Queue and listening state:
 
 - [ ] The queue advances three times in a row with the phone locked
 - [ ] Afterwards the finished episodes are played and out of the queue, in the app and in the web app
-- [ ] After an hour locked, the app shows the right position, and the web app shows it once the app has been opened
+- [ ] After listening with the phone locked, in normal use, the app shows the right position, and the web app shows it once the app has been opened
 - [ ] After swiping TinCan away mid-episode, reopening it finds the place
 
 Interruptions:
