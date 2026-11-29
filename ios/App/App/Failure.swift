@@ -1,3 +1,6 @@
+#if os(iOS)
+import AVFoundation
+#endif
 import Foundation
 
 /// What can be told of why a file could not be loaded or played on.
@@ -23,8 +26,12 @@ struct Failure {
         summary = errors.isEmpty ? "no reason given" : errors.map { "\(Self.named($0.domain)) \($0.code)" }.joined(separator: " < ")
     }
 
-    /// `AVError.mediaServicesWereReset`, written out so that this needs no AVFoundation.
+    #if os(iOS)
+    private static let mediaServicesWereReset = AVError.Code.mediaServicesWereReset.rawValue
+    #else
+    /// Only for the tests, as macOS doesn't have it.
     private static let mediaServicesWereReset = -11819
+    #endif
 
     private static func named(_ domain: String) -> String {
         domains.contains(domain) ? domain : "other"

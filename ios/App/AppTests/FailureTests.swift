@@ -1,4 +1,3 @@
-import AVFoundation
 import XCTest
 
 final class FailureTests: XCTestCase {
@@ -24,7 +23,7 @@ final class FailureTests: XCTestCase {
     }
 
     func testTellsThatIOSRestartedWhatPlaysAudio() {
-        let restart = AVError(.mediaServicesWereReset) as NSError
+        let restart = failure("AVFoundationErrorDomain", -11819)
         XCTAssertTrue(Failure(restart).isRestart)
         XCTAssertTrue(Failure(failure("AVFoundationErrorDomain", -11800, behind: restart)).isRestart)
         XCTAssertFalse(Failure(failure("AVFoundationErrorDomain", -11800)).isRestart)
