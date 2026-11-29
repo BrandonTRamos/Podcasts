@@ -291,9 +291,10 @@ export function createIphonePlayer(
     if (document.visibilityState === 'hidden') return
     const position = app.resumeFrom(state.episode.id)
     if (position === null || position === knownPlace) return
+    const episodeId = state.episode.id
     knownPlace = position
     update({ position })
-    void send('adopt', (command) => audio.adopt({ ...command, position }))
+    void send('adopt', (command) => audio.adopt({ ...command, episodeId, position }))
   }
 
   function forget() {
@@ -338,22 +339,31 @@ export function createIphonePlayer(
   function playOn() {
     if (!state.episode || state.playing) return
     if (state.failed) hasPlayed = false
-    const localCopy = localCopyOf(state.episode.id)
+    const episodeId = state.episode.id
+    const localCopy = localCopyOf(episodeId)
     update({ playing: true, loading: silent(true), failed: false })
-    void send('play', (command) => audio.play({ ...command, localCopy }))
+    void send('play', (command) => audio.play({ ...command, episodeId, localCopy }))
   }
 
   function seekTo(seconds: number) {
     if (!state.episode) return
+    const episodeId = state.episode.id
     const position = Math.min(Math.max(seconds, 0), fileDuration ?? Infinity)
     update({ position })
-    void send('seek', (command) => audio.seek({ ...command, position }))
+    void send('seek', (command) => audio.seek({ ...command, episodeId, position }))
   }
 
   function stop() {
     if (!state.episode) return
+    const episodeId = state.episode.id
     forget()
-    void send('stop', audio.stop).then(takeChanges)
+    void send('stop', (command) => audio.stop({ ...command, episodeId })).then(takeChanges)
+  }
+
+  /** Even if it has not been joined yet, so this page doesn't know of anything loaded. */
+  function stopWhateverIsLoaded() {
+    forget()
+    void send('stop', audio.stop)
   }
 
   function sendSpeed() {
@@ -420,9 +430,7 @@ export function createIphonePlayer(
         waiting = null
         stopListening()
         stopWatchingPage()
-        // Even if it has not been joined yet, so this page doesn't know of anything loaded.
-        forget()
-        void send('stop', audio.stop)
+        stopWhateverIsLoaded()
         // Without waiting for what is stored to be taken, as an empty one brings nothing back.
         void send('setQueue', (command) => audio.setQueue({ ...command, queue: [], known: [] }))
         upcoming = []
@@ -455,17 +463,21 @@ export function createIphonePlayer(
     pause: () =>
       whenJoined(() => {
         if (!state.episode || state.failed) return
+        const episodeId = state.episode.id
         silent(false)
         update({ playing: false, loading: false })
-        void send('pause', audio.pause)
+        void send('pause', (command) => audio.pause({ ...command, episodeId }))
       }),
     seekTo: (seconds) => whenJoined(() => seekTo(seconds)),
     skipBack: () => whenJoined(() => state.episode && seekTo(state.position - state.skip.back)),
     skipForward: () => whenJoined(() => state.episode && seekTo(state.position + state.skip.forward)),
     skipToNext: () =>
       whenJoined(() => {
+        // As it is now: what is taken first can say that native code has moved on from it already.
+        const episodeId = state.episode?.id
+        if (episodeId === undefined) return
         // Once native code has the latest queue, if that can be given.
-        void takeChanges().then(() => send('next', audio.next))
+        void takeChanges().then(() => send('next', (command) => audio.next({ ...command, episodeId })))
       }),
     setUpcoming(next) {
       upcoming = next
@@ -490,11 +502,7 @@ export function createIphonePlayer(
     stop: () => whenJoined(stop),
     forgetChanges(podcastId) {
       readingsOutdated++
-      if (podcastId === undefined) {
-        // Even if it has not been joined yet, so this page doesn't know of anything loaded.
-        forget()
-        void send('stop', audio.stop)
-      }
+      if (podcastId === undefined) stopWhateverIsLoaded()
       // After any stop, which stores where the episode got to.
       changes
         .forget({ podcastId })

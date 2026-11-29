@@ -47,7 +47,7 @@ async function setUp() {
 function open({ data, native, device }: Phone) {
   const services = fakeIphoneServices({ auth: fakeAuth(owner), data, native, device })
   const { unmount } = render(<App services={services} />)
-  return { audio: native.audio, player: services.player, log: services.device.playbackLog, user: userEvent.setup(), unmount }
+  return { audio: native.audio, downloads: native.downloads, player: services.player, log: services.device.playbackLog, user: userEvent.setup(), unmount }
 }
 
 /** Launches the app, or loads its page again, and opens the show. */
@@ -419,6 +419,175 @@ describe('an episode that native code has taken from the queue', () => {
     await waitFor(() => expect(phone.data.savedState(phone.secondId)).toMatchObject({ queueOrder: null }))
     await waitFor(() => expect(phone.native.changes.stored).toEqual([]))
     expect(queued(phone)).toEqual([third.title])
+  })
+})
+
+describe('a command given before the app has heard that native code moved on', () => {
+  /** The first episode has ended, or been skipped, and the second is loaded at 20:00. The app still shows the first. */
+  async function moveOnUnheard(how: (app: Awaited<ReturnType<typeof launchAndPlay>>) => void) {
+    const phone = await setUp()
+    await saveElsewhere(phone, phone.secondId, { positionSeconds: 1200 })
+    const app = await launchAndPlay(phone)
+    await act(async () => app.audio.playTo(2690))
+    app.audio.holdReports()
+    act(() => how(app))
+    expect(miniPlayer()).toHaveTextContent(first.title)
+    const { secondId } = phone
+    /** Lets everything arrive, and checks that the app shows the second as native code has it. */
+    const expectSecond = async (status: 'playing' | 'paused') => {
+      await waitFor(() => expect(miniPlayer()).toHaveTextContent(second.title))
+      await act(async () => app.audio.releaseReports())
+      expect(miniPlayer()).toHaveTextContent(second.title)
+      expect(within(miniPlayer()).getByRole('button', { name: status === 'playing' ? 'Pause' : 'Play' })).toBeInTheDocument()
+      expect(app.audio.loaded).toMatchObject({ episode: { id: secondId }, position: 1200 })
+      expect(app.player.getState()).toMatchObject({ position: 1200 })
+    }
+    return { phone, app, expectSecond }
+  }
+
+  const atItsEnd = ({ audio }: { audio: FakeNativeBridge['audio'] }) => audio.playToEnd()
+
+  it('to skip forward leaves the next episode where it was, and is never saved as its place', async () => {
+    const { phone, app, expectSecond } = await moveOnUnheard(atItsEnd)
+
+    await act(async () => app.player.skipForward())
+
+    await expectSecond('playing')
+    expect(app.audio.loaded).toMatchObject({ status: 'waiting' })
+    await act(async () => app.audio.playTo(1210, 3600))
+    await act(async () => app.player.pause())
+    await waitFor(() => expect(phone.data.savedState(phone.secondId)).toMatchObject({ positionSeconds: 1210, played: false }))
+    expect(phone.data.savedState(phone.firstId)).toMatchObject({ played: true })
+    expect(queued(phone)).toEqual([third.title])
+  })
+
+  it('to seek does the same', async () => {
+    const { app, expectSecond } = await moveOnUnheard(atItsEnd)
+
+    await act(async () => app.player.seekTo(600))
+
+    await expectSecond('playing')
+  })
+
+  it('to pause leaves the next episode playing, and shows that it is', async () => {
+    const { app, expectSecond } = await moveOnUnheard(atItsEnd)
+
+    await app.user.click(within(miniPlayer()).getByRole('button', { name: 'Pause' }))
+
+    await expectSecond('playing')
+    expect(app.audio.loaded).toMatchObject({ status: 'waiting' })
+  })
+
+  it('to play never plays the next episode, nor gives it the stored copy of the one before', async () => {
+    const phone = await setUp()
+    const app = await launchAndPlay(phone)
+    await chooseAction(app.user, row(first.title), 'Download')
+    act(() => app.downloads.finish(first.title))
+    await act(async () => app.player.pause())
+    await setVisibility(phone, 'hidden')
+    act(() => {
+      app.audio.useControl('next')
+      app.audio.useControl('pause')
+    })
+
+    // As the app comes back, with the answer to what is loaded still on its way.
+    app.audio.holdReports()
+    phone.native.changes.holdReads()
+    await setVisibility(phone, 'visible')
+    expect(miniPlayer()).toHaveTextContent(first.title)
+    await app.user.click(within(miniPlayer()).getByRole('button', { name: 'Play' }))
+
+    expect(app.audio.loaded).toMatchObject({ episode: { id: phone.secondId }, status: 'paused' })
+    expect(app.audio.localCopy).toBeNull()
+    expect(miniPlayer()).toHaveTextContent(second.title)
+    expect(within(miniPlayer()).getByRole('button', { name: 'Play' })).toBeInTheDocument()
+    await act(async () => {
+      phone.native.changes.releaseReads()
+      app.audio.releaseReports()
+    })
+    expect(miniPlayer()).toHaveTextContent(second.title)
+    expect(within(miniPlayer()).queryByText('Loading')).not.toBeInTheDocument()
+    await app.user.click(within(miniPlayer()).getByRole('button', { name: 'Play' }))
+    expect(app.audio.loaded).toMatchObject({ episode: { id: phone.secondId }, status: 'waiting' })
+  })
+
+  it('to take up a place from another device leaves the next episode where it was', async () => {
+    const phone = await setUp()
+    await saveElsewhere(phone, phone.secondId, { positionSeconds: 1200 })
+    const app = await launchAndPlay(phone)
+    await act(async () => app.player.pause())
+    app.audio.holdReports()
+    act(() => {
+      app.audio.useControl('next')
+      app.audio.useControl('pause')
+    })
+
+    await saveElsewhere(phone, phone.firstId, { positionSeconds: 900 }, Date.now() + 1000)
+
+    await waitFor(() => expect(app.audio.calls).toContain('adopt'))
+    expect(app.audio.loaded).toMatchObject({ episode: { id: phone.secondId }, status: 'paused', position: 1200 })
+    await waitFor(() => expect(miniPlayer()).toHaveTextContent(second.title))
+    await act(async () => app.audio.releaseReports())
+    expect(miniPlayer()).toHaveTextContent(second.title)
+    expect(phone.data.savedState(phone.secondId)).toMatchObject({ positionSeconds: 1200 })
+    // Once moved, the app would have had to move it back.
+    expect(app.audio.calls.filter((call) => call === 'adopt')).toHaveLength(1)
+  })
+
+  it.each(['playing', 'paused'])('to play the next episode, which is already %s, carries on from where it is', async (status) => {
+    const phone = await setUp()
+    const app = await launchAndPlay(phone)
+    await setVisibility(phone, 'hidden')
+    act(() => {
+      app.audio.playToEnd()
+      if (status === 'playing') app.audio.playTo(1800, 3600)
+      else app.audio.pauseByItself(1800)
+    })
+    app.audio.holdReports()
+    phone.native.changes.holdReads()
+    await setVisibility(phone, 'visible')
+
+    await app.user.click(within(screen.getByRole('list', { name: 'Episodes' })).getByRole('button', { name: second.title }))
+
+    expect(app.audio.loaded).toMatchObject({ episode: { id: phone.secondId }, status: 'waiting', position: 1800 })
+    expect(miniPlayer()).toHaveTextContent(second.title)
+    expect(app.player.getState()).toMatchObject({ position: 1800 })
+    await act(async () => {
+      phone.native.changes.releaseReads()
+      app.audio.releaseReports()
+    })
+    expect(app.audio.loaded).toMatchObject({ position: 1800 })
+    await act(async () => app.audio.playTo(1810, 3600))
+    await act(async () => app.player.pause())
+    await waitFor(() => expect(phone.data.savedState(phone.secondId)).toMatchObject({ positionSeconds: 1810, queueOrder: null }))
+  })
+
+  it('to go to the next one doesn’t pass over the one that has just started', async () => {
+    const { phone, app, expectSecond } = await moveOnUnheard(atItsEnd)
+
+    await act(async () => app.player.skipToNext())
+
+    await expectSecond('playing')
+    expect(app.audio.calls).toContain('next')
+    expect(queued(phone)).toEqual([third.title])
+  })
+
+  it('to stop, as a download is deleted, leaves the next episode playing', async () => {
+    const phone = await setUp()
+    const app = await launchAndPlay(phone)
+    await chooseAction(app.user, row(first.title), 'Download')
+    act(() => app.downloads.finish(first.title))
+    await app.user.click(screen.getByRole('button', { name: 'Downloads' }))
+    app.audio.holdReports()
+    act(() => app.audio.playToEnd())
+
+    const downloads = await screen.findByRole('list', { name: 'Downloaded episodes' })
+    await app.user.click(within(downloads).getByRole('button', { name: 'Delete download' }))
+
+    expect(app.audio.loaded).toMatchObject({ episode: { id: phone.secondId }, status: 'waiting' })
+    await waitFor(() => expect(miniPlayer()).toHaveTextContent(second.title))
+    expect(within(miniPlayer()).getByRole('button', { name: 'Pause' })).toBeInTheDocument()
+    expect(phone.native.downloads.of(first.title)).toBeUndefined()
   })
 })
 
