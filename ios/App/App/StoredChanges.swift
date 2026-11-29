@@ -34,8 +34,6 @@ final class StoredChanges {
         var isWritten: Bool
     }
 
-    static let shared = StoredChanges(file: .applicationSupportDirectory.appending(path: "listening-changes.jsonl"))
-
     /// How long the file may get, in bytes, before it is written afresh without the places since replaced.
     static let longest = 64 * 1024
 
@@ -48,10 +46,14 @@ final class StoredChanges {
     private var hasRemoved = false
     private var handle: FileHandle?
     private var size = 0
-    private var problem: String?
+    private let report: (StaticString, Failure?) -> Void
+    /// The latest try failed, and that has been reported. Those after it are not, as there is one every few seconds.
+    private var isFailing = false
 
-    init(file: URL) {
+    /// `report` is told when changes can't be read or written, and why.
+    init(file: URL, report: @escaping (StaticString, Failure?) -> Void) {
         self.file = file
+        self.report = report
     }
 
     /// The listener's place in the episode got here at this time.
@@ -64,35 +66,33 @@ final class StoredChanges {
 
     /// Every change, oldest first, as JavaScript is given it.
     func read() throws -> [[String: Any]] {
-        try readFile()
+        try orReport("listening changes not read") { try readFile() }
         write()
         return entries.compactMap { (try? JSONSerialization.jsonObject(with: $0.line)) as? [String: Any] }
     }
 
     /// Removes the changes with these IDs, if they are still there.
     func remove(_ ids: Set<String>) throws {
-        try readFile()
-        try keep { !ids.contains($0.id) }
+        try orReport("listening changes not removed") {
+            try readFile()
+            try keep { !ids.contains($0.id) }
+        }
     }
 
     /// Removes the changes to this podcast's episodes, or every change.
     func forget(podcastId: String?) throws {
-        if let podcastId {
-            try readFile()
-            try keep { $0.podcastId != podcastId }
-        } else {
-            // Even if they can't be read.
-            isRead = true
-            entries = []
-            hasRemoved = true
-            try writeAfresh()
+        try orReport("listening changes not forgotten") {
+            if let podcastId {
+                try readFile()
+                try keep { $0.podcastId != podcastId }
+            } else {
+                // Even if they can't be read.
+                isRead = true
+                entries = []
+                hasRemoved = true
+                try writeAfresh()
+            }
         }
-    }
-
-    /// Why changes could not be read or written, if that has happened since this was last asked.
-    func takeProblem() -> String? {
-        defer { problem = nil }
-        return problem
     }
 
     private func add(_ change: Change) {
@@ -102,8 +102,22 @@ final class StoredChanges {
             try readFile()
             write()
         } catch {
-            problem = Failure(error).summary
+            failed("listening changes not read", error)
         }
+    }
+
+    private func orReport(_ what: StaticString, _ action: () throws -> Void) throws {
+        do {
+            try action()
+        } catch {
+            failed(what, error)
+            throw error
+        }
+    }
+
+    private func failed(_ what: StaticString, _ error: Error) {
+        if !isFailing { report(what, Failure(error)) }
+        isFailing = true
     }
 
     private func insert(_ entry: Entry) {
@@ -135,7 +149,7 @@ final class StoredChanges {
         for line in contents.split(separator: 0x0A) {
             let line = Data(line)
             guard let change = try? JSONDecoder().decode(Change.self, from: line) else {
-                problem = "a change that can't be read, most likely cut short"
+                report("a listening change was cut short", nil)
                 continue
             }
             // Written again, as it wasn't certain that it had been the first time.
@@ -152,8 +166,9 @@ final class StoredChanges {
             try append()
             let needed = entries.reduce(0) { $0 + $1.line.count }
             if hasRemoved || (size > Self.longest && size > 2 * needed) { try writeAfresh() }
+            isFailing = false
         } catch {
-            problem = Failure(error).summary
+            failed("listening changes not written", error)
         }
     }
 

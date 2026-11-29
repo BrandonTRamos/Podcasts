@@ -14,11 +14,7 @@ public class ChangesPlugin: CAPPlugin, CAPBridgedPlugin {
     ]
 
     @objc func read(_ call: CAPPluginCall) {
-        perform(call) { changes in
-            var answer: [String: Any] = ["changes": try changes.read()]
-            if let problem = changes.takeProblem() { answer["problem"] = problem }
-            return answer
-        }
+        perform(call) { ["changes": try $0.read()] }
     }
 
     @objc func remove(_ call: CAPPluginCall) {
@@ -49,8 +45,19 @@ public class ChangesPlugin: CAPPlugin, CAPBridgedPlugin {
             do {
                 call.resolve(try action(.shared))
             } catch {
-                call.reject(Failure(error).summary)
+                // `StoredChanges` has said why, in the playback log.
+                call.reject("Not done", "CHANGES_FILE")
             }
         }
+    }
+}
+
+extension StoredChanges {
+    /// Tells the playback log of what goes wrong. Here, as the unit tests compile the rest without the log.
+    static let shared = StoredChanges(
+        file: .applicationSupportDirectory.appending(path: "listening-changes.jsonl")
+    ) { what, failure in
+        let details: LogDetails = if let failure { ["error": .failure(failure)] } else { [:] }
+        PlaybackLog.shared.record(what, details)
     }
 }

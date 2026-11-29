@@ -56,7 +56,7 @@ Docs: https://capacitorjs.com/docs/ios/custom-code and https://capacitorjs.com/d
 - `xcodebuild test` passes when it finds no tests, so the job also looks for how many ran.
 
 ## Adding to the native bridge (ticket 05)
-A new part, such as ticket 06's log lines, gets:
+A new part gets what ticket 06's log lines have (`src/native/log.ts`):
 1. its interface in its own file in `src/native/`, its Capacitor half in `capacitor<Part>.ts` there, and a line each in `bridge.ts` and `capacitorBridge.ts`
 2. its own Swift plugin, registered in `TinCanViewController.swift`
 3. its own fake beside `src/test/fakeNativeAudio.ts`, with a line in `FakeNativeBridge`. Give pages `forPage(page)`, so that a page that iOS has ended (`endPage`) can't still act

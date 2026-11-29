@@ -8,8 +8,6 @@ export class FakeNativeChanges {
   stored: StoredChange[] = []
   /** Removing changes fails, as with no room to write to. */
   refuseRemoving = false
-  /** Told to the next page that reads the changes. */
-  problem: string | undefined
   #made = 0
   #heldReads: (() => void)[] | null = null
 
@@ -36,11 +34,7 @@ export class FakeNativeChanges {
     const answer = async <T>(act: () => T): Promise<T> => (page.open ? act() : new Promise<T>(() => {}))
     return {
       read: () =>
-        answer(() => {
-          const { problem } = this
-          this.problem = undefined
-          return { changes: this.stored.map((change) => ({ ...change })), problem }
-        }).then(async (read) => {
+        answer(() => ({ changes: this.stored.map((change) => ({ ...change })) })).then(async (read) => {
           if (this.#heldReads) await new Promise<void>((resolve) => this.#heldReads!.push(resolve))
           return read
         }),

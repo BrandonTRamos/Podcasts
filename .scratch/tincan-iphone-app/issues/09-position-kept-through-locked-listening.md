@@ -51,7 +51,7 @@ Everything that can be done without the phone is done. **Nothing here has been t
 - **`ended` became `endedAt`**, and JavaScript acknowledges it with `endHandled`. So an episode that ended while locked is marked played with the time that it ended. "Finished" isn't stored yet, as that is ticket 11. **Until then, if the app ends before JavaScript runs, the episode isn't marked played**, and opens about 5 s from its end.
 - **Signing out forgets all that is stored**, after stopping audio. **Unsubscribing forgets that podcast's changes.** Otherwise one could be sent while the backend removes the podcast, and be left behind there (shown by a test). If unsubscribing fails, up to 60 s of the place in that podcast is lost. An expired session keeps everything.
 - **`takenFromQueue` and `dequeue` take a time**, for ticket 11. Nothing gives them one yet, so it isn't tested. `dequeue` still does nothing if this device doesn't know that the episode is queued. Ticket 11 must change that: see the notes.
-- **If the file can't be read or written**, changes wait in memory and are lost if the app ends first. The playback log says `stored changes: …`.
+- **If the file can't be read or written**, changes wait in memory and are lost if the app ends first. The playback log says so, in lines with `listening change` or `stored changes not`.
 
 **Known and left**
 
@@ -77,6 +77,6 @@ There is no Capacitor code in it.
 4. With TinCan paused and closed, play the same episode further on in the web app, then pause it there. Open TinCan. It moves to the web app's place.
 5. Turn airplane mode on while an episode plays. Play what has loaded for about 20 s, then pause and note the position. Swipe TinCan away and open it: it is in the right place. Turn airplane mode off, and the web app then shows that place.
 6. Restart the phone, unlock it and open TinCan. It is in the same place.
-7. Copy the playback log from Settings. It should have no `stored changes` lines. Keep it out of the repo.
+7. Copy the playback log from Settings. It should have no lines with `listening change` or `stored changes not`. Keep it out of the repo.
 
 A few minutes locked, as the phone criterion asks, is for normal use. The steps are for whoever guides the owner, who gives them one at a time (`docs/agents/issue-tracker.md`). Only step 5 is done offline, so give all of it together.

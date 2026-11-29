@@ -1,6 +1,7 @@
 import type { NativeBridge } from '../native/bridge'
 import { FakeNativeAudio } from './fakeNativeAudio'
 import { FakeNativeChanges } from './fakeNativeChanges'
+import { FakeNativeLog } from './fakeNativeLog'
 
 /**
  * Stands in for the iPhone's native code, whose state outlasts the page.
@@ -10,11 +11,13 @@ import { FakeNativeChanges } from './fakeNativeChanges'
  */
 export class FakeNativeBridge {
   readonly changes: FakeNativeChanges
+  readonly log: FakeNativeLog
   readonly audio: FakeNativeAudio
   #endPage = () => {}
 
-  constructor(changes = new FakeNativeChanges()) {
+  constructor(changes = new FakeNativeChanges(), log = new FakeNativeLog()) {
     this.changes = changes
+    this.log = log
     this.audio = new FakeNativeAudio(changes)
   }
 
@@ -29,8 +32,9 @@ export class FakeNativeBridge {
     this.#endPage = () => {
       page.open = false
       this.audio.forgetListeners()
+      this.log.forgetListeners()
     }
-    return { audio: this.audio.forPage(page), changes: this.changes.forPage(page) }
+    return { audio: this.audio.forPage(page), changes: this.changes.forPage(page), log: this.log.forPage(page) }
   }
 
   /** iOS ends the web process. Native code carries on. */
@@ -45,6 +49,6 @@ export class FakeNativeBridge {
    */
   endApp(): FakeNativeBridge {
     this.#endPage()
-    return new FakeNativeBridge(this.changes)
+    return new FakeNativeBridge(this.changes, this.log)
   }
 }

@@ -11,6 +11,15 @@ final class StoredChangesTests: XCTestCase {
         return folder.appending(path: "changes.jsonl")
     }
 
+    /// What went wrong, oldest first.
+    private var reported: [String] = []
+
+    private func store(_ file: URL) -> StoredChanges {
+        StoredChanges(file: file) { [weak self] what, failure in
+            self?.reported.append([what.description, failure?.summary].compactMap { $0 }.joined(separator: ": "))
+        }
+    }
+
     /// Stores a place in the episode, this many seconds after noon.
     private func add(_ position: Double, in episode: String, to changes: StoredChanges, after seconds: Double = 0) {
         changes.addPosition(
@@ -48,9 +57,9 @@ final class StoredChangesTests: XCTestCase {
 
     func testOutlastsTheAppToTheDigitWithTheTimeItWasMade() throws {
         let file = newFile()
-        add(750.123456789012, in: "a", to: StoredChanges(file: file), after: 1.5)
+        add(750.123456789012, in: "a", to: store(file), after: 1.5)
 
-        let change = try XCTUnwrap(try StoredChanges(file: file).read().first)
+        let change = try XCTUnwrap(try store(file).read().first)
         XCTAssertEqual(change["kind"] as? String, "position")
         XCTAssertEqual(change["episodeId"] as? String, "a")
         XCTAssertEqual(change["podcastId"] as? String, "podcast of a")
@@ -60,7 +69,7 @@ final class StoredChangesTests: XCTestCase {
 
     func testAPlaceReplacesOnlyTheOneDirectlyBeforeItInTheSameEpisode() throws {
         let file = newFile()
-        let changes = StoredChanges(file: file)
+        let changes = store(file)
         add(1, in: "a", to: changes)
         add(2, in: "a", to: changes)
         add(3, in: "b", to: changes)
@@ -68,14 +77,14 @@ final class StoredChangesTests: XCTestCase {
 
         let expected = ["a position 2.0", "b position 3.0", "a position 4.0"]
         XCTAssertEqual(try given(changes), expected)
-        XCTAssertEqual(try given(StoredChanges(file: file)), expected)
+        XCTAssertEqual(try given(store(file)), expected)
     }
 
     func testNeverReplacesOrReordersOtherKinds() throws {
         let file = newFile()
-        add(1, in: "a", to: StoredChanges(file: file))
+        add(1, in: "a", to: store(file))
         try append(finished("later", "a") + "\n", to: file)
-        let changes = StoredChanges(file: file)
+        let changes = store(file)
         add(2, in: "a", to: changes)
         add(3, in: "a", to: changes)
 
@@ -84,13 +93,13 @@ final class StoredChangesTests: XCTestCase {
 
     func testKeepsAllThatALaterVersionOfTheAppStored() throws {
         let file = newFile()
-        add(1, in: "a", to: StoredChanges(file: file))
+        add(1, in: "a", to: store(file))
         try append(finished("later", "b") + "\n", to: file)
-        let changes = StoredChanges(file: file)
+        let changes = store(file)
         let first = try XCTUnwrap(try ids(changes).first)
         try changes.remove([first])
 
-        let kept = try StoredChanges(file: file).read()
+        let kept = try store(file).read()
         XCTAssertEqual(kept.count, 1)
         XCTAssertEqual(kept.first?["id"] as? String, "later")
         XCTAssertEqual((kept.first?["reason"] as? [String: [String]])?["of"], ["a later version"])
@@ -98,7 +107,7 @@ final class StoredChangesTests: XCTestCase {
 
     func testRemovesTheChangesNamedAndNoOthers() throws {
         let file = newFile()
-        let changes = StoredChanges(file: file)
+        let changes = store(file)
         add(1, in: "a", to: changes)
         add(2, in: "b", to: changes)
         let read = try ids(changes)
@@ -110,50 +119,50 @@ final class StoredChangesTests: XCTestCase {
 
         let expected = ["b position 3.0", "c position 4.0", "d position 5.0"]
         XCTAssertEqual(try given(changes), expected)
-        XCTAssertEqual(try given(StoredChanges(file: file)), expected)
+        XCTAssertEqual(try given(store(file)), expected)
     }
 
     func testForgetsOnePodcastsChangesOrAllOfThem() throws {
         let file = newFile()
-        let changes = StoredChanges(file: file)
+        let changes = store(file)
         add(1, in: "a", to: changes)
         add(2, in: "b", to: changes)
 
         try changes.forget(podcastId: "podcast of a")
-        XCTAssertEqual(try given(StoredChanges(file: file)), ["b position 2.0"])
+        XCTAssertEqual(try given(store(file)), ["b position 2.0"])
 
         try changes.forget(podcastId: nil)
-        XCTAssertEqual(try given(StoredChanges(file: file)), [])
+        XCTAssertEqual(try given(store(file)), [])
         add(3, in: "c", to: changes)
-        XCTAssertEqual(try given(StoredChanges(file: file)), ["c position 3.0"])
+        XCTAssertEqual(try given(store(file)), ["c position 3.0"])
     }
 
     func testLosesOnlyAChangeThatWasCutShort() throws {
         let file = newFile()
-        add(1, in: "a", to: StoredChanges(file: file))
+        add(1, in: "a", to: store(file))
         try append("\n{\"id\":\"cut short\",\"at\":17946", to: file)
-        let changes = StoredChanges(file: file)
+        let changes = store(file)
         add(2, in: "b", to: changes)
 
-        XCTAssertNotNil(changes.takeProblem())
-        XCTAssertEqual(try given(StoredChanges(file: file)), ["a position 1.0", "b position 2.0"])
+        XCTAssertEqual(reported, ["a listening change was cut short"])
+        XCTAssertEqual(try given(store(file)), ["a position 1.0", "b position 2.0"])
     }
 
     func testReadsAChangeWrittenTwiceOnce() throws {
         let file = newFile()
-        add(1, in: "a", to: StoredChanges(file: file))
+        add(1, in: "a", to: store(file))
         try append(finished("twice", "b") + "\n" + finished("twice", "b") + "\n", to: file)
 
-        XCTAssertEqual(try given(StoredChanges(file: file)), ["a position 1.0", "b finished"])
+        XCTAssertEqual(try given(store(file)), ["a position 1.0", "b finished"])
     }
 
     func testDoesNotTakeAFileThatCannotBeReadForAnEmptyOne() throws {
         let file = newFile()
-        add(1, in: "a", to: StoredChanges(file: file))
+        add(1, in: "a", to: store(file))
         let files = FileManager.default
         // As before the phone is first unlocked after a restart.
         try files.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
-        let changes = StoredChanges(file: file)
+        let changes = store(file)
         add(2, in: "b", to: changes)
         XCTAssertThrowsError(try changes.read())
         XCTAssertThrowsError(try changes.remove(["unknown"]))
@@ -161,7 +170,7 @@ final class StoredChangesTests: XCTestCase {
         try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
         let expected = ["a position 1.0", "b position 2.0"]
         XCTAssertEqual(try given(changes), expected)
-        XCTAssertEqual(try given(StoredChanges(file: file)), expected)
+        XCTAssertEqual(try given(store(file)), expected)
     }
 
     func testKeepsWhatCouldNotBeWrittenUntilItCanBe() throws {
@@ -170,35 +179,36 @@ final class StoredChangesTests: XCTestCase {
         let folder = file.deletingLastPathComponent()
         // Where its folder should be.
         try Data().write(to: folder)
-        let changes = StoredChanges(file: file)
+        let changes = store(file)
         add(1, in: "a", to: changes)
         add(2, in: "b", to: changes)
-        XCTAssertNotNil(changes.takeProblem())
-        XCTAssertNil(changes.takeProblem())
+        // Once, though it was tried twice.
+        XCTAssertEqual(reported.count, 1)
+        XCTAssertTrue(reported.first?.hasPrefix("listening changes not ") == true)
 
         try files.removeItem(at: folder)
         add(3, in: "c", to: changes)
-        XCTAssertNil(changes.takeProblem())
-        XCTAssertEqual(try given(StoredChanges(file: file)), ["a position 1.0", "b position 2.0", "c position 3.0"])
+        XCTAssertEqual(reported.count, 1)
+        XCTAssertEqual(try given(store(file)), ["a position 1.0", "b position 2.0", "c position 3.0"])
     }
 
     func testDoesNotGrowAsPlacesReplaceEachOther() throws {
         let file = newFile()
-        add(1, in: "a", to: StoredChanges(file: file))
+        add(1, in: "a", to: store(file))
         try append(finished("kept", "a") + "\n", to: file)
-        let changes = StoredChanges(file: file)
+        let changes = store(file)
         for position in 2...600 { add(Double(position), in: "b", to: changes) }
 
         let size = try XCTUnwrap(try file.resourceValues(forKeys: [.fileSizeKey]).fileSize)
         XCTAssertLessThan(size, StoredChanges.longest + 1000)
         XCTAssertEqual(
-            try given(StoredChanges(file: file)), ["a position 1.0", "a finished", "b position 600.0"]
+            try given(store(file)), ["a position 1.0", "a finished", "b position 600.0"]
         )
     }
 
     func testIsNotBackedUpThoughWrittenAfresh() throws {
         let file = newFile()
-        let changes = StoredChanges(file: file)
+        let changes = store(file)
         func isExcluded() throws -> Bool? {
             try URL(filePath: file.path).resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
         }

@@ -5,7 +5,7 @@
  * One stays stored until JavaScript removes it.
  */
 export interface NativeChanges {
-  /** Every change stored, in the order they happened. They stay stored. */
+  /** Every change stored, in the order they happened. They stay stored. Rejects if they can't be read just now. */
   read(): Promise<StoredChanges>
   /** Removes these changes, by their IDs, and no others. Any already gone are passed over. */
   remove(options: { ids: string[] }): Promise<void>
@@ -15,8 +15,6 @@ export interface NativeChanges {
 
 export interface StoredChanges {
   changes: StoredChange[]
-  /** Why changes could not be read from the phone's storage or written to it, if that has happened since the last `read`. */
-  problem?: string
 }
 
 /**

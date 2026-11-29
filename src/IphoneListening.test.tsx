@@ -225,15 +225,6 @@ describe('a stored change', () => {
     expect(phone.data.savedState(phone.firstId)).toBeUndefined()
   })
 
-  it('that could not be stored is in the playback log', async () => {
-    const phone = await setUp()
-    phone.native.changes.problem = 'NSCocoaErrorDomain 640'
-
-    await launch(phone)
-
-    expect(phone.device.playbackLog.lines().join('\n')).toContain('stored changes: NSCocoaErrorDomain 640')
-  })
-
   it('is forgotten on signing out, wherever native audio had got to', async () => {
     const phone = await setUp()
     const app = await launchAndPlay(phone)

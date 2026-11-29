@@ -26,7 +26,7 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
 
     /// Made when first used, as it takes over the lock screen's controls. Use it on the main queue only.
     @MainActor private lazy var player: QueuePlayer = {
-        let player = QueuePlayer(records: .shared, changes: .shared)
+        let player = QueuePlayer(log: .shared, changes: .shared)
         player.onChange = { [weak self] in
             guard let self else { return }
             self.notifyListeners("state", data: self.state)

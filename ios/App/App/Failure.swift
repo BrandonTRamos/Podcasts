@@ -5,7 +5,8 @@ struct Failure {
     /// The network was at fault, not the file: the same file may well load later.
     let isNetwork: Bool
     /// Its domain and code, then those of each error behind it. Unlike an
-    /// error's own text, this never holds an address.
+    /// error's own text, this never holds an address: a domain can be any
+    /// text, so one that isn't Apple's is `other`.
     let summary: String
 
     init(_ error: Error?) {
@@ -16,8 +17,18 @@ struct Failure {
             next = error.userInfo[NSUnderlyingErrorKey] as? NSError
         }
         isNetwork = errors.contains { $0.domain == NSURLErrorDomain && Self.networkCodes.contains($0.code) }
-        summary = errors.isEmpty ? "no reason given" : errors.map { "\($0.domain) \($0.code)" }.joined(separator: " < ")
+        summary = errors.isEmpty ? "no reason given" : errors.map { "\(Self.named($0.domain)) \($0.code)" }.joined(separator: " < ")
     }
+
+    private static func named(_ domain: String) -> String {
+        domains.contains(domain) ? domain : "other"
+    }
+
+    private static let domains: Set<String> = [
+        NSURLErrorDomain, NSCocoaErrorDomain, NSPOSIXErrorDomain, NSOSStatusErrorDomain, NSMachErrorDomain,
+        "AVFoundationErrorDomain", "CoreMediaErrorDomain", "kCFErrorDomainCFNetwork",
+        "com.apple.coreaudio.avfaudio"
+    ]
 
     private static let networkCodes: Set<Int> = [
         NSURLErrorTimedOut, NSURLErrorCannotFindHost, NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost,

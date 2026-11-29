@@ -43,7 +43,7 @@ Keys come in any order. Blank lines are normal: each write starts a new line, wh
 - A change that can't be written waits in memory for the next try, which is at the next change or read. It is lost if the app ends first.
 - A removal that fails is tried again at the next change or read. Until it works, the next launch can take that change again.
 - Past 64 KB, and if at least half of it is places since replaced, the file is written afresh: a new file is synced, then renamed over the old one. After that, the old handle must not be used.
-- JavaScript puts the reason in the playback log, as `stored changes: …`, with no address.
+- Native code says so in the playback log, in a line that starts `native listening change`. Failures are written once, and not again until a write has worked. JavaScript's own lines say `stored changes not …`. Neither can hold an address.
 
 **How much can be lost.** If iOS ends the app or it is swiped away, about 5 s, as each change is synced before anything else happens. **If the power is cut suddenly, nothing exact is promised.** [Apple documents `synchronize()` as writing to permanent storage](https://developer.apple.com/documentation/foundation/filehandle/synchronize()), but calls even `F_FULLFSYNC` [best effort](https://developer.apple.com/documentation/xcode/reducing-disk-writes). At a write every 5 s, an hour is about 720 synced writes of at least 4 KB each, so 3 MB or more (worked out, not measured). Apple's page advises against needless syncs and rewriting whole files, which is why changes are added to the end. If iOS ever reports too many writes, sync positions less often, but still sync every other kind at once.
 

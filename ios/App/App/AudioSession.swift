@@ -1,10 +1,10 @@
 import AVFoundation
 
 /// The app's use of the phone's audio: what it is for, and what iOS says
-/// about it. So far, what iOS says is only recorded (ticket 08).
+/// about it. So far, what iOS says only gets a line in the playback log (ticket 08).
 @MainActor
 final class AudioSession {
-    typealias Record = @MainActor (_ what: String, _ at: Date, _ details: [String: Any]) -> Void
+    typealias Record = @MainActor (_ what: StaticString, _ at: Date, _ details: LogDetails) -> Void
 
     private let record: Record
     private let observers = Observers()
@@ -24,12 +24,12 @@ final class AudioSession {
         try AVAudioSession.sharedInstance().setActive(true)
     }
 
-    /// What each record says of it.
-    var details: [String: Any] {
+    /// Where its sound goes, and how loud.
+    var details: LogDetails {
         let session = AVAudioSession.sharedInstance()
         return [
-            "output": session.currentRoute.outputs.map(\.portType.rawValue).joined(separator: "+"),
-            "volume": rounded(session.outputVolume)
+            "output": .name(session.currentRoute.outputs.map(\.portType.rawValue).joined(separator: "+")),
+            "volume": .number(Double(session.outputVolume))
         ]
     }
 
@@ -38,41 +38,47 @@ final class AudioSession {
         // owner's iPhone sends the first a few milliseconds after `setActive(true)`,
         // unless the session was probably active already. The simulator never
         // did. What the other two send on a phone is not known yet: there has
-        // been no interruption (docs/iphone/native-audio.md). So all four are recorded.
+        // been no interruption (docs/iphone/native-audio.md). So all four have lines.
         observers.observe(AVAudioSession.didBecomeActiveNotification) { [record] _, at in
             record("session active", at, [:])
         }
         observers.observe(AVAudioSession.didBecomeInactiveNotification) { [record] notification, at in
             let context = notification.userInfo?[AVAudioSession.deactivationContextKey]
                 as? AVAudioSession.DeactivationContext
-            var details: [String: Any] = ["by": context.map { $0.source == .app ? "app" : "iOS" } ?? "unknown"]
-            if let reason = context?.interruptionContext?.reason { details["why"] = reason.rawValue }
+            let by: LogValue = context == nil ? "unknown" : context?.source == .app ? "app" : "iOS"
+            var details: LogDetails = ["by": by]
+            if let reason = context?.interruptionContext?.reason {
+                details.add("why", .whole(Int(clamping: reason.rawValue)))
+            }
             record("session inactive", at, details)
         }
         observers.observe(AVAudioSession.resumptionRecommendationNotification) { [record] notification, at in
             let context = notification.userInfo?[AVAudioSession.resumptionContextKey]
                 as? AVAudioSession.ResumptionContext
-            record("iOS on resuming", at, ["shouldResume": context?.recommendation == .shouldResume])
+            record("iOS on resuming", at, ["shouldResume": .flag(context?.recommendation == .shouldResume)])
         }
         observers.observe(AVAudioSession.interruptionNotification) { [record] notification, at in
-            let info = notification.userInfo
-            record("interruption", at, [
-                // 1 is beginning, and 0 is ending.
-                "type": info?[AVAudioSessionInterruptionTypeKey] as? UInt ?? 0,
-                // 1 is that playback should resume.
-                "options": info?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
-            ])
+            var details: LogDetails = [:]
+            // 1 is beginning, and 0 is ending.
+            if let type = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt {
+                details.add("type", .whole(Int(clamping: type)))
+            }
+            // 1 is that playback should resume.
+            if let options = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt {
+                details.add("options", .whole(Int(clamping: options)))
+            }
+            record("interruption", at, details)
         }
         observers.observe(AVAudioSession.routeChangeNotification) { [record] notification, at in
             let reason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
-            record("output changed", at, ["why": reason ?? 0])
+            record("output changed", at, ["why": .whole(Int(clamping: reason ?? 0))])
         }
         // Nothing here starts the player again after these.
         observers.observe(AVAudioSession.mediaServicesWereLostNotification) { [record] _, at in
-            record("media services lost", at, ["error": "iOS's media services stopped"])
+            record("media services lost", at, [:])
         }
         observers.observe(AVAudioSession.mediaServicesWereResetNotification) { [record] _, at in
-            record("media services reset", at, ["error": "iOS's media services started again"])
+            record("media services reset", at, [:])
         }
     }
 }

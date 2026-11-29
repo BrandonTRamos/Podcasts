@@ -41,7 +41,11 @@ const forNative = (episode: PlayableEpisode): PlayableEpisode => ({
   artworkUrl: episode.artworkUrl && overHttps(episode.artworkUrl),
 })
 
-const reason = (error: unknown) => (error instanceof Error ? error.message : 'no reason given')
+/** Why a command was refused: Capacitor's code for it, if it gave one. Not its message, which could hold an address. */
+function refusal(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code
+  return typeof code === 'string' && /^[A-Z_]{1,40}$/.test(code) ? code : 'no reason given'
+}
 
 /**
  * The iPhone app's player, built on native audio.
@@ -91,6 +95,8 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
   const answered = new Set<string>()
   /** Goes up whenever what is being read may be out of date: changes were forgotten, or JavaScript may have been stopped. */
   let readingsOutdated = 0
+  /** The last reading failed. Only the first in a row is worth a line. */
+  let readingFails = false
   /** Runs out when an episode that had played has been silent for long enough to show as loading. */
   let graceTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -109,7 +115,7 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
     const command = `${PAGE}-${++commandsGiven}`
     lastCommand = command
     return call({ command }).then(heard, (error: unknown) => {
-      log.record(`native ${name} not done: ${reason(error)}`)
+      log.record(`native ${name} not done: ${refusal(error)}`)
       if (lastCommand !== command) return
       // No report will name it, so show what native code is really doing.
       lastCommand = null
@@ -219,12 +225,13 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
     let stored: StoredChanges
     try {
       stored = await changes.read()
+      readingFails = false
     } catch (error) {
-      log.record(`stored changes not read: ${reason(error)}`)
+      if (!readingFails) log.record(`stored changes not read: ${refusal(error)}`)
+      readingFails = true
       return
     }
     if (app !== to) return
-    if (stored.problem) log.record(`stored changes: ${stored.problem}`)
     if (readingsOutdated !== outdated) return takeChanges()
     removeChanges(stored.changes.map(({ id }) => id).filter((id) => answered.has(id)))
     for (const change of stored.changes) {
@@ -245,7 +252,7 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
   /** Removes changes from the phone. Any that can't be are removed when they are next read. */
   function removeChanges(ids: string[]) {
     if (ids.length === 0) return
-    changes.remove({ ids }).catch((error: unknown) => log.record(`stored changes not removed: ${reason(error)}`))
+    changes.remove({ ids }).catch((error: unknown) => log.record(`stored changes not removed: ${refusal(error)}`))
   }
 
   /**
@@ -451,7 +458,7 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
       // After any stop, which stores where the episode got to.
       changes
         .forget({ podcastId })
-        .catch((error: unknown) => log.record(`stored changes not forgotten: ${reason(error)}`))
+        .catch((error: unknown) => log.record(`stored changes not forgotten: ${refusal(error)}`))
     },
   }
 }

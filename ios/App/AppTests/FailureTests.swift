@@ -29,6 +29,9 @@ final class FailureTests: XCTestCase {
             NSLocalizedDescriptionKey: "No answer from \(address)"
         ])
         XCTAssertEqual(Failure(error).summary, "NSURLErrorDomain -1011")
+        // Anything can be a domain, and any of these can be behind another.
+        let own = failure(address, -1, behind: failure("media.example.com", -2, behind: error as NSError))
+        XCTAssertEqual(Failure(own).summary, "other -1 < other -2 < NSURLErrorDomain -1011")
     }
 
     func testCopesWithNoReason() {
