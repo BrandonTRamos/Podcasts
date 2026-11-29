@@ -26,16 +26,20 @@ import type {
 const PAGE = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
 let commandsGiven = 0
 
-/**
- * The episode as native code is given it. iOS refuses plain `http`, so it is
- * asked for over `https`, as a browser asks for audio on a page that is.
- */
-function forNative(episode: PlayableEpisode): PlayableEpisode {
-  if (!/^http:/i.test(episode.enclosureUrl) || !URL.canParse(episode.enclosureUrl)) return episode
-  const url = new URL(episode.enclosureUrl)
+/** iOS refuses plain `http`, so this is asked for over `https`, as a browser asks for what is on a page that is. */
+function overHttps(address: string): string {
+  if (!/^http:/i.test(address) || !URL.canParse(address)) return address
+  const url = new URL(address)
   url.protocol = 'https:'
-  return { ...episode, enclosureUrl: url.href }
+  return url.href
 }
+
+/** The episode as native code is given it. Its artwork is for the lock screen. */
+const forNative = (episode: PlayableEpisode): PlayableEpisode => ({
+  ...episode,
+  enclosureUrl: overHttps(episode.enclosureUrl),
+  artworkUrl: episode.artworkUrl && overHttps(episode.artworkUrl),
+})
 
 const reason = (error: unknown) => (error instanceof Error ? error.message : 'no reason given')
 
@@ -73,8 +77,8 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
   let waiting: (() => void)[] | null = null
   /** What it was last told of the upcoming queue, less what it has taken since. */
   let upcoming: readonly UpcomingEpisode[] = []
-  /** What was last taken up of the loaded episode; null until something is. */
-  let last: { playing: boolean; endedAt: number | undefined } | null = null
+  /** What was last taken up of the loaded episode, and the command it was from; null until something is. */
+  let last: { command: string | undefined; playing: boolean; position: number; endedAt: number | undefined } | null = null
   /** The episode has played since it was loaded, as far as this page knows. */
   let hasPlayed = false
   /** The file's own length, once native code knows it. Only this bounds a seek: the feed's can be wrong. */
@@ -119,7 +123,7 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
     take(report)
   }
 
-  function take({ loaded }: NativeAudioState) {
+  function take({ command, loaded }: NativeAudioState) {
     if (!loaded) {
       if (state.episode) forget()
       return
@@ -131,7 +135,7 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
     const before = joining ? null : last
     const failed = status === 'failed'
     const failedBefore = !joining && state.episode !== null && state.failed
-    last = { playing, endedAt: loaded.endedAt }
+    last = { command, playing, position, endedAt: loaded.endedAt }
     if (joining) joined(loaded)
     if (status === 'playing') hasPlayed = true
     fileDuration = duration ?? null
@@ -148,7 +152,9 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
     if (failed && !failedBefore) {
       log.record(`player failed at ${position.toFixed(1)}: ${loaded.error ?? 'no reason given'}`)
     }
-    if (!playing && before?.playing) void takeChanges()
+    // It moved with no command to move it, as the lock screen's controls do.
+    const movedByItself = before !== null && before.command === command && before.position !== position
+    if (!playing && (before?.playing || movedByItself)) void takeChanges()
     // Once, even if native code can't be told that it has been dealt with.
     if (loaded.endedAt !== undefined && loaded.endedAt !== before?.endedAt) ended(episode, position, loaded.endedAt)
   }
@@ -309,6 +315,12 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
     void send('setSpeed', (command) => audio.setSpeed({ ...command, speed }))
   }
 
+  /** Native code skips by these from the lock screen, while JavaScript is stopped. */
+  function sendSkip() {
+    const { skip } = state
+    void send('setSkip', (command) => audio.setSkip({ ...command, ...skip }))
+  }
+
   /**
    * Takes what is stored as the app goes to the background and as it comes
    * back, when it also asks where native audio has got to, and every so often
@@ -347,6 +359,7 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
         waiting = null
         if (report) take(report)
         sendSpeed()
+        sendSkip()
         acts.forEach((act) => act())
       }
       // First, so that what waits, such as an episode to load, starts from the place last stored.
@@ -417,6 +430,7 @@ export function createIphonePlayer({ audio, changes }: Pick<NativeBridge, 'audio
       if (!isSkipSeconds(seconds)) return
       set({ ...state, skip: { ...state.skip, [direction]: seconds } })
       storeSkip(state.skip)
+      whenJoined(sendSkip)
     },
 
     adoptSavedPosition: () => whenJoined(() => void takeChanges()),

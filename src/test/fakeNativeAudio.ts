@@ -1,5 +1,6 @@
 import type { NativeAudio, NativeAudioState, NativeLoaded } from '../native/audio'
 import type { FakeNativeChanges } from './fakeNativeChanges'
+import type { SkipSeconds } from '../services'
 
 /**
  * Stands in for `AudioPlugin.swift` and the player behind it. Answers a tick
@@ -10,6 +11,8 @@ export class FakeNativeAudio {
   /** What is loaded, or null. */
   loaded: NativeLoaded | null = null
   speed = 1
+  /** What the lock screen's skip buttons move by, or null until native code is told. */
+  skip: SkipSeconds | null = null
   /** The name of each call made, in order, but those that only read. */
   readonly calls: string[] = []
   #command: string | undefined
@@ -64,6 +67,7 @@ export class FakeNativeAudio {
           this.#change({ position, endedAt: undefined })
         }),
       setSpeed: ({ command: id, speed }) => command('setSpeed', id, () => void (this.speed = speed)),
+      setSkip: ({ command: id, back, forward }) => command('setSkip', id, () => void (this.skip = { back, forward })),
       stop: ({ command: id }) =>
         command('stop', id, () => {
           this.#storePlace()
@@ -95,6 +99,23 @@ export class FakeNativeAudio {
   /** It pauses, though JavaScript never asked: a call, or the lock screen. */
   pauseByItself(position = this.loaded?.position ?? 0) {
     this.#report({ status: 'paused', position })
+  }
+
+  /**
+   * A control is used on the lock screen, or a button on headphones. Native
+   * code acts on it alone, and JavaScript hears only of what that changed.
+   */
+  useControl(control: 'play' | 'pause' | 'skipBack' | 'skipForward') {
+    if (!this.loaded) throw new Error('The controls are off with nothing loaded')
+    if (control === 'play') return this.#report({ status: 'waiting', endedAt: undefined })
+    if (control === 'pause') return this.#report({ status: 'paused' })
+    if (!this.skip) throw new Error('Native code has not been told how far to skip')
+    this.scrubTo(this.loaded.position + (control === 'skipBack' ? -this.skip.back : this.skip.forward))
+  }
+
+  /** The lock screen's scrubber is moved here. */
+  scrubTo(position: number) {
+    this.#report({ position: Math.min(Math.max(position, 0), this.loaded?.duration ?? Infinity), endedAt: undefined })
   }
 
   playToEnd() {
