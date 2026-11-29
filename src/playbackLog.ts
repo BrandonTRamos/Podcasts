@@ -4,6 +4,9 @@ import type { DeviceStorage, PlaybackLog } from './services'
 /** How many lines the log keeps: a few hours of listening. */
 export const LOG_LINES = 300
 
+/** What the screens say as they open where they were left. The iPhone's log says something else (`iphoneLog.ts`). */
+export const SCREENS_RESTORED = 'screens restored from a run iOS closed'
+
 /** Where a log keeps its text between launches. */
 export interface TextStore {
   read(): string | null
@@ -35,7 +38,7 @@ export function localStorageText(key: string): TextStore {
 }
 
 /** A line's stamp: month, day and time (UTC) to the millisecond. */
-const stamp = (date: Date) => date.toISOString().slice(5, 23)
+export const stamp = (date: Date) => date.toISOString().slice(5, 23)
 
 /**
  * Events that mean nothing by themselves when they repeat: a line for one that

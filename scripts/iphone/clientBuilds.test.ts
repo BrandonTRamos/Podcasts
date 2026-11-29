@@ -55,9 +55,10 @@ describe('the iPhone app', () => {
     expect(ASKS_FOR_DEPLOYED_PAGE.test(iphone.scripts)).toBe(false)
   })
 
-  // Ticket 02's test screen: to remove it, see src/audioSpike/.
-  it('has the audio test screen', () => {
-    expect(iphone.scripts.includes('audio-test')).toBe(true)
+  it('calls native code', () => {
+    expect(iphone.scripts.includes('Capacitor')).toBe(true)
+    expect(iphone.scripts.includes('player joined native audio')).toBe(true)
+    expect(iphone.scripts.includes('screens restored as they were left')).toBe(true)
   })
 })
 
@@ -76,8 +77,10 @@ describe('the web app', () => {
     expect(ASKS_FOR_DEPLOYED_PAGE.test(web.scripts)).toBe(true)
   })
 
-  it('has no audio test screen, and nothing that calls native code', () => {
-    expect(web.scripts.includes('audio-test')).toBe(false)
+  it('has nothing that calls native code, or that only the iPhone app logs', () => {
     expect(web.scripts.includes('Capacitor')).toBe(false)
+    expect(web.scripts.includes('player joined native audio')).toBe(false)
+    expect(web.scripts.includes('latest loaded from the backend')).toBe(false)
+    expect(web.scripts.includes('screens restored as they were left')).toBe(false)
   })
 })

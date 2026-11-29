@@ -1,0 +1,57 @@
+import type { NativeChanges, StoredChange } from '../native/changes'
+
+export type NewChange = StoredChange extends infer Change ? (Change extends StoredChange ? Omit<Change, 'id'> : never) : never
+
+/** Stands in for `ChangesPlugin.swift` and the file behind it, which outlasts the app. Answers a tick later, as native code does. */
+export class FakeNativeChanges {
+  /** What is stored, oldest first. */
+  stored: StoredChange[] = []
+  /** Removing changes fails, as with no room to write to. */
+  refuseRemoving = false
+  /** What is stored can't be read, as before the phone is first unlocked. */
+  refuseReading = false
+  #made = 0
+  #heldReads: (() => void)[] | null = null
+
+  /** From now on, what is read is answered only on `releaseReads`, as when JavaScript is stopped meanwhile. */
+  holdReads() {
+    this.#heldReads = []
+  }
+
+  releaseReads() {
+    const held = this.#heldReads ?? []
+    this.#heldReads = null
+    held.forEach((answer) => answer())
+  }
+
+  /** Native code stores a change. */
+  store(change: NewChange) {
+    const last = this.stored.at(-1)
+    if (last?.kind === 'position' && last.episodeId === change.episodeId && change.kind === 'position') this.stored.pop()
+    this.stored.push({ ...change, id: `change-${++this.#made}` })
+  }
+
+  /** The stored changes as one page sees them, until that page is no longer open. */
+  forPage(page: { open: boolean }): NativeChanges {
+    const answer = async <T>(act: () => T): Promise<T> => (page.open ? act() : new Promise<T>(() => {}))
+    return {
+      read: () =>
+        answer(() => {
+          if (this.refuseReading) throw new Error('Not read')
+          return { changes: this.stored.map((change) => ({ ...change })) }
+        }).then(async (read) => {
+          if (this.#heldReads) await new Promise<void>((resolve) => this.#heldReads!.push(resolve))
+          return read
+        }),
+      remove: ({ ids }) =>
+        answer(() => {
+          if (this.refuseRemoving) throw new Error('Not removed')
+          this.stored = this.stored.filter(({ id }) => !ids.includes(id))
+        }),
+      forget: ({ podcastId }) =>
+        answer(() => {
+          this.stored = podcastId === undefined ? [] : this.stored.filter((change) => change.podcastId !== podcastId)
+        }),
+    }
+  }
+}

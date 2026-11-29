@@ -130,9 +130,12 @@ describe('saving the position', () => {
     const device = await openShowOn(data)
     await device.tap(first.title)
 
-    // The element reports progress several times a second; each second the
-    // backend has answered any save, as it would long before the next is due.
+    // The element reports progress several times a second: here, ten times
+    // near each minute, as a save may be due, and twice in between. Each second
+    // the backend has answered any save, as it would long before the next is due.
     for (let tenths = 1; tenths <= 1850; tenths++) {
+      const fromMinute = Math.abs(tenths - 600 * Math.round(tenths / 600))
+      if (fromMinute > 20 && tenths % 5 !== 0) continue
       vi.setSystemTime(start + tenths * 100)
       act(() => device.audio.progressTo(tenths / 10))
       if (tenths % 10 === 0) await act(async () => {})
@@ -140,7 +143,7 @@ describe('saving the position', () => {
 
     expect(data.stateWrites().map((write) => write.positionSeconds)).toEqual([60, 120, 180])
     expect(data.savedState(firstId)).toMatchObject({ positionSeconds: 180, played: false })
-    // Nearly two thousand renders: about 2s alone, but past the default 5s when every test file runs at once.
+    // Hundreds of renders: well under 1s alone, but it can take several times that when every test file runs at once.
   }, 15_000)
 })
 

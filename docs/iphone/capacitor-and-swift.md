@@ -20,7 +20,9 @@ Measured on npm 10.9.9.
 - Keep `project.pbxproj`. Don't convert to Xcode 27.2's JSON project format: sync then logs an error but exits 0, and Package.swift goes stale: https://github.com/ionic-team/capacitor/issues/8607
 - In 9.0.0-rc.0, sync broke plugins' Package.swift when the app's target was iOS 18 or later. Fixed in rc.1. Check this before moving to 9: https://github.com/ionic-team/capacitor/issues/8730
 
-## Capacitor plugins from npm (ticket 13)
+## Capacitor plugins from npm
+**There are none.** Ticket 13 wrote its own Swift instead: see [downloads.md](downloads.md). A later ticket that wants one has this to do:
+
 Sync adds an npm plugin to Package.swift as a path into `node_modules`. **The macOS jobs don't run npm, so that path won't exist and the build will fail.** Add a step to both macOS jobs, before any step that has secrets, with no secrets in its `env`. The signing job runs no npm today, by the rule in the README and `iphone-release.yml`, so change both with it, for the owner to review:
 
     npm ci --ignore-scripts
@@ -42,7 +44,36 @@ Docs: https://capacitorjs.com/docs/ios/custom-code and https://capacitorjs.com/d
 
    This is the CLI's own code, not a public API. It also rewrites two harmless numbers (`0920` to `920`). It compiles, but leaves junk to tidy: see "Adding a Swift file" in [native-audio.md](native-audio.md).
 
-`Info.plist` has `UIBackgroundModes` = `[audio]`, which ticket 02 added. So the web player may play on while the phone is locked (not tried). The project uses Swift 5 mode (`SWIFT_VERSION = 5.0`), so Swift 6 strict concurrency is not enforced in the app target.
+`Info.plist` has `UIBackgroundModes` = `[audio]`, which ticket 02 added. Native audio needs it to play in the background. The project uses Swift 5 mode (`SWIFT_VERSION = 5.0`), so Swift 6 strict concurrency is not enforced in the app target.
+
+## Swift unit tests (ticket 05)
+- **The `AppTests` target is for macOS, not iOS.** It compiles the Swift files it tests itself, so it needs no simulator, host app, signing, web code or secret. The "Swift tests" job in `iphone.yml` runs it on every pull request, beside the compile.
+- So **a file it tests may import only what macOS has too**, such as Foundation: no UIKit, Capacitor or `AVAudioSession`. Put the logic in a file of its own and have the class that uses Apple's audio call it, as `Place.swift` and `Recovery.swift` do.
+- There are two shared schemes, in `App.xcodeproj/xcshareddata/xcschemes/`. `App` builds and archives the app, and doesn't build the tests. `AppTests` only tests. Both had to be added, as Xcode may stop making schemes by itself once there is one.
+- **To add a test**: put `XTests.swift` in `ios/App/AppTests/`, and list it in `project.pbxproj` in four places, as `PlaceTests.swift` is: a build file, a file reference, the `AppTests` group, and the `AppTests` target's Sources. **The file it tests needs a second build file**, in that Sources list too, as `Place.swift` has. No `import` of the app is needed.
+- When branches merge, conflicts in `project.pbxproj` are mostly lines that both added in the same place: keep both. Then check that it still parses and that both targets are there:
+
+      node -e "const x=require('xcode').project('ios/App/App.xcodeproj/project.pbxproj');x.parseSync();console.log(Object.values(x.pbxNativeTargetSection()).filter(t=>t.name).map(t=>t.name))"
+
+- `xcodebuild test` passes when it finds no tests, so the job also looks for how many ran.
+
+## Adding to the native bridge (ticket 05)
+A new part gets what ticket 06's log lines have (`src/native/log.ts`):
+1. its interface in its own file in `src/native/`, its Capacitor half in `capacitor<Part>.ts` there, and a line each in `bridge.ts` and `capacitorBridge.ts`
+2. its own Swift plugin, registered in `TinCanViewController.swift`
+3. its own fake beside `src/test/fakeNativeAudio.ts`, with a line in `FakeNativeBridge`, and in its `background` if it has events. Give pages `forPage(page)`, so that a page that iOS has ended (`endPage`) can't still act
+
+So branches conflict only in those shared lists. What the audio part must do is in the comments in `src/native/audio.ts`.
+- **Anything native that must outlast the window is shared**, as `Downloader.shared` and `AudioPlugin`'s player are. iOS may [take a window's memory back](https://developer.apple.com/documentation/uikit/uiscene/diddisconnectnotification) and leave the app running (read for the review). The window's controller, plugins and page then go, and the next window has new ones. A plugin's `load()` takes over the events from the plugin before it. Nothing is known of how often iOS does this while audio plays. Look for `window disconnected`.
+- **Commands** are done in the order given, on the main queue. Use `DispatchQueue.main.async` and not `Task`, whose order isn't guaranteed. Each carries an ID, and each state names the last one taken up. JavaScript passes over a state that names any other. A command from an older window's page is refused (`REPLACED`), or the new page would pass over every state after it (`AudioCommands.swift`).
+- **A command about the loaded episode names it** (`ForEpisode`), as native code may have moved on without JavaScript having heard. If another is loaded, or none, native code takes the command's ID, answers with its state and does nothing else. So JavaScript shows what is really loaded, and nothing waits. A new command that acts on the loaded episode must do the same. `pause` names none, and pauses whatever is loaded: the listener wants silence, and a pause can't put a place in the wrong episode. `stop` names one, but for signing out, which stops whatever is loaded. `load` of the episode already loaded leaves it where it is, as that place is newer.
+- **Refuse a call with a code**, as that is all that the log has of it (`refusal`): `INVALID` for bad options, and otherwise one that says what failed.
+- **Never send an event in the background.** JavaScript is stopped there, and may get them all at once on its return. Send none, and let it ask on its return. Check on the main thread, as the event is sent, against something that changes there as the app leaves. A check made on another queue can be out of date by then. In tests, `setIphoneVisibility` tells every part of the fake.
+- **Never round a position given to JavaScript.** It compares them to tell whether the episode has moved, or its place has come from another device.
+- **Capacitor's reset** (`CapacitorBridge.reset`, when iOS ends the web process) takes away the plugins' listeners but keeps the plugins. Read in its source, and not tried on a phone.
+- `loaded?.x.change(to: y)`, where `y` also reads `loaded`, may stop the app: Swift checks for overlapping access as it runs, in release builds too. Read `y` into a constant first.
+
+**Capacitor's logging is off in every build** (`loggingBehavior`). In a debug build, it would print bridge calls and answers, sign-in tokens among them: see [sign-in.md](sign-in.md).
 
 ## The shell as a page
 - The page's origin is `capacitor://localhost`, not the web app's.

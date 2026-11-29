@@ -1,0 +1,144 @@
+import type { PlayableEpisode, SkipSeconds } from '../services'
+
+/**
+ * Native audio (`AudioPlugin.swift`). It plays on while JavaScript is stopped
+ * or its page is loaded again, so what it reports is the truth, and not what
+ * JavaScript last asked of it. It stores the listener's place as it moves, and
+ * each episode that finishes or is taken from the queue, as listening changes
+ * (`changes.ts`). JavaScript never saves a place of its own.
+ *
+ * Commands are done in the order given. Each answers with the state once it
+ * has been taken up, which for a seek may be before the audio has moved: the
+ * position reported is then the one asked for.
+ *
+ * Native code moves on to the next episode by itself, and a command can be
+ * given before JavaScript has heard of that. So each that is about the loaded
+ * episode says which one it is for (`ForEpisode`), but for `pause`.
+ *
+ * It outlasts the app's window too. A new window's page joins it just as one
+ * loaded again does, and takes the place of the page before: only that newest
+ * one hears of changes, and a command from any other is refused.
+ */
+export interface NativeAudio {
+  /**
+   * Loads the episode in place of whatever is loaded, at `position` seconds,
+   * and plays it if `play`. If it is what is loaded, JavaScript hadn't heard
+   * so, and `position` is older than where it is: it stays there, and plays on
+   * if `play`.
+   */
+  load(options: Command & Copy & { episode: PlayableEpisode; position: number; play: boolean }): Promise<NativeAudioState>
+  /**
+   * Plays what is loaded on: from the start if it is at its end, and loaded
+   * afresh, where it was, if it failed. If there is a stored copy that isn't
+   * what is loaded, that is loaded in its place.
+   */
+  play(options: ForEpisode & Copy): Promise<NativeAudioState>
+  /** Whatever is loaded, even if JavaScript hadn't heard that native code moved on to it: the listener wants silence. */
+  pause(options: Command): Promise<NativeAudioState>
+  seek(options: ForEpisode & { position: number }): Promise<NativeAudioState>
+  /**
+   * Moves to a place that was saved on another device, unless it is playing.
+   * That is no change made here, so none is stored: with the time now, it
+   * would win over anything changed elsewhere since.
+   */
+  adopt(options: ForEpisode & { position: number }): Promise<NativeAudioState>
+  /** The speed of this and every later episode. */
+  setSpeed(options: Command & { speed: number }): Promise<NativeAudioState>
+  /** How many seconds the lock screen's skip buttons move by. Native code skips by them without JavaScript. */
+  setSkip(options: Command & SkipSeconds): Promise<NativeAudioState>
+  /** Stops, and forgets the episode: this one alone, or whatever is loaded if it names none. */
+  stop(options: Command & Partial<ForEpisode>): Promise<NativeAudioState>
+  /**
+   * The upcoming queue, in the order it is to play, in place of the one
+   * before. Native code moves on through it by itself, and stores each episode
+   * that it takes. `known` has the IDs of those changes that this queue takes
+   * account of. Native code leaves out of it any episode that another one still
+   * stored says was taken, even by an earlier run of the app. So a queue given
+   * late can't bring that back.
+   *
+   * To be given only once everything stored has been taken
+   * (`NativeChanges.read`), or where an episode starts could be out of date.
+   */
+  setQueue(options: Command & { queue: NativeUpcomingEpisode[]; known: string[] }): Promise<NativeAudioState>
+  /** Plays the next queued episode, other than the one loaded, in its place. Does nothing if there is none. */
+  next(options: ForEpisode): Promise<NativeAudioState>
+  getState(): Promise<NativeAudioState>
+  /**
+   * Calls the listener as the state changes, and about twice a second while
+   * playing, but never while the app is in the background: JavaScript is
+   * stopped then, and would get them all at once on its return. Returns a
+   * function that stops it.
+   */
+  onState(listener: (state: NativeAudioState) => void): () => void
+}
+
+export interface Command {
+  /**
+   * Names this command, unlike any other, whichever page gave it. Each state
+   * names the last command it takes account of, so one from before a later
+   * command is known to be out of date.
+   */
+  command: string
+}
+
+export interface ForEpisode extends Command {
+  /**
+   * The episode that this is for. If another is loaded, or none, native code
+   * takes the command up and answers with its state, but does nothing else.
+   */
+  episodeId: string
+}
+
+/** An episode in the queue that native code holds, as it would be given to `load`. */
+export interface NativeUpcomingEpisode extends Copy {
+  episode: PlayableEpisode
+  /** Where to start it, in seconds. */
+  position: number
+}
+
+/**
+ * Which of an episode's files to play: its stored copy, or its stream if it
+ * has none. The place in the episode is kept, but for one from another file
+ * that is at or past this one's end: it is brought back a little before that
+ * end, once played.
+ */
+export interface Copy {
+  /**
+   * Where the stored copy is (`NativeDownload.url`), as far as JavaScript
+   * knows, or null. Native code also looks for one by itself whenever it loads
+   * a file or plays one on, and passes over one that has gone or can't be
+   * played: that can change while JavaScript is stopped.
+   */
+  localCopy: string | null
+}
+
+export interface NativeAudioState {
+  /** The last command taken up. Missing before the first. */
+  command?: string
+  /** Missing when nothing is loaded. */
+  loaded?: NativeLoaded
+  /**
+   * How many episodes native code has stored as finished, or as taken from the
+   * queue, since the app started. When this changes, there is a new one to take
+   * (`NativeChanges.read`).
+   */
+  finishedOrTaken: number
+  /** How many episodes are in the queue that native code holds, whichever page gave it. */
+  queued: number
+}
+
+export interface NativeLoaded {
+  /** As it was given to `load`. */
+  episode: PlayableEpisode
+  /**
+   * `waiting` is told to play, with no sound yet or none just now: loading,
+   * or waiting for the network. `failed` has given up on the file.
+   */
+  status: 'paused' | 'waiting' | 'playing' | 'failed'
+  /** Seconds from the start. Stays put, to the digit, while paused. */
+  position: number
+  /** The file's own length in seconds. Missing until it is known. */
+  duration?: number
+  /** The latest failure's domain and code, which hold no address. Missing if there was none. */
+  error?: string
+}

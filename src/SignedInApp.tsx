@@ -11,6 +11,7 @@ import { readJson, writeJson } from './localCopy'
 import { MiniPlayer, NowPlayingScreen } from './NowPlaying'
 import { useOnline } from './online'
 import { useOpmlImport } from './opmlImport'
+import { SCREENS_RESTORED } from './playbackLog'
 import { usePlayer } from './player'
 import { PodcastScreen, type PodcastView } from './PodcastScreen'
 import { PullToRefresh } from './PullToRefresh'
@@ -153,7 +154,8 @@ export function SignedInApp({
   player: Player
   device: Device
   downloads: DownloadsService
-  onSignOut: () => Promise<void>
+  /** Whether it has been done. */
+  onSignOut: () => Promise<boolean>
   /** The session has expired and can't be renewed: nothing syncs until the listener signs in again. */
   sessionExpired?: boolean
   /** Takes the listener to sign in again. */
@@ -175,7 +177,7 @@ export function SignedInApp({
   useEffect(() => {
     if (toldLog.current) return
     toldLog.current = true
-    device.playbackLog.record(restored ? 'screens restored from a run iOS closed' : 'screens not restored')
+    device.playbackLog.record(restored ? SCREENS_RESTORED : 'screens not restored')
   }, [device.playbackLog, restored])
   const [screen, setScreen] = useState<Screen>(restored?.screen ?? tabScreens.latest)
   /** Now playing takes the place of the current screen; closing it goes back there. */
@@ -192,8 +194,9 @@ export function SignedInApp({
   // Here rather than on the library, so an import carries on while the listener goes elsewhere.
   const opmlImport = useOpmlImport(backend)
   const saveListeningState = useCallback<SaveListeningState>(
-    (episode, { positionSeconds, played }) => {
-      listening.update(episode.id, episode.podcastId, played ? { positionSeconds, played } : { positionSeconds })
+    (episode, { positionSeconds, played }, changedAt) => {
+      const change = played ? { positionSeconds, played } : { positionSeconds }
+      listening.update(episode.id, episode.podcastId, change, changedAt)
       // Saved properly now, so the place kept meanwhile is behind it.
       forgetKeptPlace(device.storage)
     },
@@ -217,8 +220,11 @@ export function SignedInApp({
   const downloads = useDownloads(downloadsService)
   const playerState = usePlayer(player, {
     saveListeningState,
-    takenFromQueue: listening.dequeue,
+    takenFromQueue: ({ id, podcastId }, changedAt) => listening.update(id, podcastId, { queueOrder: null }, changedAt),
     localCopyOf: downloads.localCopy,
+    whenSaved: listening.whenSaved,
+    whenQueueKnown: listening.whenQueueKnown,
+    resumeFrom: (episodeId) => resumePosition(listening.get(episodeId)),
   })
   const loaded = playerState.episode
   // After `usePlayer`, which connects the player: disconnecting it empties what it was told.
@@ -237,7 +243,7 @@ export function SignedInApp({
   useEffect(() => {
     if (loaded) writeJson(device.storage, LAST_EPISODE_KEY, loaded)
   }, [device.storage, loaded])
-  useEffect(() => keepPlace(player, device.storage), [player, device.storage])
+  useEffect(() => (player.keepsPlace ? undefined : keepPlace(player, device.storage)), [player, device.storage])
 
   // The queue is kept current for as long as the app is open, so the player
   // is told of an episode queued on another device in time to move on to it.
@@ -310,6 +316,7 @@ export function SignedInApp({
    */
   async function unsubscribe(podcastId: string) {
     if (player.getState().episode?.podcastId === podcastId) stopPlayer()
+    player.forgetPodcast(podcastId)
     await data.unsubscribe(podcastId)
     listening.forgetPodcast(podcastId)
     void downloads.removePodcast(podcastId)

@@ -1,4 +1,4 @@
-import type { DataApi, Device, DeviceStorage, Observer, QueueSnapshot } from './services'
+import type { DataApi, Device, DeviceStorage, Observer, Podcast, QueueSnapshot } from './services'
 
 /** Where the copy of each observed list is kept in device storage. */
 const COPY_PREFIX = 'copy:'
@@ -96,6 +96,12 @@ export function withLocalCopy(data: DataApi, device: Pick<Device, 'storage' | 'i
       observeWithCopy(`states:${podcastId}`, (o) => data.observeEpisodeStates(podcastId, o), observer),
     observeQueue: (observer) => observeWithCopy('queue', data.observeQueue, observer, copyOfQueue),
   }
+}
+
+/** The library's podcasts, as this device last saw them. */
+export function copiedPodcasts(storage: DeviceStorage): Podcast[] {
+  const podcasts = readJson<Podcast[]>(storage, `${COPY_PREFIX}podcasts`)
+  return Array.isArray(podcasts) ? podcasts : []
 }
 
 /**

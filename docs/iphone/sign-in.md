@@ -1,0 +1,67 @@
+# Staying signed in (ticket 15, 2026-11-29)
+
+**On build 8.1, the sign-in moved to the keychain once, and lasted through a force-quit. Nothing else here has been tried on a phone** (ticket 15's last comment). "Source" means read in the installed package. "Read" means read on Apple's or AWS's pages by ticket 15. "Research" means it was found before the ticket, and not checked again. "Tested" means with Amplify's own code over a fake keychain and a fake Cognito, in `src/IphoneSession.test.tsx`.
+
+Versions: `aws-amplify` 6.22.2, `@aws-amplify/auth` 6.21.2, `@aws-amplify/core` 6.19.3, `@aws-amplify/auth-construct` 1.12.0. **Check the Amplify parts again when they are updated.**
+
+## How long a session can last
+**The keychain doesn't make a session longer.**
+- Read: by default, Cognito's refresh token [expires 30 days after sign-in](https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-using-the-refresh-token.html), and using the app doesn't extend that. Rotating the token doesn't either. It can be set from 60 minutes to 10 years.
+- `amplify/` sets no length. The app client's template, made offline with the installed `auth-construct` from this repo's `defineAuth` settings, has no `RefreshTokenValidity`, `TokenValidityUnits` or `RefreshTokenRotation`. The user pool has no `DeviceConfiguration`, so there should be no device keys. `backend.ts` changes none of these.
+- So 30 days is **expected**. **The deployed value hasn't been looked at**, and could have been changed by hand.
+- Once Cognito refuses to renew a session, Amplify deletes its tokens, and the next launch asks to sign in. **That is so offline too, where nobody can sign in, so downloads can't be reached.** A session that ran out but hasn't been refused opens the app offline. Both were tried in a test that wasn't kept. The web app uses the same code.
+- A longer session needs a backend change, which the spec rules out, so it is the owner's decision. The web app uses the same app client, so its sessions would be longer too.
+
+## Amplify, and where it keeps tokens
+- Source: **each `Amplify.configure` sets its storage back to `localStorage`**. `main.tsx` calls it once, and `iphoneServices()` then sets ours (`setKeyValueStorage`), before anything asks for a token. Never call `configure` after that.
+- Source: **`loadTokens` takes any error for there being no session.** A first read that failed, with the next one working, showed the sign-in screen (tested). So `iphoneSession.ts` asks Amplify nothing until the keychain has been read, and then answers from memory.
+- Source: Amplify deletes tokens only when Cognito clearly refuses them, not for a network or storage error. **An error from our storage must never be named like one of those** (`NotAuthorizedException` and others, matched by how they start).
+- Source: `signOut()` doesn't wait for its tokens to be removed. It also ignores an error from Cognito, so **signing out offline removes them only from the phone**.
+- Source: renewing keeps the refresh token, unless rotation is on. It's off, going by the template. **If it is ever turned on**, a new refresh token that isn't saved can sign the owner out, and a renewal from before signing out can no longer be told by its refresh token (see below). Look at both again.
+
+## What is kept
+- One generic-password item, with the service `com.brandontramos.tincan.sign-in` and the account `tokens`. **Changing either signs the owner out.** It gives no access group, so it is in the app's own, which needs no entitlement or new profile. It isn't sent to iCloud.
+- It is `AfterFirstUnlockThisDeviceOnly`: read and written, locked or not, once the phone has been unlocked since it was turned on. It isn't moved to a new phone, so the owner signs in there. Read: Apple's default is `WhenUnlocked`, which would stop a renewal being saved just after the phone locks.
+- Its text is JSON: `{"version":1,"tokens":{…}}`, with every key that Amplify uses. **`copied: true` means that nothing has been stored since it was copied from web storage.** Otherwise only the keychain counts, **even with no tokens, as after signing out**. A build that doesn't know the version leaves it alone.
+- One write replaces everything. It updates the item, or adds it, and never deletes it first. Amplify stores its tokens one after another without waiting, so they are saved together (tested).
+
+## Missing and failed stay different
+| The keychain | The app |
+| --- | --- |
+| Holds an item | Asks Amplify |
+| Says that there is none | Looks in web storage, then asks Amplify |
+| Can't be read, doesn't answer in 3 s, or gives an answer or item that isn't understood | `unconfirmed`: the app opens on its saved library. **Nothing is written or deleted** |
+
+- Swift throws for any status but "found" and "not found". It also doesn't believe "not found" while iOS says that protected data isn't available. That is only to be safe: nothing found shows that the keychain gives that answer wrongly.
+- The answer says `found: false` outright, so that an empty one can't be taken for it.
+- It is read again after 1 s, then after twice as long each time, up to a minute, and on return to the app. Once it can be read, whatever was waiting for the network tries again too (`withWaiting`).
+- **An item that is never understood stays as it is.** The way out is to sign out, which replaces it, and sign in again. The old session then can't be ended at Cognito.
+
+## Moving the tokens from web storage
+At each launch, before anything reads a token:
+1. If the keychain has an item that isn't `copied`, it wins, whatever web storage has. Web storage's tokens are removed.
+2. If it has none, web storage's tokens are used, and copied with `copied: true`. The copy is read back and compared, **and only then are the old ones removed**.
+3. If it has one that is `copied`, and everything left in web storage is also in it, the copy is used, and the rest is removed. If web storage has something different, it is copied again. It can't be older, as the copy has never been changed.
+
+A failed copy leaves web storage as it is. The app goes on from memory, and tries again at the next change, return or launch. Until it works, **renewed tokens are only in memory**, which is harmless without rotation. Each step has been tested with the app ending there.
+
+**If the owner goes back to an older build**, it can't see the keychain, so they have to sign in there. When they update again, the keychain's older session is used, unless it is still `copied`.
+
+## Signing out
+1. The keychain is given an item with no tokens, in one write, then read back. **This comes before telling Cognito, which can be slow.** If the app ends after this, the next launch finishes the job.
+2. Web storage's tokens are removed, and that is checked.
+3. Amplify tells Cognito, using the tokens still in memory. Then they go too.
+
+- If step 1 or 2 can't be confirmed, the app says so, stays signed in, and deletes nothing else. Nothing more is saved until the next sign-in, as that could put back what was removed. **If the app ended before step 1's write, it is as if it hadn't been asked.**
+- If the keychain can't be written to, but says that it has nothing, removing web storage's tokens is enough.
+- After that, Amplify can't store anything until the next sign-in. A renewal that began before signing out, and ends after signing in again, is undone by its refresh token (tested). **Known and left:** if Cognito instead *refuses* such a late renewal, Amplify would delete the new tokens. The web app has this too.
+- **Research: keychain items usually outlast deleting the app, but Apple doesn't promise it.** So to remove access, **sign out before deleting the app**. Never clear the keychain on a "first launch": cleared storage looks the same.
+
+## Keeping tokens private
+- **Only `iphoneSession.ts` may use `bridge.tokens`.** `assembleIphoneServices` (`src/iphoneAssembly.ts`) takes it out of the bridge before passing the rest on. That is kept by the types, not at run time: any script in the page could call the plugin. The page runs only the app's own code.
+- Source: in a debug build, Capacitor logs the start of each answer, and calls in full. Release builds, which are all that reach the phone, don't. `loggingBehavior` in `capacitor.config.json` is now `none`, so that no build does. **Leave it so.**
+- The lines of `iphoneSession.ts` in the playback log are a fixed list, which the types enforce. Swift gives only a status number. Every test checks that no token or username is in the log.
+- The tests make their tokens as they run, and they can't be taken for real ones. Keep it that way.
+
+## In the log
+`sign-in moved to the keychain` is the one to expect, once, after the update. The others mean that something went wrong: `not moved`, `not saved`, `not read`, `not understood` and `not removed`, each once for each page. `sign-in read from the keychain after all` means that it then worked. `native keychain not read` and `native keychain not written` give iOS's own `status` number, only for the first failure in a row. For example, `-25308` is `errSecInteractionNotAllowed`, and `-34018` is `errSecMissingEntitlement`.

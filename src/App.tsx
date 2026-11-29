@@ -20,7 +20,7 @@ type Session =
   | { status: 'expired' }
 
 export function App({ services }: { services: Services }) {
-  const { auth, device } = services
+  const { auth, device, player } = services
   const [session, setSession] = useState<Session>({ status: 'loading' })
   const [theme, chooseTheme] = useTheme(device.storage)
   const data = useMemo(() => withLocalCopy(services.data, device), [services.data, device])
@@ -81,7 +81,7 @@ export function App({ services }: { services: Services }) {
   return (
     <SignedInApp
       data={data}
-      player={services.player}
+      player={player}
       device={device}
       downloads={services.downloads}
       sessionExpired={session.status === 'expired'}
@@ -89,16 +89,21 @@ export function App({ services }: { services: Services }) {
       theme={theme}
       onChooseTheme={chooseTheme}
       onSignOut={async () => {
+        let signedOut = true
         try {
-          await auth.signOut()
+          signedOut = (await auth.signOut()).ok
         } finally {
           // Signing out removes access from this device: what it keeps of the
           // library goes too, with changes not yet synced. Downloads stay, as
           // their files do, and so do the records that name them, and the
           // theme, which is the device's own.
-          forgetLibrary(device.storage, (key) => isDownloadRecord(key) || key === THEME_KEY)
-          setSession({ status: 'signedOut' })
+          if (signedOut) {
+            player.forgetAll()
+            forgetLibrary(device.storage, (key) => isDownloadRecord(key) || key === THEME_KEY)
+            setSession({ status: 'signedOut' })
+          }
         }
+        return signedOut
       }}
     />
   )

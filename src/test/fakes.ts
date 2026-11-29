@@ -41,9 +41,13 @@ import {
 } from '../services'
 import { createWebDownloads } from '../downloads'
 import { isInProgress, newestFirst } from '../episodes'
+import { assembleIphoneServices } from '../iphoneAssembly'
 import { createPlaybackLog, memoryText } from '../playbackLog'
 import { createWebPlayer } from '../player'
 import { wordMatcher } from '../../amplify/feeds/matchWords'
+import { FakeNativeBridge } from './fakeNativeBridge'
+
+export { FakeNativeBridge }
 
 const SESSION_KEY = 'fake-auth-session'
 
@@ -91,6 +95,7 @@ export function fakeAuth(account: { email: string; password: string }, { device 
     },
     async signOut() {
       localStorage.removeItem(SESSION_KEY)
+      return { ok: true }
     },
     /**
      * The stored session's tokens expire, as they do an hour after they were
@@ -1235,6 +1240,8 @@ export class FakeNetwork {
 
 /** Stands in for the browser's `localStorage`, one per device: records held in memory. */
 export class FakeDeviceStorage implements DeviceStorage {
+  /** There is no room for anything more. */
+  full = false
   #records = new Map<string, string>()
 
   get(key: string) {
@@ -1242,6 +1249,7 @@ export class FakeDeviceStorage implements DeviceStorage {
   }
 
   set(key: string, value: string) {
+    if (this.full) throw new DOMException('No room', 'QuotaExceededError')
     this.#records.set(key, value)
   }
 
@@ -1263,7 +1271,9 @@ export class FakeDeviceStorage implements DeviceStorage {
 export class FakeDevice implements BrowserDevice {
   readonly files = new FakeDeviceFiles()
   readonly storage = new FakeDeviceStorage()
-  readonly playbackLog = createPlaybackLog(memoryText())
+  /** What the playback log keeps between launches, whichever client's it is. */
+  readonly logText = memoryText()
+  readonly playbackLog = createPlaybackLog(this.logText)
   readonly network = new FakeNetwork()
   readonly fetch: Fetch = (url, init) => this.network.fetch(url, init)
   /** How many times the app asked for persistent storage. */
@@ -1382,4 +1392,28 @@ export function fakeWebServices({
     device,
     downloads: createWebDownloads(device, data),
   }
+}
+
+/**
+ * The iPhone app's services, over fakes and not the real ones that
+ * `iphoneServices.ts` gives the same `assembleIphoneServices`. They open a page on the native bridge, so building them
+ * again over the same one is that page loaded again.
+ */
+export function fakeIphoneServices({
+  auth,
+  data,
+  native = new FakeNativeBridge(),
+  device = new FakeDevice(),
+}: {
+  auth: AuthService
+  data: DataApi
+  native?: FakeNativeBridge
+  device?: FakeDevice
+}): Services {
+  return assembleIphoneServices({
+    bridge: native.openPage(),
+    device,
+    logText: device.logText,
+    backend: () => ({ auth, data }),
+  })
 }
