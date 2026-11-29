@@ -473,7 +473,9 @@ issuer=$(openssl x509 -inform DER -in "$KEEP/distribution.cer" -noout -issuer -n
 curl -fsS "https://www.apple.com/certificateauthority/AppleWWDRCA$issuer.cer" -o "$KEEP/apple.cer" || stop "Can't download Apple's $issuer certificate."
 openssl x509 -inform DER -in "$KEEP/apple.cer" -out "$KEEP/apple.pem"
 openssl x509 -inform DER -in "$KEEP/distribution.cer" -out "$KEEP/distribution.pem"
-openssl verify -partial_chain -trusted "$KEEP/apple.pem" "$KEEP/distribution.pem" >/dev/null 2>&1 ||
+# Apple marks extensions of its own as critical. OpenSSL doesn't know them, and would refuse the
+# certificate for that alone. It still checks the signature, the issuer and the dates.
+openssl verify -ignore_critical -partial_chain -trusted "$KEEP/apple.pem" "$KEEP/distribution.pem" >/dev/null 2>&1 ||
   stop "Apple's $issuer certificate did not sign yours."
 password=$(openssl rand -hex 24)
 # The older encryption is the one every macOS can read, and is what was tested on
