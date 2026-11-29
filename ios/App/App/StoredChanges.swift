@@ -1,0 +1,235 @@
+import Foundation
+
+/// The listening changes made here that the backend doesn't have yet, as `src/native/changes.ts` describes them.
+/// Each is on the phone's storage before `add` returns, if it can be, so it outlasts the app and a restart.
+///
+/// The file has a change to a line, in the order they happened. A new one is added to its end. Any to be taken out
+/// are left out of a new file, which then takes this one's place in one step. So if the app is ended at any
+/// moment, no change is lost but one still being added. Those on a phone must stay readable: see
+/// docs/iphone/listening-changes.md before changing what a line holds.
+@MainActor
+final class StoredChanges {
+    /// What a change of any kind has, then what this version knows of some kinds.
+    private struct Change: Codable {
+        let id: String
+        /// In whole milliseconds since 1970: JavaScript writes it as the backend needs it.
+        let at: Int
+        let kind: String
+        let episodeId: String
+        let podcastId: String
+        var position: Double?
+
+        static let position = "position"
+
+        /// This is all that is left to know once it has followed the other directly.
+        func replaces(_ other: Change) -> Bool {
+            kind == Self.position && other.kind == Self.position && episodeId == other.episodeId
+        }
+    }
+
+    private struct Entry {
+        let change: Change
+        /// As it is in the file. A later version of the app may have put more in it than this one knows.
+        let line: Data
+        var isWritten: Bool
+    }
+
+    static let shared = StoredChanges(file: .applicationSupportDirectory.appending(path: "listening-changes.jsonl"))
+
+    /// How long the file may get, in bytes, before it is written afresh without the places since replaced.
+    static let longest = 64 * 1024
+
+    private let file: URL
+    /// Every change, oldest first, once the file has been read. Until then, those made since, to go after them.
+    private var entries: [Entry] = []
+    /// The file has been read. One that can't be, as before the phone is first unlocked, is not an empty one.
+    private var isRead = false
+    /// The file still has changes that were to be removed.
+    private var hasRemoved = false
+    private var handle: FileHandle?
+    private var size = 0
+    private var problem: String?
+
+    init(file: URL) {
+        self.file = file
+    }
+
+    /// The listener's place in the episode got here at this time.
+    func addPosition(_ position: Double, episodeId: String, podcastId: String, at: Date) {
+        add(Change(
+            id: UUID().uuidString, at: Int((at.timeIntervalSince1970 * 1000).rounded()), kind: Change.position,
+            episodeId: episodeId, podcastId: podcastId, position: position
+        ))
+    }
+
+    /// Every change, oldest first, as JavaScript is given it.
+    func read() throws -> [[String: Any]] {
+        try readFile()
+        write()
+        return entries.compactMap { (try? JSONSerialization.jsonObject(with: $0.line)) as? [String: Any] }
+    }
+
+    /// Removes the changes with these IDs, if they are still there.
+    func remove(_ ids: Set<String>) throws {
+        try readFile()
+        try keep { !ids.contains($0.id) }
+    }
+
+    /// Removes the changes to this podcast's episodes, or every change.
+    func forget(podcastId: String?) throws {
+        if let podcastId {
+            try readFile()
+            try keep { $0.podcastId != podcastId }
+        } else {
+            // Even if they can't be read.
+            isRead = true
+            entries = []
+            hasRemoved = true
+            try writeAfresh()
+        }
+    }
+
+    /// Why changes could not be read or written, if that has happened since this was last asked.
+    func takeProblem() -> String? {
+        defer { problem = nil }
+        return problem
+    }
+
+    private func add(_ change: Change) {
+        do {
+            insert(Entry(change: change, line: try JSONEncoder().encode(change), isWritten: false))
+            // If the file can't be read, the change waits here, as one that can't be written does.
+            try readFile()
+            write()
+        } catch {
+            problem = Failure(error).summary
+        }
+    }
+
+    private func insert(_ entry: Entry) {
+        if let last = entries.last, entry.change.replaces(last.change) { entries.removeLast() }
+        entries.append(entry)
+    }
+
+    private func keep(_ isKept: (Change) -> Bool) throws {
+        let kept = entries.filter { isKept($0.change) }
+        guard kept.count < entries.count else { return }
+        entries = kept
+        hasRemoved = true
+        try writeAfresh()
+    }
+
+    // MARK: - The file
+
+    private func readFile() throws {
+        guard !isRead else { return }
+        let contents: Data
+        do {
+            contents = try Data(contentsOf: file)
+        } catch CocoaError.fileReadNoSuchFile {
+            contents = Data()
+        }
+        let made = entries
+        var ids = Set<String>()
+        entries = []
+        for line in contents.split(separator: 0x0A) {
+            let line = Data(line)
+            guard let change = try? JSONDecoder().decode(Change.self, from: line) else {
+                problem = "a change that can't be read, most likely cut short"
+                continue
+            }
+            // Written again, as it wasn't certain that it had been the first time.
+            guard ids.insert(change.id).inserted else { continue }
+            insert(Entry(change: change, line: line, isWritten: true))
+        }
+        for entry in made { insert(entry) }
+        isRead = true
+    }
+
+    /// Brings the file up to date, as far as it can be now. Whatever can't be done is left for next time.
+    private func write() {
+        do {
+            try append()
+            let needed = entries.reduce(0) { $0 + $1.line.count }
+            if hasRemoved || (size > Self.longest && size > 2 * needed) { try writeAfresh() }
+        } catch {
+            problem = Failure(error).summary
+        }
+    }
+
+    /// Adds to the file whatever it doesn't have yet.
+    private func append() throws {
+        let new = entries.indices.filter { !entries[$0].isWritten }
+        guard !new.isEmpty else { return }
+        let handle = try openFile()
+        var bytes = Data()
+        for index in new {
+            // First, to end a line that was cut short.
+            bytes.append(0x0A)
+            bytes.append(entries[index].line)
+        }
+        bytes.append(0x0A)
+        do {
+            size = Int(try handle.seekToEnd()) + bytes.count
+            try handle.write(contentsOf: bytes)
+            try handle.synchronize()
+        } catch {
+            self.handle = nil
+            throw error
+        }
+        for index in new { entries[index].isWritten = true }
+    }
+
+    private func openFile() throws -> FileHandle {
+        if let handle { return handle }
+        try makeFolder()
+        if !FileManager.default.fileExists(atPath: file.path) {
+            // Never over one that is there after all.
+            try Data().write(to: file, options: .withoutOverwriting)
+        }
+        try protect(file)
+        let opened = try FileHandle(forWritingTo: file)
+        handle = opened
+        return opened
+    }
+
+    /// Writes a new file of every change, and puts it in this one's place.
+    private func writeAfresh() throws {
+        try makeFolder()
+        let new = file.appendingPathExtension("new")
+        var bytes = Data()
+        for entry in entries {
+            bytes.append(entry.line)
+            bytes.append(0x0A)
+        }
+        try bytes.write(to: new)
+        try protect(new)
+        let written = try FileHandle(forWritingTo: new)
+        try written.synchronize()
+        try written.close()
+        guard rename(new.path, file.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        // The old one would go on writing to the file that has been replaced.
+        handle = nil
+        size = bytes.count
+        hasRemoved = false
+        for index in entries.indices { entries[index].isWritten = true }
+    }
+
+    private func makeFolder() throws {
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    }
+
+    /// Lets the file be used while the phone is locked, once it has been unlocked since it was started. Keeps it out
+    /// of backups: changes brought back from one would be old.
+    private func protect(_ file: URL) throws {
+        #if os(iOS)
+        try FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: file.path
+        )
+        #endif
+        var attributes = URLResourceValues()
+        attributes.isExcludedFromBackup = true
+        var excluded = file
+        try excluded.setResourceValues(attributes)
+    }
+}

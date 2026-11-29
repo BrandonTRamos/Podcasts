@@ -71,4 +71,66 @@ final class PlaceTests: XCTestCase {
         place.played(to: 0.5)
         XCTAssertEqual(place.position(player: 0.75), 0.75)
     }
+
+    private let noon = Date(timeIntervalSince1970: 1_794_657_600)
+    private func after(_ seconds: Double) -> Date { noon.addingTimeInterval(seconds) }
+
+    func testHasNoChangeToTakeUntilItMoves() {
+        var place = Place(at: 750.123456)
+        XCTAssertNil(place.takeChange())
+        place.stay(at: 0)
+        place.lostFile()
+        XCTAssertNil(place.takeChange())
+    }
+
+    func testHasEachChangeOnceWithWhenItWasMade() {
+        var place = Place(at: 0)
+        place.played(to: 10, at: after(10))
+        XCTAssertEqual(place.takeChange()?.seconds, 10)
+        XCTAssertNil(place.takeChange())
+
+        _ = place.move(to: 100, at: after(20))
+        // Where the player still is, as it moves.
+        place.played(to: 10.5, at: after(21))
+        let moved = place.takeChange()
+        XCTAssertEqual(moved?.seconds, 100)
+        XCTAssertEqual(moved?.at, after(20))
+        XCTAssertNil(place.takeChange())
+    }
+
+    func testDatesAPauseFromWhenItLastPlayedOn() {
+        var place = Place(at: 0)
+        place.played(to: 0, at: noon)
+        place.played(to: 100, at: after(100))
+        // Told only hours later, when the app is no longer suspended.
+        place.played(to: 100, at: after(9000))
+        place.stay(at: 100.25)
+        let change = place.takeChange()
+        XCTAssertEqual(change?.seconds, 100.25)
+        XCTAssertEqual(change?.at, after(100))
+    }
+
+    func testKeepsItsTimeWhenItsFileIsLoadedAfresh() {
+        var place = Place(at: 0)
+        place.played(to: 100, at: after(100))
+        place.lostFile()
+        _ = place.move(to: 100, at: after(9000))
+        XCTAssertEqual(place.takeChange()?.at, after(100))
+    }
+
+    func testDatesAPauseJustAfterItStartedFromTheStart() {
+        var place = Place(at: 0)
+        place.played(to: 0, at: noon)
+        place.stay(at: 0.25)
+        XCTAssertEqual(place.takeChange()?.at, noon)
+    }
+
+    func testDoesNotTakeAPlaceFromAFileThatSaysItIsAtTheStartAsItFails() {
+        var place = Place(at: 0)
+        place.played(to: 600, at: noon)
+        XCTAssertEqual(place.takeChange()?.seconds, 600)
+        place.stay(at: 0)
+        place.lostFile()
+        XCTAssertNil(place.takeChange())
+    }
 }

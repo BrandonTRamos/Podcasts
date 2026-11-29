@@ -22,13 +22,17 @@
 		02AA0FC86E0A72303F9F9194 /* AudioSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6911DC3F67D4A54D6FF21276 /* AudioSession.swift */; };
 		B4F7E6B415B29D9520F9E54C /* LockScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3034C01DA3D67A22456E60E6 /* LockScreen.swift */; };
 		6FF43CDD9D1E1C3336741678 /* Place.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93838A15A9C5F3D8A2AD7072 /* Place.swift */; };
+		6ABEA561C28193C478AD53FD /* StoredChanges.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC55E70E6E32FB7CBB343F2B /* StoredChanges.swift */; };
+		CB832DFAB44590FB4A4A84CB /* ChangesPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC3A683D718B55BDBDAA7FCC /* ChangesPlugin.swift */; };
 		E7691C565E28809AA6EB36EB /* Recovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52B9CFEAE0DEF6D75BF4BA4F /* Recovery.swift */; };
 		13304254282E43C7FFA8D818 /* Failure.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80DDDF644EF3D7208B8FD08E /* Failure.swift */; };
 		C3DD5817D899712784BA0020 /* Observers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 270EA1C97AC01E7F67C24D78 /* Observers.swift */; };
 		6F838A89EB51613CA79EEAB6 /* Place.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93838A15A9C5F3D8A2AD7072 /* Place.swift */; };
+		C0B792F7659FEAC7093092F1 /* StoredChanges.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC55E70E6E32FB7CBB343F2B /* StoredChanges.swift */; };
 		DEB8EAD08C507A158527332F /* Recovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52B9CFEAE0DEF6D75BF4BA4F /* Recovery.swift */; };
 		F6CA82622530980F9E828F42 /* Failure.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80DDDF644EF3D7208B8FD08E /* Failure.swift */; };
 		DC7FDA70100EDB04DF479313 /* PlaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29659A9787032C39FCA3048F /* PlaceTests.swift */; };
+		4C1B07973EB97AF9997F3E98 /* StoredChangesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07829184B04BB377A9112E81 /* StoredChangesTests.swift */; };
 		16A85A2D1D67A5EA9482A3EA /* RecoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 481A76FCEB88DCCFE52FA2DB /* RecoveryTests.swift */; };
 		E031803AEF5ABE825E05810D /* FailureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 315A4C1274A0FA34D76E718E /* FailureTests.swift */; };
 		8AF8B261B3AD6280A8791199 /* NowPlaying.swift in Sources */ = {isa = PBXBuildFile; fileRef = B054094D0FC44F4A1373B448 /* NowPlaying.swift */; };
@@ -57,10 +61,13 @@
 		6911DC3F67D4A54D6FF21276 /* AudioSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioSession.swift; sourceTree = "<group>"; };
 		3034C01DA3D67A22456E60E6 /* LockScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockScreen.swift; sourceTree = "<group>"; };
 		93838A15A9C5F3D8A2AD7072 /* Place.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Place.swift; sourceTree = "<group>"; };
+		AC55E70E6E32FB7CBB343F2B /* StoredChanges.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoredChanges.swift; sourceTree = "<group>"; };
+		AC3A683D718B55BDBDAA7FCC /* ChangesPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChangesPlugin.swift; sourceTree = "<group>"; };
 		52B9CFEAE0DEF6D75BF4BA4F /* Recovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Recovery.swift; sourceTree = "<group>"; };
 		80DDDF644EF3D7208B8FD08E /* Failure.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Failure.swift; sourceTree = "<group>"; };
 		270EA1C97AC01E7F67C24D78 /* Observers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Observers.swift; sourceTree = "<group>"; };
 		29659A9787032C39FCA3048F /* PlaceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaceTests.swift; sourceTree = "<group>"; };
+		07829184B04BB377A9112E81 /* StoredChangesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoredChangesTests.swift; sourceTree = "<group>"; };
 		481A76FCEB88DCCFE52FA2DB /* RecoveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoveryTests.swift; sourceTree = "<group>"; };
 		315A4C1274A0FA34D76E718E /* FailureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FailureTests.swift; sourceTree = "<group>"; };
 		B1BFA2AFEF054E554597FD62 /* AppTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -119,6 +126,8 @@
 				6911DC3F67D4A54D6FF21276 /* AudioSession.swift */,
 				3034C01DA3D67A22456E60E6 /* LockScreen.swift */,
 				93838A15A9C5F3D8A2AD7072 /* Place.swift */,
+				AC55E70E6E32FB7CBB343F2B /* StoredChanges.swift */,
+				AC3A683D718B55BDBDAA7FCC /* ChangesPlugin.swift */,
 				52B9CFEAE0DEF6D75BF4BA4F /* Recovery.swift */,
 				80DDDF644EF3D7208B8FD08E /* Failure.swift */,
 				270EA1C97AC01E7F67C24D78 /* Observers.swift */,
@@ -132,6 +141,7 @@
 			isa = PBXGroup;
 			children = (
 				29659A9787032C39FCA3048F /* PlaceTests.swift */,
+				07829184B04BB377A9112E81 /* StoredChangesTests.swift */,
 				481A76FCEB88DCCFE52FA2DB /* RecoveryTests.swift */,
 				315A4C1274A0FA34D76E718E /* FailureTests.swift */,
 				ECFBDD72B9AE99871C0133FC /* NowPlayingTests.swift */,
@@ -245,6 +255,8 @@
 				02AA0FC86E0A72303F9F9194 /* AudioSession.swift in Sources */,
 				B4F7E6B415B29D9520F9E54C /* LockScreen.swift in Sources */,
 				6FF43CDD9D1E1C3336741678 /* Place.swift in Sources */,
+				6ABEA561C28193C478AD53FD /* StoredChanges.swift in Sources */,
+				CB832DFAB44590FB4A4A84CB /* ChangesPlugin.swift in Sources */,
 				E7691C565E28809AA6EB36EB /* Recovery.swift in Sources */,
 				13304254282E43C7FFA8D818 /* Failure.swift in Sources */,
 				C3DD5817D899712784BA0020 /* Observers.swift in Sources */,
@@ -258,9 +270,11 @@
 			buildActionMask = 2147483647;
 			files = (
 				6F838A89EB51613CA79EEAB6 /* Place.swift in Sources */,
+				C0B792F7659FEAC7093092F1 /* StoredChanges.swift in Sources */,
 				DEB8EAD08C507A158527332F /* Recovery.swift in Sources */,
 				F6CA82622530980F9E828F42 /* Failure.swift in Sources */,
 				DC7FDA70100EDB04DF479313 /* PlaceTests.swift in Sources */,
+				4C1B07973EB97AF9997F3E98 /* StoredChangesTests.swift in Sources */,
 				16A85A2D1D67A5EA9482A3EA /* RecoveryTests.swift in Sources */,
 				E031803AEF5ABE825E05810D /* FailureTests.swift in Sources */,
 				61064E0B21D58FA5C616DB00 /* NowPlaying.swift in Sources */,
