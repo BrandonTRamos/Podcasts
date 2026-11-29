@@ -199,3 +199,17 @@ Build 5.1, iOS 27.2.1, over Wi-Fi, with Bluetooth headphones or a speaker. The i
 - **The "First sound" line can't be trusted.** The report expects iOS to report the lock some seconds after the app leaves. On this phone the lock came first, then inactive, active and inactive again within 0.1 s, and then the background. The report took the lock as the moment of leaving, and that brief "active" as coming back. So check A says UNCLEAR although sound started 4.5 s before the lock. For the same reason, a start while locked in check C could read UNCLEAR. **For check C, go by the times in the native records instead.** The player and its records are not affected, so no new build is needed.
 - **"Couldn't load the latest episodes"** showed when the test screen opened the first two times. A later time, the list loaded. The cause is not known. The screen asks the backend directly and only once, without the saved copy that the normal app shows when a request fails. So the same failure may be hidden there, and needs looking into.
 
+### 2026-11-29: check D on the owner's iPhone
+
+Build 5.1. The stored file was check A's first item, which the screen gave as 26.7 MB. It was fetched again for this, and is 1671 s long and not 1699 s: the host probably puts different adverts in each copy. The owner was asked to turn on airplane mode with Wi-Fi off. The records can't show that, but they show `stored` as the item played, and all of it buffered at the start. There were no errors or stalls.
+
+| Speed | Played | Of that, locked | Measured |
+| --- | --- | --- | --- |
+| 3x | 48 s | 19 s | **2.99x** over 48 s |
+| 0.5x | 30 s | 16 s | **0.52x** over 29 s |
+
+- **Question 2**: yes, it played at both speeds, and both are within the ranges in step 22. The owner says that everything sounded good, and that nothing stopped while locked. From the positions in the records, the player kept moving at each speed throughout, the locked time included.
+- **Shorter than asked**: each speed was to be locked for a minute, and measured over at least 60 s. So this shows less than that about long listening at these speeds. "Longest playback with the phone locked: none" is because the report counts only between regular records, 10 s apart, with the phone locked. The agent's view is that it needs no repeat.
+- **Question 3 again**: JavaScript did not run in any of these times in the background, of about 20 s each. Native audio played through most of the first two.
+- **Not tried**: 1.25x and the slider (step 21).
+
