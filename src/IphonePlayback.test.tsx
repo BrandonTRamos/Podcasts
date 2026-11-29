@@ -187,6 +187,23 @@ describe('the controls', () => {
   })
 })
 
+describe('an episode that native audio does not load', () => {
+  it('gives way to the one still playing, whose place is never saved as its own', async () => {
+    const app = await renderShow()
+    await playTo(app, 750)
+    const firstId = app.audio.loaded!.episode.id
+
+    app.audio.refuseNext('load')
+    await tap(app.user, second.title)
+    await waitFor(() => expect(miniPlayer()).toHaveTextContent(first.title))
+    await act(async () => app.audio.playTo(800))
+    await press(app.user, 'Pause')
+
+    expect(app.data.savedState(firstId)).toMatchObject({ positionSeconds: 800 })
+    expect(app.data.stateWrites().map((write) => write.positionSeconds)).toEqual([750, 800])
+  })
+})
+
 describe('what the screens show', () => {
   afterEach(() => void vi.useRealTimers())
 
@@ -230,6 +247,18 @@ describe('what the screens show', () => {
     await tap(app.user, first.title)
     expect(app.audio.loaded).toMatchObject({ status: 'waiting', position: 750 })
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('is that message with nothing more saved for the episode, wherever it is moved to', async () => {
+    const app = await renderShow()
+    await playTo(app, 750)
+    await act(async () => app.audio.fail())
+
+    await act(async () => app.player.seekTo(100))
+    await setVisibility(app, 'hidden')
+
+    expect(within(miniPlayer()).getByRole('alert')).toBeInTheDocument()
+    expect(app.data.stateWrites()).toEqual([{ positionSeconds: 750 }])
   })
 })
 

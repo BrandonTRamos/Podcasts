@@ -112,24 +112,32 @@ export function createIphonePlayer(audio: NativeAudio, log: PlaybackLog): Player
     }
     const { episode, status, position, duration } = loaded
     const playing = status === 'playing' || status === 'waiting'
-    const before = last
-    const joining = state.episode === null
-    const failedNow = status === 'failed' && !(state.episode && state.failed)
+    // One that this page didn't load, or that plays on as the one it asked for in its place was not loaded.
+    const joining = state.episode?.id !== episode.id
+    const before = joining ? null : last
+    const failed = status === 'failed'
+    const failedNow = failed && (joining || !(state.episode && state.failed))
     last = { command, playing, position, ended: loaded.ended }
+    if (joining) joined(loaded)
     if (status === 'playing') hasPlayed = true
     fileDuration = duration ?? null
-    if (joining) joined(loaded)
     set({
-      episode: state.episode ?? episode,
+      episode: joining || !state.episode ? episode : state.episode,
       playing,
       position,
       duration: fileDuration ?? episode.durationSeconds,
       loading: silent(status === 'waiting'),
-      failed: status === 'failed',
+      failed: failed && !failedNow,
       speed: state.speed,
       skip: state.skip,
     })
-    if (failedNow) log.record(`player failed at ${position.toFixed(1)}: ${loaded.error ?? 'no reason given'}`)
+    if (failedNow) {
+      log.record(`player failed at ${position.toFixed(1)}: ${loaded.error ?? 'no reason given'}`)
+      // Nothing is saved for a failed episode, so its place is saved first.
+      save()
+      update({ failed })
+      return
+    }
     if (loaded.ended) {
       // Once, even if native code can't be told that it has been dealt with.
       if (!before?.ended) ended(position)
@@ -141,8 +149,10 @@ export function createIphonePlayer(audio: NativeAudio, log: PlaybackLog): Player
     else if (playing && Date.now() - lastSaveAt >= SAVE_INTERVAL_MS) save()
   }
 
-  /** This page finds an episode loaded that it never loaded itself. */
+  /** The player takes up an episode that native code has loaded, in place of any it showed. */
   function joined({ status, position, savedPosition: saved }: NativeLoaded) {
+    silent(false)
+    hasPlayed = false
     savedPosition = saved
     lastSaveAt = 0
     log.record(`player joined native audio, ${status} at ${position.toFixed(1)}`)
@@ -187,7 +197,7 @@ export function createIphonePlayer(audio: NativeAudio, log: PlaybackLog): Player
 
   /** Saves the place, if it has moved since it was last saved, and has native code keep that it is. */
   function save(playedTo?: PlayedTo) {
-    if (!state.episode) return
+    if (!state.episode || state.failed) return
     const positionSeconds = playedTo?.positionSeconds ?? state.position
     if (!playedTo?.played && positionSeconds === savedPosition) return
     lastSaveAt = Date.now()
