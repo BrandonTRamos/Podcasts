@@ -28,6 +28,8 @@ struct Interruptions {
         case iOSSaidNo
         /// The interruption ended, as far as the older notification says, and nothing said to carry on.
         case iOSDidNotSay
+        /// The app was suspended during the wait after the older notification.
+        case tooLate
 
         /// In the playback log.
         var word: StaticString {
@@ -39,6 +41,7 @@ struct Interruptions {
             case .listenerPaused: return "listener-paused"
             case .iOSSaidNo: return "iOS-said-no"
             case .iOSDidNotSay: return "iOS-did-not-say"
+            case .tooLate: return "too-late"
             }
         }
     }
@@ -53,6 +56,9 @@ struct Interruptions {
     /// How long to give iOS 27's recommendation once the older notification says that the interruption is over, as
     /// the new one decides. **Provisional**: Apple gives no time.
     static let olderWait: TimeInterval = 1
+    /// A wait that took longer than this, in seconds, was cut off by iOS suspending the app. It may be hours later,
+    /// when the listener opens the app, and nothing is to start then.
+    static let longestWait: TimeInterval = 10
     /// The player can say that it has paused before iOS says why. An interruption this many seconds from that, or
     /// less, is taken as the cause. **Provisional**: Apple gives no time.
     static let pauseBeforeStart: TimeInterval = 2
@@ -72,7 +78,7 @@ struct Interruptions {
     private var ownPause: Date?
     /// What the older notification said as it ended, while the new one is waited for. The number tells one wait
     /// from any other, so that one which has been called off does nothing.
-    private var wait: (number: Int, shouldResume: Bool)?
+    private var wait: (number: Int, since: Date, shouldResume: Bool)?
     private var waits = 0
     /// Only the listener can play after this.
     private var isOutputLost = false
@@ -133,17 +139,19 @@ struct Interruptions {
 
     /// The older notification says that the interruption is over. **Provisional**: it may be all that comes, so it
     /// is followed, but only once the recommendation has had time to come. Said twice, both have to say to resume.
-    mutating func olderEnded(shouldResume: Bool) -> Answer {
+    mutating func olderEnded(shouldResume: Bool, at date: Date) -> Answer {
         guard whyNot == nil else { return settle(.iOSDidNotSay) }
         waits += 1
-        wait = (waits, shouldResume && wait?.shouldResume != false)
+        wait = (waits, date, shouldResume && wait?.shouldResume != false)
         return .wait(waits)
     }
 
     /// The time to wait has passed. Nil if that wait has been called off.
-    mutating func waited(_ number: Int) -> Answer? {
+    mutating func waited(_ number: Int, at date: Date) -> Answer? {
         guard let wait, wait.number == number else { return nil }
         self.wait = nil
+        // Either way, in case the phone's clock was changed.
+        guard abs(date.timeIntervalSince(wait.since)) <= Self.longestWait else { return settle(.tooLate) }
         if wait.shouldResume, whyNot == nil { return .carryOn }
         return settle(.iOSDidNotSay)
     }

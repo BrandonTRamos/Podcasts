@@ -19,8 +19,10 @@ final class InterruptionsTests: XCTestCase {
 
     /// The older notification says that the interruption is over, and the wait after it passes.
     private func olderEnds(_ interruptions: inout Interruptions, shouldResume: Bool) -> Interruptions.Answer? {
-        guard case .wait(let number) = interruptions.olderEnded(shouldResume: shouldResume) else { return nil }
-        return interruptions.waited(number)
+        guard case .wait(let number) = interruptions.olderEnded(shouldResume: shouldResume, at: start) else {
+            return nil
+        }
+        return interruptions.waited(number, at: start + 1)
     }
 
     // MARK: - Carrying on
@@ -35,7 +37,7 @@ final class InterruptionsTests: XCTestCase {
         XCTAssertEqual(interruptions.recommended(false), .stay(.iOSSaidNo))
         // Whatever comes next for the same one.
         XCTAssertEqual(interruptions.recommended(true), .stay(.iOSSaidNo))
-        XCTAssertEqual(interruptions.olderEnded(shouldResume: true), .stay(.iOSSaidNo))
+        XCTAssertEqual(interruptions.olderEnded(shouldResume: true, at: start), .stay(.iOSSaidNo))
     }
 
     func testStaysPausedForAsLongAsIOSSaysNothing() {
@@ -50,7 +52,7 @@ final class InterruptionsTests: XCTestCase {
         _ = interruptions.recommended(true)
         interruptions.carriedOn(isOnPhone: false)
         XCTAssertEqual(interruptions.recommended(true), .stay(.noInterruption))
-        XCTAssertEqual(interruptions.olderEnded(shouldResume: true), .stay(.noInterruption))
+        XCTAssertEqual(interruptions.olderEnded(shouldResume: true, at: start), .stay(.noInterruption))
     }
 
     func testDoesNotStartWithNoInterruption() {
@@ -58,7 +60,7 @@ final class InterruptionsTests: XCTestCase {
         XCTAssertEqual(neverPlayed.recommended(true), .stay(.noInterruption))
         var interruptions = playing()
         XCTAssertEqual(interruptions.recommended(true), .stay(.noInterruption))
-        XCTAssertEqual(interruptions.olderEnded(shouldResume: true), .stay(.noInterruption))
+        XCTAssertEqual(interruptions.olderEnded(shouldResume: true, at: start), .stay(.noInterruption))
     }
 
     func testDoesNotStartWhatWasNotPlaying() {
@@ -83,10 +85,12 @@ final class InterruptionsTests: XCTestCase {
             let answer: Interruptions.Answer = recommended ? .carryOn : .stay(.iOSSaidNo)
 
             var olderFirst = interrupted()
-            guard case .wait(let number) = olderFirst.olderEnded(shouldResume: older) else { return XCTFail() }
+            guard case .wait(let number) = olderFirst.olderEnded(shouldResume: older, at: start) else {
+                return XCTFail()
+            }
             XCTAssertTrue(olderFirst.isWaiting)
             XCTAssertEqual(olderFirst.recommended(recommended), answer)
-            XCTAssertNil(olderFirst.waited(number))
+            XCTAssertNil(olderFirst.waited(number, at: start + 1))
 
             var olderLast = interrupted()
             XCTAssertEqual(olderLast.recommended(recommended), answer)
@@ -95,13 +99,29 @@ final class InterruptionsTests: XCTestCase {
         }
     }
 
+    func testStartsNothingIfTheAppWasSuspendedDuringTheWait() {
+        for seconds in [-60, 10.1, 3 * 60 * 60] as [TimeInterval] {
+            var interruptions = interrupted()
+            guard case .wait(let number) = interruptions.olderEnded(shouldResume: true, at: start) else {
+                return XCTFail()
+            }
+            XCTAssertEqual(interruptions.waited(number, at: start + seconds), .stay(.tooLate))
+            XCTAssertEqual(interruptions.recommended(true), .stay(.tooLate))
+        }
+        var slow = interrupted()
+        guard case .wait(let number) = slow.olderEnded(shouldResume: true, at: start) else { return XCTFail() }
+        XCTAssertEqual(slow.waited(number, at: start + 10), .carryOn)
+    }
+
     func testBothOlderEndsHaveToSayToResume() {
         for (first, second) in [(true, false), (false, true)] {
             var interruptions = interrupted()
-            guard case .wait(let before) = interruptions.olderEnded(shouldResume: first),
-                  case .wait(let last) = interruptions.olderEnded(shouldResume: second) else { return XCTFail() }
-            XCTAssertNil(interruptions.waited(before))
-            XCTAssertEqual(interruptions.waited(last), .stay(.iOSDidNotSay))
+            guard case .wait(let before) = interruptions.olderEnded(shouldResume: first, at: start),
+                  case .wait(let last) = interruptions.olderEnded(shouldResume: second, at: start) else {
+                return XCTFail()
+            }
+            XCTAssertNil(interruptions.waited(before, at: start + 1))
+            XCTAssertEqual(interruptions.waited(last, at: start + 1), .stay(.iOSDidNotSay))
         }
     }
 
@@ -117,10 +137,12 @@ final class InterruptionsTests: XCTestCase {
         ]
         for change in changes {
             var interruptions = interrupted()
-            guard case .wait(let number) = interruptions.olderEnded(shouldResume: true) else { return XCTFail() }
+            guard case .wait(let number) = interruptions.olderEnded(shouldResume: true, at: start) else {
+                return XCTFail()
+            }
             change(&interruptions)
             XCTAssertFalse(interruptions.isWaiting)
-            XCTAssertNil(interruptions.waited(number))
+            XCTAssertNil(interruptions.waited(number, at: start + 1))
         }
     }
 
@@ -146,9 +168,9 @@ final class InterruptionsTests: XCTestCase {
 
     func testASecondOneThatBeginsAsTheFirstEndsKeepsItPaused() {
         var interruptions = interrupted()
-        guard case .wait(let number) = interruptions.olderEnded(shouldResume: true) else { return XCTFail() }
+        guard case .wait(let number) = interruptions.olderEnded(shouldResume: true, at: start) else { return XCTFail() }
         XCTAssertFalse(interruptions.began(wasPlaying: false, at: start + 10))
-        XCTAssertNil(interruptions.waited(number))
+        XCTAssertNil(interruptions.waited(number, at: start + 1))
         XCTAssertEqual(interruptions.recommended(true), .carryOn)
     }
 
@@ -204,7 +226,7 @@ final class InterruptionsTests: XCTestCase {
         var during = interrupted()
         during.listenerPaused()
         XCTAssertEqual(during.recommended(true), .stay(.listenerPaused))
-        XCTAssertEqual(during.olderEnded(shouldResume: true), .stay(.listenerPaused))
+        XCTAssertEqual(during.olderEnded(shouldResume: true, at: start), .stay(.listenerPaused))
 
         var after = interrupted()
         _ = after.recommended(true)
@@ -246,10 +268,10 @@ final class InterruptionsTests: XCTestCase {
 
     func testTriesAgainAfterIOSRefusesOnlyOnAnotherWordFromIOS() {
         var interruptions = interrupted()
-        guard case .wait(let number) = interruptions.olderEnded(shouldResume: true) else { return XCTFail() }
+        guard case .wait(let number) = interruptions.olderEnded(shouldResume: true, at: start) else { return XCTFail() }
         // Refused, as a call has begun since. Nothing is told of that.
-        XCTAssertEqual(interruptions.waited(number), .carryOn)
-        XCTAssertNil(interruptions.waited(number))
+        XCTAssertEqual(interruptions.waited(number, at: start + 1), .carryOn)
+        XCTAssertNil(interruptions.waited(number, at: start + 1))
         XCTAssertFalse(interruptions.isWaiting)
         XCTAssertFalse(interruptions.began(wasPlaying: false, at: start + 5))
         XCTAssertEqual(interruptions.recommended(true), .carryOn)

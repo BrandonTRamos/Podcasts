@@ -732,7 +732,7 @@ final class QueuePlayer {
         case .resumeRecommended(let shouldResume):
             follow(interruptions.recommended(shouldResume), at: at)
         case .olderEnded(let shouldResume):
-            follow(interruptions.olderEnded(shouldResume: shouldResume), at: at)
+            follow(interruptions.olderEnded(shouldResume: shouldResume, at: at), at: at)
         case .outputDisconnected:
             outputLost(at: at)
         case .outputChanged(let isOldGone, let wasOnPhone):
@@ -769,7 +769,8 @@ final class QueuePlayer {
             // A paused app can be suspended at any time.
             askForBackgroundTime()
             _ = after(Interruptions.olderWait) { player in
-                if let answer = player.interruptions.waited(number) { player.follow(answer, at: Date()) }
+                let now = Date()
+                if let answer = player.interruptions.waited(number, at: now) { player.follow(answer, at: now) }
             }
         case .stay(let whyNot):
             record("not carrying on", at: at, ["number": .whole(interruptions.number), "why": .word(whyNot.word)])
