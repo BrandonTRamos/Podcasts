@@ -17,6 +17,7 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "pause", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "seek", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setSpeed", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setSkip", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "stop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "saved", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getState", returnType: CAPPluginReturnPromise)
@@ -76,6 +77,14 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         perform(call) { $0.setSpeed(Float(speed)) }
+    }
+
+    @objc func setSkip(_ call: CAPPluginCall) {
+        guard let back = call.getDouble("back"), let forward = call.getDouble("forward") else {
+            call.reject("Skipping needs how many seconds to go back, and forward")
+            return
+        }
+        perform(call) { $0.setSkips(back: back, forward: forward) }
     }
 
     @objc func stop(_ call: CAPPluginCall) {

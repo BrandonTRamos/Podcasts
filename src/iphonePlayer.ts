@@ -25,16 +25,20 @@ import type {
 const PAGE = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
 let commandsGiven = 0
 
-/**
- * The episode as native code is given it. iOS refuses plain `http`, so it is
- * asked for over `https`, as a browser asks for audio on a page that is.
- */
-function forNative(episode: PlayableEpisode): PlayableEpisode {
-  if (!/^http:/i.test(episode.enclosureUrl) || !URL.canParse(episode.enclosureUrl)) return episode
-  const url = new URL(episode.enclosureUrl)
+/** iOS refuses plain `http`, so this is asked for over `https`, as a browser asks for what is on a page that is. */
+function overHttps(address: string): string {
+  if (!/^http:/i.test(address) || !URL.canParse(address)) return address
+  const url = new URL(address)
   url.protocol = 'https:'
-  return { ...episode, enclosureUrl: url.href }
+  return url.href
 }
+
+/** The episode as native code is given it. Its artwork is for the lock screen. */
+const forNative = (episode: PlayableEpisode): PlayableEpisode => ({
+  ...episode,
+  enclosureUrl: overHttps(episode.enclosureUrl),
+  artworkUrl: episode.artworkUrl && overHttps(episode.artworkUrl),
+})
 
 /** Why a command was refused: Capacitor's code for it, if it gave one. Not its message, which could hold an address. */
 function refusal(error: unknown): string {
@@ -273,6 +277,12 @@ export function createIphonePlayer(audio: NativeAudio, log: PlaybackLog): Player
     send('setSpeed', (command) => audio.setSpeed({ ...command, speed }))
   }
 
+  /** Native code skips by these from the lock screen, while JavaScript is stopped. */
+  function sendSkip() {
+    const { skip } = state
+    send('setSkip', (command) => audio.setSkip({ ...command, ...skip }))
+  }
+
   /** Saves the place as the app goes to the background, and asks where native audio has got to as it comes back. */
   function watchPage() {
     const leaving = () => whenJoined(save)
@@ -303,6 +313,7 @@ export function createIphonePlayer(audio: NativeAudio, log: PlaybackLog): Player
         waiting = null
         if (report) take(report)
         sendSpeed()
+        sendSkip()
         acts.forEach((act) => act())
       }
       audio.getState().then(joinWith, () => joinWith(null))
@@ -368,6 +379,7 @@ export function createIphonePlayer(audio: NativeAudio, log: PlaybackLog): Player
       if (!isSkipSeconds(seconds)) return
       set({ ...state, skip: { ...state.skip, [direction]: seconds } })
       storeSkip(state.skip)
+      whenJoined(sendSkip)
     },
 
     adoptSavedPosition: (episodeId, seconds) =>

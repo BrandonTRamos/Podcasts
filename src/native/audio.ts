@@ -1,4 +1,4 @@
-import type { PlayableEpisode } from '../services'
+import type { PlayableEpisode, SkipSeconds } from '../services'
 
 /**
  * Native audio (`AudioPlugin.swift`). It plays on while JavaScript is stopped
@@ -18,6 +18,8 @@ export interface NativeAudio {
   seek(options: Command & { position: number }): Promise<NativeAudioState>
   /** The speed of this and every later episode. */
   setSpeed(options: Command & { speed: number }): Promise<NativeAudioState>
+  /** How many seconds the lock screen's skip buttons move by. Native code skips by them without JavaScript. */
+  setSkip(options: Command & SkipSeconds): Promise<NativeAudioState>
   /** Stops, and forgets the episode. */
   stop(options: Command): Promise<NativeAudioState>
   /**
