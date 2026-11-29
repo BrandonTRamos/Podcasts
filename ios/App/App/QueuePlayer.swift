@@ -1,124 +1,425 @@
 import AVFoundation
-import MediaPlayer
+import Network
 import UIKit
 
-/// Plays a queue of audio, remote or stored on the phone, with Apple's queue
-/// player. It moves on to the next item by itself, and never waits for
-/// JavaScript. It looks after the audio session and the lock screen, and
-/// records everything that happens.
+/// Plays one episode at a time, streamed or stored on the phone, with Apple's
+/// queue player, and records everything that happens. It never waits for
+/// JavaScript: what must happen while the phone is locked happens here.
+///
+/// An episode stays loaded at its end. Native code doesn't have the upcoming
+/// queue yet: JavaScript loads the next episode (ticket 10).
+///
+/// What can be told without Apple's audio classes is decided elsewhere, where
+/// it is unit tested: where the episode is (`Place`), and what to do when its
+/// file fails (`Recovery`, `Failure`).
 @MainActor
 final class QueuePlayer {
     struct Item {
         let id: String
-        /// An `https` or a `file` URL.
-        let url: URL
+        /// An `https` or a `file` URL. Nil if the address given was not valid.
+        let url: URL?
         let title: String
+        /// As JavaScript gave it, for a page that joins later to show.
+        let episode: [String: Any]
+    }
+
+    private struct Loaded {
+        let item: Item
+        /// Its file, or nil while there is none: it has failed, and not been loaded afresh since.
+        var file: AVPlayerItem?
+        /// The file may start: it is where the episode is.
+        var isInPlace = false
+        /// It has been asked to play and not to pause since, whether or not it can yet.
+        var isWanted = false
+        /// The player has been told to play the file. If it stops after that, nobody here asked it to.
+        var isTold = false
+        var isAtEnd = false
+        /// It has reached its end, and JavaScript has not dealt with that yet.
+        var hasUnsavedEnd = false
+        var hasFailed = false
+        var place: Place
+        var recovery = Recovery()
+        var duration: Double?
+        var savedPosition: Double
+        var failure: Failure?
+        /// When the player last paused with nobody here asking it to.
+        var pausedItself: Date?
     }
 
     static let speeds: ClosedRange<Float> = 0.5...3
 
-    /// How often to record what is playing (`TICK_MS` in `report.ts` says the same).
+    /// How often to record what is playing.
     private static let tickSeconds = 10
+    /// How often to look at the position while playing, in seconds of the episode.
+    private static let positionSeconds = 0.5
+    /// The player can say that it has paused just before it says that its file has failed. A pause this short a
+    /// time before a failure, in seconds, was part of it: the episode is still wanted.
+    private static let pauseBeforeFailure: TimeInterval = 1
+
+    /// Called soon after the state changes, and as the position moves on, but never in the background: JavaScript
+    /// is stopped there, and would be told of it all at once when the app comes back.
+    var onChange: (@MainActor () -> Void)?
 
     private let player = AVQueuePlayer()
     private let records: AudioRecords
-    private var queue: [(item: Item, playerItem: AVPlayerItem)] = []
+    private let observers = Observers()
+    private let network = NWPathMonitor()
+    private lazy var session = AudioSession { [weak self] what, at, details in
+        self?.record(what, at: at, details)
+    }
+    private lazy var lockScreen = LockScreen(
+        play: { [weak self] in self?.play(by: "remote") },
+        pause: { [weak self] in self?.pause(by: "remote") },
+        togglePlayPause: { [weak self] in self?.togglePlayPause(by: "remote") }
+    )
+    private var loaded: Loaded?
     private var speed: Float = 1
-    private var lastError: String?
+    private var isOnline = true
+    private var isInBackground = UIApplication.shared.applicationState == .background
     private var lastStatus = AVPlayer.TimeControlStatus.paused
     private var playerObservations: [NSKeyValueObservation] = []
-    private var itemObservations: [NSKeyValueObservation] = []
-    private var observers: [NSObjectProtocol] = []
+    private var fileObservations: [NSKeyValueObservation] = []
+    private var positionObserver: Any?
     private var ticks: DispatchSourceTimer?
+    /// Loads a failed file afresh when its wait runs out.
+    private var retry: DispatchWorkItem?
+    /// Loads a file afresh that has stopped for too long.
+    private var stuck: DispatchWorkItem?
+    private var willTellOfChange = false
     private var backgroundTime = UIBackgroundTaskIdentifier.invalid
 
     init(records: AudioRecords) {
         self.records = records
-        setUpSession()
+        // Left loaded at its end, for JavaScript to see, and to be played again.
+        player.actionAtItemEnd = .pause
+        do {
+            try session.setUp()
+        } catch {
+            record("session not set up", ["error": String(describing: error)])
+        }
         observePlayer()
-        observeItems()
-        observeSession()
-        addRemoteCommands()
+        observeFiles()
+        observeApp()
+        observeNetwork()
         startTicks()
+        showOnLockScreen()
     }
 
     // MARK: - Controls. `source` is who asked: the app, or a remote control such as the lock screen.
 
-    /// Replaces the queue, and waits to be told to play.
-    func setQueue(_ items: [Item]) {
-        player.pause()
-        player.removeAllItems()
-        lastError = nil
-        queue = items.map { item in
-            let playerItem = AVPlayerItem(url: item.url)
-            // Keeps speech clear and at its own pitch, at any speed the app offers.
-            playerItem.audioTimePitchAlgorithm = .timeDomain
-            return (item, playerItem)
-        }
-        itemObservations = queue.map { _, playerItem in
-            playerItem.observe(\.status) { [weak self] playerItem, _ in
-                let at = Date()
-                DispatchQueue.main.async { self?.itemStatusChanged(playerItem, at: at) }
-            }
-        }
-        for entry in queue where player.canInsert(entry.playerItem, after: nil) {
-            player.insert(entry.playerItem, after: nil)
-        }
-        record("queue", ["items": queue.map { "\($0.item.id): \($0.item.url.isFileURL ? "stored" : "remote")" }])
-        showNowPlaying()
+    /// Loads the episode in place of whatever is loaded, at this position.
+    func load(_ item: Item, at position: Double, play: Bool) {
+        let place = position.isFinite ? max(position, 0) : 0
+        loaded = Loaded(item: item, place: Place(at: place), savedPosition: place)
+        record("load", ["at": rounded(place), "from": item.url?.isFileURL == true ? "stored" : "remote"])
+        loadFile()
+        if play { self.play(by: "app") }
+        changed()
     }
 
     func play(by source: String) {
         record("play", ["by": source])
-        guard current != nil else { return }
+        guard loaded != nil else { return }
         do {
-            try AVAudioSession.sharedInstance().setActive(true)
+            try session.activate()
             record("session activated")
         } catch {
-            failed("session not activated", error)
+            loaded?.failure = Failure(error)
+            record("session not activated", ["error": String(describing: error)])
+            changed()
             return
         }
-        player.defaultRate = speed
-        player.play()
-        // Now, and not when told of it: the app may be suspended before then.
-        statusChanged(at: Date())
+        loaded?.pausedItself = nil
+        loaded?.isWanted = true
+        if loaded?.hasFailed == true {
+            // Asked for again, so it is dealt with from the start.
+            loaded?.hasFailed = false
+            loaded?.failure = nil
+            loaded?.recovery = Recovery()
+        }
+        if loaded?.isAtEnd == true { move(to: 0) }
+        if loaded?.file == nil || loaded?.file?.status == .failed { loadFile() }
+        startIfAble()
+        changed()
     }
 
     func pause(by source: String) {
         record("pause", ["by": source])
-        player.pause()
-        statusChanged(at: Date())
+        guard loaded != nil, loaded?.hasFailed == false else { return }
+        loaded?.isWanted = false
+        cancelRetry()
+        stopFile()
+        changed()
+    }
+
+    private func togglePlayPause(by source: String) {
+        if loaded?.isWanted == true { pause(by: source) } else { play(by: source) }
     }
 
     func setSpeed(_ wanted: Float) {
+        guard wanted.isFinite else { return }
         speed = min(max(wanted, Self.speeds.lowerBound), Self.speeds.upperBound)
         player.defaultRate = speed
-        if player.timeControlStatus != .paused { player.rate = speed }
+        // Giving a paused player a rate would play it.
+        if loaded?.isTold == true, player.timeControlStatus != .paused { player.rate = speed }
         record("speed", ["speed": rounded(speed)])
-        showNowPlaying()
+        changed()
     }
 
-    func seek(to seconds: Double) async {
+    func seek(to seconds: Double) {
+        guard loaded != nil, seconds.isFinite else { return }
         record("seek", ["to": rounded(seconds)])
-        let finished = await player.seek(to: CMTime(seconds: seconds, preferredTimescale: 1000))
-        record("seeked", ["finished": finished])
-        showNowPlaying()
+        move(to: max(seconds, 0))
+        changed()
     }
 
-    /// The player's state, as JavaScript is given it and as it goes in each record about the player.
+    func stop() {
+        record("stop")
+        cancelRetry()
+        removeFile()
+        loaded = nil
+        changed()
+    }
+
+    /// JavaScript has saved this position, and, with `ended`, has dealt with the end.
+    func saved(_ position: Double, ended: Bool) {
+        loaded?.savedPosition = position
+        if ended { loaded?.hasUnsavedEnd = false }
+    }
+
+    /// The state as JavaScript is given it (`NativeAudioState` in `src/native/audio.ts`), but for its command.
+    /// Positions are not rounded: JavaScript compares them with those it gave.
     var state: [String: Any] {
-        var state: [String: Any] = ["status": player.timeControlStatus.name, "rate": rounded(player.rate)]
-        if let reason = player.reasonForWaitingToPlay { state["reason"] = reason.rawValue }
-        if let current {
-            state["item"] = current.item.id
-            state["title"] = current.item.title
-            state["position"] = rounded(position)
-            let duration = current.playerItem.duration.seconds
-            if duration.isFinite { state["duration"] = rounded(duration) }
-            state["buffered"] = rounded(buffered(current.playerItem))
+        guard let loaded else { return [:] }
+        var state: [String: Any] = [
+            "episode": loaded.item.episode,
+            "status": status,
+            "position": position,
+            "ended": loaded.hasUnsavedEnd,
+            "savedPosition": loaded.savedPosition
+        ]
+        if let duration = loaded.duration { state["duration"] = duration }
+        if let failure = loaded.failure { state["error"] = failure.summary }
+        return ["loaded": state]
+    }
+
+    private var status: String {
+        guard let loaded else { return "paused" }
+        if loaded.hasFailed { return "failed" }
+        guard loaded.isWanted else { return "paused" }
+        return loaded.isTold && player.timeControlStatus == .playing ? "playing" : "waiting"
+    }
+
+    private var position: Double {
+        loaded?.place.position(player: player.currentTime().seconds) ?? 0
+    }
+
+    // MARK: - The file
+
+    /// Loads the episode's file afresh, to start from where the episode is.
+    private func loadFile() {
+        cancelRetry()
+        removeFile()
+        guard let item = loaded?.item else { return }
+        guard let url = item.url else {
+            fileFailed(URLError(.badURL), at: Date())
+            return
         }
-        if let lastError { state["error"] = lastError }
-        return state
+        let file = AVPlayerItem(url: url)
+        // Keeps speech clear and at its own pitch, at any speed the app offers.
+        file.audioTimePitchAlgorithm = .timeDomain
+        // At the start, there is nowhere to move to first.
+        let isInPlace = position == 0
+        loaded?.file = file
+        loaded?.isInPlace = isInPlace
+        fileObservations = [
+            file.observe(\.status) { [weak self] file, _ in
+                let at = Date()
+                DispatchQueue.main.async { self?.fileStatusChanged(file, at: at) }
+            },
+            file.observe(\.duration) { [weak self] file, _ in
+                DispatchQueue.main.async { self?.durationChanged(file) }
+            }
+        ]
+        player.insert(file, after: nil)
+    }
+
+    /// Stops the player and takes the file from it, keeping the place. Told of nothing more, it can't fail later.
+    private func removeFile() {
+        fileObservations = []
+        loaded?.place.lostFile()
+        loaded?.isTold = false
+        loaded?.isInPlace = false
+        loaded?.file = nil
+        player.pause()
+        player.removeAllItems()
+    }
+
+    /// Stops the player where it is, keeping the file.
+    private func stopFile() {
+        // First, so that the player pausing is known to have been asked for.
+        loaded?.isTold = false
+        player.pause()
+        let seconds = player.currentTime().seconds
+        loaded?.place.stay(at: seconds)
+    }
+
+    /// Starts the player if it is wanted and can start from the right place.
+    private func startIfAble() {
+        guard let loaded, loaded.isWanted, loaded.file != nil, loaded.isInPlace, !loaded.place.isMoving,
+              !loaded.isTold else { return }
+        self.loaded?.isTold = true
+        player.defaultRate = speed
+        player.play()
+        // Now, and not when told of it: the app may be suspended before then.
+        playerStatusChanged(at: Date())
+    }
+
+    /// Moves the episode here. A file not ready for that is moved once it is: asking it to move before then, and to
+    /// say when it has, would end the app.
+    private func move(to seconds: Double) {
+        loaded?.isAtEnd = false
+        loaded?.hasUnsavedEnd = false
+        guard let move = loaded?.place.move(to: seconds) else { return }
+        guard let file = loaded?.file, file.status == .readyToPlay else {
+            // Whatever it was about to play is not from here.
+            if loaded?.isTold == true {
+                loaded?.isTold = false
+                player.pause()
+            }
+            loaded?.isInPlace = false
+            return
+        }
+        file.seek(to: CMTime(seconds: seconds, preferredTimescale: 1000)) { [weak self] finished in
+            DispatchQueue.main.async { self?.moved(file, move, finished: finished) }
+        }
+    }
+
+    private func moved(_ file: AVPlayerItem, _ move: Int, finished: Bool) {
+        // The file has been replaced, or another move is still to be made.
+        guard file === loaded?.file, loaded?.place.arrived(move) == true else { return }
+        record("seeked", ["finished": finished])
+        loaded?.isInPlace = true
+        startIfAble()
+        changed()
+    }
+
+    private func fileStatusChanged(_ file: AVPlayerItem, at: Date) {
+        guard file === loaded?.file else { return }
+        switch file.status {
+        case .readyToPlay:
+            loaded?.recovery.becameReady()
+            // Without these, Apple promises only 1x to 2x.
+            record("ready", at: at, ["above2x": file.canPlayFastForward, "below1x": file.canPlaySlowForward])
+            durationChanged(file)
+            if loaded?.isInPlace == false { move(to: position) }
+            changed()
+        case .failed:
+            fileFailed(file.error, at: at)
+        default:
+            break
+        }
+    }
+
+    private func durationChanged(_ file: AVPlayerItem) {
+        guard file === loaded?.file else { return }
+        let duration = file.duration.seconds
+        guard duration.isFinite, duration > 0, duration != loaded?.duration else { return }
+        loaded?.duration = duration
+        changed()
+    }
+
+    private func ended(_ file: AVPlayerItem, at: Date) {
+        // Moved from its end meanwhile, it has not ended.
+        guard file === loaded?.file, loaded?.place.isMoving == false else { return }
+        record("ended", at: at)
+        stopFile()
+        loaded?.isWanted = false
+        loaded?.isAtEnd = true
+        loaded?.hasUnsavedEnd = true
+        changed()
+    }
+
+    /// The file failed to load, or to play on.
+    private func fileFailed(_ error: Error?, at: Date) {
+        guard let loaded, !loaded.hasFailed else { return }
+        let failure = Failure(error)
+        let isWanted = loaded.isWanted
+            || loaded.pausedItself.map { abs(at.timeIntervalSince($0)) < Self.pauseBeforeFailure } ?? false
+        // This takes the file away, so that a second report of the same failure is not another one.
+        removeFile()
+        let step = self.loaded?.recovery.failed(wanted: isWanted, network: failure.isNetwork)
+        self.loaded?.failure = failure
+        record("file failed", at: at, [
+            "error": error.map { String(describing: $0) } ?? "No reason given", "next": String(describing: step)
+        ])
+        switch step {
+        case .tryAgain(let seconds):
+            self.loaded?.isWanted = true
+            retry = after(seconds) { $0.tryAgain() }
+        case .giveUp:
+            self.loaded?.isWanted = false
+            self.loaded?.hasFailed = true
+        case .whenPlayed, nil:
+            self.loaded?.isWanted = false
+        }
+        changed()
+    }
+
+    /// Loads the file afresh and plays it on, without waiting any longer.
+    private func tryAgain() {
+        guard loaded?.isWanted == true else { return }
+        record("trying again")
+        loadFile()
+        startIfAble()
+        changed()
+    }
+
+    private func cancelRetry() {
+        retry?.cancel()
+        retry = nil
+    }
+
+    // MARK: - A file that stops without failing
+
+    /// While the file has stopped, waits to load it afresh. The player usually carries on by itself before then.
+    private func watchForStuck(wait: TimeInterval? = nil) {
+        guard status == "waiting", retry == nil, let usual = loaded?.recovery.stuckWait else {
+            stuck?.cancel()
+            stuck = nil
+            return
+        }
+        if wait == nil, stuck != nil { return }
+        stuck?.cancel()
+        stuck = after(wait ?? usual) { $0.wasStuck() }
+    }
+
+    private func wasStuck() {
+        stuck = nil
+        // With no network there is nothing to load from: it is looked at again when the network is back.
+        if isOnline, status == "waiting", retry == nil {
+            record("stuck")
+            loaded?.recovery.wasStuck()
+            loadFile()
+            startIfAble()
+        }
+        changed()
+    }
+
+    private func observeNetwork() {
+        network.pathUpdateHandler = { [weak self] path in
+            let isOnline = path.status == .satisfied
+            DispatchQueue.main.async { self?.networkChanged(isOnline: isOnline) }
+        }
+        network.start(queue: .main)
+    }
+
+    private func networkChanged(isOnline: Bool) {
+        guard isOnline != self.isOnline else { return }
+        self.isOnline = isOnline
+        record(isOnline ? "online" : "offline")
+        guard isOnline else { return }
+        if retry != nil { tryAgain() } else { watchForStuck(wait: Recovery.stuckWaitOnline) }
     }
 
     // MARK: - What the player reports
@@ -127,78 +428,69 @@ final class QueuePlayer {
         playerObservations = [
             player.observe(\.timeControlStatus) { [weak self] _, _ in
                 let at = Date()
-                DispatchQueue.main.async { self?.statusChanged(at: at) }
-            },
-            player.observe(\.currentItem, options: [.old]) { [weak self] _, change in
-                let at = Date()
-                let old = change.oldValue ?? nil
-                DispatchQueue.main.async { self?.currentItemChanged(from: old, at: at) }
+                DispatchQueue.main.async { self?.playerStatusChanged(at: at) }
             },
             player.observe(\.status) { [weak self] player, _ in
                 let error = player.error
-                DispatchQueue.main.async { if let error { self?.failed("player failed", error) } }
+                DispatchQueue.main.async {
+                    if let error { self?.record("player failed", ["error": String(describing: error)]) }
+                }
             }
         ]
-        observe(AVPlayer.rateDidChangeNotification, of: player) { player, notification, at in
+        observers.observe(AVPlayer.rateDidChangeNotification, of: player) { [weak self] notification, at in
             let reason = notification.userInfo?[AVPlayer.rateDidChangeReasonKey] as? String
-            player.record("rate", at: at, ["why": reason ?? ""])
+            self?.record("rate", at: at, ["why": reason ?? ""])
+        }
+        let interval = CMTime(seconds: Self.positionSeconds, preferredTimescale: 1000)
+        positionObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
+            MainActor.assumeIsolated { self?.played(to: time.seconds) }
         }
     }
 
-    private func statusChanged(at: Date) {
+    private func playerStatusChanged(at: Date) {
         let status = player.timeControlStatus
         guard status != lastStatus else { return }
         lastStatus = status
-        // Before the app can be suspended.
-        if status == .waitingToPlayAtSpecifiedRate, current != nil { askForBackgroundTime() }
         record("status", at: at)
-        if status != .waitingToPlayAtSpecifiedRate { endBackgroundTime() }
-        showNowPlaying()
+        // Nobody here asked for this, as they would not have left it told to play: a call, say, or lost headphones.
+        // A failed file can look the same at first (`pauseBeforeFailure`).
+        if status == .paused, loaded?.isTold == true {
+            loaded?.pausedItself = at
+            loaded?.isWanted = false
+            stopFile()
+            record("paused by iOS", at: at)
+        }
+        changed()
     }
 
-    private func currentItemChanged(from old: AVPlayerItem?, at: Date) {
-        record("item", at: at, ["from": id(of: old) ?? ""])
-        // The queue has run out. Otherwise the player waits for another item.
-        if player.currentItem == nil { player.pause() }
-        showNowPlaying()
+    private func played(to seconds: Double) {
+        guard status == "playing" else { return }
+        loaded?.place.played(to: seconds)
+        // Read first: the next line can't look at what it is changing.
+        let position = position
+        loaded?.recovery.played(to: position)
+        tellOfChange()
     }
 
-    private func itemStatusChanged(_ playerItem: AVPlayerItem, at: Date) {
-        guard let id = id(of: playerItem) else { return }
-        switch playerItem.status {
-        case .readyToPlay:
-            // Without these, Apple promises only 1x to 2x.
-            record("ready", at: at, [
-                "ready": id, "above2x": playerItem.canPlayFastForward, "below1x": playerItem.canPlaySlowForward
-            ])
-            showNowPlaying()
-        case .failed:
-            failed("item failed", playerItem.error, at: at, ["failed": id])
-        default:
-            break
+    private func observeFiles() {
+        observers.observe(AVPlayerItem.didPlayToEndTimeNotification) { [weak self] notification, at in
+            guard let file = notification.object as? AVPlayerItem else { return }
+            self?.ended(file, at: at)
         }
-    }
-
-    private func observeItems() {
-        observe(AVPlayerItem.didPlayToEndTimeNotification) { player, notification, at in
-            guard let id = player.id(of: notification.object) else { return }
-            player.record("ended", at: at, ["ended": id])
+        observers.observe(AVPlayerItem.failedToPlayToEndTimeNotification) { [weak self] notification, at in
+            guard let file = notification.object as? AVPlayerItem, file === self?.loaded?.file else { return }
+            self?.fileFailed(notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error, at: at)
         }
-        observe(AVPlayerItem.failedToPlayToEndTimeNotification) { player, notification, at in
-            guard let id = player.id(of: notification.object) else { return }
-            let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
-            player.failed("did not play to the end", error, at: at, ["failed": id])
+        observers.observe(AVPlayerItem.playbackStalledNotification) { [weak self] notification, at in
+            guard let file = notification.object as? AVPlayerItem, file === self?.loaded?.file else { return }
+            self?.record("stalled", at: at)
         }
-        observe(AVPlayerItem.playbackStalledNotification) { player, notification, at in
-            guard let id = player.id(of: notification.object) else { return }
-            player.record("stalled", at: at, ["stalled": id])
-        }
-        observe(AVPlayerItem.newErrorLogEntryNotification) { player, notification, at in
-            guard let playerItem = notification.object as? AVPlayerItem, let id = player.id(of: playerItem) else { return }
-            playerItem.fetchErrorLog { [weak player] log in
+        observers.observe(AVPlayerItem.newErrorLogEntryNotification) { [weak self] notification, at in
+            guard let file = notification.object as? AVPlayerItem, file === self?.loaded?.file else { return }
+            file.fetchErrorLog { log in
                 guard let entry = log?.events.last else { return }
                 let error = "\(entry.errorDomain) \(entry.errorStatusCode) \(entry.errorComment ?? "")"
-                DispatchQueue.main.async { player?.record("network error", at: at, ["of": id, "error": error]) }
+                DispatchQueue.main.async { self?.record("network error", at: at, ["error": error]) }
             }
         }
     }
@@ -216,59 +508,47 @@ final class QueuePlayer {
         ticks = timer
     }
 
-    // MARK: - The audio session
+    // MARK: - The app
 
-    /// Spoken audio, not mixed with other apps' audio, whatever the silent switch says.
-    private func setUpSession() {
-        do {
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [])
-        } catch {
-            failed("session not set up", error)
+    private func observeApp() {
+        // The phone sends one "active" as it is locked, so these two alone say whether the app has left.
+        observers.observe(UIApplication.didEnterBackgroundNotification) { [weak self] _, _ in
+            self?.isInBackground = true
+        }
+        observers.observe(UIApplication.willEnterForegroundNotification) { [weak self] _, _ in
+            self?.isInBackground = false
+            if self?.retry != nil { self?.tryAgain() }
+            self?.tellOfChange()
         }
     }
 
-    private func observeSession() {
-        // From iOS 27 the next three take the place of the one after them. All
-        // are recorded, as a simulator sent none of the three when the session
-        // was activated, and what a phone sends is not known yet.
-        observe(AVAudioSession.didBecomeActiveNotification) { player, _, at in
-            player.record("session active", at: at)
-        }
-        observe(AVAudioSession.didBecomeInactiveNotification) { player, notification, at in
-            let context = notification.userInfo?[AVAudioSession.deactivationContextKey]
-                as? AVAudioSession.DeactivationContext
-            var details: [String: Any] = ["by": context.map { $0.source == .app ? "app" : "iOS" } ?? "unknown"]
-            if let reason = context?.interruptionContext?.reason { details["why"] = reason.rawValue }
-            player.record("session inactive", at: at, details)
-        }
-        observe(AVAudioSession.resumptionRecommendationNotification) { player, notification, at in
-            let context = notification.userInfo?[AVAudioSession.resumptionContextKey]
-                as? AVAudioSession.ResumptionContext
-            player.record("iOS on resuming", at: at, ["shouldResume": context?.recommendation == .shouldResume])
-        }
-        observe(AVAudioSession.interruptionNotification) { player, notification, at in
-            let info = notification.userInfo
-            player.record("interruption", at: at, [
-                // 1 is beginning, and 0 is ending.
-                "type": info?[AVAudioSessionInterruptionTypeKey] as? UInt ?? 0,
-                // 1 is that playback should resume.
-                "options": info?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
-            ])
-        }
-        observe(AVAudioSession.routeChangeNotification) { player, notification, at in
-            let reason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
-            player.record("output changed", at: at, ["why": reason ?? 0])
-        }
-        // Nothing here starts the player again after these: that is for the real player.
-        observe(AVAudioSession.mediaServicesWereLostNotification) { player, _, at in
-            player.record("media services lost", at: at, ["error": "iOS's media services stopped"])
-        }
-        observe(AVAudioSession.mediaServicesWereResetNotification) { player, _, at in
-            player.record("media services reset", at: at, ["error": "iOS's media services started again"])
+    /// Whatever may follow from the state having changed.
+    private func changed() {
+        // Before the app can be suspended.
+        if status == "waiting" { askForBackgroundTime() } else { endBackgroundTime() }
+        watchForStuck()
+        showOnLockScreen()
+        tellOfChange()
+    }
+
+    /// Once for all that changes together.
+    private func tellOfChange() {
+        guard !willTellOfChange else { return }
+        willTellOfChange = true
+        DispatchQueue.main.async {
+            self.willTellOfChange = false
+            if !self.isInBackground { self.onChange?() }
         }
     }
 
-    // MARK: - Time to start in the background
+    private func showOnLockScreen() {
+        lockScreen.show(loaded.map { loaded in
+            LockScreen.Shown(
+                title: loaded.item.title, position: position, duration: loaded.duration, speed: speed,
+                rate: status == "playing" ? player.rate : 0
+            )
+        })
+    }
 
     /// Asks iOS not to suspend the app while the audio loads. Once it plays,
     /// the background audio mode keeps the app running.
@@ -287,98 +567,47 @@ final class QueuePlayer {
         backgroundTime = .invalid
     }
 
-    // MARK: - The lock screen
-
-    private func showNowPlaying() {
-        guard let current else {
-            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
-            return
-        }
-        var info: [String: Any] = [
-            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
-            MPMediaItemPropertyTitle: current.item.title,
-            MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
-            MPNowPlayingInfoPropertyDefaultPlaybackRate: Double(speed),
-            MPNowPlayingInfoPropertyPlaybackRate: player.timeControlStatus == .playing ? Double(player.rate) : 0
-        ]
-        let duration = current.playerItem.duration.seconds
-        if duration.isFinite { info[MPMediaItemPropertyPlaybackDuration] = duration }
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-    }
-
-    private func addRemoteCommands() {
-        let commands = MPRemoteCommandCenter.shared()
-        add(commands.playCommand) { $0.play(by: "remote") }
-        add(commands.pauseCommand) { $0.pause(by: "remote") }
-        add(commands.togglePlayPauseCommand) { player in
-            if player.player.timeControlStatus == .paused { player.play(by: "remote") } else { player.pause(by: "remote") }
-        }
-    }
-
-    private func add(_ command: MPRemoteCommand, _ handler: @escaping @MainActor (QueuePlayer) -> Void) {
-        command.addTarget { [weak self] _ in
-            DispatchQueue.main.async { if let self { handler(self) } }
-            return .success
-        }
-    }
-
     // MARK: - Helpers
 
-    private var current: (item: Item, playerItem: AVPlayerItem)? {
-        queue.first { $0.playerItem === player.currentItem }
-    }
-
-    private func id(of playerItem: Any?) -> String? {
-        queue.first { $0.playerItem === playerItem as AnyObject? }?.item.id
-    }
-
-    private var position: Double {
-        let seconds = player.currentTime().seconds
-        return seconds.isFinite ? seconds : 0
+    private func after(
+        _ seconds: TimeInterval, _ action: @escaping @MainActor (QueuePlayer) -> Void
+    ) -> DispatchWorkItem {
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { if let self { action(self) } }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+        return work
     }
 
     /// How many seconds are loaded past the position.
-    private func buffered(_ playerItem: AVPlayerItem) -> Double {
+    private func buffered(_ file: AVPlayerItem) -> Double {
         let now = player.currentTime()
-        let range = playerItem.loadedTimeRanges.map(\.timeRangeValue).first { $0.containsTime(now) }
+        let range = file.loadedTimeRanges.map(\.timeRangeValue).first { $0.containsTime(now) }
         let seconds = range.map { ($0.end - now).seconds } ?? 0
         return seconds.isFinite ? seconds : 0
     }
 
     private func record(_ what: String, at: Date = Date(), _ details: [String: Any] = [:]) {
-        let session = AVAudioSession.sharedInstance()
-        var record = state
-        record["title"] = nil
-        record["error"] = nil
-        record["app"] = UIApplication.shared.applicationState.name
-        record["locked"] = !UIApplication.shared.isProtectedDataAvailable
-        record["output"] = session.currentRoute.outputs.map(\.portType.rawValue).joined(separator: "+")
-        record["volume"] = rounded(session.outputVolume)
+        var record: [String: Any] = [
+            "status": player.timeControlStatus.name,
+            "rate": rounded(player.rate),
+            "app": UIApplication.shared.applicationState.name,
+            "locked": !UIApplication.shared.isProtectedDataAvailable
+        ]
+        if let reason = player.reasonForWaitingToPlay { record["reason"] = reason.rawValue }
+        if let loaded {
+            record["item"] = loaded.item.id
+            record["position"] = rounded(position)
+            if let duration = loaded.duration { record["duration"] = rounded(duration) }
+            if let file = loaded.file { record["buffered"] = rounded(buffered(file)) }
+        }
+        record.merge(session.details) { _, detail in detail }
         records.write(what, at: at, record.merging(details) { _, detail in detail })
-    }
-
-    private func failed(_ what: String, _ error: Error?, at: Date = Date(), _ details: [String: Any] = [:]) {
-        let text = error.map { String(describing: $0) } ?? "No reason given"
-        lastError = "\(what): \(error?.localizedDescription ?? text)"
-        record(what, at: at, details.merging(["error": text]) { _, error in error })
-    }
-
-    /// Calls `handle` on the main queue, with when the notification was posted.
-    private func observe(
-        _ name: Notification.Name, of object: Any? = nil,
-        _ handle: @escaping @MainActor (QueuePlayer, Notification, Date) -> Void
-    ) {
-        observers.append(
-            NotificationCenter.default.addObserver(forName: name, object: object, queue: nil) { [weak self] notification in
-                let at = Date()
-                DispatchQueue.main.async { if let self { handle(self, notification, at) } }
-            }
-        )
     }
 }
 
 /// To two decimal places, and written that way in JSON. Zero for what JSON can't hold.
-private func rounded(_ value: some BinaryFloatingPoint & CVarArg) -> NSDecimalNumber {
+func rounded(_ value: some BinaryFloatingPoint & CVarArg) -> NSDecimalNumber {
     value.isFinite ? NSDecimalNumber(string: String(format: "%.2f", Double(value))) : .zero
 }
 

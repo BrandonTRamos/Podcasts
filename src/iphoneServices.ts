@@ -6,12 +6,22 @@ import { recordLatestFailures, recordLatestLoads } from './latestLog'
 import { capacitorBridge } from './native/capacitorBridge'
 import type { Services } from './services'
 
+/** Forgets what ticket 02's audio test screen kept in web storage, addresses among it. */
+function forgetAudioTest() {
+  try {
+    for (const key of Object.keys(localStorage)) if (key.startsWith('tincan.audioSpike')) localStorage.removeItem(key)
+  } catch {
+    // Storage is unavailable.
+  }
+}
+
 /**
  * The iPhone app's services, on the native bridge. `main.tsx` alone imports
  * this, and only in the iPhone app's build: Capacitor's code must stay out of
  * the web app's.
  */
 export function iphoneServices(): Services {
+  forgetAudioTest()
   const bridge = capacitorBridge()
   const device = browserDevice()
   const log = device.playbackLog

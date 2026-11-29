@@ -1,46 +1,65 @@
 import Capacitor
 import Foundation
 
-/// JavaScript's way to the native player. It only passes calls on: nothing
-/// that must happen while the phone is locked depends on JavaScript.
+/// Native audio, as `src/native/audio.ts` describes it for JavaScript. It only
+/// passes on what is asked and what changes: nothing that must happen while
+/// the phone is locked depends on JavaScript.
+///
+/// This outlasts the page. When iOS ends the web process, Capacitor takes away
+/// the listeners and loads the page again, while this and the player carry on.
 @objc(AudioPlugin)
 public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "AudioPlugin"
     public let jsName = "Audio"
     public let pluginMethods: [CAPPluginMethod] = [
-        CAPPluginMethod(name: "setQueue", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "load", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "play", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "pause", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "seek", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setSpeed", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "stop", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "saved", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getState", returnType: CAPPluginReturnPromise)
     ]
 
-    /// Made when first used, as it takes over the lock screen's controls. Until
-    /// then they are the web player's. Use it on the main queue only.
-    @MainActor private lazy var player = QueuePlayer(records: .shared)
-
-    @objc func setQueue(_ call: CAPPluginCall) {
-        let given = call.getArray("items") ?? []
-        let items = given.compactMap { value -> QueuePlayer.Item? in
-            guard let item = value as? JSObject,
-                  let id = item["id"] as? String, let title = item["title"] as? String,
-                  let url = (item["url"] as? String).flatMap({ URL(string: $0) }) else { return nil }
-            return QueuePlayer.Item(id: id, url: url, title: title)
+    /// Made when first used, as it takes over the lock screen's controls. Use it on the main queue only.
+    @MainActor private lazy var player: QueuePlayer = {
+        let player = QueuePlayer(records: .shared)
+        player.onChange = { [weak self] in
+            guard let self else { return }
+            self.notifyListeners("state", data: self.state)
         }
-        guard items.count == given.count else {
-            call.reject("Each item needs an id, a title and a valid url")
+        return player
+    }()
+
+    /// The last command taken up, whichever page gave it.
+    @MainActor private var command: String?
+
+    @MainActor private var state: [String: Any] {
+        var state = player.state
+        if let command { state["command"] = command }
+        return state
+    }
+
+    @objc func load(_ call: CAPPluginCall) {
+        guard let episode = call.getObject("episode"),
+              let id = episode["id"] as? String, let title = episode["title"] as? String,
+              let address = episode["enclosureUrl"] as? String, let position = call.getDouble("position") else {
+            call.reject("Loading needs a position, and an episode with an id, a title and an enclosureUrl")
             return
         }
-        onPlayer(call) { $0.setQueue(items) }
+        let play = call.getBool("play") ?? false
+        // One whose address is not valid is loaded all the same, and fails as any file that can't be reached does.
+        let item = QueuePlayer.Item(id: id, url: URL(string: address), title: title, episode: episode)
+        perform(call) { $0.load(item, at: position, play: play) }
     }
 
     @objc func play(_ call: CAPPluginCall) {
-        onPlayer(call) { $0.play(by: "app") }
+        perform(call) { $0.play(by: "app") }
     }
 
     @objc func pause(_ call: CAPPluginCall) {
-        onPlayer(call) { $0.pause(by: "app") }
+        perform(call) { $0.pause(by: "app") }
     }
 
     @objc func seek(_ call: CAPPluginCall) {
@@ -48,26 +67,42 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("No position")
             return
         }
-        onPlayer(call) { await $0.seek(to: position) }
+        perform(call) { $0.seek(to: position) }
     }
 
     @objc func setSpeed(_ call: CAPPluginCall) {
-        guard let speed = call.getFloat("speed") else {
+        guard let speed = call.getDouble("speed") else {
             call.reject("No speed")
             return
         }
-        onPlayer(call) { $0.setSpeed(speed) }
+        perform(call) { $0.setSpeed(Float(speed)) }
+    }
+
+    @objc func stop(_ call: CAPPluginCall) {
+        perform(call) { $0.stop() }
+    }
+
+    @objc func saved(_ call: CAPPluginCall) {
+        guard let position = call.getDouble("position") else {
+            call.reject("No position")
+            return
+        }
+        let ended = call.getBool("ended") ?? false
+        perform(call) { $0.saved(position, ended: ended) }
     }
 
     @objc func getState(_ call: CAPPluginCall) {
-        onPlayer(call) { _ in }
+        DispatchQueue.main.async { call.resolve(self.state) }
     }
 
-    /// Does what was asked on the main queue, then answers with the player's state.
-    private func onPlayer(_ call: CAPPluginCall, _ action: @escaping @MainActor (QueuePlayer) async -> Void) {
-        Task { @MainActor in
-            await action(player)
-            call.resolve(player.state)
+    /// Does the command on the main queue, then answers with the state. Capacitor
+    /// calls this on one queue, so commands are done in the order given.
+    private func perform(_ call: CAPPluginCall, _ action: @escaping @MainActor (QueuePlayer) -> Void) {
+        let command = call.getString("command")
+        DispatchQueue.main.async {
+            self.command = command
+            action(self.player)
+            call.resolve(self.state)
         }
     }
 }
