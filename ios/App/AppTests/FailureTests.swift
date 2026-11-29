@@ -25,7 +25,8 @@ final class FailureTests: XCTestCase {
     func testNeverHoldsAnAddress() {
         let address = "https://media.example.com/episode.mp3?key=secret"
         let error = URLError(.badServerResponse, userInfo: [
-            NSURLErrorFailingURLStringErrorKey: address, NSLocalizedDescriptionKey: "No answer from \(address)"
+            NSURLErrorFailingURLErrorKey: URL(string: address) as Any,
+            NSLocalizedDescriptionKey: "No answer from \(address)"
         ])
         XCTAssertEqual(Failure(error).summary, "NSURLErrorDomain -1011")
     }

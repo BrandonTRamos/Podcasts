@@ -161,7 +161,7 @@ final class QueuePlayer {
         speed = min(max(wanted, Self.speeds.lowerBound), Self.speeds.upperBound)
         player.defaultRate = speed
         // Giving a paused player a rate would play it.
-        if loaded?.isTold == true, player.timeControlStatus != .paused { player.rate = speed }
+        if loaded?.isTold == true, player.rate != 0 { player.rate = speed }
         record("speed", ["speed": rounded(speed)])
         changed()
     }
@@ -276,7 +276,7 @@ final class QueuePlayer {
     }
 
     /// Moves the episode here. A file not ready for that is moved once it is: asking it to move before then, and to
-    /// say when it has, would end the app.
+    /// say when it has, may end the app (docs/iphone/native-audio.md).
     private func move(to seconds: Double) {
         loaded?.isAtEnd = false
         loaded?.hasUnsavedEnd = false
@@ -344,11 +344,13 @@ final class QueuePlayer {
     private func fileFailed(_ error: Error?, at: Date) {
         guard let loaded, !loaded.hasFailed else { return }
         let failure = Failure(error)
+        // With no network, that is why, whatever the error says.
+        let isNetwork = failure.isNetwork || !isOnline
         let isWanted = loaded.isWanted
             || loaded.pausedItself.map { abs(at.timeIntervalSince($0)) < Self.pauseBeforeFailure } ?? false
         // This takes the file away, so that a second report of the same failure is not another one.
         removeFile()
-        let step = self.loaded?.recovery.failed(wanted: isWanted, network: failure.isNetwork)
+        let step = self.loaded?.recovery.failed(wanted: isWanted, network: isNetwork)
         self.loaded?.failure = failure
         record("file failed", at: at, [
             "error": error.map { String(describing: $0) } ?? "No reason given", "next": String(describing: step)
@@ -453,8 +455,9 @@ final class QueuePlayer {
         lastStatus = status
         record("status", at: at)
         // Nobody here asked for this, as they would not have left it told to play: a call, say, or lost headphones.
-        // A failed file can look the same at first (`pauseBeforeFailure`).
-        if status == .paused, loaded?.isTold == true {
+        // A failed file can look the same at first (`pauseBeforeFailure`). The rate is looked at too, as `play()` sets
+        // it at once, and the status may still be the one from before.
+        if status == .paused, player.rate == 0, loaded?.isTold == true {
             loaded?.pausedItself = at
             loaded?.isWanted = false
             stopFile()
