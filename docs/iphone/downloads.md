@@ -78,11 +78,11 @@ Each names its episode, and none has an address, host or path.
   - checking a stored file's size
   - files with no record, and a file that was moved but not recorded: its name is the record's `name` and an ending. **Never delete files when the records can't be read**
 - **The space**: only the audio's size is shown, not the artwork's.
-- **The player**: `removeDownload` in the app stops the episode first, if it is loaded. From ticket 10, an item already in the native queue needs looking at too.
+- **The player**: `removeDownload` in the app stops the episode first, if it is loaded. For the next queued episode, native code can have the stored copy open already (`Ahead` in `QueuePlayer`). If it has been deleted by its turn, the stream is loaded (`takeFile`). Until then, the open file may keep its space (inferred).
 - Signing out keeps downloads, as on the web.
 
-## For ticket 10
-Use an `EpisodeSource` for each item in the queue, and `downloads.copy(of:)` as it is made. A copy can come after the queue was handed over, with JavaScript stopped. So for a stream item that is already in the queue, check again before it starts. Use `putInPlace` for the place: `startAt` can be past a copy's end.
+## Queued episodes (ticket 10)
+Each queued episode is given with its `localCopy`. The one fetched ahead has its own `EpisodeSource`, with `downloads.copy(of:)` looked up as it is made **and again when its turn comes**. If a copy has come or gone since, it is loaded afresh. If the copy fails ahead, its stream is fetched instead. `putInPlace` sets its place, so one past a copy's end goes back to 5 s before that end once it plays.
 
 ## Downloads from earlier builds of the iPhone app
 Before ticket 13, the iPhone app used the web's downloads, kept in the page's own storage (OPFS, with `download:` records in web storage). Native code can't play them. **They are neither moved nor deleted.** They no longer show, their episodes can be downloaded again, and **they go on taking up space that the app can't free**. The spec says not to move the installed web app's, but says nothing of deleting these. So deleting them needs the owner's say. To do that, remove every file in OPFS and the `download:` records, in the iPhone app only. The installed web app has storage of its own, which none of this touches. **Don't suggest deleting the app**: that deletes the new downloads too.

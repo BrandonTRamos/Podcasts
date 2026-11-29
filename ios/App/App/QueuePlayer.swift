@@ -536,8 +536,8 @@ final class QueuePlayer {
     private func removeFileAhead() {
         guard let file = ahead?.file else { return }
         ahead = nil
-        // Removing its current file would make it move on.
-        if player.currentItem !== file { player.remove(file) }
+        // Removing its current file would make it move on. It may have dropped this one already, if it failed.
+        if player.currentItem !== file, player.items().contains(file) { player.remove(file) }
     }
 
     /// Makes the file fetched ahead the loaded episode's, if it is the one to play and hasn't failed. If not, it is to
