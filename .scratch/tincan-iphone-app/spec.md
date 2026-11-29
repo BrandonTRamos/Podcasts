@@ -232,7 +232,7 @@ The first version does what TinCan does today and nothing more. It is done when 
 8. **On-device check** (16), by the owner. Passing it is what makes the first version done.
 9. **Cleanup, last** (17): remove what existed only for the installed web app on iPhone.
 
-Each ticket names the tickets that block it. The next ticket is the lowest-numbered one whose blockers are all done, and the numbers are already in an order that satisfies every blocker:
+Each ticket names the tickets that block it. The next ticket is the lowest-numbered one that is `ready-for-agent` and whose blockers are all done, and the numbers are already in an order that satisfies every blocker:
 
 | Ticket | Blocked by |
 |---|---|
@@ -245,12 +245,12 @@ Each ticket names the tickets that block it. The next ticket is the lowest-numbe
 | 07 Lock-screen controls | 05 |
 | 08 Interruptions and lost output | 05, 06 |
 | 09 Position kept through locked listening | 05 |
-| 10 Queue advances while locked | 04, 05, 07 |
+| 10 Queue advances while locked | 04, 05, 06, 07, 09 |
 | 11 Episodes finished while locked are played | 09, 10 |
 | 12 Services hand the app a downloads service | none |
-| 13 Download in the background, play offline | 05, 06, 12 |
+| 13 Download in the background, play offline | 05, 06, 07, 12 |
 | 14 Download management on the iPhone | 13 |
-| 15 Stay signed in on the iPhone | 05 |
+| 15 Stay signed in on the iPhone | 05, 13 |
 | 16 iPhone on-device check (owner) | 08, 11, 14, 15 |
 | 17 Remove what only the installed web app needed | 16 |
 
@@ -277,7 +277,7 @@ Each ticket names the tickets that block it. The next ticket is the lowest-numbe
 
 ### The on-device check
 
-- Ticket 26 of the first spec, carried over: play then lock at once; listening with the phone locked, in normal use; a long pause then play from the lock screen; other apps swiped away; the log saying how the last run ended; every line naming its episode.
+- Ticket 26 of the first spec, carried over: play then lock at once; listening with the phone locked, in normal use; a long pause, in normal use, then play from the lock screen; other apps swiped away; the log saying how the last run ended; every line naming its episode.
 - Added: the queue advancing three times in a row while locked; 3x on a stream and on a download; a call, an alarm and unplugged headphones; a download finishing with the phone locked; downloads still present after several days; airplane mode from a cold start; the desktop showing the phone's position after the app is opened.
 - The first version is done when this passes.
 
@@ -296,13 +296,13 @@ Each ticket names the tickets that block it. The next ticket is the lowest-numbe
 ## Further Notes
 
 - **Cost**: the Apple Developer Program fee, yearly. Nothing else: public-repo macOS runners and TestFlight are free, and no plugin is paid for.
-- **Biggest risk**: writing Swift with no local compiler and no debugger. The spike exists to measure it before anything depends on it.
+- **Biggest risk**: writing Swift with no local compiler and no debugger. The spike tried it, and the owner found it tolerable (ADR 2).
 - **Research** (2026-11-28, not all verified on a device):
   - Plain web audio inside a shell is no better in the background than the installed web app. Audio has to be fully native.
   - Maintainers of Capacitor and of audio plugins say JavaScript in the shell is paused in the background, even while native audio plays. Nobody has published a measurement on current iOS.
   - No free audio plugin fits: one advances natively but changes almost daily and is unproven on stored files and above 2x; another needs JavaScript to advance.
   - The fallback is weaker than it looks: Expo's own audio stops at 2x, and the usual alternative is now commercially licensed, free for personal use on terms not checked.
-  - Not verified: whether the shell's project sync runs on Linux or must run on the macOS runner; whether Apple accepts a signing request made with `openssl`; how long a clean build takes.
+  - Settled since, in tickets 01 and 02: sync runs on Linux, Apple accepts a signing request made with `openssl`, and JavaScript stops when the phone locks (ADR 2). Ticket 01 has the build times.
 - **Decided by the owner in discussion**: the goal, no Mac, web app stays, phone only, no new features, keeping the installed web app until replaced, preferring the shell, bundling, the device, the name and bundle ID, interruption behaviour, the playback log, the public repo and its guards, the spike gate, owning the audio plugin, and recording listening changes natively.
 - **Taken from the agent's recommendations without discussion**, open to change as they come up: the seams, the queue hand-over, starting downloads with an existing plugin, where files are kept, TestFlight as the install route, how signing is first set up, token storage, the testing split, the order of work, and signed builds from `ticket/*` branches.
 - That last one loosens what was agreed (signing on `main` only). Without it, Swift could be tried on the phone only after merging it, and every merge also deploys the web app.

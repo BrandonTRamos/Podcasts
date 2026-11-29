@@ -21,7 +21,7 @@ Measured on npm 10.9.9.
 - In 9.0.0-rc.0, sync broke plugins' Package.swift when the app's target was iOS 18 or later. Fixed in rc.1. Check this before moving to 9: https://github.com/ionic-team/capacitor/issues/8730
 
 ## Capacitor plugins from npm (ticket 13)
-Sync adds an npm plugin to Package.swift as a path into `node_modules`. **The macOS jobs don't run npm, so that path won't exist and the build will fail.** Add a step to both macOS jobs, before any step that has secrets, with no secrets in its `env`:
+Sync adds an npm plugin to Package.swift as a path into `node_modules`. **The macOS jobs don't run npm, so that path won't exist and the build will fail.** Add a step to both macOS jobs, before any step that has secrets, with no secrets in its `env`. The signing job runs no npm today, by the rule in the README and `iphone-release.yml`, so change both with it, for the owner to review:
 
     npm ci --ignore-scripts
 
@@ -47,5 +47,5 @@ Docs: https://capacitorjs.com/docs/ios/custom-code and https://capacitorjs.com/d
 ## The shell as a page
 - The page's origin is `capacitor://localhost`, not the web app's.
 - The S3 staging bucket's CORS allows only the live web app and localhost:5173 (`amplify/backend.ts`). So the web app's download fallback for blocked hosts will not work in the shell. The spec doesn't use it on the iPhone, and the backend must not change.
-- `import.meta.env.MODE === 'iphone'` is true only in the iPhone build, and the bundler removes the code the other client doesn't need. It is used in `main.tsx` (service worker) and `device.ts` (new-version check).
+- `import.meta.env.MODE === 'iphone'` is true only in the iPhone build, and the bundler removes the code the other client doesn't need. `IS_IPHONE_APP` (`src/client.ts`) holds that check, and `main.tsx` (service worker) and `device.ts` (new-version check) use it. **It isn't enough for a dynamic `import()`**, whose chunk would still go into the web build: see "The web build" in [native-audio.md](native-audio.md).
 - Not measured on a phone: OPFS downloads and web storage in the shell.

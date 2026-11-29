@@ -2,11 +2,11 @@
 
 **What to build:** On the iPhone app, an episode downloads through iOS's background transfers, carries on with the phone locked, and then plays with no network. Start with an existing download plugin behind the downloads service; write our own Swift only if it fails on the phone. The downloads screen and removal are ticket 14. (Spec: Native downloads; stories 57 to 61, 64 to 67, 71.)
 
-**Blocked by:** 05, 06, 12
+**Blocked by:** 05, 06, 07, 12
 
 **Status:** ready-for-agent
 
-**Read first:** `docs/iphone/capacitor-and-swift.md`, "Capacitor plugins from npm": **the macOS builds don't run npm, so an npm plugin breaks them until a step is added to both**. It also has the lockfile trap. And `DownloadsService` and `Downloads` in `src/services.ts`: `open` is called at each sign-in, and subscribers must be told at once when a stored copy changes, as the upcoming queue given to the player depends on it (`src/upcoming.ts`). For the human step, `docs/iphone/phone-checks.md`.
+**Read first:** `docs/iphone/capacitor-and-swift.md`, "Capacitor plugins from npm": **the macOS builds don't run npm, so an npm plugin breaks them until a step is added to both**. The signing job is one of them. Today it runs no npm, by the rule in `README.md` ("Secrets") and `iphone-release.yml`. If the plugin needs that step, change both in the same pull request, and say so plainly in its description, for the owner to review before merging. Our own Swift wouldn't need it. Also read the lockfile trap there. This ticket ends ticket 05's limit that downloads in the iPhone app don't play offline, so take that out of the README. And `DownloadsService` and `Downloads` in `src/services.ts`: `open` is called at each sign-in, and subscribers must be told at once when a stored copy changes, as the upcoming queue given to the player depends on it (`src/upcoming.ts`). For the human step, `docs/iphone/phone-checks.md`.
 
 **Human step:** the owner installs a build of this branch from TestFlight and tries it on the iPhone. Stop and say exactly what to try.
 

@@ -14,6 +14,7 @@
 - [ ] They are stored where they survive iOS ending the app, a force-quit and a restart of the phone
 - [ ] Nothing here depends on JavaScript running while the app is in the background
 - [ ] Whenever JavaScript runs (at launch, on return to the foreground, or in the background if iOS allows it), the stored changes are taken and passed to the listening store, each with its own time
+- [ ] The player can give a listening change the time it was made. `ListeningStore.update` already takes `changedAt`, but `SaveListeningState` and `takenFromQueue` (`src/services.ts`) have no way to pass one. Ticket 11 needs this too
 - [ ] A change is removed from the phone only once the listening store has it; one taken twice does no harm
 - [ ] A stored change older than one made on another device loses to it, and a newer one wins, as ADR 1 says
 - [ ] With no network, the changes wait in the listening store and are sent when it returns, as now

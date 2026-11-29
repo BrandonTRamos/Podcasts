@@ -17,6 +17,6 @@
 - [ ] Headphone and Bluetooth buttons play and pause
 - [ ] All of these work with the phone locked for long enough that JavaScript is paused
 - [ ] What was done from the lock screen shows in the app on return
-- [ ] An episode paused for ten minutes with the phone locked plays on at once from the lock screen
+- [ ] An episode paused for ten minutes or more in normal use plays on at once from the lock screen. The phone doesn't have to be left alone for that time
 - [ ] Tests drive the whole app over the fake native bridge: what is playing and the skip intervals reach native code, and a control used on the lock screen shows on screen
 - [ ] On the phone: each control works from the lock screen and from headphones. Result recorded under `## Comments`

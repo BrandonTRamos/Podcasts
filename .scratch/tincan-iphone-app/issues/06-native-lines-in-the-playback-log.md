@@ -19,4 +19,4 @@
 - [ ] The log is read and copied from Settings exactly as now, and keeps its current limit on size
 - [ ] The web app's log is unchanged
 - [ ] Tests drive the whole app over the fake native bridge: lines native code reports appear in Settings in order
-- [ ] On the phone: after a few minutes locked, the copied log holds lines from the locked stretch. Result recorded under `## Comments`
+- [ ] On the phone: after about two minutes locked, the copied log holds lines from the locked stretch. Result recorded under `## Comments`

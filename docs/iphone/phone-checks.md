@@ -8,13 +8,13 @@ For any ticket with a step on the iPhone. Also follow "Guiding the owner" in `do
 2. Ask the owner to start the build: Actions → [iPhone release](https://github.com/BrandonTRamos/Podcasts/actions/workflows/iphone-release.yml) → **Run workflow** → change **Branch: main** to the ticket's branch → the green button. It is easy to leave it on `main`: that happened the first time.
 3. Check it yourself, with `gh run list --workflow iphone-release.yml`: the run's branch must be the ticket's, and its commit the latest. Then watch it. The first four took 3 to 4½ minutes, and TestFlight then offered build 5.1 within about 2 more. A build from `main` takes longer when it has to wait for the Amplify deploy.
 4. The build number is `<run number>.<attempt>`, such as `5.1`. Ask the owner to update only when TestFlight shows that number. If it shows another, the right one may still be processing, or be under Previous Builds. TestFlight can show a newer build than the one installed.
-5. **Automatic Updates** (TestFlight → TinCan's page → App Information) must be off during a check, or a build from `main` can replace the test one. It was turned off on 2026-11-29 for ticket 02, and at the time of writing it had not been turned back on. So ask first. Ask for it back on only when no check is left and the work is on `main`.
+5. **Automatic Updates** (TestFlight → TinCan's page → App Information) must be off during a check, or a build from `main` can replace the test one. It was turned off on 2026-11-29 for ticket 02, and at the time of writing it had not been turned back on. So ask first. Once a ticket's pull request has merged, ask for it back on, and for it off again before the next ticket's build. Ticket 16 needs it on for one of its checks.
 
 Never ask the owner to delete TinCan: that deletes what the app has stored. In TestFlight the app is called "TinCan Podcasts BR", as "TinCan" was taken. On the home screen it is TinCan.
 
 ## Run the check
 
-- **About two minutes locked is the most to ask for.** An hour locked was planned for ticket 02, and the owner turned it down. Don't plan it again. Longer listening is tried in normal use, and a problem found there is dealt with then.
+- **About two minutes locked is the most to ask for.** An hour locked was planned for ticket 02, and the owner turned it down. Don't plan it again. Longer listening and long pauses are tried in normal use, with the phone free to use, and a problem found there is dealt with then.
 - Face ID can unlock the phone at a glance, even while it is being locked. Ask the owner to point the screen away while locking it, then leave it face down. Face ID can stay on.
 - Do Not Disturb doesn't silence alarms.
 - With the phone in airplane mode, the owner may not be able to reach you. Give those steps all together, and the timed ones too.

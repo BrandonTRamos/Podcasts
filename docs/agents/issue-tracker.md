@@ -22,8 +22,9 @@ Read the file at the referenced path. The user will normally pass the path or th
 
 Each ticket carries a `**Status:**` line and a `**Blocked by:**` line.
 
-- **Next ticket**: scan `.scratch/<feature-slug>/issues/` and take the lowest-numbered file whose status is `ready-for-agent` and whose blockers all have status `done`. If several features have open tickets and the user named none, ask which.
+- **Next ticket**: scan `.scratch/<feature-slug>/issues/` and take the lowest-numbered file whose status is `ready-for-agent` and whose blockers all have status `done`. If several features have such tickets and the user named none, ask which.
 - **Read state from `origin/main`**: a ticket counts as done only when `done` is on `origin/main`, which means its pull request has merged.
+- **Already started?** Run `git fetch` first. A ticket waiting for its pull request to merge is still `ready-for-agent` on `origin/main`. So look for an open pull request, or a local or remote branch, named **exactly** `ticket/<NN>-<slug>`, with the slug from the ticket's file name. A number alone proves nothing: earlier features left branches such as `ticket/05-resume-position-and-played-state`. If there is one, read its ticket file and pull request, and carry on from there. If it is only waiting for the owner, say what for. Don't start the ticket again, and don't start the next one unless the owner asks.
 - **One ticket per session**: implement that ticket only, then stop. Do not start the following one.
 - **Skip `ready-for-human` tickets**: they need the owner. Say when one has become unblocked.
 - **If none qualifies**: say so and list what is blocking the remaining tickets. Do not pick a blocked one.
