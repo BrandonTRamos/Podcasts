@@ -51,7 +51,7 @@ async function launch(data: FakeDataApi, native = new FakeNativeBridge(), device
   const { unmount } = render(<App services={services} />)
   const user = userEvent.setup()
   await openShow(user)
-  return { native, audio: native.audio, player: services.player, device, user, unmount }
+  return { native, audio: native.audio, player: services.player, log: services.device.playbackLog, device, user, unmount }
 }
 
 async function openShow(user: User) {
@@ -180,7 +180,9 @@ describe('the controls', () => {
     await press(app.user, 'Pause')
 
     expect(await screen.findByRole('button', { name: 'Pause' })).toBeInTheDocument()
-    expect(app.device.playbackLog.lines().join('\n')).toContain('native pause not done')
+    const log = app.log.lines().join('\n')
+    expect(log).toContain('native pause not done: UNAVAILABLE')
+    expect(log).not.toContain('media.example.com')
     // It is still heard from after that.
     await act(async () => app.audio.pauseByItself(760))
     expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument()
@@ -242,7 +244,7 @@ describe('what the screens show', () => {
 
     expect(within(miniPlayer()).getByRole('alert')).toHaveTextContent('Couldn’t load this episode from the publisher')
     expect(app.data.stateWrites()).toEqual([{ positionSeconds: 750 }])
-    expect(app.device.playbackLog.lines().join('\n')).toContain('player failed at 750.0: NSURLErrorDomain -1100')
+    expect(app.log.lines().join('\n')).toContain('player failed at 750.0: NSURLErrorDomain -1100')
 
     await tap(app.user, first.title)
     expect(app.audio.loaded).toMatchObject({ status: 'waiting', position: 750 })
@@ -473,7 +475,7 @@ describe('a page loaded again by iOS', () => {
     expect(screen.getByText('45:12')).toBeInTheDocument()
     expect(next.audio.calls.slice(calls)).not.toContain('load')
     expect(next.audio.calls.slice(calls)).not.toContain('stop')
-    expect(next.device.playbackLog.lines().join('\n')).toContain('player joined native audio, playing at 900.0')
+    expect(next.log.lines().join('\n')).toContain('player joined native audio, playing at 900.0')
 
     await press(next.user, 'Pause')
     expect(next.audio.loaded).toMatchObject({ status: 'paused', position: 900 })

@@ -6,6 +6,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
+        PlaybackLog.shared.connected(scene: session.persistentIdentifier)
 
         // The app's one web view. There is no Main.storyboard: with one named in
         // Info.plist as well, iOS makes a second controller on every launch

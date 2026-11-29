@@ -3,7 +3,7 @@ import Network
 import UIKit
 
 /// Plays one episode at a time, streamed or stored on the phone, with Apple's
-/// queue player, and records everything that happens. It never waits for
+/// queue player, and writes what happens in the playback log. It never waits for
 /// JavaScript: what must happen while the phone is locked happens here.
 ///
 /// An episode stays loaded at its end. Native code doesn't have the upcoming
@@ -11,7 +11,8 @@ import UIKit
 ///
 /// What can be told without Apple's audio classes is decided elsewhere, where
 /// it is unit tested: where the episode is (`Place`), and what to do when its
-/// file fails (`Recovery`, `Failure`).
+/// file fails (`Recovery`, `Failure`), and which changes are worth a line in
+/// the log (`PlaybackEvents`).
 @MainActor
 final class QueuePlayer {
     struct Item {
@@ -30,6 +31,7 @@ final class QueuePlayer {
 
     private struct Loaded {
         let item: Item
+        let since: Date
         /// Its file, or nil while there is none: it has failed, and not been loaded afresh since.
         var file: AVPlayerItem?
         /// The file may start: it is where the episode is.
@@ -47,13 +49,15 @@ final class QueuePlayer {
         var duration: Double?
         var savedPosition: Double
         var failure: Failure?
+        /// The last that its line in the log gave.
+        var networkError: String?
         /// When the player last paused with nobody here asking it to.
         var pausedItself: Date?
     }
 
     static let speeds: ClosedRange<Float> = 0.5...3
 
-    /// How often to record what is playing.
+    /// How often to keep where it is while it plays, for the log to say if this run ends without a word.
     private static let tickSeconds = 10
     /// How often to look at the position while playing, in seconds of the episode.
     private static let positionSeconds = 0.5
@@ -66,14 +70,16 @@ final class QueuePlayer {
     var onChange: (@MainActor () -> Void)?
 
     private let player = AVQueuePlayer()
-    private let records: AudioRecords
+    private let log: PlaybackLog
     private let observers = Observers()
     private let network = NWPathMonitor()
-    private lazy var session = AudioSession { [weak self] what, at, details in
-        self?.record(what, at: at, details)
+    private lazy var session: AudioSession = AudioSession { [weak self] what, at, details in
+        guard let self else { return }
+        self.record(what, at: at, details + self.session.details)
     }
     private lazy var lockScreen = LockScreen { [weak self] control in self?.use(control) }
     private var loaded: Loaded?
+    private var events = PlaybackEvents()
     private var speed: Float = 1
     /// How many seconds the lock screen's skip buttons move by. JavaScript gives the listener's own as it starts.
     private var skips = (back: 15.0, forward: 30.0)
@@ -91,14 +97,14 @@ final class QueuePlayer {
     private var willTellOfChange = false
     private var backgroundTime = UIBackgroundTaskIdentifier.invalid
 
-    init(records: AudioRecords) {
-        self.records = records
+    init(log: PlaybackLog) {
+        self.log = log
         // Left loaded at its end, for JavaScript to see, and to be played again.
         player.actionAtItemEnd = .pause
         do {
             try session.setUp()
         } catch {
-            record("session not set up", ["error": String(describing: error)])
+            record("session not set up", ["error": .failure(Failure(error))])
         }
         observePlayer()
         observeFiles()
@@ -114,15 +120,20 @@ final class QueuePlayer {
     /// Loads the episode in place of whatever is loaded, at this position.
     func load(_ item: Item, at position: Double, play: Bool) {
         let place = position.isFinite ? max(position, 0) : 0
-        loaded = Loaded(item: item, place: Place(at: place), savedPosition: place)
-        record("load", ["at": rounded(place), "from": item.url?.isFileURL == true ? "stored" : "remote"])
+        // Where the one that this takes the place of had got to.
+        if loaded != nil { record("replaced") }
+        events.stopped()
+        let now = Date()
+        log.loaded(item.id, at: now)
+        loaded = Loaded(item: item, since: now, place: Place(at: place), savedPosition: place)
+        record("loading", ["from": item.url?.isFileURL == true ? "stored" : "stream"])
         loadFile()
         if play { self.play(by: "app") }
         changed()
     }
 
-    func play(by source: String) {
-        record("play", ["by": source])
+    func play(by source: StaticString) {
+        record("asked to play", ["by": .word(source)])
         guard loaded != nil else { return }
         // Before anything that takes time: played from the lock screen, the app may have been suspended until now.
         askForBackgroundTime()
@@ -131,7 +142,7 @@ final class QueuePlayer {
             record("session activated")
         } catch {
             loaded?.failure = Failure(error)
-            record("session not activated", ["error": String(describing: error)])
+            record("session not activated", ["error": .failure(Failure(error))])
             changed()
             return
         }
@@ -150,8 +161,8 @@ final class QueuePlayer {
         changed()
     }
 
-    func pause(by source: String) {
-        record("pause", ["by": source])
+    func pause(by source: StaticString) {
+        record("asked to pause", ["by": .word(source)])
         guard loaded != nil, loaded?.hasFailed == false else { return }
         loaded?.isWanted = false
         // Asked for now, so a failure just after it is not one while it played.
@@ -164,7 +175,7 @@ final class QueuePlayer {
     /// A control was used on the lock screen or in Control Center, or a button on headphones or another accessory.
     /// Which of those can't be told.
     private func use(_ control: LockScreen.Control) {
-        record("remote control", ["control": String(describing: control)])
+        record("remote control", control.details)
         switch control {
         case .play:
             play(by: "remote")
@@ -196,7 +207,6 @@ final class QueuePlayer {
         player.defaultRate = speed
         // Giving a paused player a rate would play it.
         if loaded?.isTold == true, player.rate != 0 { player.rate = speed }
-        record("speed", ["speed": rounded(speed)])
         changed()
     }
 
@@ -204,21 +214,23 @@ final class QueuePlayer {
         guard back.isFinite, back > 0, forward.isFinite, forward > 0 else { return }
         skips = (back, forward)
         lockScreen.setSkips(back: back, forward: forward)
-        record("skips", ["back": rounded(back), "forward": rounded(forward)])
+        record("skips", ["back": .seconds(back), "forward": .seconds(forward)])
     }
 
     func seek(to seconds: Double) {
         guard loaded != nil, seconds.isFinite else { return }
-        record("seek", ["to": rounded(seconds)])
+        events.moved()
         move(to: max(seconds, 0))
         changed()
     }
 
     func stop() {
-        record("stop")
+        record("stopped")
+        events.stopped()
         cancelRetry()
         removeFile()
         loaded = nil
+        log.loaded(nil, at: Date())
         changed()
     }
 
@@ -339,7 +351,7 @@ final class QueuePlayer {
     private func moved(_ file: AVPlayerItem, _ move: Int, finished: Bool) {
         // The file has been replaced, or another move is still to be made.
         guard file === loaded?.file, loaded?.place.arrived(move) == true else { return }
-        record("seeked", ["finished": finished])
+        record("moved", ["finished": .flag(finished)])
         loaded?.isInPlace = true
         startIfAble()
         changed()
@@ -351,7 +363,9 @@ final class QueuePlayer {
         case .readyToPlay:
             loaded?.recovery.becameReady()
             // Without these, Apple promises only 1x to 2x.
-            record("ready", at: at, ["above2x": file.canPlayFastForward, "below1x": file.canPlaySlowForward])
+            record("ready", at: at, [
+                "above2x": .flag(file.canPlayFastForward), "below1x": .flag(file.canPlaySlowForward)
+            ])
             durationChanged(file)
             if loaded?.isInPlace == false { move(to: position) }
             changed()
@@ -374,6 +388,7 @@ final class QueuePlayer {
         // Moved from its end meanwhile, it has not ended.
         guard file === loaded?.file, loaded?.place.isMoving == false else { return }
         record("ended", at: at)
+        events.stopped()
         stopFile()
         loaded?.isWanted = false
         loaded?.isAtEnd = true
@@ -393,26 +408,30 @@ final class QueuePlayer {
         removeFile()
         let step = self.loaded?.recovery.failed(wanted: isWanted, network: isNetwork)
         self.loaded?.failure = failure
-        record("file failed", at: at, [
-            "error": error.map { String(describing: $0) } ?? "No reason given", "next": String(describing: step)
-        ])
+        var details: LogDetails = ["error": .failure(failure), "online": .flag(isOnline)]
+        var isTryingAgain = false
         switch step {
         case .tryAgain(let seconds):
+            isTryingAgain = true
+            details.add("again-in", .seconds(seconds))
             self.loaded?.isWanted = true
             retry = after(seconds) { $0.tryAgain() }
         case .giveUp:
+            details.add("again-in", "never")
             self.loaded?.isWanted = false
             self.loaded?.hasFailed = true
         case .whenPlayed, nil:
+            details.add("again-in", "when-played")
             self.loaded?.isWanted = false
         }
+        if events.failed(isTryingAgain: isTryingAgain, at: at) { record("failed", at: at, details) }
         changed()
     }
 
     /// Loads the file afresh and plays it on, without waiting any longer.
     private func tryAgain() {
         guard loaded?.isWanted == true else { return }
-        record("trying again")
+        if events.retried(at: Date()) { record("trying again") }
         loadFile()
         startIfAble()
         changed()
@@ -441,7 +460,7 @@ final class QueuePlayer {
         stuck = nil
         // With no network there is nothing to load from: it is looked at again when the network is back.
         if isOnline, status == "waiting", retry == nil {
-            record("stuck")
+            if events.retried(at: Date()) { record("stuck, so loading again") }
             loaded?.recovery.wasStuck()
             loadFile()
             startIfAble()
@@ -474,16 +493,23 @@ final class QueuePlayer {
                 let at = Date()
                 DispatchQueue.main.async { self?.playerStatusChanged(at: at) }
             },
+            // It can come after the status.
+            player.observe(\.reasonForWaitingToPlay) { [weak self] _, _ in
+                let at = Date()
+                DispatchQueue.main.async { self?.noteStatus(at: at) }
+            },
             player.observe(\.status) { [weak self] player, _ in
-                let error = player.error
-                DispatchQueue.main.async {
-                    if let error { self?.record("player failed", ["error": String(describing: error)]) }
-                }
+                let at = Date()
+                guard let error = player.error else { return }
+                let failure = Failure(error)
+                DispatchQueue.main.async { self?.record("player failed", at: at, ["error": .failure(failure)]) }
             }
         ]
         observers.observe(AVPlayer.rateDidChangeNotification, of: player) { [weak self] notification, at in
             let reason = notification.userInfo?[AVPlayer.rateDidChangeReasonKey] as? String
-            self?.record("rate", at: at, ["why": reason ?? ""])
+            // The app's own changes have lines already. Of the rest, this can be the only sign.
+            guard let reason, reason != AVPlayer.RateDidChangeReason.setRateCalled.rawValue else { return }
+            self?.record("rate changed", at: at, ["why": .name(reason)])
         }
         let interval = CMTime(seconds: Self.positionSeconds, preferredTimescale: 1000)
         positionObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
@@ -495,7 +521,6 @@ final class QueuePlayer {
         let status = player.timeControlStatus
         guard status != lastStatus else { return }
         lastStatus = status
-        record("status", at: at)
         // Nobody here asked for this, as they would not have left it told to play: a call, say, or lost headphones.
         // A failed file can look the same at first (`pauseBeforeFailure`). The rate is looked at too, as `play()` sets
         // it at once, and the status may still be the one from before.
@@ -503,9 +528,37 @@ final class QueuePlayer {
             loaded?.pausedItself = at
             loaded?.isWanted = false
             stopFile()
-            record("paused by iOS", at: at)
         }
-        changed()
+        changed(at: at)
+    }
+
+    /// Writes a line if the episode now plays, or no longer does, and keeps what it is doing for the next launch.
+    private func noteStatus(at date: Date) {
+        // It can be told late of a change to the episode before. Its status is the loaded one's all the same.
+        let at = max(date, loaded?.since ?? date)
+        let status = PlaybackStatus(rawValue: status) ?? .paused
+        let isOutOfAudio = player.reasonForWaitingToPlay == .toMinimizeStalls
+        record(events.changed(to: status, isOutOfAudio: isOutOfAudio, at: at), at: at)
+        log.playback(status, at: loaded.map { _ in position })
+    }
+
+    private func record(_ event: PlaybackEvents.Event?, at: Date) {
+        switch event {
+        case .started:
+            let details: LogDetails = ["speed": .number(Double(speed))]
+            record("playing", at: at, details + session.details)
+        case .paused:
+            record("paused", at: at, ["asked": .flag(loaded?.pausedItself == nil)])
+        case .stalled:
+            let buffered: LogValue = loaded?.file.map { LogValue.seconds(self.buffered($0)) } ?? "unknown"
+            record("stalled", at: at, [
+                "buffered": buffered, "speed": .number(Double(speed)), "online": .flag(isOnline)
+            ])
+        case .recovered(let seconds, let retries):
+            record("recovered", at: at, ["after": .seconds(seconds), "retries": .whole(retries)])
+        case nil:
+            break
+        }
     }
 
     private func played(to seconds: Double) {
@@ -514,6 +567,8 @@ final class QueuePlayer {
         // Read first: the next line can't look at what it is changing.
         let position = position
         loaded?.recovery.played(to: position)
+        let now = Date()
+        record(events.played(to: position, at: now), at: now)
         if let nowPlaying { lockScreen.played(to: nowPlaying) }
         tellOfChange()
     }
@@ -529,16 +584,25 @@ final class QueuePlayer {
         }
         observers.observe(AVPlayerItem.playbackStalledNotification) { [weak self] notification, at in
             guard let file = notification.object as? AVPlayerItem, file === self?.loaded?.file else { return }
-            self?.record("stalled", at: at)
+            guard let self else { return }
+            self.record(self.events.stalled(at: at), at: at)
         }
         observers.observe(AVPlayerItem.newErrorLogEntryNotification) { [weak self] notification, at in
             guard let file = notification.object as? AVPlayerItem, file === self?.loaded?.file else { return }
             file.fetchErrorLog { log in
                 guard let entry = log?.events.last else { return }
-                let error = "\(entry.errorDomain) \(entry.errorStatusCode) \(entry.errorComment ?? "")"
-                DispatchQueue.main.async { self?.record("network error", at: at, ["error": error]) }
+                // Its comment and address are never looked at. This may not be the entry that this was told of.
+                let failure = Failure(NSError(domain: entry.errorDomain, code: entry.errorStatusCode))
+                DispatchQueue.main.async { self?.networkError(failure, in: file, at: at) }
             }
         }
+    }
+
+    /// Once for each that differs from the one before, as they can come often.
+    private func networkError(_ failure: Failure, in file: AVPlayerItem, at: Date) {
+        guard file === loaded?.file, failure.summary != loaded?.networkError else { return }
+        loaded?.networkError = failure.summary
+        record("network error", at: at, ["error": .failure(failure)])
     }
 
     private func startTicks() {
@@ -547,7 +611,7 @@ final class QueuePlayer {
         timer.setEventHandler { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.player.timeControlStatus != .paused else { return }
-                self.record("tick")
+                self.noteStatus(at: Date())
             }
         }
         timer.resume()
@@ -570,7 +634,8 @@ final class QueuePlayer {
     }
 
     /// Whatever may follow from the state having changed.
-    private func changed() {
+    private func changed(at: Date = Date()) {
+        noteStatus(at: at)
         // Before the app can be suspended.
         if status == "waiting" { askForBackgroundTime() } else { endBackgroundTime() }
         watchForStuck()
@@ -638,37 +703,10 @@ final class QueuePlayer {
         return seconds.isFinite ? seconds : 0
     }
 
-    private func record(_ what: String, at: Date = Date(), _ details: [String: Any] = [:]) {
-        var record: [String: Any] = [
-            "status": player.timeControlStatus.name,
-            "rate": rounded(player.rate),
-            "app": UIApplication.shared.applicationState.name,
-            "locked": !UIApplication.shared.isProtectedDataAvailable
-        ]
-        if let reason = player.reasonForWaitingToPlay { record["reason"] = reason.rawValue }
-        if let loaded {
-            record["item"] = loaded.item.id
-            record["position"] = rounded(position)
-            if let duration = loaded.duration { record["duration"] = rounded(duration) }
-            if let file = loaded.file { record["buffered"] = rounded(buffered(file)) }
-        }
-        record.merge(session.details) { _, detail in detail }
-        records.write(what, at: at, record.merging(details) { _, detail in detail })
-    }
-}
-
-/// To two decimal places, and written that way in JSON. Zero for what JSON can't hold.
-func rounded(_ value: some BinaryFloatingPoint & CVarArg) -> NSDecimalNumber {
-    value.isFinite ? NSDecimalNumber(string: String(format: "%.2f", Double(value))) : .zero
-}
-
-private extension AVPlayer.TimeControlStatus {
-    var name: String {
-        switch self {
-        case .paused: "paused"
-        case .waitingToPlayAtSpecifiedRate: "waiting"
-        case .playing: "playing"
-        @unknown default: "unknown"
-        }
+    private func record(_ what: StaticString, at: Date = Date(), _ details: LogDetails = [:]) {
+        var all: LogDetails = [:]
+        // The log names the episode that was loaded then. This is where the one loaded now is.
+        if let loaded, at >= loaded.since { all.add("t", .seconds(position)) }
+        log.record(what, at: at, all + details)
     }
 }

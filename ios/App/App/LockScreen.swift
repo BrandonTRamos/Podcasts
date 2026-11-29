@@ -19,6 +19,18 @@ final class LockScreen {
         case skipForward(offered: Double)
         /// The scrubber was moved here, in seconds.
         case seek(to: Double)
+
+        /// What its line in the playback log says.
+        var details: LogDetails {
+            switch self {
+            case .play: return ["control": "play"]
+            case .pause: return ["control": "pause"]
+            case .togglePlayPause: return ["control": "toggle"]
+            case .skipBack(let offered): return ["control": "skip-back", "offered": .seconds(offered)]
+            case .skipForward(let offered): return ["control": "skip-forward", "offered": .seconds(offered)]
+            case .seek(let seconds): return ["control": "seek", "to": .seconds(seconds)]
+            }
+        }
     }
 
     private let center = MPRemoteCommandCenter.shared()

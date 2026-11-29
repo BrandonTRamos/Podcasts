@@ -1,9 +1,11 @@
 import { amplifyServices, onLatestFailed } from './amplifyServices'
 import { browserDevice } from './device'
 import { createWebDownloads } from './downloads'
+import { createIphoneLog } from './iphoneLog'
 import { createIphonePlayer } from './iphonePlayer'
 import { recordLatestFailures, recordLatestLoads } from './latestLog'
 import { capacitorBridge } from './native/capacitorBridge'
+import { localStorageText } from './playbackLog'
 import type { Services } from './services'
 
 /** Forgets what ticket 02's audio test screen kept in web storage, addresses among it. */
@@ -23,8 +25,8 @@ function forgetAudioTest() {
 export function iphoneServices(): Services {
   forgetAudioTest()
   const bridge = capacitorBridge()
-  const device = browserDevice()
-  const log = device.playbackLog
+  const log = createIphoneLog(bridge.log, localStorageText('tincan.playbackLog'))
+  const device = { ...browserDevice(), playbackLog: log }
   // Native audio can outlast the page. This is how the log shows that the page was loaded again beside it.
   log.record(`page loaded ${navigator.userAgent}`)
   onLatestFailed(recordLatestFailures(log))

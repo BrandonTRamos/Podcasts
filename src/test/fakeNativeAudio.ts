@@ -23,7 +23,8 @@ export class FakeNativeAudio {
       this.calls.push(name)
       if (this.#failNext === name) {
         this.#failNext = null
-        throw new Error('Not done')
+        // Whatever an error says, an address among it, must stay out of the log.
+        throw Object.assign(new Error('Not done: https://media.example.com/ep1.mp3'), { code: 'UNAVAILABLE' })
       }
       this.#command = id
       act()

@@ -41,6 +41,7 @@ import {
 } from '../services'
 import { createWebDownloads } from '../downloads'
 import { isInProgress, newestFirst } from '../episodes'
+import { createIphoneLog } from '../iphoneLog'
 import { createIphonePlayer } from '../iphonePlayer'
 import { createPlaybackLog, memoryText } from '../playbackLog'
 import { createWebPlayer } from '../player'
@@ -1267,7 +1268,9 @@ export class FakeDeviceStorage implements DeviceStorage {
 export class FakeDevice implements BrowserDevice {
   readonly files = new FakeDeviceFiles()
   readonly storage = new FakeDeviceStorage()
-  readonly playbackLog = createPlaybackLog(memoryText())
+  /** What the playback log keeps between launches, whichever client's it is. */
+  readonly logText = memoryText()
+  readonly playbackLog = createPlaybackLog(this.logText)
   readonly network = new FakeNetwork()
   readonly fetch: Fetch = (url, init) => this.network.fetch(url, init)
   /** How many times the app asked for persistent storage. */
@@ -1402,14 +1405,15 @@ export function fakeIphoneServices({
   auth: AuthService
   data: DataApi
   native?: FakeNativeBridge
-  device?: BrowserDevice
+  device?: FakeDevice
 }): Services {
   const bridge = native.openPage()
+  const playbackLog = createIphoneLog(bridge.log, device.logText)
   return {
     auth,
     data,
-    player: createIphonePlayer(bridge.audio, device.playbackLog),
-    device,
+    player: createIphonePlayer(bridge.audio, playbackLog),
+    device: { ...device, playbackLog },
     downloads: createWebDownloads(device, data),
   }
 }

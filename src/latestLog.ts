@@ -7,7 +7,7 @@ const REASON_LENGTH = 500
 const BEHIND = ['underlyingError', 'originalError', 'cause'] as const
 
 /** Addresses may hold a listener's own key, and the log is copied out to be read. */
-function withoutPrivate(text: string): string {
+export function withoutPrivate(text: string): string {
   return text
     .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[address]')
     .replace(/[^\s@"]+@[^\s@"]+\.[^\s@"]+/g, '[email]')
