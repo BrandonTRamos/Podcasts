@@ -65,8 +65,8 @@ export interface ListeningStore {
   enqueue(episode: Episode, where: QueuePlace): void
   /** Moves a queued episode to this place in the queue, counting from 0. */
   moveInQueue(episodeId: string, index: number): void
-  /** Takes the episode off the queue, if it is on it. `changedAt` is as in `update`. */
-  dequeue(episodeId: string, changedAt?: string): void
+  /** Takes the episode off the queue, if it is on it. */
+  dequeue(episodeId: string): void
   /**
    * Drops everything held for the podcast's episodes, queue places included,
    * once it has been unsubscribed from. Later changes to them, and saves of
@@ -297,9 +297,9 @@ export function createListeningStore(
     renumbered.forEach((each, i) => placeInQueue(each, i + 1))
   }
 
-  function dequeue(episodeId: string, changedAt?: string) {
+  function dequeue(episodeId: string) {
     const state = get(episodeId)
-    if (state && state.queueOrder !== null) update(episodeId, state.podcastId, { queueOrder: null }, changedAt)
+    if (state && state.queueOrder !== null) update(episodeId, state.podcastId, { queueOrder: null })
   }
 
   return {
