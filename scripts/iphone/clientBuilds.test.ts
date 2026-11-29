@@ -54,6 +54,11 @@ describe('the iPhone app', () => {
   it('never looks for a new version', () => {
     expect(ASKS_FOR_DEPLOYED_PAGE.test(iphone.scripts)).toBe(false)
   })
+
+  // Ticket 02's test screen: to remove it, see src/audioSpike/.
+  it('has the audio test screen', () => {
+    expect(iphone.scripts.includes('audio-test')).toBe(true)
+  })
 })
 
 describe('the web app', () => {
@@ -69,5 +74,10 @@ describe('the web app', () => {
     expect(web.page).toContain('name="apple-mobile-web-app-capable"')
     expect(web.scripts.includes('/sw.js')).toBe(true)
     expect(ASKS_FOR_DEPLOYED_PAGE.test(web.scripts)).toBe(true)
+  })
+
+  it('has no audio test screen, and nothing that calls native code', () => {
+    expect(web.scripts.includes('audio-test')).toBe(false)
+    expect(web.scripts.includes('Capacitor')).toBe(false)
   })
 })

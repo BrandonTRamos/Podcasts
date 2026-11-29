@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks a built App.app, on macOS: that it is TinCan, for iPhone only, from
-# iOS 27, with the icon and the web code in it and no service worker.
+# iOS 27, with the icon, background audio and the web code, and no service worker.
 #
 #   scripts/iphone/check-app.sh path/to/App.app
 set -euo pipefail
@@ -31,4 +31,5 @@ same 'the page' present "$(has public/index.html)"
 same 'the shell configuration' present "$(has capacitor.config.json)"
 same 'the service worker' absent "$(has public/sw.js)"
 same 'the web app manifest' absent "$(has public/manifest.webmanifest)"
+same 'the first background mode' audio "$(info UIBackgroundModes.0)"
 exit "$failed"

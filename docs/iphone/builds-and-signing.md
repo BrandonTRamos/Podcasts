@@ -1,0 +1,58 @@
+# Runners, signing and upload (ticket 01, checked 2026-11-28)
+
+**All of this now works with Apple** (2026-11-29). Ticket 01's comments have the runs: signed builds 2.1 to 5.1, from `main` by hand, from a push to `main` and from a `ticket/*` branch. All of them were uploaded, and 2.1 and 5.1 were installed. The certificate and profile expire on 2027-11-29. Where something below says it was not tried with Apple, it was written before that.
+
+- An Apple Distribution certificate has critical extensions that OpenSSL doesn't know, so `openssl verify` needs `-ignore_critical` (`scripts/iphone/setup.sh`).
+- If no browser is open, `setup.sh` can stop after opening a link, until the browser it started is closed. Open the browser first.
+- A build waits only if the backend's inputs, the web build or the live page differ. One after a push that changes none of them goes ahead at once. A build that has to wait has not been seen yet, and nor has a scheduled one (ticket 01).
+
+## macOS runners
+- Use **`xcode-27`**: arm64, macOS 27, generally available since 2026-10-15. It is a standard runner. https://github.blog/changelog/2026-10-15-xcode-27-runner-image-generally-available
+- `macos-latest` and `macos-26` stop at Xcode 26.6 and the iOS 26.5 SDK. They can't build for iOS 27.
+- Image 20261123.0387: Xcode 27.0, **27.1 (default)** and 27.2, with the iOS 27.0, 27.1 and 27.2 SDKs. It also has iOS simulators. https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md
+- Older Xcodes are removed over time, so nothing pins one (a pin would break the scheduled build one day).
+- Simulator trouble reported on this image: https://github.com/actions/runner-images/issues/15334 and /15000 (the iOS 27.1 runtime has only the iPhone Duo: use 27.0 or 27.2).
+
+## Signing without a Mac
+- `openssl` makes an RSA 2048 key and a signing request. Apple's portal turns that into an Apple Distribution certificate. Community guides on Linux report that it works (https://gist.github.com/jcward/d08b33fc3e6c5f90c18437956e5ccc35). Apple's page describes only Keychain Access. **It worked for the owner.**
+- Only the Account Holder or an Admin can make a distribution certificate. An individual member is the Account Holder: https://developer.apple.com/help/account/certificates/certificates-overview
+- Profile type: App Store Connect. It holds exactly one certificate: https://developer.apple.com/help/account/provisioning-profiles/create-an-app-store-provisioning-profile
+- Manual signing. Team and profile reach only the App target, through `TINCAN_TEAM_ID` and `TINCAN_PROVISIONING_PROFILE`, which `project.pbxproj` refers to. Passing Xcode's own setting names on the command line applies them to the Swift packages too, which can't have a profile.
+- Capabilities that need an entitlement (the keychain sharing group, for example) may need to be turned on for the bundle ID, and then a new profile. An app's own default keychain access and `UIBackgroundModes` don't.
+- Keychain on the runner: on this image, unlocking one with a non-empty password fails. An empty password works: https://github.com/actions/runner-images/issues/14837
+
+## Upload
+- A team API key with the **Developer** role is enough to upload. Apple lists Account Holder, Admin, App Manager and Developer, and supports altool, Transporter and Xcode: https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds
+- Creating the key (its file can be downloaded only once): https://developer.apple.com/documentation/appstoreconnectapi/creating-api-keys-for-app-store-connect-api
+- Uploads need Xcode 26 or later. No iOS 27 SDK rule had been announced: https://developer.apple.com/news/upcoming-requirements/
+- Automatic distribution in an internal group; builds last 90 days: https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers
+
+## GitHub
+- A job that names an environment that doesn't exist creates it, unprotected: https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments
+- Branch limits are matched against `GITHUB_REF`. On a pull request that is `refs/pull/N/merge`, so it never matches: https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments
+- Schedules in a public repo are turned off after 60 days with no repository activity: https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule
+- A pull-request run checks out the branch **merged with its base**, not the branch itself.
+
+## Production's configuration
+- The live bundle holds all of `amplify_outputs.json`. `scripts/iphone/productionOutputs.ts` reads it without running it.
+- Building commit fccd1d1 here with that configuration gave the live page and script byte for byte. An ubuntu runner matched the live page too.
+- Considered and not used: `ampx generate outputs` (needs AWS access); a copy in a GitHub variable (goes stale, silently, when the data model changes); publishing the file from `amplify.yml` (changes what the web app deploys).
+- The page matching is not enough: after a backend-only push the old page still matches. So the deploy publishes `deployed-commit.txt` (its commit and its page's SHA-256), and `scripts/iphone/deployed.ts` checks it against git. Tested with a stand-in for production, and Amplify publishes the file.
+- The CDN ignores the query string (measured 2026-11-28), so adding one doesn't get a fresh copy. Missing files answer 404 with the web app's page as the body.
+
+## Debugging Swift through the cloud (tickets 02 onwards)
+- The pull-request compile job runs `xcodebuild -quiet`, so its log is only warnings and errors.
+- Measured clean compile: 31 s and 36 s of `xcodebuild`. From the run being created to the compile job finishing, including the Linux job: 105 s and 113 s.
+- A deliberate error went red (exit code 65), and the log showed `SceneDelegate.swift:14:38: error: ...`.
+- Pushing again cancels the earlier run of `iphone.yml` on the same PR.
+- A signed build of a ticket branch (Actions → iPhone release → Run workflow) needs three things: the owner's setup finished, the workflow on `main`, and the workflow in the branch.
+
+## What the probe measured on `xcode-27` (2026-11-28, Xcode 27.1, Swift 6.4, OpenSSL 4.1.0)
+- **altool** 27.0.5: `--help` documents `--upload-app -f <file>` and `--upload-package <file>`, both without a deprecation note, with `--api-key`, `--api-issuer` and `--p8-file-path`. It doesn't list the older `--type` and `--file`. `--upload-package --wait` waits for Apple's processing. Uploads with `release.sh` work.
+- **exportArchive**: `method` accepts `app-store-connect`. `destination`, `signingStyle` and `manageAppVersionAndBuildNumber` are still there. Exporting works.
+- **Build settings**: the two TINCAN_ settings reach the App target (`DEVELOPMENT_TEAM`, `PROVISIONING_PROFILE_SPECIFIER`), and so does `CURRENT_PROJECT_VERSION=12.1`. With a made-up profile, `release.sh archive` stopped at "No profile for team", for the App project, with no complaint about a Swift package. The real profile works.
+- **.p12 files**: macOS 27 imported both OpenSSL's default encryption and the older SHA1/3DES. The setup script uses the older one, which is the one tested through `release.sh`.
+- **Apple's intermediate certificates**: the runner has two named "Apple Worldwide Developer Relations Certification Authority". The setup script also puts the right one in the .p12.
+- **Masking** works: the made-up team, profile and certificate names print as `***`.
+- **Simulator**: the Release build, with production's configuration, opened on an iOS 27 simulator and showed the sign-in screen. The home screen showed the tin-can icon and the name TinCan. Sign-in itself was not tried. The step (build, boot, launch and screenshots) took 6 min 13 s. A simulator can't show locked-screen behaviour.
+- **codesign through `release.sh certificate`** (empty keychain password, key partition list, search list) works without a prompt, and the signature verifies. It was a throwaway certificate whose authority was first trusted with `sudo security add-trusted-cert`. Without that trust, `codesign` gives `errSecInternalComponent`, which looks like a keychain problem but isn't one.

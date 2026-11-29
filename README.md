@@ -153,11 +153,24 @@ npm run sync:iphone    # the same, then copied into ios/ (works on Linux)
 - Sync writes `ios/App/CapApp-SPM/Package.swift`, which is committed: run `npm run sync:iphone` and commit the result after changing a Capacitor package or the minimum iOS version. Pull requests fail if it is out of date. The rest of what sync writes is git-ignored.
 - After adding an npm package with `npm install <package>`, run `npm run postinstall`, then check `npm ci` works. Naming a package makes npm drop lockfile entries that `npm ci`, CI and the Amplify deploy need, after the repair on install has already run.
 
+### Native code
+
+The Swift is in `ios/App/App/`, and only the cloud builds compile it.
+
+- `QueuePlayer.swift` plays a queue with Apple's queue player and moves on by itself. `AudioPlugin.swift` lets JavaScript call it. The app may play in the background (`UIBackgroundModes` in `Info.plist`).
+- `AudioRecords.swift` writes what the app and the player do, as it happens, to a file on the phone. JavaScript can't write records of its own, but the test screen gives the name of each check to record, and can clear the file (`AudioSpikePlugin.swift`). Normal use adds to the file too: each launch, and each time the app's state changes or the phone locks or unlocks. Nothing limits its size yet.
+- `TinCanViewController.swift` registers the plugins. Capacitor does not find ones in the app by itself.
+- A new Swift file is compiled only once `ios/App/App.xcodeproj/project.pbxproj` lists it, in four places. Copy what it has for `QueuePlayer.swift`, with new IDs.
+
+**Temporary**: the iPhone app has an **Audio test** button, which opens ticket 02's test screen. Its checks are done: the results are in `.scratch/tincan-iphone-app/issues/02-native-audio-spike.md` and ADR 2. Ticket 05 replaces the normal web player in the iPhone app with a native one, and removes the test screen. How to remove it is in `src/audioSpike/index.tsx`. The web app has none of it.
+
+Notes for agents, with what the owner's iPhone did and how to run a check on it, are in [`docs/iphone/`](docs/iphone/README.md).
+
 ### Builds
 
 | Workflow | Runs on | Does |
 | --- | --- | --- |
-| `iphone.yml` | every pull request | Compiles the app unsigned, and checks its name, bundle ID, device, minimum iOS, icon and contents. Uses no secrets and no environment. |
+| `iphone.yml` | every pull request | Compiles the app unsigned, and checks its name, bundle ID, device, minimum iOS, icon, background audio and contents. Uses no secrets and no environment. |
 | `iphone-release.yml` | push to `main`; the 1st and 15th of each month; by hand, from `main` or a `ticket/*` branch | Signs the app and uploads it to TestFlight. |
 | `iphone-web.yml` | called by both | Builds and syncs the web code on Linux, and hands the result over. |
 
@@ -179,7 +192,7 @@ npm run sync:iphone    # the same, then copied into ios/ (works on Linux)
 
 ### Setting up signed builds
 
-These steps are done by hand, once. They need an active Apple Developer Program membership, `gh` signed in as the repo's owner, and OpenSSL. The script walks through all of them, checks what it is given, and can be run again:
+These steps are done by hand, once. They need an active Apple Developer Program membership, `gh` signed in as the repo's owner, and OpenSSL. The script walks through all of them, checks what it is given, and can be run again. Open your browser before you start: if the script has to start it, it can wait until the browser is closed.
 
 ```sh
 scripts/iphone/setup.sh

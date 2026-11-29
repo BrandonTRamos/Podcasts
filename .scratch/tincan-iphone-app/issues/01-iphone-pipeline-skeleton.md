@@ -11,14 +11,14 @@
 - [x] The repo has a native iPhone project: name TinCan, bundle ID `com.brandontramos.tincan`, the tin-can icon, iPhone only, minimum iOS 27
 - [x] The iPhone build bundles the web code and leaves out the service worker, the home-screen install pieces and the new-version banner; the web build is unchanged
 - [x] Every pull request gets an unsigned compile-only iPhone build that uses no secrets, and a compile failure marks it red
-- [ ] A push to `main` produces a signed build and uploads it to TestFlight
-- [ ] The owner can start a signed build by hand from `main` or a `ticket/*` branch; nothing on `pull_request` can reach the secrets
+- [x] A push to `main` produces a signed build and uploads it to TestFlight
+- [x] The owner can start a signed build by hand from `main` or a `ticket/*` branch; nothing on `pull_request` can reach the secrets
 - [ ] A scheduled build keeps a TestFlight build inside the 90-day expiry
 - [x] Signing secrets are in the `iphone-release` environment, limited to `main` and `ticket/*`; nothing Apple-related is committed
 - [x] The owner installs the build from TestFlight on the iPhone, opens it, signs in and sees the library
 - [x] The web app's deploy still works and `npm run check` is green
-- [ ] The README records how the iPhone pipeline works, what was done by hand, and how to renew the certificate and key when they expire
-- [ ] Recorded under `## Comments`: whether the native project can be synced on Linux or only on the runner, how the certificate was made without a Mac, how long a clean build takes, and how long from push to installable on the phone
+- [x] The README records how the iPhone pipeline works, what was done by hand, and how to renew the certificate and key when they expire
+- [x] Recorded under `## Comments`: whether the native project can be synced on Linux or only on the runner, how the certificate was made without a Mac, how long a clean build takes, and how long from push to installable on the phone
 
 ## Comments
 
@@ -152,3 +152,19 @@ The owner did stages 1 to 9 of `scripts/iphone/setup.sh`. Stage 10 then stopped 
 That is under 8 minutes from start to installed. When it could first be installed wasn't recorded, so this is an upper limit. The owner opened it, signed in and saw the library.
 
 **Still to check**: steps 7 and 8, so a build started from a `ticket/*` branch, one started by a push to `main`, a scheduled one, and the two later kinds of push. The time from push to installable still has to be measured with a push.
+
+### 2026-11-29: a push to `main`, and builds started by hand
+
+Times are UTC.
+
+| Run | Started by | Build | Result |
+| --- | --- | --- | --- |
+| [#2](https://github.com/BrandonTRamos/Podcasts/actions/runs/46269476409) | Hand, `main` | 2.1 | Installed, as above |
+| [#3](https://github.com/BrandonTRamos/Podcasts/actions/runs/46270434239) | Merging #77 (`49ff691`) at 14:00:25 | 3.1 | Uploaded at 14:03:42. In TestFlight by 14:12, when the owner looked |
+| [#4](https://github.com/BrandonTRamos/Podcasts/actions/runs/46272023821) | Hand, `main` | 4.1 | Succeeded, and seen in TestFlight |
+| [#5](https://github.com/BrandonTRamos/Podcasts/actions/runs/46272118720) | Hand, `ticket/02-native-audio-spike`, at 14:18:43 | 5.1 | In TestFlight by 14:25:14. First opened at 14:25:33 |
+
+- **Push to installable**: under 12 minutes (run #3). The owner was away, so it may have been sooner. Run #5 took about 6 and a half minutes from its start.
+- **The wait for the deploy**: #77 changed nothing the web app or its backend uses. So run #3 went ahead while the live marker still named `307794b`, as designed. A build that has to wait has not been seen yet.
+- **The secrets**: `iphone-release.yml` has no `pull_request` trigger, and the setup script read back from GitHub that only `main` and `ticket/*` can use the environment. Nobody has tried to get round that.
+- **Still to check**: a scheduled build (the next is on 1 December), the rest of step 8, and the marker after the next deploy. The status stays `ready-for-human` until then. Ticket 02 only needed the pipeline to work, so this doesn't hold up the later tickets.

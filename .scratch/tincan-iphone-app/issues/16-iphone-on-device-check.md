@@ -6,11 +6,13 @@
 
 **Status:** ready-for-human
 
+**Read first:** `docs/iphone/phone-checks.md`. No check sets aside an hour with the phone locked.
+
 Playback:
 
 - [ ] Play pressed and the phone locked at once: the episode starts by itself
-- [ ] An episode plays for an hour with the phone locked
-- [ ] An episode paused for ten minutes with the phone locked plays on at once from the lock screen
+- [ ] Episodes keep playing with the phone locked, in normal use. No set length of time, and no hour set aside for it: the owner's decision of 2026-11-29, in ticket 02
+- [ ] An episode paused for ten minutes or more in normal use plays on at once from the lock screen. The phone doesn't have to be left alone for that time
 - [ ] With TinCan playing, swiping other apps away leaves it playing
 - [ ] 3x and 0.5x work on a stream
 - [ ] The lock screen shows artwork and titles, and play, pause, skip, next and the scrubber work from it
@@ -20,7 +22,7 @@ Queue and listening state:
 
 - [ ] The queue advances three times in a row with the phone locked
 - [ ] Afterwards the finished episodes are played and out of the queue, in the app and in the web app
-- [ ] After an hour locked, the app shows the right position, and the web app shows it once the app has been opened
+- [ ] After listening with the phone locked, in normal use, the app shows the right position, and the web app shows it once the app has been opened
 - [ ] After swiping TinCan away mid-episode, reopening it finds the place
 
 Interruptions:
@@ -42,7 +44,7 @@ Downloads and offline:
 The app:
 
 - [ ] Still signed in after a week without opening it
-- [ ] A merge to `main` reaches the phone through TestFlight with nothing done by hand
+- [ ] With TestFlight's Automatic Updates on, a merge to `main` reaches the phone with nothing done by hand
 - [ ] The log's lines name the episode, cover the locked stretches, and say how the last run ended
 
 Recording:

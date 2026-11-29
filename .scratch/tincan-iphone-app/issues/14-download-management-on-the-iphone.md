@@ -6,6 +6,8 @@
 
 **Status:** ready-for-agent
 
+**Read first:** ticket 13's comments, and `docs/iphone/README.md`. For the human step, `docs/iphone/phone-checks.md`.
+
 **Human step:** the owner installs a build of this branch from TestFlight and tries it on the iPhone. Stop and say exactly what to try.
 
 - [ ] The downloads screen lists stored episodes and transfers in flight, with the sizes and the space used that the web app shows

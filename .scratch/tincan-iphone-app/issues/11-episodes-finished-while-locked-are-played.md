@@ -6,11 +6,13 @@
 
 **Status:** ready-for-agent
 
+**Read first:** ADR 1, ADR 2 and `docs/iphone/native-audio.md`: JavaScript can stop within a second of the app leaving the foreground. For the human step, `docs/iphone/phone-checks.md`.
+
 **Human step:** the owner installs a build of this branch from TestFlight and tries it on the iPhone. Stop and say exactly what to try.
 
 - [ ] When an episode ends, native code records that it finished, with the time
 - [ ] When the next one starts, native code records that too, and then its position as ticket 09 does
-- [ ] When JavaScript next runs, each finished episode is marked played and leaves the queue, through the listening store, with the time it finished
+- [ ] When JavaScript next runs, each finished episode is marked played, with the time it finished. Each episode started or passed over from the queue leaves it, with the time that happened. The web's player also takes an episode out as it starts, not as it ends (`takenFromQueue`). Both go through the listening store, and removing one from the queue (`dequeue` in `src/listening.ts`) has to take a time too
 - [ ] Several episodes finished in one locked stretch are all handled, in the order they happened
 - [ ] An episode marked unplayed on another device after it finished here stays unplayed, as ADR 1 says
 - [ ] The library, the queue screen and the in-progress list are right as soon as the app is opened
