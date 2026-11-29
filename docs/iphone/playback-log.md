@@ -40,7 +40,7 @@ Only what iOS said is written. **Anything else is "cause unknown"**: iOS or the 
 - A report names a run only if its process, build and time fit exactly one, as iOS reuses process numbers (inferred). Otherwise it says `run=unknown`. **What time range a crash report gives isn't known.** If it isn't the crash's own, reports may never match. Then use the line's `from` and `to`, and look at that before changing the rule.
 - Not known: whether a TestFlight build gets any. Developers have said that they got none, or got them late (https://developer.apple.com/forums/thread/765149 and https://developer.apple.com/forums/thread/806457, seen only as search summaries). **No report doesn't mean no crash.**
 - Only codes are written. `exceptionReason`, `terminationReason`, `virtualMemoryRegionInfo` and call stacks can hold any text.
-- Research, for ticket 13: a download that fails with `URLError.backgroundTaskCancelledReason` of `.userForceQuitApplication` is a sign of a force-quit. Check it before using it.
+- A `download interrupted` line with `cancelled=0` should mean that the app was closed from the app switcher (research; no phone has shown it). It can come long after that. Downloads have lines of their own: see [downloads.md](downloads.md).
 
 ## How the lines reach JavaScript
 - **Native code keeps a line until JavaScript says that it has stored it** (`LogFile.swift`, `src/iphoneLog.ts`). If the page ends before it says so, it gets the line again, and passes over it by its number. It stores the last number it has in the same value as the lines, so neither can be saved without the other.

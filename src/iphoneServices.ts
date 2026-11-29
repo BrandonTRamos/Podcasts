@@ -1,6 +1,6 @@
 import { amplifyServices, onLatestFailed } from './amplifyServices'
 import { browserDevice } from './device'
-import { createWebDownloads } from './downloads'
+import { createIphoneDownloads } from './iphoneDownloads'
 import { createIphoneLog } from './iphoneLog'
 import { createIphonePlayer } from './iphonePlayer'
 import { recordLatestFailures, recordLatestLoads } from './latestLog'
@@ -31,12 +31,12 @@ export function iphoneServices(): Services {
   log.record(`page loaded ${navigator.userAgent}`)
   onLatestFailed(recordLatestFailures(log))
   const { auth, data } = amplifyServices()
+  const downloads = createIphoneDownloads(bridge.downloads, device)
   return {
     auth,
     data: recordLatestLoads(data, log),
-    player: createIphonePlayer(bridge, log),
+    player: createIphonePlayer(bridge, log, downloads.known),
     device,
-    // Until ticket 13. Native audio can't play the copies these store, so the iPhone's player streams every episode.
-    downloads: createWebDownloads(device, data),
+    downloads,
   }
 }

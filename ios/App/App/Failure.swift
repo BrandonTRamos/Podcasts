@@ -7,6 +7,8 @@ import Foundation
 struct Failure {
     /// The network was at fault, not the file: the same file may well load later.
     let isNetwork: Bool
+    /// There was no room on the phone.
+    let isOutOfSpace: Bool
     /// iOS restarted what plays audio. Apple says not to play again until the listener asks.
     let isRestart: Bool
     /// Its domain and code, then those of each error behind it. Unlike an
@@ -22,6 +24,10 @@ struct Failure {
             next = error.userInfo[NSUnderlyingErrorKey] as? NSError
         }
         isNetwork = errors.contains { $0.domain == NSURLErrorDomain && Self.networkCodes.contains($0.code) }
+        isOutOfSpace = errors.contains {
+            ($0.domain == NSPOSIXErrorDomain && $0.code == Int(ENOSPC))
+                || ($0.domain == NSCocoaErrorDomain && $0.code == NSFileWriteOutOfSpaceError)
+        }
         isRestart = errors.contains { $0.domain == "AVFoundationErrorDomain" && $0.code == Self.mediaServicesWereReset }
         summary = errors.isEmpty ? "no reason given" : errors.map { "\(Self.named($0.domain)) \($0.code)" }.joined(separator: " < ")
     }
