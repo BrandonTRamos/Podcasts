@@ -97,7 +97,7 @@ export const SETTLED_SECONDS = 10
  * the playback log which episode is loaded, by its ID, so that every line
  * names it without the log reading the element.
  */
-interface PlayerEngine extends Omit<Player, 'keepsPlace' | 'connect' | 'setUpcoming' | 'forgetPodcast' | 'stopAndForget'> {
+interface PlayerEngine extends Omit<Player, 'keepsPlace' | 'connect' | 'setUpcoming' | 'forgetPodcast' | 'forgetAll'> {
   /**
    * The app has gone to the background (true) or come back (false). Going
    * there saves the position, if it has moved since it was last saved, as iOS
@@ -767,9 +767,9 @@ export function createWebPlayer(audio: AudioElement, mediaSession: MediaSessionC
     },
 
     setUpcoming,
-    // It holds no changes: it gives the app each as it is made. Signing out disconnects it, which stops it.
+    // It holds none: it gives the app each as it is made.
     forgetPodcast() {},
-    stopAndForget() {},
+    forgetAll() {},
 
     setSpeed(speed) {
       engine.setSpeed(speed)

@@ -526,7 +526,7 @@ export function createIphonePlayer(
     adoptSavedPosition: () => whenJoined(() => void takeChanges()),
     stop: () => whenJoined(stop),
     forgetPodcast: (podcastId) => forgetStored({ podcastId }),
-    stopAndForget() {
+    forgetAll() {
       // First, as it stores where the episode got to.
       stopWhateverIsLoaded()
       forgetStored({})

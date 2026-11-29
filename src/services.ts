@@ -546,8 +546,12 @@ export interface Player {
    * it has one of them loaded, or it can make more.
    */
   forgetPodcast(podcastId: string): void
-  /** Stops, and forgets every listening change that the player still holds, as the listener signs out. */
-  stopAndForget(): void
+  /**
+   * Forgets every listening change that the player still holds, as the
+   * listener signs out. A player that holds any first stops, so as to make no
+   * more. Disconnecting, which follows, stops the others.
+   */
+  forgetAll(): void
 }
 
 /**

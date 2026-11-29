@@ -98,7 +98,7 @@ export function App({ services }: { services: Services }) {
           // their files do, and so do the records that name them, and the
           // theme, which is the device's own.
           if (signedOut) {
-            player.stopAndForget()
+            player.forgetAll()
             forgetLibrary(device.storage, (key) => isDownloadRecord(key) || key === THEME_KEY)
             setSession({ status: 'signedOut' })
           }
