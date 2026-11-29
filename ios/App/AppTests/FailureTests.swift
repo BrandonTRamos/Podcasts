@@ -22,6 +22,14 @@ final class FailureTests: XCTestCase {
         XCTAssertEqual(error.summary, "AVFoundationErrorDomain -11800 < NSURLErrorDomain -1001")
     }
 
+    func testKnowsThatThePhoneIsFull() {
+        XCTAssertTrue(Failure(CocoaError(.fileWriteOutOfSpace)).isOutOfSpace)
+        let full = failure(NSPOSIXErrorDomain, 28)
+        XCTAssertTrue(Failure(failure(NSURLErrorDomain, NSURLErrorCannotWriteToFile, behind: full)).isOutOfSpace)
+        XCTAssertFalse(Failure(URLError(.cannotWriteToFile)).isOutOfSpace)
+        XCTAssertFalse(Failure(failure(NSURLErrorDomain, 28)).isOutOfSpace)
+    }
+
     func testNeverHoldsAnAddress() {
         let address = "https://media.example.com/episode.mp3?key=secret"
         let error = URLError(.badServerResponse, userInfo: [

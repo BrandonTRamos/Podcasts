@@ -4,6 +4,8 @@ import Foundation
 struct Failure {
     /// The network was at fault, not the file: the same file may well load later.
     let isNetwork: Bool
+    /// There was no room on the phone.
+    let isOutOfSpace: Bool
     /// Its domain and code, then those of each error behind it. Unlike an
     /// error's own text, this never holds an address: a domain can be any
     /// text, so one that isn't Apple's is `other`.
@@ -17,6 +19,10 @@ struct Failure {
             next = error.userInfo[NSUnderlyingErrorKey] as? NSError
         }
         isNetwork = errors.contains { $0.domain == NSURLErrorDomain && Self.networkCodes.contains($0.code) }
+        isOutOfSpace = errors.contains {
+            ($0.domain == NSPOSIXErrorDomain && $0.code == Int(ENOSPC))
+                || ($0.domain == NSCocoaErrorDomain && $0.code == NSFileWriteOutOfSpaceError)
+        }
         summary = errors.isEmpty ? "no reason given" : errors.map { "\(Self.named($0.domain)) \($0.code)" }.joined(separator: " < ")
     }
 

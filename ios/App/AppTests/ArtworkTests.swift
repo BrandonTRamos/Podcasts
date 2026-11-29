@@ -107,6 +107,20 @@ final class ArtworkTests: XCTestCase {
         XCTAssertNil(fetched)
     }
 
+    func testAPictureKeptWithADownloadIsShownWithNoNetwork() async throws {
+        let picture = try XCTUnwrap(ArtworkFile.picture(from: try png(width: 1000, height: 500)))
+        let kept = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).artwork")
+        try XCTUnwrap(ArtworkFile.jpeg(picture)).write(to: kept)
+        defer { try? FileManager.default.removeItem(at: kept) }
+        // Never fetched: it isn't https.
+        let address = URL(string: "http://cdn.example.com/artwork.jpg")!
+        let shown = await ArtworkFile.load(address, kept: kept)
+        XCTAssertEqual(shown?.width, 1000)
+        XCTAssertEqual(shown?.height, 500)
+        let none = await ArtworkFile.load(address, kept: nil)
+        XCTAssertNil(none)
+    }
+
     /// A plain grey picture of this size, as a file.
     private func png(width: Int, height: Int) throws -> Data {
         let context = try XCTUnwrap(CGContext(

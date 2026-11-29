@@ -25,7 +25,7 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
 
     /// Made when first used, as it takes over the lock screen's controls. Use it on the main queue only.
     @MainActor private lazy var player: QueuePlayer = {
-        let player = QueuePlayer(log: .shared)
+        let player = QueuePlayer(log: .shared, downloads: .shared)
         player.onChange = { [weak self] in
             guard let self else { return }
             self.notifyListeners("state", data: self.state)
@@ -51,12 +51,18 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         let play = call.getBool("play") ?? false
         // One whose address is not valid is loaded all the same, and fails as any file that can't be reached does.
-        let item = QueuePlayer.Item(id: id, url: URL(string: address), title: title, episode: episode)
+        let item = QueuePlayer.Item(
+            id: id, url: URL(string: address), copy: copy(in: call), title: title, episode: episode
+        )
         perform(call) { $0.load(item, at: position, play: play) }
     }
 
     @objc func play(_ call: CAPPluginCall) {
-        perform(call) { $0.play(by: "app") }
+        let copy = copy(in: call)
+        perform(call) {
+            $0.setCopy(copy)
+            $0.play(by: "app")
+        }
     }
 
     @objc func pause(_ call: CAPPluginCall) {
@@ -102,6 +108,11 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func getState(_ call: CAPPluginCall) {
         DispatchQueue.main.async { call.resolve(self.state) }
+    }
+
+    /// Where JavaScript says that the episode's stored copy is.
+    private func copy(in call: CAPPluginCall) -> URL? {
+        call.getString("localCopy").flatMap { URL(string: $0) }.flatMap { $0.isFileURL ? $0 : nil }
     }
 
     /// Does the command on the main queue, then answers with the state. Capacitor
