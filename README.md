@@ -164,7 +164,8 @@ JavaScript reaches native code only through the native bridge (`src/native/bridg
 
 The Swift is in `ios/App/App/`, and only the cloud builds compile it.
 
-- `QueuePlayer.swift` plays the episode, and `AudioPlugin.swift` lets JavaScript call it. `AudioSession.swift` is the app's use of the phone's audio, and `LockScreen.swift` the controls there. The app may play in the background (`UIBackgroundModes` in `Info.plist`).
+- `QueuePlayer.swift` plays the episode, and `AudioPlugin.swift` lets JavaScript call it. `AudioSession.swift` is the app's use of the phone's audio. The app may play in the background (`UIBackgroundModes` in `Info.plist`).
+- `LockScreen.swift` shows what is playing on the lock screen and in Control Center, and takes what is pressed there and on headphones, without JavaScript. Its skip buttons move by the intervals chosen in the app, which JavaScript gives native code as it starts and when one changes. `NowPlaying.swift` is what it shows. `Artwork.swift` decides which picture goes with it, and fetches it within limits. There is no next button yet (ticket 10).
 - When a stream drops, native code loads it again from where it was, without JavaScript. `Recovery.swift` decides when, and when to give up. `Place.swift` keeps the episode's place meanwhile. `Failure.swift` tells a network failure from a file that can't be played, and describes it without its address.
 - `AudioRecords.swift` writes what the app and the player do, as it happens, to a file on the phone. Nothing shows it or limits its size yet (ticket 06).
 - `TinCanViewController.swift` registers the plugins. Capacitor does not find ones in the app by itself.
