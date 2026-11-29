@@ -1,4 +1,3 @@
-import { withoutPrivate } from './latestLog'
 import type { NativeLine, NativeLines, NativeLog } from './native/log'
 import { LOG_LINES, stamp, type TextStore } from './playbackLog'
 import type { PlaybackLog } from './services'
@@ -125,6 +124,18 @@ function read(store: TextStore): Kept {
 
 function isLine(line: Partial<Line> | null): line is Line {
   return typeof line?.text === 'string' && typeof line.at === 'number' && !Number.isNaN(new Date(line.at).getTime())
+}
+
+/**
+ * Takes out what looks like an address, an email address or a token. It can
+ * miss some, so it is only for lines that are already there: a new line must
+ * never hold text that needs it.
+ */
+function withoutPrivate(text: string): string {
+  return text
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[address]')
+    .replace(/[^\s@"]+@[^\s@"]+\.[^\s@"]+/g, '[email]')
+    .replace(/\b[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g, '[token]')
 }
 
 /**

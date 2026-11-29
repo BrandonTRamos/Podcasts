@@ -196,18 +196,20 @@ describe('the log', () => {
     expect(said(fromNative(await copied(user)))).toEqual(['first', 'second', 'third'].map((text) => `native ${text} ep=none`))
   })
 
-  it('keeps its lines from before it had native code’s, with no address in them', async () => {
+  it('keeps its lines from before it had native code’s, with no address, email address or token in them', async () => {
     const device = new FakeDevice()
     // From the year before, which its lines don't say.
     const before = createPlaybackLog(device.logText, () => new Date('2025-12-31T23:59:00.000Z'), () => undefined)
-    before.record('player failed at 1.0: https://media.example.com/ep1.mp3?key=secret -1')
+    // Made here, so that nothing like a token is written down.
+    const token = ['header', 'payload', 'not-signed-token'].map((part) => btoa(`an example ${part}`).replaceAll('=', '')).join('.')
+    before.record(`player failed at 1.0: https://media.example.com/ep1.mp3?key=secret for owner@example.com with ${token} -1`)
     clock('2026-01-01T08:00:00.000Z')
 
     const { native, user } = await launch(fakeDataApi(), new FakeNativeBridge(), device)
     await act(async () => native.log.write('launch', '2026-01-01T07:59:00.000Z'))
 
     expect((await copied(user)).slice(0, 2)).toEqual([
-      '12-31T23:59:00.000 player failed at 1.0: [address] -1 ep=none',
+      '12-31T23:59:00.000 player failed at 1.0: [address] for [email] with [token] -1 ep=none',
       '01-01T07:59:00.000 native launch ep=none',
     ])
   })

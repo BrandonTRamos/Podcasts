@@ -1,5 +1,5 @@
 import { cognitoUserPoolsTokenProvider } from 'aws-amplify/auth/cognito'
-import { amplifyServices, onLatestFailed } from './amplifyServices'
+import { amplifyServices } from './amplifyServices'
 import { browserDevice } from './device'
 import { createIphoneDownloads } from './iphoneDownloads'
 import { createIphoneLog } from './iphoneLog'
@@ -35,8 +35,7 @@ export function iphoneServices(): Services {
   const device = { ...browserDevice(), playbackLog: log }
   // Native audio can outlast the page. This is how the log shows that the page was loaded again beside it.
   log.record(`page loaded ${navigator.userAgent}`)
-  onLatestFailed(recordLatestFailures(log))
-  const { auth, data } = amplifyServices()
+  const { auth, data } = amplifyServices(recordLatestFailures(log))
   const downloads = createIphoneDownloads(bridge.downloads, device)
   return {
     auth: session.withTokens(auth),
