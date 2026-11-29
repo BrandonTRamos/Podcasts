@@ -147,6 +147,8 @@ final class QueuePlayer {
         record("pause", ["by": source])
         guard loaded != nil, loaded?.hasFailed == false else { return }
         loaded?.isWanted = false
+        // Asked for now, so a failure just after it is not one while it played.
+        loaded?.pausedItself = nil
         cancelRetry()
         stopFile()
         changed()

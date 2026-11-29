@@ -69,7 +69,7 @@ Everything that can be done without the phone is done. The compile, its checks a
 - A failed episode's place could be saved again after a move.
 - A file replaced during a move to its start would have left the position stuck.
 - A failing file that says that it is at the start would have lost the listener's place.
-- Not covered by a test, as these are in `QueuePlayer.swift`: playing again from the end would have ended at once; one line could have stopped the app by reading what it was changing; a quick pause and play could have been taken for a pause by iOS; and losing the network could have been taken for a bad file, and given up on after about 15 s.
+- Not covered by a test, as these are in `QueuePlayer.swift`: playing again from the end would have ended at once; one line could have stopped the app by reading what it was changing; a quick pause and play could have been taken for a pause by iOS; a file that failed within a second of iOS pausing it would have played on, even if the listener had paused it too; and losing the network could have been taken for a bad file, and given up on after about 15 s.
 
 **Not verified, and only a phone can show it**: everything not ticked above; starting part way through an episode and then locking at once (`play()` comes later than in the spike's check); what iOS reports when a call or lost headphones stop playback; any recovery from a real loss of network; a page that iOS loads again, which can't be made to happen; and whether web storage, which holds the speed and the intervals, lasts for weeks. On the owner's iPhone it survived TinCan being swiped away and opened again (ticket 02).
 
