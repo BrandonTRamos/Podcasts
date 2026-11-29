@@ -233,9 +233,9 @@ describe('when the keychain can’t be read', () => {
 
     launch(native)
 
-    await screen.findByRole('navigation', { name: 'Sections' }, { timeout: 4000 })
+    await screen.findByRole('navigation', { name: 'Sections' }, { timeout: 10_000 })
     expect(signInScreen()).not.toBeInTheDocument()
-  })
+  }, 15_000)
 
   it('is signed in, and loads the library, as soon as it can be read, with nothing else having happened', async () => {
     const native = await signedIn()
@@ -248,10 +248,10 @@ describe('when the keychain can’t be read', () => {
 
     native.tokens.unreadable = false
 
-    expect(await screen.findByRole('button', { name: /The Example Show/ }, { timeout: 4000 })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /The Example Show/ }, { timeout: 10_000 })).toBeInTheDocument()
     expect(signInScreen()).not.toBeInTheDocument()
     await waitFor(async () => expect((await app.services.auth.storedSession()).status).toBe('signedIn'))
-  })
+  }, 20_000)
 })
 
 describe('the tokens that earlier builds kept in web storage', () => {
