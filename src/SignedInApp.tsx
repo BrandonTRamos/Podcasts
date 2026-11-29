@@ -153,7 +153,8 @@ export function SignedInApp({
   player: Player
   device: Device
   downloads: DownloadsService
-  onSignOut: () => Promise<void>
+  /** Whether it has been done. */
+  onSignOut: () => Promise<boolean>
   /** The session has expired and can't be renewed: nothing syncs until the listener signs in again. */
   sessionExpired?: boolean
   /** Takes the listener to sign in again. */

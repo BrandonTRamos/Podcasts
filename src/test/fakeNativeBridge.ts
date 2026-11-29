@@ -3,6 +3,7 @@ import { FakeNativeAudio } from './fakeNativeAudio'
 import { FakeNativeChanges } from './fakeNativeChanges'
 import { FakeNativeDownloads } from './fakeNativeDownloads'
 import { FakeNativeLog } from './fakeNativeLog'
+import { FakeNativeTokens } from './fakeNativeTokens'
 
 /**
  * Stands in for the iPhone's native code, whose state outlasts the page.
@@ -14,6 +15,7 @@ export class FakeNativeBridge {
   readonly changes: FakeNativeChanges
   readonly downloads: FakeNativeDownloads
   readonly log: FakeNativeLog
+  readonly tokens: FakeNativeTokens
   readonly audio: FakeNativeAudio
   #endPage = () => {}
 
@@ -21,10 +23,12 @@ export class FakeNativeBridge {
     changes = new FakeNativeChanges(),
     log = new FakeNativeLog(),
     downloads = new FakeNativeDownloads(),
+    tokens = new FakeNativeTokens(),
   ) {
     this.changes = changes
     this.downloads = downloads
     this.log = log
+    this.tokens = tokens
     this.audio = new FakeNativeAudio(changes)
   }
 
@@ -47,6 +51,7 @@ export class FakeNativeBridge {
       changes: this.changes.forPage(page),
       downloads: this.downloads.forPage(page),
       log: this.log.forPage(page),
+      tokens: this.tokens.forPage(page),
     }
   }
 
@@ -62,6 +67,6 @@ export class FakeNativeBridge {
    */
   endApp(): FakeNativeBridge {
     this.#endPage()
-    return new FakeNativeBridge(this.changes, this.log, this.downloads)
+    return new FakeNativeBridge(this.changes, this.log, this.downloads, this.tokens)
   }
 }
