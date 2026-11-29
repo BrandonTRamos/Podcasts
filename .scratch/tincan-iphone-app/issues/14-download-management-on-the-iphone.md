@@ -25,7 +25,7 @@
 
 ### 2026-11-29: built, waiting for the phone
 
-Everything that can be done without the phone is done. On GitHub's runners, the app compiles with no Swift warnings and all 190 Swift tests pass, 24 more than before. **No phone has run any of this, and ticket 13's phone check hasn't been done either.** What deletes a file, how damaged records are recovered, the check at launch and the log's new lines are in `docs/iphone/downloads.md`.
+Everything that can be done without the phone is done. On GitHub's runners, the app compiles with no Swift warnings and all 210 Swift tests pass, 24 of them new. **No phone has run any of this, and ticket 13's phone check hasn't been done either.** What deletes a file, how damaged records are recovered, the check at launch and the log's new lines are in `docs/iphone/downloads.md`.
 
 **Not ticked**: everything that depends on what iOS really does, also where the app's half is tested over the fake. That is the list and its sizes (iOS gives the progress), cancelling, the space coming back, a download that finished while the app wasn't running, resuming after a force-quit, the log lines, and the phone check. **The badge and unsubscribing are ticked on their tests alone**: whole-app tests over the fake, and Swift tests of finding a missing file and of deleting real files. `Downloader.swift`, which joins the two halves and writes the log lines, is only compiled.
 
@@ -53,7 +53,7 @@ Everything that can be done without the phone is done. On GitHub's runners, the 
 
 The JavaScript for what is new was written after tests that failed. The tests of the list, cancelling, deleting and unsubscribing passed at once, as ticket 13 had built those. **The Swift wasn't written test first**: each try is a cloud build, so its code and tests were pushed together.
 
-**The web build**: WEB_BUILD
+**The web build**: all 10 files are byte for byte those built from the integration branch (`dacd2a5`, with ticket 10), with and without a configuration.
 
 **Not verified, and only a phone can show it**
 
