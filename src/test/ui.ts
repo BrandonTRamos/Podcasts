@@ -1,4 +1,4 @@
-import { act, screen, within } from '@testing-library/react'
+import { act, fireEvent, screen, within } from '@testing-library/react'
 import type userEvent from '@testing-library/user-event'
 import type { FakeNativeBridge } from './fakeNativeBridge'
 
@@ -41,4 +41,14 @@ export async function setIphoneVisibility({ native }: { native: FakeNativeBridge
   native.background(state === 'hidden')
   Object.defineProperty(document, 'visibilityState', { configurable: true, value: state })
   await act(async () => void document.dispatchEvent(new Event('visibilitychange')))
+}
+
+/** Drags a finger down the page from near its top by `distance`, then lets go. */
+export async function pull(distance: number) {
+  const at = (y: number) => ({ touches: [{ clientX: 150, clientY: y }], changedTouches: [{ clientX: 150, clientY: y }] })
+  fireEvent.touchStart(window, at(100))
+  for (let y = 100; y <= 100 + distance; y += 20) fireEvent.touchMove(window, at(y))
+  fireEvent.touchMove(window, at(100 + distance))
+  fireEvent.touchEnd(window, { touches: [], changedTouches: [{ clientX: 150, clientY: 100 + distance }] })
+  await act(() => Promise.resolve())
 }

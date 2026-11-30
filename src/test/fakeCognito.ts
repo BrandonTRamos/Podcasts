@@ -89,6 +89,7 @@ export class FakeCognito {
     const now = Math.floor(Date.now() / 1000)
     const token = (use: string) => {
       const payload = {
+        iss: `https://cognito-idp.us-east-1.amazonaws.com/${fakeOutputs.auth.user_pool_id}`,
         sub: 'example-user',
         username: USERNAME,
         'cognito:username': USERNAME,

@@ -1,9 +1,9 @@
-import { Amplify } from 'aws-amplify'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { amplifyServices } from './amplifyServices'
 import { App } from './App'
 import { IS_IPHONE_APP } from './client'
+import { configureAmplify, type Outputs } from './configureAmplify'
 import { browserDevice } from './device'
 import { createWebDownloads } from './downloads'
 import { browserMediaSession, claimPlaybackAudioSession } from './mediaSession'
@@ -15,7 +15,7 @@ import './index.css'
 // Written by `npx ampx sandbox` (or the hosting build). Loaded with a glob so the
 // app still typechecks and builds when the file is absent.
 const outputs = Object.values(
-  import.meta.glob<{ default: Parameters<typeof Amplify.configure>[0] }>('../amplify_outputs.json', {
+  import.meta.glob<{ default: Outputs }>('../amplify_outputs.json', {
     eager: true,
   }),
 )[0]?.default
@@ -34,7 +34,7 @@ if (import.meta.env.PROD && !IS_IPHONE_APP && 'serviceWorker' in navigator) {
 
 // The mode is checked here and not with IS_IPHONE_APP, which would leave native code's half in the web app's build.
 if (import.meta.env.MODE === 'iphone' && outputs) {
-  Amplify.configure(outputs)
+  configureAmplify(outputs)
   void import('./iphoneServices').then(({ iphoneServices }) =>
     root.render(
       <StrictMode>
@@ -43,7 +43,7 @@ if (import.meta.env.MODE === 'iphone' && outputs) {
     ),
   )
 } else if (outputs) {
-  Amplify.configure(outputs)
+  configureAmplify(outputs)
   claimPlaybackAudioSession()
   const audio = new Audio()
   const device = browserDevice()
