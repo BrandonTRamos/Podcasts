@@ -72,7 +72,7 @@ describe('the web app', () => {
     )
     expect(web.page).toContain('rel="manifest"')
     expect(web.page).toContain('rel="apple-touch-icon"')
-    expect(web.page).toContain('name="apple-mobile-web-app-capable"')
+    expect(web.page).toContain('name="mobile-web-app-capable"')
     expect(web.scripts.includes('/sw.js')).toBe(true)
     expect(ASKS_FOR_DEPLOYED_PAGE.test(web.scripts)).toBe(true)
   })

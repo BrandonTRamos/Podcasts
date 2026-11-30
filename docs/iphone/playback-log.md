@@ -18,7 +18,7 @@
 - `stalled` is one line for each stall. `recovered` is written only once it plays again. After a seek, waiting isn't a stall until it has played on.
 - `lines dropped to save space` means that the native file reached its limit before JavaScript took the lines.
 - `page loaded` is JavaScript's, and isn't a new run: iOS can end the web process alone. Only `native launch` is a new run.
-- The screens' line that said that iOS had closed the last run says `screens restored as they were left` here: they can't tell who closed it. The web app's is as it was.
+- The screens' line says `screens restored as they were left` here, and `screens restored` in the web app. It can't tell who closed the last run.
 
 ## How the last run ended
 Only what iOS said is written. **Anything else is "cause unknown"**: iOS or the listener may have ended it, or it crashed, or the phone went off. Don't turn that into a cause. `RunHistory.swift` decides, and has unit tests.

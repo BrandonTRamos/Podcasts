@@ -28,7 +28,7 @@ const SAID_INSTEAD = new Map([[SCREENS_RESTORED, 'screens restored as they were 
  * The iPhone app's playback log: at most `LOG_LINES` lines, as the web app's
  * (`createPlaybackLog`), with native code's lines among JavaScript's own.
  * Those say `native`, and were stamped, and their episode named, as they
- * happened. There is no `session=`: native code has the audio.
+ * happened.
  *
  * Native code keeps each of its lines until it is told that the line is
  * stored here. If the page ends before it can say so, it is given the line

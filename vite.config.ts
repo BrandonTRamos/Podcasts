@@ -49,8 +49,8 @@ function appShellServiceWorker(): Plugin {
 
 /** `vite build --mode iphone` builds what the iPhone app's native shell bundles. */
 const IPHONE = 'iphone'
-/** What the page tells a browser so it can install the web app to a home screen. */
-const HOME_SCREEN_TAG = /^ *<(?:link rel="(?:manifest|icon|apple-touch-icon)"|meta name="(?:apple-)?mobile-web-app-[^"]*") .*\n/gm
+/** What the page tells a browser so it can install the web app, with the comment about one of its icons. */
+const HOME_SCREEN_TAG = /^ *<(?:link rel="(?:manifest|icon|apple-touch-icon)"|meta name="mobile-web-app-[^"]*"|!-- Kept, though made for) .*\n/gm
 
 /** Takes the home-screen install tags out of the page. Their files, in public/, are left out with `publicDir`. */
 function withoutHomeScreenTags(): Plugin {

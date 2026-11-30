@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import indexHtml from '../index.html?raw'
 import manifestText from '../public/manifest.webmanifest?raw'
 
-// What a browser reads to install TinCan to a home screen: the page's <head> and
+// What a browser reads to install TinCan, as one on a desktop can: the page's <head> and
 // the web app manifest it links. Files are imported raw, as served from public/.
 const publicFiles = import.meta.glob<string>('../public/**/*', { query: '?inline', import: 'default', eager: true })
 
@@ -31,7 +31,7 @@ function pngSize(path: string): string {
   return `${view.getUint32(16)}x${view.getUint32(20)}`
 }
 
-describe('installing TinCan to a home screen', () => {
+describe('installing TinCan', () => {
   it('links a manifest that names the app TinCan', () => {
     expect(head.querySelector('link[rel="manifest"]')?.getAttribute('href')).toBe('/manifest.webmanifest')
     expect(manifest.name).toBe('TinCan')
@@ -42,10 +42,11 @@ describe('installing TinCan to a home screen', () => {
     expect(manifest.display).toBe('standalone')
     expect(manifest.start_url).toBe('/')
     expect(manifest.scope).toBe('/')
-    // iOS Safari reads these from the page rather than the manifest.
-    expect(head.querySelector('meta[name="apple-mobile-web-app-capable"]')?.getAttribute('content')).toBe('yes')
     expect(head.querySelector('meta[name="mobile-web-app-capable"]')?.getAttribute('content')).toBe('yes')
-    expect(head.querySelector('meta[name="apple-mobile-web-app-title"]')?.getAttribute('content')).toBe('TinCan')
+  })
+
+  it('has none of the tags that only an iPhone home screen used', () => {
+    expect(head.querySelector('meta[name^="apple-mobile-web-app-"]')).toBeNull()
   })
 
   it('has home-screen icons at the sizes Android and iOS ask for', () => {
