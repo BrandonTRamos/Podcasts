@@ -13,7 +13,7 @@ Versions: `aws-amplify` 6.22.2, `@aws-amplify/auth` 6.21.2, `@aws-amplify/core` 
 - A longer session needs a backend change, which the spec rules out, so it is the owner's decision. The web app uses the same app client, so its sessions would be longer too.
 
 ## Amplify, and where it keeps tokens
-- Source: **each `Amplify.configure` sets its storage back to `localStorage`**. `main.tsx` calls it once, and `iphoneServices()` then sets ours (`setKeyValueStorage`), before anything asks for a token. Never call `configure` after that.
+- Source: **each `Amplify.configure` sets its storage back to `localStorage`**. `main.tsx` calls it once, through `configureAmplify`, and `iphoneServices()` then sets ours (`setKeyValueStorage`), before anything asks for a token. Never call `configure` after that.
 - Source: **`loadTokens` takes any error for there being no session.** A first read that failed, with the next one working, showed the sign-in screen (tested). So `iphoneSession.ts` asks Amplify nothing until the keychain has been read, and then answers from memory.
 - Source: Amplify deletes tokens only when Cognito clearly refuses them, not for a network or storage error. **An error from our storage must never be named like one of those** (`NotAuthorizedException` and others, matched by how they start).
 - Source: `signOut()` doesn't wait for its tokens to be removed. It also ignores an error from Cognito, so **signing out offline removes them only from the phone**.

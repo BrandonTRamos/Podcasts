@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeWebServices } from './test/fakes'
-import { openLibrary } from './test/ui'
+import { openLibrary, pull } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 const showUrl = 'https://feeds.example.com/show.xml'
@@ -16,16 +16,6 @@ async function renderSignedIn(data: ReturnType<typeof fakeDataApi>, device = new
   const user = userEvent.setup()
   await openLibrary(user)
   return user
-}
-
-/** Drags a finger down the page from near its top by `distance`, then lets go. */
-async function pull(distance: number) {
-  const at = (y: number) => ({ touches: [{ clientX: 150, clientY: y }], changedTouches: [{ clientX: 150, clientY: y }] })
-  fireEvent.touchStart(window, at(100))
-  for (let y = 100; y <= 100 + distance; y += 20) fireEvent.touchMove(window, at(y))
-  fireEvent.touchMove(window, at(100 + distance))
-  fireEvent.touchEnd(window, { touches: [], changedTouches: [{ clientX: 150, clientY: 100 + distance }] })
-  await act(() => Promise.resolve())
 }
 
 afterEach(() => {
