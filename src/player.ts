@@ -33,8 +33,13 @@ export const STUCK_MS = 4_000
 /**
  * A file paused, with the app in the background, for at least this long is
  * loaded afresh when played again if its element no longer holds enough of
- * it to play (`HAVE_FUTURE_DATA`). iOS may let go of a paused file there, and
- * playing it on can then go nowhere.
+ * it to play (`HAVE_FUTURE_DATA`). It was added for iOS, where playing on
+ * such a file could go nowhere. It stays because Safari on a Mac may need it
+ * too: in WebKit's source, what a paused file holds can be let go of while
+ * its page is hidden, on a Mac as on iOS (`preferredBufferingPolicy` in
+ * `MediaElementSession.cpp`, and `setBufferingPolicy` in
+ * `MediaPlayerPrivateAVFoundationObjC.mm`, read on 2026-11-29). Whether
+ * playing it on can go nowhere there isn't known.
  */
 export const STALE_PAUSE_MS = 60_000
 /** How long the player waits before each further try at a file that failed while playing. */
@@ -76,16 +81,6 @@ export const SETTLED_SECONDS = 10
  * only after `PLAY_ON_GRACE_MS`, as it usually moves at once; one that had
  * not (loaded at launch, or paused before it moved) is shown so at once.
  *
- * A file iOS pauses as the app is hidden, before it has played since it was
- * loaded, nobody here having asked, is waiting to play rather than paused:
- * still playing in name and shown as loading, whether iOS pauses it before
- * or after the player is told the app is hidden. Once it can play, it is
- * tried once more, once while the app stays hidden, even if iOS takes that
- * try and pauses it again; it is tried again when the app shows (iOS may
- * start it by itself then too), and play on an OS control plays it. Pausing it makes
- * it an ordinary pause; its file failing makes it failed. Time spent waiting
- * does not count towards `STALE_PAUSE_MS`, and nothing is saved for it.
- *
  * A file that fails after it had got going (the network dropped under a
  * stream) keeps the listener's place. If it was playing, it is tried again
  * after each of `RETRY_DELAYS_MS`, and only then shown as failed; if it was
@@ -93,7 +88,7 @@ export const SETTLED_SECONDS = 10
  * failed episode, as from the lock screen, tries it again too.
  *
  * It reports each rescue in a line, and a pause that neither it nor an OS
- * control (which pauses through it) asked for: iOS's own, as a rule. It tells
+ * control (which pauses through it) asked for: the browser's own, as a rule. It tells
  * the playback log which episode is loaded, by its ID, so that every line
  * names it without the log reading the element.
  */
@@ -107,9 +102,6 @@ interface PlayerEngine extends Omit<Player, 'keepsPlace' | 'connect' | 'setUpcom
   /** A file waiting to be tried again is tried at once: the network is back, or the listener is. */
   retryNow(): void
 }
-
-/** Whether the page is hidden now, as the browser says, whether or not the player has been told yet. */
-const pageHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden'
 
 function createPlayerEngine(
   audio: AudioElement,
@@ -163,7 +155,7 @@ function createPlayerEngine(
   /**
    * The player, or an OS control through it, has asked the element to pause
    * (or unloaded its file) since it last played. A pause without it came from
-   * nobody here: iOS, as a rule.
+   * nobody here: the browser, as a rule.
    */
   let pauseAsked = false
   /**
@@ -175,17 +167,6 @@ function createPlayerEngine(
   let source = ''
   /** The file has played since it was loaded: its position has moved on from where it was played. */
   let played = false
-  /**
-   * iOS paused the file, with the app hidden, before it had played: the
-   * episode is waiting to play, still playing in name and shown as loading.
-   */
-  let waiting = false
-  /**
-   * The player engine has made its one further try at a waiting file, once it
-   * could play, since the file was loaded or the app last showed: iOS may take
-   * that try and pause the file again, and it is not tried again for that.
-   */
-  let triedWhileWaiting = false
 
   function set(next: PlayerState) {
     if (next.episode?.id !== state.episode?.id) loaded(next.episode?.id ?? null)
@@ -227,7 +208,6 @@ function createPlayerEngine(
       // A failed file is not playing, whatever its element says (iOS may start it as the app shows): played, it loads again.
       if (fileFailed) return
       pauseAsked = false
-      waiting = false
       applySpeed()
       noLongerIdle()
       showPlaying(true)
@@ -239,18 +219,8 @@ function createPlayerEngine(
       if (fileFailed) return
       const unasked = !pauseAsked && !audio.ended
       pauseAsked = false
-      // iOS may pause the element before the player is told the app is hidden, so the page is asked too.
-      const hiddenNow = hidden || pageHidden()
-      // iOS pauses a file that has not yet produced sound as the app is hidden.
-      if (unasked && hiddenNow && !played && state.episode && state.playing) {
-        report(`paused at ${audio.currentTime.toFixed(1)}: nobody asked, waiting to play`)
-        waiting = true
-        update({ loading: true })
-        tryWhileWaiting()
-        return
-      }
       if (unasked) report(`paused at ${audio.currentTime.toFixed(1)}: nobody asked`)
-      if (hiddenNow) idleSince = Date.now()
+      if (hidden) idleSince = Date.now()
       showPlaying(false)
       // Reaching the end pauses first; `ended` saves that.
       if (!audio.ended) save()
@@ -261,7 +231,6 @@ function createPlayerEngine(
       const next = takeNextOther()
       if (next) loadNext(next)
     },
-    canplay: () => tryWhileWaiting(),
     timeupdate: () => {
       // The element's position means nothing once its file has failed.
       if (fileFailed) return
@@ -295,8 +264,6 @@ function createPlayerEngine(
     error: () => {
       if (!state.episode || fileFailed) return
       stopWatchingForStuck()
-      // Failed, it is no longer waiting to play: nothing is to start it when the app shows.
-      waiting = false
       if (primed) {
         // Not played yet, so nothing is lost: it is loaded again when it is.
         const position = currentPosition()
@@ -350,13 +317,6 @@ function createPlayerEngine(
     retryTimer = null
   }
 
-  /** The waiting file is played once more, the first time it can play. iOS may refuse while the app is hidden. */
-  function tryWhileWaiting() {
-    if (!waiting || triedWhileWaiting || audio.readyState < HAVE_FUTURE_DATA) return
-    triedWhileWaiting = true
-    attemptPlay()
-  }
-
   function noLongerIdle() {
     idleSince = null
     idleFor = 0
@@ -393,11 +353,6 @@ function createPlayerEngine(
   }
 
   function attemptPlay() {
-    // Waiting, it is already shown as playing; refused, it waits on. Its `play` event says when it starts.
-    if (waiting) {
-      audio.play().catch(() => {})
-      return
-    }
     const load = loadCount
     const started = audio.play()
     showPlaying(!audio.paused)
@@ -502,8 +457,6 @@ function createPlayerEngine(
     primed = false
     gotGoing = false
     played = false
-    waiting = false
-    triedWhileWaiting = false
     recovering = recovery
     // A browser may pause the element as its source changes.
     pauseAsked = true
@@ -583,7 +536,8 @@ function createPlayerEngine(
 
     cue(episode, startAt) {
       if (state.episode) return
-      // Only so much as to know the file: the rest waits until it is played.
+      // Only so much as to know the file: the rest waits until it is played. Without
+      // this, a desktop browser could fetch much of the stream at every launch.
       loadFile(episode, startAt, { preload: 'metadata', recovery: false, localCopy: localCopyOf(episode.id) })
       primed = true
     },
@@ -603,11 +557,6 @@ function createPlayerEngine(
         return
       }
       pauseAsked = true
-      if (waiting) {
-        // Already paused, by iOS: no `pause` event follows. Nothing is saved, as it never played.
-        waiting = false
-        if (hidden) idleSince = Date.now()
-      }
       audio.pause()
       showPlaying(!audio.paused)
     },
@@ -644,16 +593,13 @@ function createPlayerEngine(
     inBackground(nowHidden) {
       hidden = nowHidden
       if (hidden) {
-        // A file waiting to play is not paused, whatever its element says; one
-        // loaded at launch and not yet played holds no more than its metadata anyway.
-        if (idleSince === null && state.episode && !fileFailed && !waiting && !primed && audio.paused) idleSince = Date.now()
+        // A file loaded at launch and not yet played holds no more than its metadata anyway.
+        if (idleSince === null && state.episode && !fileFailed && !primed && audio.paused) idleSince = Date.now()
         save()
         return
       }
       idleFor = longestIdle()
       idleSince = null
-      triedWhileWaiting = false
-      if (waiting) attemptPlay()
       retryNow()
     },
 
@@ -673,7 +619,6 @@ function createPlayerEngine(
       noLongerIdle()
       fileFailed = false
       primed = false
-      waiting = false
       pendingStart = null
       notStarting()
       pauseAsked = true

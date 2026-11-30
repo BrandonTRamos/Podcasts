@@ -30,28 +30,6 @@ describe('the playback log', () => {
     ])
   })
 
-  it('carries the audio session’s state as each line is written', () => {
-    const session: { state?: string } = { state: 'active' }
-    const log = createPlaybackLog(memoryText(), at('2026-11-16T14:03:22.512Z'), () => session)
-
-    log.record('control play')
-    session.state = 'interrupted'
-    log.record('audio pause')
-
-    expect(log.lines()).toEqual([
-      '11-16T14:03:22.512 control play ep=none session=active',
-      '11-16T14:03:22.512 audio pause ep=none session=interrupted',
-    ])
-  })
-
-  it('says the audio session’s state is unknown when the browser gives none', () => {
-    const log = createPlaybackLog(memoryText(), at('2026-11-16T14:03:22.512Z'), () => ({}))
-
-    log.record('control play')
-
-    expect(log.lines()).toEqual(['11-16T14:03:22.512 control play ep=none session=unknown'])
-  })
-
   describe('a stalled line', () => {
     /** A clock that moves on a second at each look. */
     const ticking = () => {
@@ -151,7 +129,7 @@ describe('the line at launch on how the last run ended', () => {
   /** A device whose last run logged these lines and kept this place, launched again at 14:20. */
   function lastRun(lines: string[], place?: object, episodeId: string | null = 'ep-1') {
     const store = memoryText()
-    const before = createPlaybackLog(store, at('2026-11-16T14:03:22.512Z'), () => undefined)
+    const before = createPlaybackLog(store, at('2026-11-16T14:03:22.512Z'))
     before.loaded(episodeId)
     for (const line of lines) before.record(line)
     const storage = new FakeDeviceStorage()
@@ -195,7 +173,7 @@ describe('the line at launch on how the last run ended', () => {
   it('gives the time of the latest, when its last line had it playing and stood for several', () => {
     const store = memoryText()
     let time = Date.parse('2026-11-16T14:03:22.512Z')
-    const before = createPlaybackLog(store, () => new Date((time += 1000) - 1000), () => undefined)
+    const before = createPlaybackLog(store, () => new Date((time += 1000) - 1000))
     before.loaded('ep-1')
     for (let i = 0; i < 3; i++) before.record('audio stalled t=3.2 unpaused ready=2 net=2 hidden')
     const log = createPlaybackLog(store, at('2026-11-16T14:20:00.000Z'))

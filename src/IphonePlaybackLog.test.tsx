@@ -193,7 +193,7 @@ describe('the log', () => {
   it('keeps its lines from before it had native code’s, with no address, email address or token in them', async () => {
     const device = new FakeDevice()
     // From the year before, which its lines don't say.
-    const before = createPlaybackLog(device.logText, () => new Date('2025-12-31T23:59:00.000Z'), () => undefined)
+    const before = createPlaybackLog(device.logText, () => new Date('2025-12-31T23:59:00.000Z'))
     // Made here, so that nothing like a token is written down.
     const token = ['header', 'payload', 'not-signed-token'].map((part) => btoa(`an example ${part}`).replaceAll('=', '')).join('.')
     before.record(`player failed at 1.0: https://media.example.com/ep1.mp3?key=secret for owner@example.com with ${token} -1`)

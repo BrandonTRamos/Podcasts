@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { KEEP_PLACE_MS } from './keptPlace'
 import { RETRY_DELAYS_MS, SETTLED_SECONDS, STALE_PAUSE_MS, STUCK_MS } from './player'
-import { PLAY_ON_GRACE_MS } from './playerSettings'
 import { FakeAudio, fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, FakeMediaSession, fakeWebServices } from './test/fakes'
 import { openLibrary } from './test/ui'
 
@@ -492,247 +491,7 @@ describe('a pause nobody asked for', () => {
   })
 })
 
-describe('an episode iOS paused while it loaded, as the app was hidden', () => {
-  /** Launches the app, presses play on the episode, and locks the phone before the file has loaded. */
-  async function playThenLock(data: FakeDataApi, device: FakeDevice, { beforeTheAppHears = false } = {}) {
-    const app = await launch(data, device)
-    app.audio.pauseUnplayedWhenHidden({ beforeTheAppHears })
-    await app.openShow()
-    await app.user.click(within(app.ui.getByRole('list', { name: 'Episodes' })).getByRole('button', { name: first.title }))
-    setVisibility('hidden')
-    return app
-  }
-
-  /** Whether this part of the screen tells the listener, and assistive technology, that the episode is loading. */
-  function showsLoading(region: HTMLElement) {
-    return within(region)
-      .queryAllByRole('status')
-      .some((status) => status.textContent === 'Loading')
-  }
-
-  it('is waiting to play: shown as loading, not as paused by the listener', async () => {
-    const { data, device } = await setUp()
-    const app = await playThenLock(data, device)
-
-    expect(app.audio.paused).toBe(true)
-    expect(showsLoading(app.miniPlayer())).toBe(true)
-    expect(within(app.miniPlayer()).getByRole('button', { name: 'Pause' })).toBeInTheDocument()
-    expect(app.mediaSession.playbackState).toBe('playing')
-    expect(device.playbackLog.lines().at(-1)).toMatch(/player paused at 0\.0: nobody asked, waiting to play/)
-  })
-
-  it('is waiting to play just the same if iOS pauses it before the app hears it is hidden, and plays when it shows', async () => {
-    const { data, device } = await setUp()
-    const app = await playThenLock(data, device, { beforeTheAppHears: true })
-
-    expect(app.audio.paused).toBe(true)
-    expect(showsLoading(app.miniPlayer())).toBe(true)
-    expect(within(app.miniPlayer()).getByRole('button', { name: 'Pause' })).toBeInTheDocument()
-    expect(app.mediaSession.playbackState).toBe('playing')
-    expect(device.playbackLog.lines().join('\n')).toMatch(/player paused at 0\.0: nobody asked, waiting to play/)
-    setVisibility('visible')
-    expect(app.audio.paused).toBe(false)
-  })
-
-  it('is played once more by the player engine, still hidden, once the file can play', async () => {
-    const { data, device } = await setUp()
-    const app = await playThenLock(data, device)
-
-    act(() => app.audio.canPlay())
-
-    expect(app.audio.paused).toBe(false)
-    expect(app.audio.loads).toBe(1)
-    expect(app.mediaSession.playbackState).toBe('playing')
-  })
-
-  it('waits on if that further try is refused, and is not tried again until the app shows', async () => {
-    const { data, device } = await setUp()
-    const app = await playThenLock(data, device)
-    let tries = 0
-    const play = app.audio.play.bind(app.audio)
-    app.audio.play = () => (tries++, play())
-    app.audio.refuseNextPlay()
-
-    act(() => app.audio.canPlay())
-    await act(async () => {})
-    act(() => app.audio.canPlay())
-
-    expect(tries).toBe(1)
-    expect(app.audio.paused).toBe(true)
-    expect(showsLoading(app.miniPlayer())).toBe(true)
-    expect(app.mediaSession.playbackState).toBe('playing')
-    setVisibility('visible')
-    expect(app.audio.paused).toBe(false)
-  })
-
-  it('is not tried again, while still hidden, if iOS takes that further try and pauses it again before it moves', async () => {
-    const { data, device } = await setUp()
-    const app = await playThenLock(data, device)
-    let tries = 0
-    const play = app.audio.play.bind(app.audio)
-    app.audio.play = () => (tries++, play())
-    act(() => app.audio.canPlay())
-    expect(tries).toBe(1)
-
-    act(() => app.audio.pause())
-    act(() => app.audio.canPlay())
-
-    expect(tries).toBe(1)
-    expect(app.audio.paused).toBe(true)
-    expect(showsLoading(app.miniPlayer())).toBe(true)
-    expect(app.mediaSession.playbackState).toBe('playing')
-    setVisibility('visible')
-    expect(app.audio.paused).toBe(false)
-  })
-
-  it('is played once more at once if the file could already play when iOS paused it', async () => {
-    const { data, device } = await setUp()
-    const app = await launch(data, device)
-    app.audio.pauseUnplayedWhenHidden()
-    await app.openShow()
-    await app.user.click(within(app.ui.getByRole('list', { name: 'Episodes' })).getByRole('button', { name: first.title }))
-    act(() => app.audio.canPlay())
-
-    setVisibility('hidden')
-
-    expect(app.audio.paused).toBe(false)
-  })
-
-  it('shows as failed, not playing, if its file fails while it waits, and stays so when the app shows', async () => {
-    const { data, device } = await setUp()
-    const app = await playThenLock(data, device)
-
-    act(() => app.audio.failToLoad())
-    setVisibility('visible')
-
-    expect(within(app.miniPlayer()).getByRole('alert')).toBeInTheDocument()
-    expect(showsLoading(app.miniPlayer())).toBe(false)
-    expect(within(app.miniPlayer()).queryByRole('button', { name: 'Pause' })).not.toBeInTheDocument()
-    expect(app.mediaSession.playbackState).not.toBe('playing')
-  })
-
-  it('shows as loading throughout, if it was the file loaded at launch, while the further try starts it and until it moves', async () => {
-    const { data, device } = await setUp()
-    const before = await launchAndPlay(data, device)
-    await before.user.click(within(before.miniPlayer()).getByRole('button', { name: 'Pause' }))
-    before.unmount()
-    const app = await launch(data, device)
-    app.audio.pauseUnplayedWhenHidden()
-    act(() => app.audio.loadMetadata(2712))
-    holdTime()
-    await app.user.click(within(app.miniPlayer()).getByRole('button', { name: 'Play' }))
-    setVisibility('hidden')
-
-    act(() => app.audio.canPlay())
-
-    expect(app.audio.paused).toBe(false)
-    expect(showsLoading(app.miniPlayer())).toBe(true)
-    wait(PLAY_ON_GRACE_MS)
-    expect(showsLoading(app.miniPlayer())).toBe(true)
-    act(() => app.audio.progressTo(600.25))
-    expect(showsLoading(app.miniPlayer())).toBe(false)
-  })
-
-  it('plays when play is pressed on the lock screen', async () => {
-    const { data, device } = await setUp()
-    const app = await playThenLock(data, device)
-
-    act(() => app.mediaSession.press('play'))
-
-    expect(app.audio.paused).toBe(false)
-    expect(app.audio.loads).toBe(1)
-    expect(app.mediaSession.playbackState).toBe('playing')
-  })
-
-  it('is paused like any other when pause is pressed on the lock screen, and stays so when the app shows', async () => {
-    const { data, device } = await setUp()
-    const app = await playThenLock(data, device)
-
-    act(() => app.mediaSession.press('pause'))
-
-    expect(app.mediaSession.playbackState).toBe('paused')
-    act(() => app.audio.canPlay())
-    setVisibility('visible')
-    expect(app.audio.paused).toBe(true)
-    expect(showsLoading(app.miniPlayer())).toBe(false)
-    expect(within(app.miniPlayer()).getByRole('button', { name: 'Play' })).toBeInTheDocument()
-  })
-
-  it('is paused like any other when pause is pressed in the app', async () => {
-    const { data, device } = await setUp()
-    const app = await playThenLock(data, device)
-
-    await app.user.click(within(app.miniPlayer()).getByRole('button', { name: 'Pause' }))
-
-    expect(app.mediaSession.playbackState).toBe('paused')
-    expect(within(app.miniPlayer()).getByRole('button', { name: 'Play' })).toBeInTheDocument()
-    setVisibility('visible')
-    expect(app.audio.paused).toBe(true)
-  })
-
-  it('is not loaded afresh for the time it spent waiting, however long', async () => {
-    const { data, device } = await setUp()
-    holdTime()
-    const app = await playThenLock(data, device)
-    // The page may be told it is going more than once.
-    act(() => void window.dispatchEvent(new Event('pagehide')))
-
-    wait(STALE_PAUSE_MS * 10)
-    act(() => app.mediaSession.press('play'))
-
-    expect(app.audio.loads).toBe(1)
-    expect(app.audio.paused).toBe(false)
-    expect(device.playbackLog.lines().join('\n')).not.toMatch(/loading afresh/)
-  })
-
-  it('has nothing saved as the listener\'s place, waiting or paused from there', async () => {
-    const { data, device } = await setUp()
-    const app = await launch(data, device)
-    const writes = data.stateWrites().length
-    app.audio.pauseUnplayedWhenHidden()
-    await app.openShow()
-    await app.user.click(within(app.ui.getByRole('list', { name: 'Episodes' })).getByRole('button', { name: first.title }))
-    setVisibility('hidden')
-
-    act(() => app.mediaSession.press('pause'))
-    await act(async () => {})
-
-    expect(data.stateWrites()).toHaveLength(writes)
-  })
-
-  it('plays when the app shows again, started once, and is shown playing once it moves', async () => {
-    const { data, device } = await setUp()
-    const app = await playThenLock(data, device)
-    let starts = 0
-    app.audio.addEventListener('play', () => starts++)
-
-    setVisibility('visible')
-
-    expect(app.audio.paused).toBe(false)
-    expect(starts).toBe(1)
-    expect(app.audio.loads).toBe(1)
-    act(() => app.audio.progressTo(0.25))
-    expect(showsLoading(app.miniPlayer())).toBe(false)
-    expect(within(app.miniPlayer()).getByRole('button', { name: 'Pause' })).toBeInTheDocument()
-  })
-
-  it('plays when the app shows again and iOS starts it, though the player engine was refused', async () => {
-    const { data, device } = await setUp()
-    const app = await playThenLock(data, device)
-    let starts = 0
-    app.audio.addEventListener('play', () => starts++)
-    app.audio.refuseNextPlay()
-
-    setVisibility('visible')
-
-    expect(app.audio.paused).toBe(false)
-    expect(starts).toBe(1)
-    expect(showsLoading(app.miniPlayer())).toBe(true)
-    expect(app.mediaSession.playbackState).toBe('playing')
-  })
-})
-
-describe('a pause with the app hidden, other than iOS\'s while it loaded', () => {
+describe('a pause with the app hidden', () => {
   it('pauses a file that had played, if nobody asked', async () => {
     const { data, device } = await setUp()
     const app = await launchAndPlay(data, device)
@@ -744,6 +503,25 @@ describe('a pause with the app hidden, other than iOS\'s while it loaded', () =>
     expect(within(app.miniPlayer()).getByRole('button', { name: 'Play' })).toBeInTheDocument()
     setVisibility('visible')
     expect(app.audio.paused).toBe(true)
+  })
+
+  it('pauses a file still loading, if nobody asked, and leaves it so when it can play and when the app shows', async () => {
+    const { data, device } = await setUp()
+    const app = await launch(data, device)
+    await app.openShow()
+    await app.user.click(within(app.ui.getByRole('list', { name: 'Episodes' })).getByRole('button', { name: first.title }))
+    setVisibility('hidden')
+
+    act(() => app.audio.pause())
+    act(() => app.audio.canPlay())
+
+    expect(app.audio.paused).toBe(true)
+    expect(app.mediaSession.playbackState).toBe('paused')
+    expect(within(app.miniPlayer()).getByRole('button', { name: 'Play' })).toBeInTheDocument()
+    expect(device.playbackLog.lines().join('\n')).toMatch(/player paused at 0\.0: nobody asked ep=/)
+    setVisibility('visible')
+    expect(app.audio.paused).toBe(true)
+    expect(app.mediaSession.playbackState).toBe('paused')
   })
 
   it('pauses a file still loading, if the listener asked', async () => {
@@ -845,7 +623,7 @@ describe('an app iOS closed while it was in the background', () => {
     await launch(data, device)
 
     const lines = device.playbackLog.lines().slice(earlier).filter((line) => line.includes(' screens '))
-    expect(lines.map((line) => line.slice(19))).toEqual([expect.stringMatching(/^screens restored from a run iOS closed ep=/)])
+    expect(lines.map((line) => line.slice(19))).toEqual([expect.stringMatching(/^screens restored ep=/)])
   })
 
   it('says in the playback log that the screens were not restored, at a fresh start', async () => {

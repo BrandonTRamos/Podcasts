@@ -4,8 +4,8 @@ import type { DeviceStorage, PlaybackLog } from './services'
 /** How many lines the log keeps: a few hours of listening. */
 export const LOG_LINES = 300
 
-/** What the screens say as they open where they were left. The iPhone's log says something else (`iphoneLog.ts`). */
-export const SCREENS_RESTORED = 'screens restored from a run iOS closed'
+/** What the screens say as they open where they were left. The iPhone's log says more (`iphoneLog.ts`). */
+export const SCREENS_RESTORED = 'screens restored'
 
 /** Where a log keeps its text between launches. */
 export interface TextStore {
@@ -46,21 +46,13 @@ export const stamp = (date: Date) => date.toISOString().slice(5, 23)
  */
 const FOLDED_EVENTS = ['audio stalled']
 
-/** TypeScript's DOM types lack the Audio Session API. */
-export type AudioSession = EventTarget & { state?: string }
-
-/** Safari's audio session, where the browser has one. */
-export const browserAudioSession = (): AudioSession | undefined =>
-  typeof navigator === 'undefined' ? undefined : (navigator as { audioSession?: AudioSession }).audioSession
-
 /**
  * A playback log of at most `LOG_LINES` lines, each stamped with the month,
  * day and time (UTC) to the millisecond. Every line is written to the store as
- * it is recorded, as iOS can suspend or kill the app at any moment.
+ * it is recorded, as the browser can end the page at any moment.
  *
  * Each line ends with the episode loaded, as the player engine last told it
- * (`ep=<id>`, or `ep=none`), and, where the browser has an audio session, its
- * state as the line is written (`session=<state>`, or `session=unknown`).
+ * (`ep=<id>`, or `ep=none`).
  *
  * A line for one of `FOLDED_EVENTS` that directly follows another for the
  * same event and episode is not added: the line before gains a count and the
@@ -69,19 +61,11 @@ export const browserAudioSession = (): AudioSession | undefined =>
 export function createPlaybackLog(
   store: TextStore,
   now: () => Date = () => new Date(),
-  audioSession: () => Pick<AudioSession, 'state'> | undefined = browserAudioSession,
 ): PlaybackLog {
   let lines: string[] | null = null
   let episodeId: string | null = null
   /** The last line recorded, while it is for one of `FOLDED_EVENTS`: what it said, and how many it stands for. */
   let repeating: { event: string; episodeId: string | null; line: string; count: number } | null = null
-
-  /** What each line ends with: the episode, and the audio session's state where there is one. */
-  function context() {
-    const session = audioSession()
-    const ep = `ep=${episodeId ?? 'none'}`
-    return session ? `${ep} session=${session.state || 'unknown'}` : ep
-  }
 
   function kept() {
     if (lines) return lines
@@ -104,7 +88,7 @@ export function createPlaybackLog(
         repeating.count++
         all[all.length - 1] = `${repeating.line} x${repeating.count} latest=${at}`
       } else {
-        all.push(`${at} ${line} ${context()}`)
+        all.push(`${at} ${line} ep=${episodeId ?? 'none'}`)
         repeating = event ? { event, episodeId, line: all[all.length - 1], count: 1 } : null
         if (all.length > LOG_LINES) all.splice(0, all.length - LOG_LINES)
       }
@@ -140,25 +124,22 @@ const AUDIO_EVENTS = [
 ] as const
 
 /**
- * Records what the audio element, the page and Safari's audio session do, for
- * the life of the app. Each line carries the element's state then:
+ * Records what the audio element and the page do, for the life of the app.
+ * Each line carries the element's state then:
  *
  * - `t`: its position in seconds
  * - `paused` or `unpaused`: what the element says, whatever is heard
  * - `ready`: `readyState`, from 0 (nothing loaded) to 4 (enough to play on)
  * - `net`: `networkState`: 1 idle, 2 loading, 3 no source
- * - `visible` or `hidden`: the page; hidden covers a locked phone
+ * - `visible` or `hidden`: the page
  * - `offline`: when the browser says so
  *
- * The log itself adds the episode and Safari's audio session (active,
- * interrupted or inactive), and a line when the session changes.
+ * The log itself adds the episode.
  *
  * `moving` is the first time the position advances after a `play`: without it,
  * the element said it was playing and went nowhere.
  */
 export function recordPlayback(log: PlaybackLog, audio: HTMLMediaElement): void {
-  const session = browserAudioSession()
-
   const state = () =>
     [
       `t=${audio.currentTime.toFixed(1)}`,
@@ -197,7 +178,6 @@ export function recordPlayback(log: PlaybackLog, audio: HTMLMediaElement): void 
   document.addEventListener('visibilitychange', () => record('page'))
   window.addEventListener('pageshow', (event) => record(event.persisted ? 'page restored' : 'page shown'))
   window.addEventListener('pagehide', () => record('page going'))
-  session?.addEventListener('statechange', () => record('session changed'))
 
   const installed = window.matchMedia?.('(display-mode: standalone)').matches ? 'installed' : 'in browser'
   record(`launch ${installed} ${navigator.userAgent}`)

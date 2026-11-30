@@ -140,7 +140,9 @@ type WithAudioSession = { audioSession?: { type: string } }
  * its default, Safari lets go of the audio once playback pauses, and iOS hands
  * the lock screen and headset buttons back to Apple Music within seconds: taking
  * a Bluetooth headset off, which pauses, then pressing play started Music instead.
- * Does nothing in browsers without it.
+ * Does nothing in browsers without it. That was on iOS. It stays because
+ * Safari on a Mac has this API too, and whether the media keys need it there
+ * isn't known.
  */
 export function claimPlaybackAudioSession(browser: WithAudioSession = navigator as WithAudioSession) {
   if (!browser.audioSession) return
