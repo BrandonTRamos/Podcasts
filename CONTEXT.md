@@ -41,5 +41,9 @@ A stretch of an episode with a title, from where it starts to where the next one
 The **Chapters** in a file that the episode's feed points to. Used before **Show-notes chapters** when an episode has both.
 _Avoid_: JSON chapters, Podcasting 2.0 chapters, cloud chapters
 
+**Embedded chapters**:
+The **Chapters** held in the episode's audio file itself, which only the **iPhone app** can read. Used after **Published chapters** and before **Show-notes chapters**.
+_Avoid_: ID3 chapters, MP4 chapters
+
 **Show-notes chapters**:
 The **Chapters** read from timestamps in the episode's show notes.
