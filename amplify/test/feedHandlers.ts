@@ -1,6 +1,7 @@
 import type { DirectoryGenre } from '../directory/genres'
 import { createSearchPodcastsHandler } from '../directory/searchPodcasts'
 import { createTopPodcastsHandler } from '../directory/topPodcasts'
+import { createPublishedChaptersHandler } from '../episodeFiles/publishedChapters'
 import { createIngestFeedHandler } from '../feeds/ingestFeed'
 import { createKeepEpisodeHandler } from '../feeds/keepEpisode'
 import { createRefreshFeedsHandler } from '../feeds/refreshFeeds'
@@ -14,7 +15,8 @@ import { fakeFeedStore } from './fakes'
  * background ingest the request table's stream triggers, and the refresher
  * (run hourly by the scheduler, and for one podcast by the `refreshPodcast`
  * mutation), the `unsubscribe` mutation, the search of one podcast's feed and
- * the keeping of an episode from it, and the directory's search and charts.
+ * the keeping of an episode from it, an episode's published chapters, and the
+ * directory's search and charts.
  * The clock reads `now`, which a test may move on.
  */
 export function feedHandlers({ episodeLimit = 100 } = {}) {
@@ -29,6 +31,7 @@ export function feedHandlers({ episodeLimit = 100 } = {}) {
   const unsubscribeHandler = createUnsubscribeHandler({ store: data.store })
   const searchEpisodesHandler = createSearchEpisodesHandler({ store: data.store })
   const keepEpisodeHandler = createKeepEpisodeHandler({ store: data.store })
+  const publishedChaptersHandler = createPublishedChaptersHandler({ store: data.store })
 
   return {
     data,
@@ -53,6 +56,8 @@ export function feedHandlers({ episodeLimit = 100 } = {}) {
     searchEpisodes: (podcastId: string, term: string) => searchEpisodesHandler({ arguments: { podcastId, term } }),
     /** The `keepEpisode` mutation. */
     keepEpisode: (podcastId: string, episodeId: string) => keepEpisodeHandler({ arguments: { podcastId, episodeId } }),
+    /** The `publishedChapters` query: the chapters in the file an episode's feed points to. */
+    publishedChapters: (episodeId: string) => publishedChaptersHandler({ arguments: { episodeId } }),
     /** The `searchPodcasts` query. */
     search: (term: string) => searchHandler({ arguments: { term } }),
     /** The `topPodcasts` query: one genre's chart, or with none the chart of all podcasts. */

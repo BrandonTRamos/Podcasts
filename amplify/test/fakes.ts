@@ -137,24 +137,41 @@ export function fakeFeedStore() {
   }
 }
 
-type FakeResponse = string | { status?: number; body?: string; headers?: Record<string, string> }
+type FakeResponse =
+  | string
+  | {
+      status?: number
+      body?: string
+      headers?: Record<string, string>
+      /** The server takes the request and never answers, until the request is aborted. */
+      hangs?: boolean
+      /** The server sends the headers and the body, then never ends the body, until the request is aborted. */
+      stalls?: boolean
+    }
 
 /**
  * Fakes outbound HTTP: each URL gets a canned response. Any other URL fails the
  * way an unresolvable host does. Like a real server, a response with an `ETag`
  * or `Last-Modified` header is answered with 304 Not Modified when the request
- * names that same version (`If-None-Match` / `If-Modified-Since`). Returns the
- * requests made, in order.
+ * names that same version (`If-None-Match` / `If-Modified-Since`). A response
+ * can hang, or stall part way through its body; as with real fetch, aborting
+ * the request's signal ends either with an error. Returns the requests made,
+ * in order.
  */
 export function fakeHttp(responses: Record<string, FakeResponse>) {
   const requests: { url: string; headers: Headers }[] = []
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = input instanceof Request ? input.url : String(input)
     const requestHeaders = new Headers(input instanceof Request ? input.headers : init?.headers)
+    const signal = init?.signal ?? undefined
     requests.push({ url, headers: requestHeaders })
-    const response = responses[url]
+    const response = Object.hasOwn(responses, url) ? responses[url] : undefined
     if (response === undefined) throw new TypeError('fetch failed')
-    const { status = 200, body = '', headers = {} } = typeof response === 'string' ? { body: response } : response
+    const { status = 200, body = '', headers = {}, hangs = false, stalls = false } =
+      typeof response === 'string' ? { body: response } : response
+    if (hangs) {
+      await new Promise((_resolve, reject) => signal?.addEventListener('abort', () => reject(signal.reason)))
+    }
     const responseHeaders = new Headers(headers)
     const etag = responseHeaders.get('ETag')
     const lastModified = responseHeaders.get('Last-Modified')
@@ -163,7 +180,14 @@ export function fakeHttp(responses: Record<string, FakeResponse>) {
       ((etag !== null && requestHeaders.get('If-None-Match') === etag) ||
         (etag === null && lastModified !== null && requestHeaders.get('If-Modified-Since') === lastModified))
     if (notModified) return new Response(null, { status: 304, headers: responseHeaders })
-    return new Response(body, { status, headers: responseHeaders })
+    if (!stalls) return new Response(body, { status, headers: responseHeaders })
+    const stalling = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(body))
+        signal?.addEventListener('abort', () => controller.error(signal.reason))
+      },
+    })
+    return new Response(stalling, { status, headers: responseHeaders })
   })
   return {
     requests,

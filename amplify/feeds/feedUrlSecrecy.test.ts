@@ -203,4 +203,73 @@ describe('chapters and transcript addresses are not written to logs', () => {
       expect(logged.join('\n')).not.toContain(fileSecret)
     },
   )
+
+  describe('when asked for an episode’s published chapters', () => {
+    const chaptersUrl = `https://cdn.example.com/show/ep2-chapters.json?token=${fileSecret}`
+    const chapters = JSON.stringify({
+      version: '1.2.0',
+      chapters: [
+        { startTime: 0, title: 'Intro' },
+        { startTime: 60, title: 'Main' },
+      ],
+    })
+
+    /** Subscribes to the tokened feed, with its chapters file served so, and returns the second episode's ID. */
+    async function subscribed(file: Parameters<typeof fakeHttp>[0][string] | undefined) {
+      fakeHttp({ [publicFeedUrl]: tokenedFeed, ...(file === undefined ? {} : { [chaptersUrl]: file }) })
+      const flow = feedHandlers()
+      const { podcastId } = await flow.subscribeAndIngest(publicFeedUrl)
+      const episodeId = flow.data.episodesOf(podcastId!).find((episode) => episode.chaptersUrl === chaptersUrl)!.id
+      return { flow, episodeId }
+    }
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it.each([
+      ['found', chapters, 'found'],
+      ['missing', { status: 404, body: `Not found: ${chaptersUrl}` }, 'unavailable'],
+      ['unreachable', undefined, 'unavailable'],
+      ['too large', { body: chapters, headers: { 'Content-Length': String(2 * 1024 * 1024) } }, 'unavailable'],
+      ['not readable', `<html>${chaptersUrl}</html>`, 'none'],
+    ])('and the file is %s', async (_case, file, outcome) => {
+      const { flow, episodeId } = await subscribed(file)
+
+      const answer = await flow.publishedChapters(episodeId)
+
+      expect(answer.outcome).toBe(outcome)
+      expect(JSON.stringify(answer)).not.toContain(fileSecret)
+      expect(logged.join('\n')).not.toContain(fileSecret)
+    })
+
+    it('and the file is too slow', async () => {
+      const { flow, episodeId } = await subscribed({ hangs: true })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+
+      const answering = flow.publishedChapters(episodeId)
+      await vi.advanceTimersByTimeAsync(10_000)
+      const answer = await answering
+
+      expect(answer.outcome).toBe('unavailable')
+      expect(JSON.stringify(answer)).not.toContain(fileSecret)
+      expect(logged.join('\n')).not.toContain(fileSecret)
+    })
+
+    it('and the data store fails with the address in its error, which is not passed on either', async () => {
+      const { flow, episodeId } = await subscribed(chapters)
+      flow.data.store.getEpisode = async (id) => {
+        throw new Error(`Read failed for ${id} (${chaptersUrl}, ${encodeURIComponent(chaptersUrl)})`)
+      }
+
+      const error = await flow.publishedChapters(episodeId).then(
+        () => null,
+        (reason: Error) => reason,
+      )
+
+      expect(error).toBeInstanceOf(Error)
+      expect(`${error!.message}\n${error!.stack}`).not.toContain(fileSecret)
+      expect(logged.join('\n')).not.toContain(fileSecret)
+    })
+  })
 })

@@ -1,13 +1,7 @@
-import { useEffect, useState } from 'react'
 import { decodeEntities, looksLikeHtml, TIMESTAMP, timestampSeconds } from './notesText'
-import type { DataApi } from './services'
+import type { Chapter } from './services'
 
-/** A stretch of an episode, from where it starts to where the next one does. */
-export interface Chapter {
-  /** Seconds from the start. */
-  start: number
-  title: string
-}
+export type { Chapter }
 
 /** Within this many seconds of a chapter's start, going back goes to the chapter before; after it, to this one's start. */
 export const RESTART_CHAPTER_SECONDS = 3
@@ -85,24 +79,3 @@ export function previousChapterStart(chapters: Chapter[], position: number): num
 export function nextChapterStart(chapters: Chapter[], position: number): number | null {
   return chapters[chapterIndexAt(chapters, position) + 1]?.start ?? null
 }
-
-/**
- * The chapters of this episode, from its show notes, once they load. None
- * while loading, or if they can't be loaded (offline, say).
- */
-export function useChapters(data: Pick<DataApi, 'getShowNotes'>, episodeId: string): Chapter[] {
-  const [loaded, setLoaded] = useState<{ episodeId: string; chapters: Chapter[] } | null>(null)
-  useEffect(() => {
-    let cancelled = false
-    data.getShowNotes(episodeId).then(
-      (notes) => cancelled || setLoaded({ episodeId, chapters: parseChapters(notes) }),
-      () => cancelled || setLoaded({ episodeId, chapters: [] }),
-    )
-    return () => {
-      cancelled = true
-    }
-  }, [data, episodeId])
-  return loaded?.episodeId === episodeId ? loaded.chapters : NONE
-}
-
-const NONE: Chapter[] = []

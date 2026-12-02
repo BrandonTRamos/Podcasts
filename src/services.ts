@@ -73,6 +73,13 @@ export interface Category {
   name: string
 }
 
+/** A stretch of an episode, from where it starts to where the next one does. */
+export interface Chapter {
+  /** Seconds from the start. */
+  start: number
+  title: string
+}
+
 export interface Episode {
   id: string
   podcastId: string
@@ -272,6 +279,14 @@ export interface DataApi {
    * exists. Throws when the backend can't be reached.
    */
   getShowNotes(episodeId: string): Promise<string | null>
+  /**
+   * The episode's published chapters: those in the file its feed points to,
+   * which the backend fetches and reads. In order of start; empty when it has
+   * none, no longer exists, or its file holds fewer than two. Throws when the
+   * backend can't be reached, and when it can't fetch the file (unreachable,
+   * too large or too slow), so asking again may find them.
+   */
+  getPublishedChapters(episodeId: string): Promise<Chapter[]>
   /**
    * Searches the podcast's whole feed, however far back it goes, for episodes
    * whose title or show notes have every word of the term. The library holds

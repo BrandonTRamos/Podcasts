@@ -2,6 +2,7 @@ import { type ClientSchema, a, defineData } from '@aws-amplify/backend'
 import { DIRECTORY_GENRES } from '../directory/genres'
 import { ingestFeedFunction } from '../functions/ingest-feed/resource'
 import { keepEpisodeFunction } from '../functions/keep-episode/resource'
+import { publishedChaptersFunction } from '../functions/published-chapters/resource'
 import { refreshFeedsFunction } from '../functions/refresh-feeds/resource'
 import { searchEpisodesFunction } from '../functions/search-episodes/resource'
 import { searchPodcastsFunction } from '../functions/search-podcasts/resource'
@@ -210,6 +211,36 @@ const schema = a
       .authorization((allow) => [allow.authenticated()])
       .handler(a.handler.function(keepEpisodeFunction)),
 
+    // A chapter as the file an episode's feed points to gives it (episodeFiles/readPublishedChapters.ts).
+    PublishedChapter: a.customType({
+      // Seconds from the start.
+      start: a.float().required(),
+      // "Chapter N" when the file gives none.
+      title: a.string().required(),
+      // Absolute http or https addresses, absent otherwise. The publisher's public content, unlike the file's address.
+      picture: a.string(),
+      link: a.string(),
+    }),
+
+    // `none`: no chapters file, no such episode, or nothing usable in it. `unavailable`: it couldn't be
+    // fetched, was too large or took too long, and asking again may find it.
+    PublishedChaptersOutcome: a.enum(['found', 'none', 'unavailable']),
+
+    PublishedChaptersResult: a.customType({
+      outcome: a.ref('PublishedChaptersOutcome').required(),
+      // In order of start. Empty unless found.
+      chapters: a.ref('PublishedChapter').required().array().required(),
+    }),
+
+    // An episode's published chapters: the function fetches the file its feed points to,
+    // which the browser can't, and reads it. The file's address is never returned.
+    publishedChapters: a
+      .query()
+      .arguments({ episodeId: a.id().required() })
+      .returns(a.ref('PublishedChaptersResult').required())
+      .authorization((allow) => [allow.authenticated()])
+      .handler(a.handler.function(publishedChaptersFunction)),
+
     DownloadStagingStatus: a.enum(['preparing', 'ready', 'unavailable', 'failed']),
 
     // A temporary copy of an episode's file, made for a publisher whose host
@@ -284,6 +315,7 @@ const schema = a
     allow.resource(searchPodcastsFunction),
     allow.resource(searchEpisodesFunction),
     allow.resource(keepEpisodeFunction),
+    allow.resource(publishedChaptersFunction),
     allow.resource(topPodcastsFunction),
     allow.resource(stageDownloadFunction),
   ])

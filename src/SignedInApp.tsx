@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useDownloads } from './downloads'
 import { DownloadsScreen } from './DownloadsScreen'
 import type { EpisodeActions } from './EpisodeRow'
@@ -17,6 +17,7 @@ import { PodcastScreen, type PodcastView } from './PodcastScreen'
 import { PullToRefresh } from './PullToRefresh'
 import { QueueScreen } from './QueueScreen'
 import { SearchScreen } from './SearchScreen'
+import { withSessionMemory } from './sessionMemory'
 import { SettingsPill, SettingsScreen } from './SettingsScreen'
 import { type Tab, TabBar } from './TabBar'
 import { UpdateBanner } from './UpdateBanner'
@@ -140,7 +141,7 @@ type Screen =
   | { name: 'episode'; episode: Episode; from: MainScreen; fromNowPlaying: boolean }
 
 export function SignedInApp({
-  data: backend,
+  data: dataApi,
   player,
   device,
   downloads: downloadsService,
@@ -164,6 +165,9 @@ export function SignedInApp({
   theme: Theme
   onChooseTheme: (theme: Theme) => void
 }) {
+  // What is fetched from an episode's files is remembered while signed in: this
+  // screen goes, and the memory with it, on signing out.
+  const backend = useMemo(() => withSessionMemory(dataApi), [dataApi])
   // A fresh copy of the data API after each refresh, so every screen's live
   // observations, which start over when it changes, fetch again whatever
   // they missed (as while iOS had the app suspended).
