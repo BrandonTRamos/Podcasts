@@ -2,6 +2,7 @@ import { type CSSProperties, type RefObject, useEffect, useRef, useState } from 
 import { ChapterListDialog } from './ChapterList'
 import { useChapters } from './chapterSources'
 import { type Chapter, chapterIndexAt, nextChapterStart, previousChapterStart } from './chapters'
+import { pictureAddress } from './webAddresses'
 import { formatClock } from './format'
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, InfoIcon, PauseIcon, PlayIcon, QueueIcon, SkipBackIcon, SkipForwardIcon } from './Icons'
 import { Artwork } from './LibraryScreen'
@@ -30,6 +31,7 @@ export function NowPlayingScreen({
   data,
   state,
   player,
+  online,
   onClose,
   onOpenShowNotes,
   onOpenQueue,
@@ -38,6 +40,8 @@ export function NowPlayingScreen({
   data: Pick<DataApi, 'getShowNotes' | 'getPublishedChapters'>
   state: LoadedState
   player: Player
+  /** Offline, a chapter's picture can't load, so the podcast's artwork shows in its place. */
+  online: boolean
   onClose: () => void
   /** Opens the screen of the episode playing, with its show notes. */
   onOpenShowNotes: () => void
@@ -70,7 +74,7 @@ export function NowPlayingScreen({
       </nav>
       <header className="now-playing-header tray">
         <div className="now-playing-cover">
-          <Artwork url={episode.artworkUrl} size="hero" />
+          <Cover chapter={chapters[chapterIndexAt(chapters, position)]} artworkUrl={episode.artworkUrl} online={online} />
         </div>
         <div className="now-playing-titles">
           {episode.podcastTitle && <p className="podcast-author">{episode.podcastTitle}</p>}
@@ -199,6 +203,30 @@ export function NowPlayingScreen({
         </button>
       </div>
     </main>
+  )
+}
+
+/**
+ * The playing chapter's picture, or the podcast's artwork when there is none
+ * to show: the chapter has no picture, it fails to load, or the device is
+ * offline. Only now playing shows chapter pictures; the mini player and the OS
+ * media controls keep the podcast's.
+ */
+function Cover({ chapter, artworkUrl, online }: { chapter: Chapter | undefined; artworkUrl: string | null; online: boolean }) {
+  const picture = pictureAddress(chapter?.picture)
+  // Pictures that failed to load this time on the screen, so returning to their chapter doesn't try them again.
+  const [failed, setFailed] = useState<ReadonlySet<string>>(new Set())
+  if (!picture || !online || failed.has(picture)) return <Artwork url={artworkUrl} size="hero" />
+  return (
+    <img
+      // A new element for each picture, so one still loading never shows the chapter before's.
+      key={picture}
+      className="artwork artwork-hero"
+      src={picture}
+      alt=""
+      referrerPolicy="no-referrer"
+      onError={() => setFailed((before) => new Set(before).add(picture))}
+    />
   )
 }
 

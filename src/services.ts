@@ -78,6 +78,13 @@ export interface Chapter {
   /** Seconds from the start. */
   start: number
   title: string
+  /**
+   * A picture and a page the publisher gives the chapter, when it gives them:
+   * untrusted addresses, checked again before either reaches the page.
+   * Show-notes chapters have neither.
+   */
+  picture?: string
+  link?: string
 }
 
 export interface Episode {
