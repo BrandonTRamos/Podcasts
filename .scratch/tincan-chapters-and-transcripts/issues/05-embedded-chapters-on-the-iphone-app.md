@@ -4,7 +4,7 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Read first:** `docs/iphone/README.md`, then `capacitor-and-swift.md` ("Swift unit tests" and "Adding to the native bridge") and `native-audio.md`; ADR 2; the comments in the native audio interface, which say what the audio part must do. For the human step, `docs/iphone/phone-checks.md`.
 
@@ -26,9 +26,14 @@
 - [x] The existing iPhone and chapters tests pass with no assertion changed
 - [x] `docs/iphone/` says what was found, and what a later ticket needs to know. `CONTEXT.md` gains **Embedded chapters**
 - [x] `npm run check` is green, and the pull request's checks are green, the Swift compile and the Swift tests among them
-- [ ] On the phone: an episode whose file holds chapters shows them in now playing, streamed and downloaded. Result recorded under `## Comments`
+- [x] On the phone: an episode whose file holds chapters shows them in now playing, streamed and downloaded. Result recorded under `## Comments`
 
 ## Comments
 
 - 2026-12-01: everything but the phone check is done (PR #104). Apple's API read all three chapters of both the MP4 and the MP3 on the macOS runner, so no follow-up ticket for a reader of our own: see "Embedded chapters" in `docs/iphone/native-audio.md`. The phone check is still to do, so the status stays `ready-for-agent`.
 - 2026-12-02: build 17.1, from the integration branch `ticket/01-08-chapters-and-transcripts` at `f2f6276`, showed only a white screen on the phone. Cause: a ticket branch's build talks to the production backend, which didn't have `Episode.transcriptKind` yet (ticket 06). The client asks for that field, and Amplify throws `transcriptKind is not a field of model Episode` while it builds the query, before anything draws. The owner went back to build 16.1, and the app was normal again. So the phone check is done on the build from `main` once PR #101 has merged and production has the new backend. Recorded in `docs/iphone/phone-checks.md`.
+- 2026-12-02, phone check, on build 18.1 from `main` at `8849beb` (PR #101 merged, production deployed). Episode: Accidental Tech Podcast 719, "Mutually Assured Decompilation". Its feed has no chapters file and its show notes no timestamps, so any chapters shown came from the file (ID3 CHAP frames, 15 chapters; first title "Improvis", as written in the file).
+  - Streamed: now playing showed "Ch 1 / 15 · Improvis", the previous and next buttons, and the marks on the seek bar. Tapping the title opened the Chapters list with every chapter, its start and length, and the playing one marked.
+  - Downloaded, in airplane mode: now playing showed "Ch 3 / 15 · T3 Code" and the marks.
+  - Not looked at: the playback log's `chapters read` lines, and locked listening.
+  - Seen in passing: the Chapters list's rows are centred, not left-aligned. Cosmetic, not part of this ticket.
