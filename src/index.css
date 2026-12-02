@@ -2143,12 +2143,20 @@ button.chapter-title {
   list-style: none;
 }
 
+/* A row: the chapter's button, and its link beside it when it has one. */
+.chapter-list-item {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
 button.chapter-row {
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0.125rem;
+  align-items: center;
+  gap: 0.625rem;
   box-sizing: border-box;
+  flex: 1 1 auto;
+  min-width: 0;
   width: 100%;
   min-height: 2.75rem;
   padding: 0.5rem;
@@ -2161,8 +2169,35 @@ button.chapter-row[aria-current='true'] {
   box-shadow: inset 3px 0 0 var(--accent);
 }
 
+.chapter-row-picture {
+  flex: none;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 0.375rem;
+  object-fit: cover;
+  background: var(--fill);
+}
+
+.chapter-row-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+}
+
 .chapter-row-title {
   font-weight: 600;
+}
+
+/* The site a chapter's link leads to, kept short so the title keeps its room. */
+.chapter-row-link {
+  flex: 0 1 auto;
+  max-width: 35%;
+  padding: 0.75rem 0.5rem;
+  overflow: hidden;
+  font-size: 0.8125rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .chapter-row-times {

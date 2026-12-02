@@ -1,4 +1,6 @@
 import { createElement, Fragment, type ReactNode, useState } from 'react'
+import { ExternalLink } from './ExternalLink'
+import { safeHref, shortAddress } from './webAddresses'
 import { decodeEntities, looksLikeHtml, timestampSeconds } from './notesText'
 
 /**
@@ -116,12 +118,6 @@ function NoteLinks({ links }: { links: NoteLink[] }) {
 /** Whether a link's label is just its address, written out. */
 function isAddress(label: string, href: string): boolean {
   return safeHref(label) === href || label === shortAddress(href)
-}
-
-/** Where a link leads, in brief: a web address's site, or who an email goes to. */
-function shortAddress(href: string): string {
-  const url = new URL(href)
-  return url.protocol === 'mailto:' ? url.pathname : url.host.replace(/^www\./, '')
 }
 
 function addLink(links: NoteLink[], link: NoteLink) {
@@ -319,28 +315,5 @@ function TimestampButton({ seconds, label, controls, children }: {
     >
       {children}
     </button>
-  )
-}
-
-/** An absolute http, https or mailto address, or null for anything else: scripts, data, or a relative address into the app. */
-function safeHref(raw: string | null): string | null {
-  if (raw === null) return null
-  let url: URL
-  try {
-    // No base, so a relative address, which would point into the app, doesn't parse.
-    url = new URL(raw.trim())
-  } catch {
-    return null
-  }
-  if (url.protocol === 'mailto:') return url.href
-  if ((url.protocol === 'http:' || url.protocol === 'https:') && url.host) return url.href
-  return null
-}
-
-function ExternalLink({ href, children }: { href: string; children: ReactNode }) {
-  return (
-    <a href={href} target="_blank" rel="noopener noreferrer">
-      {children}
-    </a>
   )
 }

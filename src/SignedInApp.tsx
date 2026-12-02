@@ -444,6 +444,7 @@ export function SignedInApp({
         data={data}
         state={playerState}
         player={player}
+        online={online}
         onClose={() => setNowPlayingOpen(false)}
         // The player doesn't keep when an episode came out, so its screen goes without the date.
         onOpenShowNotes={() => openEpisode({ id, podcastId, title, durationSeconds, enclosureUrl, publishedAt: null }, true)}
