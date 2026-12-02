@@ -4,7 +4,7 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Read first:** the spec's "Further Notes", for the command and for which function names are TinCan's; ticket 02's Comments.
 
@@ -12,9 +12,9 @@ Uses the AWS credentials on this machine, read-only. If they don't work, ask the
 
 - [x] Production is ticket 02's commit or a later one: its deploy succeeded, and the deployed-commit marker on the live web app says so
 - [x] The email's command, run for us-east-1, lists no function of TinCan's, in production or in the sandbox. The listing of TinCan's functions with their runtimes is in Comments, with no account id
-- [ ] The hourly refresh has run at least once on Node 24 with no error, by its CloudWatch invocations and errors since the deploy
+- [x] The hourly refresh has run at least once on Node 24 with no error, by its CloudWatch invocations and errors since the deploy
 - [x] For each of the other functions, Comments say whether it has been invoked since the deploy and whether it errored. One not yet invoked is listed as not yet exercised, and that does not hold up `done`
-- [ ] Anything of TinCan's still on Node 22, or erroring on Node 24, becomes a new ticket in this feature. It is not fixed here
+- [x] Anything of TinCan's still on Node 22, or erroring on Node 24, becomes a new ticket in this feature. It is not fixed here
 - [x] Comments say what in the account is still on Node 22 and belongs to other apps, so the owner knows why AWS's reminders continue
 
 ## Comments
@@ -65,3 +65,11 @@ The nine functions and the branch linker show last-modified 02:32 to 02:33 UTC, 
 FilmHub, the eighth app, has none. These are the spec's Out of Scope list, and why AWS Health's reminders continue.
 
 **New tickets:** none so far. Nothing of TinCan's is on Node 22, and nothing has errored.
+
+### 2026-12-02 03:08 UTC: the hourly refresh ran on Node 24
+
+**refresh-feeds**, since the deploy (from 02:33 UTC): CloudWatch `Invocations` 1, `Errors` 0. Its log shows `INIT_START Runtime Version: nodejs:24.mainline`: the 03:00 UTC run started on Node 24 and did not error.
+
+**The other functions**, same window: stage-download was invoked once, with 0 errors. Every other TinCan function in production (the other seven of ours, the branch linker and its provider, the table managers, the auto-delete provider) has 0 invocations and 0 errors: **not yet exercised**.
+
+**New tickets:** none. Nothing of TinCan's is on Node 22, and nothing has errored on Node 24.
