@@ -9,7 +9,7 @@ const OWNER = 'owner@example.com'
 
 function lambda(scope: Construct, id: string) {
   return new Function(scope, id, {
-    runtime: Runtime.NODEJS_22_X,
+    runtime: Runtime.NODEJS_24_X,
     handler: 'index.handler',
     code: Code.fromInline('exports.handler = async () => {}'),
   })
