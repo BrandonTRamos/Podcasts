@@ -15,7 +15,7 @@ import { stageDownloadFunction } from './functions/stage-download/resource'
 import { subscribeFunction } from './functions/subscribe/resource'
 import { topPodcastsFunction } from './functions/top-podcasts/resource'
 import { unsubscribeFunction } from './functions/unsubscribe/resource'
-import { raiseNodeVersion } from './nodeVersion/nodeVersion'
+import { raiseNodeVersion } from './runtime/runtime'
 
 const backend = defineBackend({
   auth,
@@ -31,8 +31,7 @@ const backend = defineBackend({
   stageDownloadFunction,
 })
 
-// Every function in the backend, Amplify's own included, runs on the backend's
-// Node version (amplify/nodeVersion/nodeVersion.ts). No function names a runtime.
+// Functions' Node version: see amplify/runtime/runtime.ts.
 raiseNodeVersion(backend.stack)
 
 const { cfnUserPool, cfnIdentityPool } = backend.auth.resources.cfnResources

@@ -1,13 +1,21 @@
 import { readFileSync } from 'node:fs'
-import { App, NestedStack, Stack } from 'aws-cdk-lib'
+import { App, CfnResource, NestedStack, Stack } from 'aws-cdk-lib'
 import { Template } from 'aws-cdk-lib/assertions'
-import { Code, Function, Runtime, RuntimeFamily } from 'aws-cdk-lib/aws-lambda'
+import { Runtime, RuntimeFamily } from 'aws-cdk-lib/aws-lambda'
 import type { Construct } from 'constructs'
 import { describe, expect, it } from 'vitest'
-import { BACKEND_NODE_VERSION, raiseNodeVersion } from './nodeVersion'
+import { lambda } from '../test/lambda'
+import { BACKEND_NODE_VERSION, raiseNodeVersion } from './runtime'
 
-function lambda(scope: Construct, id: string, runtime: Runtime) {
-  return new Function(scope, id, { runtime, handler: 'index.handler', code: Code.fromInline('exports.handler = async () => {}') })
+/**
+ * A function made as a raw `AWS::Lambda::Function` resource, as the CDK's own
+ * providers (such as S3's auto-delete objects) make theirs.
+ */
+function rawLambda(scope: Construct, id: string, runtime: string) {
+  return new CfnResource(scope, id, {
+    type: 'AWS::Lambda::Function',
+    properties: { Runtime: runtime, Handler: 'index.handler', Role: 'arn:aws:iam::123456789012:role/function', Code: { ZipFile: 'exports.handler = async () => {}' } },
+  })
 }
 
 /** Each function's runtime in the synthesized template of this stack, by the function's id. */
@@ -24,6 +32,7 @@ describe('the backend Node version', () => {
 
     expect(runtimes(backend)).toEqual({ subscribe: 'nodejs24.x' })
   })
+
   it('leaves a function on Node 24 or a newer Node as it is', () => {
     const backend = new Stack(new App(), 'Backend')
     lambda(backend, 'current', Runtime.NODEJS_24_X)
@@ -32,12 +41,22 @@ describe('the backend Node version', () => {
 
     expect(runtimes(backend)).toEqual({ current: 'nodejs24.x', newer: 'nodejs26.x' })
   })
+
   it('leaves a function on another language as it is', () => {
     const backend = new Stack(new App(), 'Backend')
     lambda(backend, 'python', Runtime.PYTHON_3_13)
     raiseNodeVersion(backend)
 
     expect(runtimes(backend)).toEqual({ python: 'python3.13' })
+  })
+
+  it('raises a function made as a raw resource, as the CDK makes its own, and leaves one on another language', () => {
+    const backend = new Stack(new App(), 'Backend')
+    rawLambda(backend, 'autoDeleteObjects', 'nodejs22.x')
+    rawLambda(backend, 'bucketDeployment', 'python3.13')
+    raiseNodeVersion(backend)
+
+    expect(runtimes(backend)).toEqual({ autoDeleteObjects: 'nodejs24.x', bucketDeployment: 'python3.13' })
   })
 
   it('raises functions in nested stacks, and functions made after it is applied', () => {
