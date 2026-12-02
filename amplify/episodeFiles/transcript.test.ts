@@ -133,14 +133,168 @@ describe('reading a file as what it is', () => {
     expect(await read(json, kind)).toEqual({ outcome: 'found', cues: [{ startSeconds: 1, speaker: 'Ann', text: 'From JSON.' }] })
   })
 
+  const srt = '1\n00:00:01,000 --> 00:00:02,000\nFrom SRT.\n'
+  const text = 'From plain text.'
+
+  it.each(['json', 'webvtt', 'srt', 'text'] as const)('reads SRT that its feed calls %s', async (kind) => {
+    expect(await read(srt, kind)).toEqual({ outcome: 'found', cues: [{ startSeconds: 1, text: 'From SRT.' }] })
+  })
+
+  it.each(['json', 'webvtt', 'srt', 'text'] as const)('reads plain text that its feed calls %s', async (kind) => {
+    expect(await read(text, kind)).toEqual({ outcome: 'found', cues: [{ startSeconds: null, text: 'From plain text.' }] })
+  })
+
+  it('reads WebVTT that lost its header by its timing lines', async () => {
+    const file = '00:00:01.000 --> 00:00:02.000\nNo header.\n'
+
+    expect(await read(file, 'webvtt')).toEqual({ outcome: 'found', cues: [{ startSeconds: 1, text: 'No header.' }] })
+  })
+
   it.each([
-    ['SRT', '1\n00:00:01,000 --> 00:00:02,000\nFrom SRT.\n'],
-    ['plain text', 'Just words, in paragraphs.\n\nAnother paragraph.'],
+    ['a web page', '<!DOCTYPE html>\n<html><head><title>Not Found</title></head><body><h1>404</h1></body></html>'],
+    ['a web page with no doctype', '\uFEFF  <html lang="en"><body>Gone</body></html>'],
+    ['an XML error', '<?xml version="1.0" encoding="UTF-8"?>\n<Error><Code>NoSuchKey</Code></Error>'],
     ['JSON without segments', JSON.stringify({ version: '1.0.0', text: 'Nothing here.' })],
     ['JSON that is a list', JSON.stringify([{ startTime: 0, body: 'Hi.' }])],
-    ['a web page', '<html><body>Not found</body></html>'],
-  ])('answers unavailable for %s, a format not read yet', async (_case, file) => {
-    expect(await read(file, 'json')).toEqual({ outcome: 'unavailable', cues: [] })
+  ])('answers none for %s, which is plainly not a transcript, whatever its feed calls it', async (_case, file) => {
+    for (const kind of ['json', 'webvtt', 'srt', 'text'] as const) {
+      expect(await read(file, kind)).toEqual({ outcome: 'none', cues: [] })
+    }
+  })
+
+  it.each([
+    ['empty', ''],
+    ['only blank lines and spaces', '\uFEFF\n \r\n\t\n\n'],
+  ])('answers none for a file that is %s, whatever its feed calls it', async (_case, file) => {
+    for (const kind of ['json', 'webvtt', 'srt', 'text'] as const) {
+      expect(await read(file, kind)).toEqual({ outcome: 'none', cues: [] })
+    }
+  })
+})
+
+describe('reading a plain text transcript', () => {
+  it('reads one cue for each paragraph, with no time and no speaker, and doesn’t join them', async () => {
+    const file = [
+      'Welcome to the show. This paragraph',
+      'runs over two lines.',
+      '',
+      '',
+      'Ann: a second, short one',
+      '   ',
+      'A third, with <b>markup</b> &amp; all, kept as text.',
+    ].join('\r\n')
+
+    expect(await read(file, 'text')).toEqual({
+      outcome: 'found',
+      cues: [
+        { startSeconds: null, text: 'Welcome to the show. This paragraph runs over two lines.' },
+        { startSeconds: null, text: 'Ann: a second, short one' },
+        { startSeconds: null, text: 'A third, with <b>markup</b> &amp; all, kept as text.' },
+      ],
+    })
+  })
+})
+
+describe('reading an SRT transcript', () => {
+  it('reads each block’s start and text, with its formatting tags removed', async () => {
+    const file = [
+      '1',
+      '00:00:01,500 --> 00:00:04,000',
+      '<i>Welcome</i> to the <font color="#ffff00">show</font>.',
+      '',
+      '2',
+      '00:01:05,000 --> 00:01:08,000',
+      '{\\an8}<b>Thanks</b> for',
+      'having me.',
+      '',
+    ].join('\r\n')
+
+    expect(await read(file, 'srt')).toEqual({
+      outcome: 'found',
+      cues: [{ startSeconds: 1.5, text: 'Welcome to the show. Thanks for having me.' }],
+    })
+  })
+
+  it('reads hours past 99, a full stop for the comma, and blocks with no number', async () => {
+    const file = [
+      '00:00:01.360 --> 00:00:02.000',
+      'A full stop.',
+      '',
+      '123:04:05,007 --> 123:04:06,000',
+      'Hours past 99.',
+      '',
+      '7',
+      '1:02:03,5 --> 1:02:04,0',
+      'Fewer digits.',
+      '',
+    ].join('\n')
+
+    expect(await read(file, 'srt')).toEqual({
+      outcome: 'found',
+      cues: [
+        { startSeconds: 1.36, text: 'A full stop. Hours past 99. Fewer digits.' },
+      ],
+    })
+  })
+
+  it('keeps a block with a bad time without it, drops one with no text, and keeps text split by a blank line', async () => {
+    const file = [
+      '1',
+      '00:61:00,000 --> 00:61:01,000',
+      'Badly timed.',
+      '',
+      '2',
+      '00:00:01,000 --> 00:00:02,000',
+      'Timed,',
+      '',
+      'its text split by a blank line.',
+      '',
+      '3',
+      '00:00:04,000 --> 00:00:05,000',
+      '<i></i>',
+      '',
+      '4',
+      '00:00:06,000 --> 00:00:07,000',
+      'Timed again.',
+      '',
+    ].join('\n')
+
+    expect(await read(file, 'srt')).toEqual({
+      outcome: 'found',
+      cues: [
+        { startSeconds: null, text: 'Badly timed.' },
+        { startSeconds: 1, text: 'Timed, its text split by a blank line. Timed again.' },
+      ],
+    })
+  })
+
+  it('joins blocks into cues as the other timed formats are', async () => {
+    const block = (n: number, text: string) => `${n}\n00:00:${String(n).padStart(2, '0')},000 --> 00:00:${String(n + 1).padStart(2, '0')},000\n${text}\n`
+    const sentence = (letter: string) => `${letter.repeat(119)}.`
+    const file = [block(1, sentence('a')), block(2, sentence('b')), block(3, sentence('c'))].join('\n')
+
+    expect(await read(file, 'srt')).toEqual({
+      outcome: 'found',
+      cues: [
+        { startSeconds: 1, text: `${sentence('a')} ${sentence('b')}` },
+        { startSeconds: 3, text: sentence('c') },
+      ],
+    })
+  })
+
+  it('treats its text as plain text: character references are left as written', async () => {
+    const file = '1\n00:00:00,000 --> 00:00:01,000\nTom &amp; Jerry <script>alert(1)</script>&lt;b&gt;\n'
+
+    expect(await read(file, 'srt')).toEqual({
+      outcome: 'found',
+      cues: [{ startSeconds: 0, text: 'Tom &amp; Jerry alert(1)&lt;b&gt;' }],
+    })
+  })
+
+  it.each([
+    ['only empty blocks', '1\n00:00:01,000 --> 00:00:02,000\n\n2\n00:00:02,000 --> 00:00:03,000\n<i> </i>\n'],
+  ])('answers none for a file with %s', async (_case, file) => {
+    expect(await read(file, 'srt')).toEqual({ outcome: 'none', cues: [] })
   })
 })
 
@@ -393,6 +547,22 @@ describe('fetching a transcript', () => {
     const { flow, withTranscript } = await subscribed({ [transcriptUrl]: fileOf(10 * MB) })
 
     expect(await flow.transcript(withTranscript)).toMatchObject({ outcome: 'found' })
+  })
+
+  it.each([
+    ['SRT', '1\n00:00:00,000 --> 00:00:01,000\nHello.\n'],
+    ['plain text', 'Hello.\n'],
+  ])('reads %s of up to 10 MB, and answers unavailable when its cues come to more than 1 MB', async (_case, file) => {
+    const { flow, withTranscript } = await subscribed({ [transcriptUrl]: file.padEnd(10 * MB, '\n') })
+    expect(await flow.transcript(withTranscript)).toMatchObject({ outcome: 'found' })
+
+    // Paragraphs or blocks of 400 characters, each a cue of its own.
+    const sentence = `${'x'.repeat(399)}.`
+    const blocks = (count: number) => Array.from({ length: count }, (_, i) => file.replace('Hello.', sentence).replace('00:00:00', `00:00:${String(i % 60).padStart(2, '0')}`)).join('\n')
+    const under = await subscribed({ [transcriptUrl]: blocks(2300) })
+    expect(await under.flow.transcript(under.withTranscript)).toMatchObject({ outcome: 'found' })
+    const over = await subscribed({ [transcriptUrl]: blocks(2700) })
+    expect(await over.flow.transcript(over.withTranscript)).toEqual(unavailable)
   })
 
   it('answers unavailable for a file whose stated length is over 10 MB', async () => {

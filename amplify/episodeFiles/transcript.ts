@@ -10,8 +10,8 @@ export interface TranscriptEvent {
 export interface TranscriptResult {
   /**
    * `none`: the episode has no transcript, no longer exists, or its file holds
-   * no cues. `unavailable`: the file couldn't be fetched, was too large, took
-   * too long, or is in a format not read; asking again may find it.
+   * no cues, or is plainly not a transcript. `unavailable`: the file couldn't
+   * be fetched, was too large or took too long; asking again may find it.
    */
   outcome: 'found' | 'none' | 'unavailable'
   /** In the file's order; empty unless found. */
@@ -49,7 +49,6 @@ export function createTranscriptHandler({ store }: { store: FeedStore }) {
     const fetched = await fetchFile(episode.transcriptUrl, { maxBytes: TRANSCRIPT_FILE_LIMIT_BYTES, accept: TRANSCRIPT_ACCEPT })
     if (!fetched.ok) return fetched.reason === 'invalidUrl' ? none() : unavailable()
     const cues = readTranscript(fetched.text)
-    if (cues === null) return unavailable()
     if (cues.length === 0) return none()
     if (Buffer.byteLength(JSON.stringify(cues)) > TRANSCRIPT_CUES_LIMIT_BYTES) return unavailable()
     return { outcome: 'found', cues }

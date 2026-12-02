@@ -133,6 +133,23 @@ describe('an episode’s transcript', () => {
     expect(within(transcriptCard()).getByRole('button', { name: 'Play from 1:05' })).toHaveTextContent('1:05')
   })
 
+  it('shows a plain text transcript as its paragraphs, with no time buttons', async () => {
+    const paragraphs: Cue[] = [
+      { startSeconds: null, text: 'Welcome to the show. This is the first paragraph.' },
+      { startSeconds: null, text: 'Ann: and this, the second.' },
+    ]
+    const { user } = await openEpisode({ transcript: paragraphs })
+
+    await chooseTranscript(user)
+
+    await within(transcriptCard()).findByText('Welcome to the show. This is the first paragraph.')
+    expect(cuesShown()).toEqual([
+      { time: null, speaker: null, text: 'Welcome to the show. This is the first paragraph.' },
+      { time: null, speaker: null, text: 'Ann: and this, the second.' },
+    ])
+    expect(within(transcriptCard()).queryAllByRole('button')).toEqual([])
+  })
+
   it('says so when the episode turns out to have none', async () => {
     const { user } = await openEpisode({ transcript: [] })
 

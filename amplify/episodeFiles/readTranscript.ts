@@ -24,28 +24,35 @@ interface TranscriptFormat {
 
 /**
  * The formats read, tried in order: the file is read as the first that
- * recognises it, whatever the feed called it, as servers mislabel.
+ * recognises it, whatever the feed called it, as servers mislabel. What none
+ * recognises is plain text.
  */
 const FORMATS: TranscriptFormat[] = [
   { read: readWebVtt, joined: true },
   { read: readJson, joined: true },
+  { read: readMarkupPage, joined: false },
+  { read: readSrt, joined: true },
 ]
 
 /**
- * The cues in a transcript file, in its order. Null when it is in no format
- * read. Passages with no text are dropped.
+ * The cues in a transcript file, in its order. Passages with no text are
+ * dropped, so a file that holds none, or is plainly not a transcript, has no
+ * cues.
  */
-export function readTranscript(file: string): Cue[] | null {
+export function readTranscript(file: string): Cue[] {
   for (const format of FORMATS) {
     const passages = format.read(file)
-    if (passages === null) continue
-    const withText = passages.flatMap((passage) => {
-      const text = collapseSpaces(passage.text)
-      return text ? [{ ...passage, text }] : []
-    })
-    return format.joined ? joined(withText) : withText
+    if (passages !== null) return cuesOf(passages, format.joined)
   }
-  return null
+  return cuesOf(readPlainText(file), false)
+}
+
+function cuesOf(passages: Passage[], join: boolean): Cue[] {
+  const withText = passages.flatMap((passage) => {
+    const text = collapseSpaces(passage.text)
+    return text ? [{ ...passage, text }] : []
+  })
+  return join ? joined(withText) : withText
 }
 
 /** A cue ends at the first sentence end once it is this long, in characters... */
@@ -166,9 +173,67 @@ function webVttSeconds(timing: string): number | null {
 }
 
 /**
+ * An SRT timing line, from which its start is taken. Lenient as writers are:
+ * any number of hours, and a full stop for the comma.
+ */
+const SRT_TIMING = /^\s*(\d+):(\d{1,2}):(\d{1,2})[,.](\d{1,3})\s*-->/
+
+/** A tag, such as `<i>` or `<font color="red">`; one ends at the next `<` too. */
+const SRT_TAG = /<[^<>]*>/g
+/** A positioning code some writers add, such as `{\an8}`. */
+const SRT_POSITION = /\{\\[^{}]*\}/g
+
+/**
+ * SRT: each block's start and text, with its formatting tags removed. A
+ * block is its number, its timing line, then its text; the number is often
+ * missing. A file is SRT when a block starts with a timing line, by its
+ * first line or its second. Text in a block with no timing line goes on the
+ * passage before it, as a blank line in a cue's text makes such a block.
+ */
+function readSrt(file: string): Passage[] | null {
+  const blocks = blocksOf(file)
+  const timingOf = (lines: string[]) => lines.slice(0, 2).findIndex((line) => SRT_TIMING.test(line))
+  if (!blocks.some((lines) => timingOf(lines) >= 0)) return null
+  const passages: Passage[] = []
+  for (const lines of blocks) {
+    const timing = timingOf(lines)
+    const text = (timing < 0 ? lines : lines.slice(timing + 1)).join('\n').replace(SRT_TAG, '').replace(SRT_POSITION, '')
+    if (timing >= 0) passages.push({ startSeconds: srtSeconds(lines[timing]), text })
+    else if (passages.length > 0) passages[passages.length - 1].text += `\n${text}`
+  }
+  return passages
+}
+
+/** An SRT timing line's start, as seconds. */
+function srtSeconds(timing: string): number | null {
+  const [, hours, minutes, seconds, fraction] = SRT_TIMING.exec(timing)!
+  if (Number(minutes) > 59 || Number(seconds) > 59) return null
+  // In whole thousandths first, so that 1,360 is 1.36 and not 1.3599999999999999.
+  return (((Number(hours) * 60 + Number(minutes)) * 60 + Number(seconds)) * 1000 + Number(fraction.padEnd(3, '0'))) / 1000
+}
+
+/** The start of a web page or an XML document, such as a server's error page. */
+const MARKUP_PAGE = /^\uFEFF?\s*<(?:!doctype\s+html|html[\s>]|\?xml[\s?])/i
+
+/**
+ * A web page or XML document: plainly not a transcript, as when a server
+ * sends its error page in place of a missing file. It has no passages, so it
+ * is never shown as text.
+ */
+function readMarkupPage(file: string): Passage[] | null {
+  return MARKUP_PAGE.test(file) ? [] : null
+}
+
+/** Plain text: one passage for each paragraph, with no time and no speaker. */
+function readPlainText(file: string): Passage[] {
+  return blocksOf(file.replace(/^\uFEFF/, '')).map((lines) => ({ startSeconds: null, text: lines.join('\n') }))
+}
+
+/**
  * The Podcasting 2.0 JSON transcript format: an object whose `segments` are
  * each a `startTime` in seconds, a `speaker` and a `body`. The body is plain
- * text, taken as it is.
+ * text, taken as it is. Any other object or list is plainly not a transcript,
+ * and has no passages.
  */
 function readJson(file: string): Passage[] | null {
   let parsed: unknown
@@ -177,7 +242,9 @@ function readJson(file: string): Passage[] | null {
   } catch {
     return null
   }
-  if (!isObject(parsed) || !Array.isArray(parsed.segments)) return null
+  if (Array.isArray(parsed)) return []
+  if (!isObject(parsed)) return null
+  if (!Array.isArray(parsed.segments)) return []
   return parsed.segments.filter(isObject).map((segment) => {
     const speaker = typeof segment.speaker === 'string' ? segment.speaker.trim() : ''
     return {
