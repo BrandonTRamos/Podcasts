@@ -26,7 +26,7 @@
 
 ### 2026-12-01: built, and proven in the sandbox
 
-The rule is `raiseNodeVersion` in `amplify/nodeVersion/nodeVersion.ts`, a CDK aspect applied once to `backend.stack` in `amplify/backend.ts`. It raises any `nodejsNN.x` runtime below `BACKEND_NODE_VERSION` (24) at synthesis.
+The rule is `raiseNodeVersion` in `amplify/runtime/runtime.ts`, a CDK aspect applied once to `backend.stack` in `amplify/backend.ts`. It raises any `nodejsNN.x` runtime below `BACKEND_NODE_VERSION` (24) at synthesis.
 
 Sandbox (`amplify-tincan-brandon-sandbox`) deployed from this branch with `npx ampx sandbox --once`, on Node v24.23.0. It went from three functions (from an older deploy) to all nine. Runtimes afterwards (`aws lambda list-functions --region us-east-1`, names starting `amplify-tincan-`):
 
@@ -48,3 +48,7 @@ Sandbox (`amplify-tincan-brandon-sandbox`) deployed from this branch with `npx a
 The email's command (`--function-version ALL`, `Runtime=='nodejs22.x'`) lists no function whose name starts `amplify-tincan-`. A sandbox has no branch linker (Amplify makes it only for a branch deploy), so production is where that one is seen moving (ticket 03).
 
 Invoked search-podcasts, cold, with `{"arguments":{"term":"radiolab"}}`: status 200, no function error, init 800 ms. It answered `{"outcome":"found","podcasts":[…]}` with 20 podcasts, the first "Radiolab" by WNYC Studios.
+
+### 2026-12-01: review fixes
+
+The rule now also raises functions made as raw `AWS::Lambda::Function` resources (the CDK's own providers, such as S3's auto-delete objects), not only `CfnFunction`s; a test covers it. Non-Node runtimes are skipped explicitly, and the `nodejsNN.x` format is written once. The module moved to `amplify/runtime/runtime.ts`; the fake `lambda` test helper is shared in `amplify/test/lambda.ts`; the comment in `amplify/backend.ts` is now a pointer to the module.
