@@ -7,6 +7,12 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		B2C3365BE499C25C1AA7ED54 /* EmbeddedChapters.swift in Sources */ = {isa = PBXBuildFile; fileRef = 905375373F313340EC81883A /* EmbeddedChapters.swift */; };
+		A09009B20BF472D10FF577A8 /* ChapterReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1D0EBEE0D49639BFFDBEDDD /* ChapterReader.swift */; };
+		C4FA6E02FD792BE28FD9C3B2 /* EmbeddedChapters.swift in Sources */ = {isa = PBXBuildFile; fileRef = 905375373F313340EC81883A /* EmbeddedChapters.swift */; };
+		1B3FA5FAB2E1CC518015A92D /* ChapterReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1D0EBEE0D49639BFFDBEDDD /* ChapterReader.swift */; };
+		FC1D579E778C9D1D2CC1B43E /* EmbeddedChaptersTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4EF55F0168CE0EDAEC0C07 /* EmbeddedChaptersTests.swift */; };
+		55A1D3BF286B55EA2878D3BE /* ChapterReaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DA1CB2A9331AA46E33CA43B /* ChapterReaderTests.swift */; };
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
 		4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */ = {isa = PBXBuildFile; productRef = 4D22ABE82AF431CB00220026 /* CapApp-SPM */; };
 		50379B232058CBB4000EE86E /* capacitor.config.json in Resources */ = {isa = PBXBuildFile; fileRef = 50379B222058CBB4000EE86E /* capacitor.config.json */; };
@@ -90,6 +96,10 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		905375373F313340EC81883A /* EmbeddedChapters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbeddedChapters.swift; sourceTree = "<group>"; };
+		D1D0EBEE0D49639BFFDBEDDD /* ChapterReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChapterReader.swift; sourceTree = "<group>"; };
+		4D4EF55F0168CE0EDAEC0C07 /* EmbeddedChaptersTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbeddedChaptersTests.swift; sourceTree = "<group>"; };
+		1DA1CB2A9331AA46E33CA43B /* ChapterReaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChapterReaderTests.swift; sourceTree = "<group>"; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
 		50379B222058CBB4000EE86E /* capacitor.config.json */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.json; path = capacitor.config.json; sourceTree = "<group>"; };
 		504EC3041FED79650016851F /* App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = App.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -230,6 +240,8 @@
 				4DD2E5761F40EA759BEC4764 /* DownloadsPlugin.swift */,
 				0A5FF39B95ECAEC9BCE7B9E3 /* EpisodeSource.swift */,
 				547CC4F29AB068318E999BF4 /* WaitingEvents.swift */,
+				905375373F313340EC81883A /* EmbeddedChapters.swift */,
+				D1D0EBEE0D49639BFFDBEDDD /* ChapterReader.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -238,6 +250,8 @@
 			isa = PBXGroup;
 			children = (
 				29659A9787032C39FCA3048F /* PlaceTests.swift */,
+				4D4EF55F0168CE0EDAEC0C07 /* EmbeddedChaptersTests.swift */,
+				1DA1CB2A9331AA46E33CA43B /* ChapterReaderTests.swift */,
 				84B1F56D3DDC4F41945207AA /* TokenItemTests.swift */,
 				08A1C3D5E7F90B2D4F6A8C05 /* InterruptionsTests.swift */,
 				0B8B2F01F1797AE092FD3770 /* UpcomingQueueTests.swift */,
@@ -391,6 +405,8 @@
 				63F7C26395FD0FC62C3CF66E /* DownloadsPlugin.swift in Sources */,
 				E7075379A62AC3E5DE14D1F0 /* EpisodeSource.swift in Sources */,
 				E609C202DEC2D503974929C3 /* WaitingEvents.swift in Sources */,
+				B2C3365BE499C25C1AA7ED54 /* EmbeddedChapters.swift in Sources */,
+				A09009B20BF472D10FF577A8 /* ChapterReader.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -405,6 +421,10 @@
 				DEB8EAD08C507A158527332F /* Recovery.swift in Sources */,
 				F6CA82622530980F9E828F42 /* Failure.swift in Sources */,
 				DC7FDA70100EDB04DF479313 /* PlaceTests.swift in Sources */,
+				C4FA6E02FD792BE28FD9C3B2 /* EmbeddedChapters.swift in Sources */,
+				1B3FA5FAB2E1CC518015A92D /* ChapterReader.swift in Sources */,
+				FC1D579E778C9D1D2CC1B43E /* EmbeddedChaptersTests.swift in Sources */,
+				55A1D3BF286B55EA2878D3BE /* ChapterReaderTests.swift in Sources */,
 				AFC3A7D02AB044FDA81ACA5D /* TokenItem.swift in Sources */,
 				A7CEEE28B41341AE858C6864 /* TokenItemTests.swift in Sources */,
 				08A1C3D5E7F90B2D4F6A8C03 /* InterruptionsTests.swift in Sources */,

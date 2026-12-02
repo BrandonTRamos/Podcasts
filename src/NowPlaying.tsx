@@ -54,7 +54,7 @@ export function NowPlayingScreen({
   const [choosingSkip, setChoosingSkip] = useState<SkipDirection | null>(null)
   const holdBack = useLongPress(() => setChoosingSkip('back'))
   const holdForward = useLongPress(() => setChoosingSkip('forward'))
-  const chapters = useChapters(data, episode.id, duration)
+  const chapters = useChapters(data, episode.id, duration, state.embeddedChapters)
   // The chapter's title opens the list of chapters, and has focus back once it closes.
   const [chapterListOpen, setChapterListOpen] = useState(false)
   const chapterListButton = useRef<HTMLButtonElement>(null)

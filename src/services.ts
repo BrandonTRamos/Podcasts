@@ -445,6 +445,12 @@ export interface LoadedState {
   /** The playback rate: 1 is normal speed. */
   speed: number
   skip: SkipSeconds
+  /**
+   * The chapters held in the loaded file itself, once read: none until then,
+   * and none if it holds none. Only the iPhone app can read them, so the
+   * web's player reports none.
+   */
+  embeddedChapters: Chapter[]
 }
 
 /** The speed and skips are the listener's choice for every episode, so they stay when none is loaded. */

@@ -1,4 +1,4 @@
-import type { NativeAudio, NativeAudioState, NativeLoaded, NativeUpcomingEpisode } from '../native/audio'
+import type { NativeAudio, NativeAudioState, NativeChapter, NativeLoaded, NativeUpcomingEpisode } from '../native/audio'
 import type { FakeNativeChanges, NewChange } from './fakeNativeChanges'
 import type { SkipSeconds } from '../services'
 
@@ -119,6 +119,14 @@ export class FakeNativeAudio {
   /** Sound comes out, the file's length now known if given, and the episode plays on to this position. */
   playTo(position: number, duration = this.loaded?.duration) {
     this.#report({ status: 'playing', position, duration })
+  }
+
+  /**
+   * Native code has read these chapters from the loaded file, as it does off
+   * the main queue some time after the file is ready.
+   */
+  readChapters(chapters: NativeChapter[]) {
+    this.#report({ chapters })
   }
 
   /** Playback has run out of audio, and waits for more. */
