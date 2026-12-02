@@ -22,6 +22,7 @@ describe('the background step of subscribing', () => {
         lastModified: null,
         lastFetchedAt: '2026-11-14T09:00:00.000Z',
         lastFetchError: null,
+        feedReaderVersion: 1,
       },
     ])
     expect(request).toMatchObject({ status: 'subscribed', podcastId: data.podcasts()[0].id })
@@ -36,7 +37,7 @@ describe('the background step of subscribing', () => {
     expect(data.podcasts()[0]).toMatchObject({ etag: '"v1"', lastModified: 'Tue, 10 Nov 2026 08:00:00 GMT' })
   })
 
-  it('stores each episode with title, date, duration, audio and show notes', async () => {
+  it('stores each episode with title, date, duration, audio, show notes, and its chapters and transcript addresses', async () => {
     fakeHttp({ [feedUrl]: fixture('show.xml') })
     const { data, subscribeAndIngest } = feedHandlers()
 
@@ -53,6 +54,9 @@ describe('the background step of subscribing', () => {
         enclosureUrl: 'https://cdn.example.com/show/ep1.mp3',
         enclosureType: 'audio/mpeg',
         showNotes: 'Notes for episode 1.',
+        chaptersUrl: null,
+        transcriptUrl: null,
+        transcriptKind: null,
       },
       {
         id: expect.any(String),
@@ -64,6 +68,9 @@ describe('the background step of subscribing', () => {
         enclosureUrl: 'https://cdn.example.com/show/ep2.mp3',
         enclosureType: 'audio/mpeg',
         showNotes: '<p>Notes for <b>episode 2</b>.</p>',
+        chaptersUrl: 'https://cdn.example.com/show/ep2-chapters.json',
+        transcriptUrl: 'https://cdn.example.com/show/ep2.vtt',
+        transcriptKind: 'webvtt',
       },
     ])
   })

@@ -1,4 +1,5 @@
 import { XMLParser } from 'fast-xml-parser'
+import { normaliseFeedUrl } from './feedUrl'
 
 export interface ParsedPodcast {
   title: string
@@ -15,13 +16,35 @@ export interface ParsedEpisode {
   enclosureUrl: string
   enclosureType: string | null
   showNotes: string | null
+  /**
+   * The episode's chapters file (`podcast:chapters`), whatever type the tag
+   * declares. A secret, like the feed's address: a private feed's can carry its token.
+   */
+  chaptersUrl: string | null
+  /** The one transcript kept (see `transcriptOf`). A secret too. */
+  transcriptUrl: string | null
+  /** Always set when `transcriptUrl` is. */
+  transcriptKind: TranscriptKind | null
 }
+
+/** The kinds of transcript file taken from a feed. */
+export type TranscriptKind = 'json' | 'webvtt' | 'srt' | 'text'
 
 export interface ParsedFeed {
   podcast: ParsedPodcast
   /** In feed order. Items without audio are left out, as are repeats of a GUID. */
   episodes: ParsedEpisode[]
 }
+
+/**
+ * The version of what `parseFeed` takes from a feed. Raise it whenever that
+ * changes: each podcast records the version that last read its feed in full,
+ * and the refresher reads in full once more any podcast that is behind, so its
+ * stored episodes gain what is now taken (see `refreshFeeds.ts`).
+ *
+ * 1: chapters and transcript addresses.
+ */
+export const FEED_READER_VERSION = 1
 
 const parser = new XMLParser({
   ignoreAttributes: false,
@@ -73,6 +96,8 @@ function parseItems(items: unknown): ParsedEpisode[] {
       enclosureUrl,
       enclosureType: attribute(item.enclosure, 'type'),
       showNotes: text(item['content:encoded']) ?? text(item.description) ?? text(item['itunes:summary']),
+      chaptersUrl: address(attribute(item['podcast:chapters'], 'url')),
+      ...transcriptOf(item['podcast:transcript']),
     })
   }
   return episodes
@@ -101,6 +126,61 @@ export function parseDuration(value: string | null): number | null {
   if (!value || !/^\d+(:\d{1,2}){0,2}(\.\d+)?$/.test(value)) return null
   const seconds = value.split(':').reduce((total, part) => total * 60 + Number(part), 0)
   return Math.round(seconds)
+}
+
+const KINDS_BY_TYPE = new Map<string, TranscriptKind>([
+  ['application/json', 'json'],
+  ['text/vtt', 'webvtt'],
+  ['application/srt', 'srt'],
+  ['application/x-subrip', 'srt'],
+  ['text/plain', 'text'],
+])
+
+const KINDS_BY_ENDING = new Map<string, TranscriptKind>([
+  ['.json', 'json'],
+  ['.vtt', 'webvtt'],
+  ['.srt', 'srt'],
+  ['.txt', 'text'],
+])
+
+/**
+ * A transcript's kind from its tag's type, ignoring case and parameters; or,
+ * with no type or one not known, from its address's ending. Null when neither
+ * tells, and for HTML, which is not taken.
+ */
+function transcriptKind(declared: string | null, url: string): TranscriptKind | null {
+  const type = declared?.split(';')[0].trim().toLowerCase()
+  if (type === 'text/html') return null
+  const byType = type && KINDS_BY_TYPE.get(type)
+  if (byType) return byType
+  const ending = /\.[a-z]+$/.exec(new URL(url).pathname.toLowerCase())?.[0]
+  return (ending && KINDS_BY_ENDING.get(ending)) || null
+}
+
+/** Best first: the kinds that carry times and speakers before those that don't. */
+const PREFERENCE: TranscriptKind[] = ['json', 'webvtt', 'srt', 'text']
+
+/**
+ * The transcript kept of an item's `podcast:transcript` tags: the best kind by
+ * `PREFERENCE`, whatever order the feed lists them in, and of two of one kind
+ * the first. Language is ignored.
+ */
+function transcriptOf(tags: unknown): Pick<ParsedEpisode, 'transcriptUrl' | 'transcriptKind'> {
+  let best: { transcriptUrl: string; transcriptKind: TranscriptKind } | null = null
+  for (const tag of [tags].flat()) {
+    const url = address(attribute(tag, 'url'))
+    const kind = url && transcriptKind(attribute(tag, 'type'), url)
+    if (!url || !kind) continue
+    if (!best || PREFERENCE.indexOf(kind) < PREFERENCE.indexOf(best.transcriptKind)) {
+      best = { transcriptUrl: url, transcriptKind: kind }
+    }
+  }
+  return best ?? { transcriptUrl: null, transcriptKind: null }
+}
+
+/** An absolute http or https address, by the rule that feed addresses pass; null for anything else. */
+function address(value: string | null): string | null {
+  return value === null ? null : normaliseFeedUrl(value)
 }
 
 type XmlObject = Record<string, unknown>

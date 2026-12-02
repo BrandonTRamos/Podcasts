@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:podcast="https://podcastindex.org/namespace/1.0">
   <channel>
     <title>The Example Show</title>
     <link>https://www.example.com/show</link>
@@ -13,6 +13,10 @@
       <itunes:duration>1:02:03</itunes:duration>
       <enclosure url="https://cdn.example.com/show/ep2.mp3" length="123456" type="audio/mpeg"/>
       <content:encoded><![CDATA[<p>Notes for <b>episode 2</b>.</p>]]></content:encoded>
+      <podcast:chapters url="https://cdn.example.com/show/ep2-chapters.json" type="application/json+chapters"/>
+      <podcast:transcript url="https://cdn.example.com/show/ep2.srt" type="application/srt"/>
+      <podcast:transcript url="https://cdn.example.com/show/ep2.vtt" type="text/vtt" language="en"/>
+      <podcast:transcript url="https://cdn.example.com/show/ep2.html" type="text/html"/>
     </item>
     <item>
       <title>Episode 1: The Beginning</title>

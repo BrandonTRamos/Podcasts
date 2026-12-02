@@ -1,7 +1,7 @@
 import type { FeedHandlerOptions, PodcastRecord, SubscribeRequestRecord } from './feedStore'
 import { withUrlsRedactedFromErrors } from './feedUrl'
 import { type FeedVersion, fetchFeed } from './fetchFeed'
-import type { ParsedFeed } from './parseFeed'
+import { FEED_READER_VERSION, type ParsedFeed } from './parseFeed'
 import { storeEpisodes } from './storeEpisodes'
 
 /** The DynamoDB stream event for the subscribe-request table: only the fields used here. */
@@ -53,6 +53,9 @@ export function createIngestFeedHandler({
         lastModified: null,
         lastFetchedAt: now().toISOString(),
         lastFetchError: null,
+        // Safe to record now: the feed's version is stored only after its episodes,
+        // so until then every refresh reads the feed in full anyway.
+        feedReaderVersion: FEED_READER_VERSION,
       })
       await store.settleSubscribeRequest(request.id, { status: 'subscribed', podcastId: podcast.id })
       await storeFeed(podcast.id, fetched)

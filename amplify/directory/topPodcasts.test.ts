@@ -69,6 +69,7 @@ describe('the topPodcasts query', () => {
       lastModified: null,
       lastFetchedAt: null,
       lastFetchError: null,
+      feedReaderVersion: null,
     })
 
     const result = await top('history')
@@ -96,6 +97,7 @@ describe('the topPodcasts query', () => {
       lastModified: null,
       lastFetchedAt: null,
       lastFetchError: null,
+      feedReaderVersion: null,
     })
     clock.now = new Date('2026-11-14T09:59:00.000Z')
     const again = await top('history')

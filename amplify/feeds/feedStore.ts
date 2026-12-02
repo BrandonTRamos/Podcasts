@@ -1,3 +1,5 @@
+import type { TranscriptKind } from './parseFeed'
+
 /**
  * The backend handlers' boundary with the data API. `amplifyFeedStore.ts`
  * implements it against AppSync (so that clients' data subscriptions see every
@@ -21,6 +23,12 @@ export interface PodcastRecord {
   lastFetchedAt: string | null
   /** Why the latest attempt to refresh the feed failed; null when it succeeded. */
   lastFetchError: FeedError | null
+  /**
+   * The `FEED_READER_VERSION` that last read the feed in full. Null for a
+   * podcast stored before it was recorded. One that is behind is read in full
+   * at the next refresh, whatever its server says.
+   */
+  feedReaderVersion: number | null
 }
 
 export interface EpisodeRecord {
@@ -35,6 +43,12 @@ export interface EpisodeRecord {
   enclosureUrl: string
   enclosureType: string | null
   showNotes: string | null
+  /** A secret, as `PodcastRecord.feedUrl` is. Null when the feed gives none. */
+  chaptersUrl: string | null
+  /** A secret too. */
+  transcriptUrl: string | null
+  /** Set whenever `transcriptUrl` is. Not a secret: it tells the client there is a transcript. */
+  transcriptKind: TranscriptKind | null
 }
 
 /** How a subscribe request ended, or `pending` while the background check runs. */

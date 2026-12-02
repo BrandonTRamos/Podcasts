@@ -1,6 +1,7 @@
 import type { FeedHandlerOptions, PodcastRecord } from './feedStore'
 import { redactUrls, withUrlsRedactedFromErrors } from './feedUrl'
 import { fetchFeed } from './fetchFeed'
+import { FEED_READER_VERSION } from './parseFeed'
 import { storeEpisodes } from './storeEpisodes'
 
 /**
@@ -22,6 +23,10 @@ const CONCURRENCY = 5
  * episodes are stored (new ones added, changed ones updated in place), then its
  * podcast's details, version and refresh time.
  *
+ * A podcast last read by an older feed reader (see `FEED_READER_VERSION`) is
+ * fetched in full once, whatever its server says, and every stored episode the
+ * feed lists is brought up to date, those kept from further back included.
+ *
  * A feed that fails is recorded against its podcast and does not stop the
  * others. If storing a feed fails unexpectedly, the rest are still refreshed
  * and the run then fails, so the failure is seen.
@@ -32,7 +37,10 @@ export function createRefreshFeedsHandler({
   now = () => new Date(),
 }: FeedHandlerOptions) {
   async function refresh(podcast: PodcastRecord) {
-    const fetched = await fetchFeed(podcast.feedUrl, { etag: podcast.etag, lastModified: podcast.lastModified })
+    // A podcast last read by an older feed reader is read in full, so its stored episodes gain what is now taken.
+    const behind = (podcast.feedReaderVersion ?? 0) < FEED_READER_VERSION
+    const since = behind ? { etag: null, lastModified: null } : { etag: podcast.etag, lastModified: podcast.lastModified }
+    const fetched = await fetchFeed(podcast.feedUrl, since)
 
     if (!fetched.ok) {
       // Recorded once: a feed that keeps failing the same way is not written every hour.
@@ -48,13 +56,14 @@ export function createRefreshFeedsHandler({
       return
     }
 
-    await storeEpisodes(store, podcast.id, fetched.feed.episodes, episodeLimit)
-    // Last, so a run that fails part-way leaves the old version, and the next fetches the feed in full again.
+    await storeEpisodes(store, podcast.id, fetched.feed.episodes, episodeLimit, { andOlderStored: behind })
+    // Last, so a run that fails part-way leaves the old versions, and the next fetches the feed in full again.
     await store.updatePodcast(podcast.id, {
       ...fetched.feed.podcast,
       ...fetched.version,
       lastFetchedAt: now().toISOString(),
       lastFetchError: null,
+      feedReaderVersion: FEED_READER_VERSION,
     })
   }
 
