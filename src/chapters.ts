@@ -1,8 +1,6 @@
 import { decodeEntities, looksLikeHtml, TIMESTAMP, timestampSeconds } from './notesText'
 import type { Chapter } from './services'
 
-export type { Chapter }
-
 /** Within this many seconds of a chapter's start, going back goes to the chapter before; after it, to this one's start. */
 export const RESTART_CHAPTER_SECONDS = 3
 

@@ -223,12 +223,13 @@ const schema = a
       link: a.string(),
     }),
 
-    // `none`: no chapters file, no such episode, or nothing usable in it. `unavailable`: it couldn't be
-    // fetched, was too large or took too long, and asking again may find it.
-    PublishedChaptersOutcome: a.enum(['found', 'none', 'unavailable']),
+    // How asking for a file an episode's feed points to ended (episodeFiles/episodeFile.ts). `none`: no
+    // such file, no such episode, or nothing usable in it. `unavailable`: it couldn't be fetched, was too
+    // large or took too long, and asking again may find it.
+    EpisodeFileOutcome: a.enum(['found', 'none', 'unavailable']),
 
     PublishedChaptersResult: a.customType({
-      outcome: a.ref('PublishedChaptersOutcome').required(),
+      outcome: a.ref('EpisodeFileOutcome').required(),
       // In order of start. Empty unless found.
       chapters: a.ref('PublishedChapter').required().array().required(),
     }),
@@ -251,12 +252,8 @@ const schema = a
       text: a.string().required(),
     }),
 
-    // `none`: no transcript, no such episode, no cues in it, or plainly not a transcript. `unavailable`:
-    // it couldn't be fetched, was too large or took too long; asking again may find it.
-    TranscriptOutcome: a.enum(['found', 'none', 'unavailable']),
-
     TranscriptResult: a.customType({
-      outcome: a.ref('TranscriptOutcome').required(),
+      outcome: a.ref('EpisodeFileOutcome').required(),
       // In the file's order. Empty unless found.
       cues: a.ref('TranscriptCue').required().array().required(),
     }),

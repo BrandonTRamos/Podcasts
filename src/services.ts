@@ -87,6 +87,9 @@ export interface Chapter {
   link?: string
 }
 
+/** No chapters: one list, so that state holding none keeps its identity and nothing redraws for it. */
+export const NO_CHAPTERS: Chapter[] = []
+
 export interface Episode {
   id: string
   podcastId: string

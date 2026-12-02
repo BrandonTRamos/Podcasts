@@ -1,3 +1,5 @@
+import { isObject } from '../feeds/isObject'
+
 /** A chapter as a chapters file gives it, once read. */
 export interface PublishedChapter {
   /** Seconds from the start of the episode. */
@@ -43,10 +45,6 @@ export function readPublishedChapters(text: string): PublishedChapter[] {
     picture: httpAddress(img),
     link: httpAddress(url),
   }))
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 /** The value as an absolute http or https address, or null if it isn't one. */

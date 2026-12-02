@@ -1,3 +1,5 @@
+import { isObject } from '../feeds/isObject'
+
 /** A stretch of a transcript, as the client is given it. */
 export interface Cue {
   /** Seconds from the start; null when the file gives no time, or a bad one. */
@@ -168,7 +170,14 @@ function webVttSeconds(timing: string): number | null {
   const match = /^\s*(?:(\d+):)?([0-5]\d):([0-5]\d)\.(\d{3})(?=[ \t]|-->)/.exec(timing)
   if (!match) return null
   const [, hours = '0', minutes, seconds, thousandths] = match
-  // In whole thousandths first, so that 1.360 is 1.36 and not 1.3599999999999999.
+  return clockSeconds(hours, minutes, seconds, thousandths)
+}
+
+/**
+ * A clock time's seconds, from its digits. In whole thousandths first, so
+ * that 1.360 is 1.36 and not 1.3599999999999999.
+ */
+function clockSeconds(hours: string, minutes: string, seconds: string, thousandths: string): number {
   return (((Number(hours) * 60 + Number(minutes)) * 60 + Number(seconds)) * 1000 + Number(thousandths)) / 1000
 }
 
@@ -208,8 +217,7 @@ function readSrt(file: string): Passage[] | null {
 function srtSeconds(timing: string): number | null {
   const [, hours, minutes, seconds, fraction] = SRT_TIMING.exec(timing)!
   if (Number(minutes) > 59 || Number(seconds) > 59) return null
-  // In whole thousandths first, so that 1,360 is 1.36 and not 1.3599999999999999.
-  return (((Number(hours) * 60 + Number(minutes)) * 60 + Number(seconds)) * 1000 + Number(fraction.padEnd(3, '0'))) / 1000
+  return clockSeconds(hours, minutes, seconds, fraction.padEnd(3, '0'))
 }
 
 /** The start of a web page or an XML document, such as a server's error page. */
@@ -259,10 +267,6 @@ function readJson(file: string): Passage[] | null {
 function seconds(value: unknown): number | null {
   const number = typeof value === 'number' ? value : typeof value === 'string' && /^\s*\d+(?:\.\d+)?\s*$/.test(value) ? Number(value) : NaN
   return Number.isFinite(number) && number >= 0 ? number : null
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 /** Named references beyond `&amp;`, `&lt;` and `&gt;` that captions use. Others are left as written. */

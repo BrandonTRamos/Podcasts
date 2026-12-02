@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { parseChapters } from './chapters'
-import type { Chapter, DataApi } from './services'
+import { type Chapter, type DataApi, NO_CHAPTERS } from './services'
 
 /** Where an episode's chapters can come from. */
 export type ChapterSource = 'published' | 'embedded' | 'showNotes'
@@ -23,11 +23,11 @@ export type FoundChapters = Partial<Record<ChapterSource, Chapter[]>>
  */
 export function chaptersInUse(found: FoundChapters, duration: number | null): Chapter[] {
   for (const source of BEST_FIRST) {
-    const chapters = found[source] ?? NONE
+    const chapters = found[source] ?? NO_CHAPTERS
     const playable = duration === null ? chapters : chapters.filter((chapter) => chapter.start < duration)
     if (playable.length >= 2) return playable
   }
-  return NONE
+  return NO_CHAPTERS
 }
 
 /**
@@ -52,7 +52,7 @@ export function useChapters(
     }
     for (const [source, find] of Object.entries(sources)) {
       find()
-        .catch(() => NONE)
+        .catch(() => NO_CHAPTERS)
         .then((chapters) => {
           if (cancelled) return
           setFound((before) => ({
@@ -68,5 +68,3 @@ export function useChapters(
   const answered = found?.episodeId === episodeId ? found.chapters : {}
   return chaptersInUse({ ...answered, embedded }, duration)
 }
-
-const NONE: Chapter[] = []
