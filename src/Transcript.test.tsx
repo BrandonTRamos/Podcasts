@@ -96,14 +96,14 @@ describe('the Transcript pill', () => {
   it('shows beside Notes and Links for an episode with a transcript', async () => {
     await openEpisode({ transcript: cues })
 
-    const sections = await screen.findByRole('group', { name: 'Show notes sections' })
+    const sections = await screen.findByRole('group', { name: 'Episode sections' })
     expect(within(sections).getAllByRole('button').map((button) => button.textContent)).toEqual(['Notes', 'Links', 'Transcript'])
   })
 
   it('doesn’t show for an episode without one', async () => {
     await openEpisode()
 
-    const sections = await screen.findByRole('group', { name: 'Show notes sections' })
+    const sections = await screen.findByRole('group', { name: 'Episode sections' })
     expect(within(sections).queryByRole('button', { name: 'Transcript' })).not.toBeInTheDocument()
   })
 
@@ -133,7 +133,7 @@ describe('an episode’s transcript', () => {
   it('is asked for only once Transcript is chosen, and says so while it loads', async () => {
     const data = fakeDataApi()
     const { episodeId, user } = await openEpisode({ data, transcript: cues })
-    await screen.findByRole('group', { name: 'Show notes sections' })
+    await screen.findByRole('group', { name: 'Episode sections' })
     expect(data.transcriptAskedFor(episodeId)).toBe(0)
     data.holdTranscripts()
 

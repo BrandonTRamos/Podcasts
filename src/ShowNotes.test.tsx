@@ -162,7 +162,7 @@ describe('links in show notes', () => {
     )
     await openEpisode(user)
     await showNotes()
-    const sections = screen.getByRole('group', { name: 'Show notes sections' })
+    const sections = screen.getByRole('group', { name: 'Episode sections' })
     expect(within(sections).getByRole('button', { name: 'Notes' })).toHaveAttribute('aria-pressed', 'true')
 
     await user.click(within(sections).getByRole('button', { name: 'Links' }))
@@ -199,7 +199,7 @@ describe('links in show notes', () => {
     await openEpisode(user)
 
     expect(await showNotes()).toHaveTextContent('This episode has no show notes.')
-    expect(screen.queryByRole('group', { name: 'Show notes sections' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Episode sections' })).not.toBeInTheDocument()
   })
 })
 

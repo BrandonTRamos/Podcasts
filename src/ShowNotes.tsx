@@ -36,17 +36,39 @@ export function ShowNotes({ notes, onSeek, seekDisabled = false, transcript = nu
   transcript?: ReactNode
   onChooseTranscript?: () => void
 }) {
-  const [chosen, setChosen] = useState<'notes' | 'links' | 'transcript'>('notes')
+  const [chosen, setChosen] = useState<Section>('notes')
   const rendered = notes.status === 'loaded' && notes.notes !== null
     ? sanitise(notes.notes, { onSeek, disabled: seekDisabled })
     : null
   const links = rendered?.links ?? []
   const hasTranscript = transcript !== null
-  const showing = chosen === 'links' && links.length === 0 ? 'notes' : chosen === 'transcript' && !hasTranscript ? 'notes' : chosen
+  const showing = sectionShown(chosen, { hasLinks: links.length > 0, hasTranscript })
+
+  let card: ReactNode
+  switch (showing) {
+    case 'transcript':
+      card = transcript
+      break
+    case 'links':
+      card = <NoteLinks links={links} />
+      break
+    case 'notes':
+      card = (
+        <section
+          aria-label="Show notes"
+          className={rendered?.keepLineBreaks ? 'show-notes show-notes-line-breaks' : 'show-notes'}
+        >
+          {notes.status === 'loading' && <p>Loading show notes…</p>}
+          {notes.status === 'failed' && <p role="alert">Couldn’t load the show notes.</p>}
+          {notes.status === 'loaded' &&
+            (rendered?.hasText ? rendered.content : <p className="show-notes-empty">This episode has no show notes.</p>)}
+        </section>
+      )
+  }
   return (
     <div className="show-notes-area tray">
       {(rendered?.hasText || hasTranscript) && (
-        <div className="show-notes-sections" role="group" aria-label="Show notes sections">
+        <div className="show-notes-sections" role="group" aria-label="Episode sections">
           <button type="button" aria-pressed={showing === 'notes'} onClick={() => setChosen('notes')}>
             Notes
           </button>
@@ -72,25 +94,19 @@ export function ShowNotes({ notes, onSeek, seekDisabled = false, transcript = nu
           )}
         </div>
       )}
-      <div className="show-notes-card">
-        {showing === 'transcript' ? (
-          transcript
-        ) : showing === 'links' ? (
-          <NoteLinks links={links} />
-        ) : (
-          <section
-            aria-label="Show notes"
-            className={rendered?.keepLineBreaks ? 'show-notes show-notes-line-breaks' : 'show-notes'}
-          >
-            {notes.status === 'loading' && <p>Loading show notes…</p>}
-            {notes.status === 'failed' && <p role="alert">Couldn’t load the show notes.</p>}
-            {notes.status === 'loaded' &&
-              (rendered?.hasText ? rendered.content : <p className="show-notes-empty">This episode has no show notes.</p>)}
-          </section>
-        )}
-      </div>
+      <div className="show-notes-card">{card}</div>
     </div>
   )
+}
+
+/** What the card can show, chosen by the pills above it. */
+type Section = 'notes' | 'links' | 'transcript'
+
+/** The section chosen, or the notes when there is nothing behind it. */
+function sectionShown(chosen: Section, { hasLinks, hasTranscript }: { hasLinks: boolean; hasTranscript: boolean }): Section {
+  if (chosen === 'links' && !hasLinks) return 'notes'
+  if (chosen === 'transcript' && !hasTranscript) return 'notes'
+  return chosen
 }
 
 /** A link found in the notes: where it leads, and what the notes call it (the address itself, when they only wrote that). */
