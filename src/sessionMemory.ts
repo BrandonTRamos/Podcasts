@@ -3,6 +3,9 @@ import type { DataApi } from './services'
 /** How many episodes' published chapters are remembered: those asked about last. */
 export const PUBLISHED_CHAPTERS_REMEMBERED = 50
 
+/** How many episodes' transcripts are remembered: those asked about last. A transcript can be large. */
+export const TRANSCRIPTS_REMEMBERED = 3
+
 /**
  * The data API, remembering in memory what it fetches from files an episode's
  * feed points to, for as long as it is used: one signed-in session. Nothing is
@@ -13,6 +16,7 @@ export function withSessionMemory(data: DataApi): DataApi {
   return {
     ...data,
     getPublishedChapters: rememberLatest(PUBLISHED_CHAPTERS_REMEMBERED, (episodeId) => data.getPublishedChapters(episodeId)),
+    getTranscript: rememberLatest(TRANSCRIPTS_REMEMBERED, (episodeId) => data.getTranscript(episodeId)),
   }
 }
 
