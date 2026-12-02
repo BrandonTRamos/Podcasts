@@ -19,11 +19,18 @@ const chapterNotes =
   '<p>This week, open podcasts.</p><p>Chapters:</p>' +
   '<ul><li>00:00 Intro</li><li>(05:30) - Why RSS still wins</li><li>12:00 Local AI</li><li>2:05:00 Past the end</li></ul>'
 
-/** Signs in to a library holding one episode with these show notes, plays it, and opens now playing. */
-async function playWithNotes(showNotes: string | null) {
+/**
+ * Signs in to a library holding one episode with these show notes, plays it,
+ * and opens now playing. The feed gives its length, and the file's arrives,
+ * unless told otherwise.
+ */
+async function playWithNotes(
+  showNotes: string | null,
+  { feedLength = 3600, fileLoads = true }: { feedLength?: number | null; fileLoads?: boolean } = {},
+) {
   const data = fakeDataApi()
   const podcastId = data.seedPodcast('https://feeds.example.com/show.xml', show)
-  data.ingest(podcastId, [{ ...episode, showNotes }])
+  data.ingest(podcastId, [{ ...episode, durationSeconds: feedLength, showNotes }])
   const auth = fakeAuth(owner)
   await auth.signIn(owner.email, owner.password)
   const audio = new FakeAudio()
@@ -34,7 +41,7 @@ async function playWithNotes(showNotes: string | null) {
   await user.click(await screen.findByRole('button', { name: episode.title }))
   const miniPlayer = screen.getByRole('region', { name: 'Mini player' })
   await user.click(within(miniPlayer).getByRole('button', { name: new RegExp(episode.title) }))
-  act(() => audio.loadMetadata(3600))
+  if (fileLoads) act(() => audio.loadMetadata(3600))
   return { audio, user }
 }
 
@@ -81,6 +88,125 @@ describe('chapters in now playing', () => {
 
     expect(screen.queryByRole('button', { name: 'Next chapter' })).not.toBeInTheDocument()
     expect(screen.getByRole('slider', { name: 'Seek' }).style.getPropertyValue('--chapter-marks')).toBe('')
+  })
+})
+
+describe('the list of chapters', () => {
+  it('opens from the chapter playing, with every chapter, its start and its length', async () => {
+    const { user } = await playWithNotes(chapterNotes)
+
+    await user.click(await screen.findByRole('button', { name: 'Chapter 1 of 3: Intro. Show all chapters' }))
+
+    const dialog = screen.getByRole('dialog', { name: 'Chapters' })
+    const rows = within(within(dialog).getByRole('list')).getAllByRole('button')
+    expect(rows.map((row) => row.getAttribute('aria-label'))).toEqual([
+      'Intro, starts at 0:00, 6 min long',
+      'Why RSS still wins, starts at 5:30, 7 min long',
+      'Local AI, starts at 12:00, 48 min long',
+    ])
+    expect(within(rows[1]).getByText('Why RSS still wins')).toBeInTheDocument()
+    expect(within(rows[1]).getByText('5:30 · 7 min')).toBeInTheDocument()
+  })
+
+  it('goes to the start of the chapter chosen and closes, playing on', async () => {
+    const { audio, user } = await playWithNotes(chapterNotes)
+    expect(audio.paused).toBe(false)
+
+    await user.click(await screen.findByRole('button', { name: /^Chapter 1 of 3: Intro/ }))
+    await user.click(screen.getByRole('button', { name: /^Local AI, starts at 12:00/ }))
+
+    expect(audio.currentTime).toBe(720)
+    expect(audio.paused).toBe(false)
+    expect(screen.queryByRole('dialog', { name: 'Chapters' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Chapter 3 of 3: Local AI. Show all chapters' })).toHaveFocus()
+  })
+
+  it('leaves a paused episode paused', async () => {
+    const { audio, user } = await playWithNotes(chapterNotes)
+    await user.click(screen.getByRole('button', { name: 'Pause' }))
+
+    await user.click(await screen.findByRole('button', { name: /^Chapter 1 of 3: Intro/ }))
+    await user.click(screen.getByRole('button', { name: /^Why RSS still wins, starts at 5:30/ }))
+
+    expect(audio.currentTime).toBe(330)
+    expect(audio.paused).toBe(true)
+    expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument()
+  })
+
+  it('closes without going anywhere by Close, Escape or a tap outside it', async () => {
+    const { audio, user } = await playWithNotes(chapterNotes)
+    act(() => audio.progressTo(100))
+    const title = await screen.findByRole('button', { name: /^Chapter 1 of 3: Intro/ })
+
+    await user.click(title)
+    await user.click(within(screen.getByRole('dialog', { name: 'Chapters' })).getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(title).toHaveFocus()
+
+    await user.click(title)
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    await user.click(title)
+    await user.click(screen.getByRole('dialog', { name: 'Chapters' }).parentElement!)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    expect(audio.currentTime).toBe(100)
+  })
+
+  it('marks the chapter playing, and opens on it', async () => {
+    const { audio, user } = await playWithNotes(chapterNotes)
+    act(() => audio.progressTo(400))
+
+    await user.click(await screen.findByRole('button', { name: /^Chapter 2 of 3: Why RSS still wins/ }))
+
+    const current = screen.getByRole('button', { current: true })
+    expect(current).toHaveAccessibleName(/^Why RSS still wins, starts at 5:30/)
+    expect(current).toHaveFocus()
+  })
+
+  it('opens from the count of chapters before the first, with none marked', async () => {
+    const notes = '<ul><li>01:00 Cold open</li><li>05:30 Why RSS still wins</li></ul>'
+    const { user } = await playWithNotes(notes)
+
+    await user.click(await screen.findByRole('button', { name: '2 chapters. Show all chapters' }))
+
+    const dialog = screen.getByRole('dialog', { name: 'Chapters' })
+    expect(within(dialog).getAllByRole('button', { name: /starts at/ })).toHaveLength(2)
+    expect(within(dialog).queryByRole('button', { current: true })).not.toBeInTheDocument()
+  })
+
+  it('lets no chapter be chosen while the file has failed', async () => {
+    const { audio, user } = await playWithNotes(chapterNotes, { fileLoads: false })
+    act(() => audio.failToLoad())
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+
+    await user.click(await screen.findByRole('button', { name: /^Chapter 1 of 3: Intro/ }))
+
+    for (const row of within(screen.getByRole('dialog', { name: 'Chapters' })).getAllByRole('button', { name: /starts at/ })) {
+      expect(row).toBeDisabled()
+    }
+  })
+
+  it("follows the chapters in use as they change, and gives the last no length until the file's is known", async () => {
+    const { audio, user } = await playWithNotes(chapterNotes, { feedLength: null, fileLoads: false })
+
+    await user.click(await screen.findByRole('button', { name: /^Chapter 1 of 4: Intro/ }))
+    const dialog = screen.getByRole('dialog', { name: 'Chapters' })
+    expect(within(dialog).getAllByRole('button', { name: /starts at/ }).map((row) => row.getAttribute('aria-label'))).toEqual([
+      'Intro, starts at 0:00, 6 min long',
+      'Why RSS still wins, starts at 5:30, 7 min long',
+      'Local AI, starts at 12:00, 1 hr 53 min long',
+      'Past the end, starts at 2:05:00',
+    ])
+
+    // The file turns out shorter than the last chapter's start, which is left out.
+    act(() => audio.loadMetadata(3600))
+    expect(within(dialog).getAllByRole('button', { name: /starts at/ }).map((row) => row.getAttribute('aria-label'))).toEqual([
+      'Intro, starts at 0:00, 6 min long',
+      'Why RSS still wins, starts at 5:30, 7 min long',
+      'Local AI, starts at 12:00, 48 min long',
+    ])
   })
 })
 

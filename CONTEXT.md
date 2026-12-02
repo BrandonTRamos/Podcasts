@@ -31,3 +31,11 @@ _Avoid_: Update, save, sync event
 **Playback log**:
 A device's own record of what happened during playback, which the owner copies out of Settings to find the cause of a fault.
 _Avoid_: Debug log, diagnostics
+
+### Chapters
+
+**Chapter**:
+A stretch of an episode with a title, from where it starts to where the next one does.
+
+**Show-notes chapters**:
+The **Chapters** read from timestamps in the episode's show notes.
