@@ -6,14 +6,14 @@ A single-user podcast player: a web app for a desktop, and an iPhone app around 
 
 ## Prerequisites
 
-- Node 22 (`.nvmrc`) and npm
+- Node 24 (`.nvmrc`) and the npm it ships (npm 11). Run `nvm install` once in the repo to get it
 - AWS credentials for your account configured on this machine (`aws sts get-caller-identity` should succeed)
 
 ```sh
 npm install
 ```
 
-`npm install` runs `scripts/repair-lockfile.cjs` afterwards. Some Amplify packages publish inconsistent bundles, which leave npm 10's lockfile out of sync with what `npm ci` expects; the script writes npm's own resolved tree back to `package-lock.json`. Commit the lockfile it leaves.
+`npm install` runs `scripts/repair-lockfile.cjs` afterwards. Some Amplify packages publish inconsistent bundles, which leave npm's lockfile out of sync with what `npm ci` expects. npm 11 still does this (as npm 10 did), so the script stays; it writes npm's own resolved tree back to `package-lock.json`. Commit the lockfile it leaves.
 
 ## Start the sandbox (backend)
 
