@@ -426,6 +426,8 @@ export interface PlayableEpisode {
   durationSeconds: number | null
   podcastTitle: string | null
   artworkUrl: string | null
+  /** As the episode's own (`Episode.hasTranscript`), so its screen opened from now playing offers it. */
+  hasTranscript?: boolean
 }
 
 export interface LoadedState {

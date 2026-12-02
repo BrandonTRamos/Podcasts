@@ -114,6 +114,19 @@ describe('the Transcript pill', () => {
     await chooseTranscript(user)
     expect(await within(transcriptCard()).findByText('Welcome to the show.')).toBeInTheDocument()
   })
+
+  it('shows when the episode’s screen is opened from now playing', async () => {
+    const { user } = await openEpisode({ transcript: cues })
+    await user.click(screen.getByRole('button', { name: 'Play' }))
+    await user.click(screen.getByRole('button', { name: `Back to ${show.title}` }))
+    await user.click(within(screen.getByRole('region', { name: 'Mini player' })).getByRole('button', { name: new RegExp(episode.title) }))
+
+    await user.click(screen.getByRole('button', { name: 'Show notes' }))
+
+    await screen.findByRole('button', { name: 'Back to Now Playing' })
+    await chooseTranscript(user)
+    expect(await within(transcriptCard()).findByText('Welcome to the show.')).toBeInTheDocument()
+  })
 })
 
 describe('an episode’s transcript', () => {
