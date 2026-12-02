@@ -1,5 +1,7 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { type Chapter, chapterIndexAt } from './chapters'
+import { ExternalLink } from './ExternalLink'
+import { pictureAddress, shortAddress, webAddress } from './webAddresses'
 import { formatClock, formatDuration } from './format'
 
 /**
@@ -7,6 +9,9 @@ import { formatClock, formatDuration } from './format'
  * length, and the one playing marked. It opens on that one, or on the first
  * before any plays. Choosing one goes to its start. Close, Escape and a tap outside it
  * close it without going anywhere.
+ *
+ * A chapter's picture shows small in its row, and its link beside the
+ * button that goes to it: both only when they are web addresses.
  */
 export function ChapterListDialog({
   chapters,
@@ -57,8 +62,10 @@ export function ChapterListDialog({
             const end = chapters[i + 1]?.start ?? duration
             const length = end === null ? null : formatDuration(end - chapter.start)
             const start = formatClock(chapter.start)
+            const picture = pictureAddress(chapter.picture)
+            const link = webAddress(chapter.link)
             return (
-              <li key={`${chapter.start}-${i}`}>
+              <li key={`${chapter.start}-${i}`} className="chapter-list-item">
                 <button
                   type="button"
                   className="plain chapter-row"
@@ -67,9 +74,17 @@ export function ChapterListDialog({
                   aria-label={`${chapter.title}, starts at ${start}${length === null ? '' : `, ${length} long`}`}
                   onClick={() => onChoose(chapter)}
                 >
-                  <span className="chapter-row-title">{chapter.title}</span>
-                  <span className="chapter-row-times">{length === null ? start : `${start} · ${length}`}</span>
+                  {picture && <ChapterPicture key={picture} src={picture} />}
+                  <span className="chapter-row-text">
+                    <span className="chapter-row-title">{chapter.title}</span>
+                    <span className="chapter-row-times">{length === null ? start : `${start} · ${length}`}</span>
+                  </span>
                 </button>
+                {link && (
+                  <ExternalLink href={link} className="chapter-row-link" aria-label={`${shortAddress(link)}, ${chapter.title}’s link`}>
+                    {shortAddress(link)}
+                  </ExternalLink>
+                )}
               </li>
             )
           })}
@@ -82,4 +97,11 @@ export function ChapterListDialog({
       </section>
     </div>
   )
+}
+
+/** A chapter's picture, small, fetched with no referrer. One that fails to load leaves nothing in its place. */
+function ChapterPicture({ src }: { src: string }) {
+  const [failed, setFailed] = useState(false)
+  if (failed) return null
+  return <img className="chapter-row-picture" src={src} alt="" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
 }
