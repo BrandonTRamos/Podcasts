@@ -1,19 +1,12 @@
 import { App, NestedStack, Stack } from 'aws-cdk-lib'
 import { Match, Template } from 'aws-cdk-lib/assertions'
-import { Code, Function, Runtime, type IFunction } from 'aws-cdk-lib/aws-lambda'
+import type { IFunction } from 'aws-cdk-lib/aws-lambda'
 import { Construct } from 'constructs'
 import { describe, expect, it } from 'vitest'
+import { lambda } from '../test/lambda'
 import { readAlertsConfig, backendFunctions, defineAlerts, type AlertsConfig } from './alerts'
 
 const OWNER = 'owner@example.com'
-
-function lambda(scope: Construct, id: string) {
-  return new Function(scope, id, {
-    runtime: Runtime.NODEJS_22_X,
-    handler: 'index.handler',
-    code: Code.fromInline('exports.handler = async () => {}'),
-  })
-}
 
 /** Synthesizes the alerts for a backend with these functions. */
 function synthesize(functionNames: string[], config: AlertsConfig = { email: OWNER, monthlyBudgetUsd: 5 }) {

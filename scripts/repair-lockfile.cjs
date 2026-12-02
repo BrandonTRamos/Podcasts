@@ -1,4 +1,4 @@
-// Makes package-lock.json acceptable to `npm ci` (npm 10).
+// Makes package-lock.json acceptable to `npm ci` (npm 11, which Node 24 ships).
 //
 // Some Amplify packages (@aws-amplify/data-construct, graphql-api-construct)
 // publish bundles whose contents disagree with their own dependency ranges.
@@ -6,6 +6,10 @@
 // `npm ci` still expects them in the lockfile and fails with "Missing: ... from
 // lock file". This rebuilds npm's ideal tree and saves it as the lockfile. It is
 // a no-op when the lockfile is already in sync, and runs on every install.
+//
+// Still needed under npm 11: checked on Node 24.23.0 / npm 11.21.3, a plain
+// `npm install` drops the same entries and `npm ci` then fails. npm 10 needed it
+// too; this script works unchanged under both.
 const path = require('node:path')
 
 async function main() {
