@@ -251,8 +251,8 @@ const schema = a
       text: a.string().required(),
     }),
 
-    // `none`: no transcript, no such episode, or no cues in it. `unavailable`: it couldn't be fetched,
-    // was too large or took too long, or is in a format not read; asking again may find it.
+    // `none`: no transcript, no such episode, no cues in it, or plainly not a transcript. `unavailable`:
+    // it couldn't be fetched, was too large or took too long; asking again may find it.
     TranscriptOutcome: a.enum(['found', 'none', 'unavailable']),
 
     TranscriptResult: a.customType({

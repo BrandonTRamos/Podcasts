@@ -294,7 +294,7 @@ describe('chapters and transcript addresses are not written to logs', () => {
       ['missing', { status: 404, body: `Not found: ${transcriptUrl}` }, 'unavailable'],
       ['unreachable', undefined, 'unavailable'],
       ['too large', { body: transcript, headers: { 'Content-Length': String(11 * 1024 * 1024) } }, 'unavailable'],
-      ['not readable', `<html>${transcriptUrl}</html>`, 'unavailable'],
+      ['plainly not a transcript', `<html>${transcriptUrl}</html>`, 'none'],
       ['empty', 'WEBVTT\n', 'none'],
     ])('and the file is %s', async (_case, file, outcome) => {
       const { flow, episodeId } = await subscribed(file)
