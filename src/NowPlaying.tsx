@@ -1,14 +1,14 @@
 import { type CSSProperties, type RefObject, useEffect, useRef, useState } from 'react'
 import { ChapterListDialog } from './ChapterList'
 import { useChapters } from './chapterSources'
-import { type Chapter, chapterIndexAt, nextChapterStart, previousChapterStart } from './chapters'
+import { chapterIndexAt, nextChapterStart, previousChapterStart } from './chapters'
 import { pictureAddress } from './webAddresses'
 import { formatClock } from './format'
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, InfoIcon, PauseIcon, PlayIcon, QueueIcon, SkipBackIcon, SkipForwardIcon } from './Icons'
 import { Artwork } from './LibraryScreen'
 import { useLongPress } from './longPress'
 import { MAX_SPEED, MIN_SPEED, SKIP_CHOICES, SPEED_STEP } from './playerSettings'
-import type { DataApi, LoadedState, Player, SkipDirection } from './services'
+import type { Chapter, DataApi, LoadedState, Player, SkipDirection } from './services'
 
 /** Stays at the foot of every screen but now playing while an episode is loaded. */
 export function MiniPlayer({ state, player, onOpen }: { state: LoadedState; player: Player; onOpen: () => void }) {

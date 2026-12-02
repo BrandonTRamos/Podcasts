@@ -217,6 +217,7 @@ export function SignedInApp({
         durationSeconds: episode.durationSeconds,
         podcastTitle: podcast?.title ?? null,
         artworkUrl: podcast?.artworkUrl ?? null,
+        ...(episode.hasTranscript ? { hasTranscript: true } : {}),
       }
     },
     [podcasts],
@@ -438,7 +439,7 @@ export function SignedInApp({
 
   let content
   if (nowPlayingOpen && playerState.episode) {
-    const { id, podcastId, title, durationSeconds, enclosureUrl } = playerState.episode
+    const { id, podcastId, title, durationSeconds, enclosureUrl, hasTranscript } = playerState.episode
     content = (
       <NowPlayingScreen
         data={data}
@@ -447,7 +448,7 @@ export function SignedInApp({
         online={online}
         onClose={() => setNowPlayingOpen(false)}
         // The player doesn't keep when an episode came out, so its screen goes without the date.
-        onOpenShowNotes={() => openEpisode({ id, podcastId, title, durationSeconds, enclosureUrl, publishedAt: null }, true)}
+        onOpenShowNotes={() => openEpisode({ id, podcastId, title, durationSeconds, enclosureUrl, hasTranscript, publishedAt: null }, true)}
         onOpenQueue={openQueue}
       />
     )

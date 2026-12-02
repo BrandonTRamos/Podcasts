@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { type Chapter, chapterIndexAt } from './chapters'
+import { chapterIndexAt } from './chapters'
+import type { Chapter } from './services'
 import { ExternalLink } from './ExternalLink'
 import { pictureAddress, shortAddress, webAddress } from './webAddresses'
 import { formatClock, formatDuration } from './format'

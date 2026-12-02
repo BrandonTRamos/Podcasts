@@ -1,5 +1,6 @@
 import { XMLParser } from 'fast-xml-parser'
 import { normaliseFeedUrl } from './feedUrl'
+import { isObject } from './isObject'
 
 export interface ParsedPodcast {
   title: string
@@ -181,12 +182,6 @@ function transcriptOf(tags: unknown): Pick<ParsedEpisode, 'transcriptUrl' | 'tra
 /** An absolute http or https address, by the rule that feed addresses pass; null for anything else. */
 function address(value: string | null): string | null {
   return value === null ? null : normaliseFeedUrl(value)
-}
-
-type XmlObject = Record<string, unknown>
-
-function isObject(value: unknown): value is XmlObject {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function first(value: unknown): unknown {

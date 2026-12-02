@@ -144,20 +144,13 @@ export function fakeDataApi() {
   const showNotes = new Map<string, string | null>()
   /** Each episode's published chapters, by ID: those its feed's chapters file lists, as the backend reads them. */
   const publishedChapters = new Map<string, Chapter[]>()
-  /** Every episode whose published chapters were asked for, once for each time, in order. */
-  const publishedChaptersRequests: string[] = []
-  /** Whether the backend answers that chapters files can't be fetched just now. */
-  let chaptersFilesUnavailable = false
-  /** Asks for show notes and published chapters not yet answered, while they are held. */
-  let heldShowNotes: (() => void)[] | null = null
-  let heldPublishedChapters: (() => void)[] | null = null
+  /** Asks for published chapters: failing as when the backend can't fetch the chapters file (unavailable). */
+  const publishedChaptersAsks = episodeFileAsks('The chapters file could not be fetched')
+  const showNotesAsks = heldAsks()
   /** Each episode's transcript, by ID, as the backend reads it: absent when its feed points to none. */
   const transcripts = new Map<string, Cue[]>()
-  /** Every episode whose transcript was asked for, once for each time, in order. */
-  const transcriptRequests: string[] = []
-  /** Whether the backend answers that transcripts can't be fetched just now. */
-  let transcriptsUnavailable = false
-  let heldTranscripts: (() => void)[] | null = null
+  /** Asks for transcripts: failing as when the backend can't fetch one (unavailable). */
+  const transcriptAsks = episodeFileAsks('The transcript could not be fetched')
   /** Episodes each podcast's feed lists further back than the library keeps, until one is kept. */
   const olderEpisodes: Episode[] = []
   /** The podcasts whose feeds can't be fetched just now. */
@@ -368,21 +361,17 @@ export function fakeDataApi() {
       },
       async getShowNotes(episodeId) {
         reach(connection)
-        if (heldShowNotes) await new Promise<void>((release) => heldShowNotes!.push(release))
+        await showNotesAsks.answered()
         return showNotes.get(episodeId) ?? null
       },
       async getPublishedChapters(episodeId) {
         reach(connection)
-        publishedChaptersRequests.push(episodeId)
-        if (heldPublishedChapters) await new Promise<void>((release) => heldPublishedChapters!.push(release))
-        if (chaptersFilesUnavailable) throw new Error('The chapters file could not be fetched')
+        await publishedChaptersAsks.ask(episodeId)
         return (publishedChapters.get(episodeId) ?? []).map((chapter) => ({ ...chapter }))
       },
       async getTranscript(episodeId) {
         reach(connection)
-        transcriptRequests.push(episodeId)
-        if (heldTranscripts) await new Promise<void>((release) => heldTranscripts!.push(release))
-        if (transcriptsUnavailable) throw new Error('The transcript could not be fetched')
+        await transcriptAsks.ask(episodeId)
         return (transcripts.get(episodeId) ?? []).map((cue) => ({ ...cue }))
       },
       async refreshPodcast(podcastId) {
@@ -712,61 +701,22 @@ export function fakeDataApi() {
     withdrawOlderEpisode(episodeId: string) {
       removeWhere(olderEpisodes, (episode) => episode.id === episodeId)
     },
-    /** Asks for show notes stop being answered, as if slow, until `releaseShowNotes`. */
-    holdShowNotes() {
-      heldShowNotes = []
-    },
-    /** Answers the asks for show notes held; later ones are answered at once. */
-    releaseShowNotes() {
-      const held = heldShowNotes ?? []
-      heldShowNotes = null
-      held.forEach((release) => release())
-    },
-    /** Asks for published chapters stop being answered, as if slow, until `releasePublishedChapters`. */
-    holdPublishedChapters() {
-      heldPublishedChapters = []
-    },
-    /** Answers the asks for published chapters held; later ones are answered at once. */
-    releasePublishedChapters() {
-      const held = heldPublishedChapters ?? []
-      heldPublishedChapters = null
-      held.forEach((release) => release())
-    },
-    /**
-     * Asks for published chapters fail, until `repairPublishedChapters`, as
-     * they do when the backend can't fetch the chapters file (unavailable).
-     */
-    failPublishedChapters() {
-      chaptersFilesUnavailable = true
-    },
-    repairPublishedChapters() {
-      chaptersFilesUnavailable = false
-    },
-    /** Asks for transcripts stop being answered, as if slow, until `releaseTranscripts`. */
-    holdTranscripts() {
-      heldTranscripts = []
-    },
-    /** Answers the asks for transcripts held; later ones are answered at once. */
-    releaseTranscripts() {
-      const held = heldTranscripts ?? []
-      heldTranscripts = null
-      held.forEach((release) => release())
-    },
-    /** Asks for transcripts fail, until `repairTranscripts`, as they do when the backend can't fetch one (unavailable). */
-    failTranscripts() {
-      transcriptsUnavailable = true
-    },
-    repairTranscripts() {
-      transcriptsUnavailable = false
-    },
+    // Each hold stops asks being answered, as if slow, until its release, which answers those held.
+    holdShowNotes: showNotesAsks.hold,
+    releaseShowNotes: showNotesAsks.release,
+    holdPublishedChapters: publishedChaptersAsks.hold,
+    releasePublishedChapters: publishedChaptersAsks.release,
+    // Each fail makes asks fail until its repair.
+    failPublishedChapters: publishedChaptersAsks.fail,
+    repairPublishedChapters: publishedChaptersAsks.repair,
+    holdTranscripts: transcriptAsks.hold,
+    releaseTranscripts: transcriptAsks.release,
+    failTranscripts: transcriptAsks.fail,
+    repairTranscripts: transcriptAsks.repair,
     /** How many times the episode's transcript has reached the backend. */
-    transcriptAskedFor(episodeId: string): number {
-      return transcriptRequests.filter((id) => id === episodeId).length
-    },
+    transcriptAskedFor: transcriptAsks.askedFor,
     /** How many times the episode's published chapters have reached the backend. */
-    publishedChaptersAskedFor(episodeId: string): number {
-      return publishedChaptersRequests.filter((id) => id === episodeId).length
-    },
+    publishedChaptersAskedFor: publishedChaptersAsks.askedFor,
     /** The podcast's feed stops answering, for searches of it and for keeping episodes from it. */
     breakFeedOf(podcastId: string) {
       unreachableFeeds.add(podcastId)
@@ -808,6 +758,55 @@ export function fakeDataApi() {
       return stateWrites
     },
   })
+}
+
+/** Asks that can be held, as if slow on the way, and answered later. */
+function heldAsks() {
+  let held: (() => void)[] | null = null
+  return {
+    /** Waits, while asks are held, until they are released. */
+    async answered() {
+      if (held) await new Promise<void>((release) => held!.push(release))
+    },
+    /** Asks stop being answered until `release`. */
+    hold() {
+      held = []
+    },
+    /** Answers the asks held; later ones are answered at once. */
+    release() {
+      const waiting = held ?? []
+      held = null
+      waiting.forEach((answer) => answer())
+    },
+  }
+}
+
+/** Asks for a file an episode's feed points to: counted, and able to be held, or to fail with this message. */
+function episodeFileAsks(failure: string) {
+  const asks = heldAsks()
+  /** Every episode asked about, once for each time, in order. */
+  const asked: string[] = []
+  let failing = false
+  return {
+    async ask(episodeId: string) {
+      asked.push(episodeId)
+      await asks.answered()
+      if (failing) throw new Error(failure)
+    },
+    hold: asks.hold,
+    release: asks.release,
+    /** Asks fail until `repair`. */
+    fail() {
+      failing = true
+    },
+    repair() {
+      failing = false
+    },
+    /** How many times the episode was asked about. */
+    askedFor(episodeId: string): number {
+      return asked.filter((id) => id === episodeId).length
+    },
+  }
 }
 
 function removeWhere<T>(items: T[], matches: (item: T) => boolean) {

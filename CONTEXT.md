@@ -54,5 +54,8 @@ The **Chapters** read from timestamps in the episode's show notes.
 The episode's words as text, in a file that its feed points to. Fetched only when asked for, and kept in memory only.
 
 **Cue**:
-One passage of a **Transcript**, with the time it is spoken at if the file says, and who speaks it if the file says. Short passages from one speaker are joined into cues of a few sentences.
+A stretch of a **Transcript**, with the time it is spoken at if the file says, and who speaks it if the file says. Short **Passages** from one speaker are joined into cues of a few sentences.
 _Avoid_: Caption, segment, line
+
+**Passage**:
+One piece of a **Transcript** as its file gives it, before passages are joined into **Cues**: a caption, a segment or a paragraph.

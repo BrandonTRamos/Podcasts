@@ -12,16 +12,17 @@ import {
   storeSpeed,
   toSpeedStep,
 } from './playerSettings'
-import type {
-  Chapter,
-  LoadedState,
-  PlayableEpisode,
-  PlaybackLog,
-  Player,
-  PlayerApp,
-  PlayerState,
-  SkipDirection,
-  UpcomingEpisode,
+import {
+  type Chapter,
+  type LoadedState,
+  NO_CHAPTERS,
+  type PlayableEpisode,
+  type PlaybackLog,
+  type Player,
+  type PlayerApp,
+  type PlayerState,
+  type SkipDirection,
+  type UpcomingEpisode,
 } from './services'
 
 /** Tells this page's commands from any other's. Not `crypto.randomUUID`, which needs a secure page. */
@@ -31,15 +32,13 @@ let commandsGiven = 0
 /** An answer from the phone's storage takes a moment. After this long, JavaScript was probably stopped meanwhile. */
 const READING_LATE_MS = 5_000
 
-const NONE: Chapter[] = []
-
 /**
  * The chapters that native code has read from the loaded file, as the app is
  * to have them. The same ones as `before` are kept as they were, as they come
  * with every report, about twice a second while playing.
  */
 function embeddedChapters(read: NativeChapter[] | undefined, before: Chapter[]): Chapter[] {
-  const chapters = (read ?? NONE).map(({ start, title }) => ({ start, title }))
+  const chapters = (read ?? NO_CHAPTERS).map(({ start, title }) => ({ start, title }))
   const same =
     chapters.length === before.length &&
     chapters.every((chapter, i) => chapter.start === before[i].start && chapter.title === before[i].title)
@@ -191,7 +190,7 @@ export function createIphonePlayer(
       failed,
       speed: state.speed,
       skip: state.skip,
-      embeddedChapters: embeddedChapters(chapters, joining || !state.episode ? NONE : state.embeddedChapters),
+      embeddedChapters: embeddedChapters(chapters, joining || !state.episode ? NO_CHAPTERS : state.embeddedChapters),
     })
     if (failed && !failedBefore) {
       log.record(`player failed at ${position.toFixed(1)}: ${loaded.error ?? 'no reason given'}`)
@@ -359,7 +358,7 @@ export function createIphonePlayer(
       failed: false,
       speed: state.speed,
       skip: state.skip,
-      embeddedChapters: NONE,
+      embeddedChapters: NO_CHAPTERS,
     })
     // Native code has then stored where the one before got to.
     void send('load', (command) =>

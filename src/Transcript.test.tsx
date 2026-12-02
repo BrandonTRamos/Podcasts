@@ -96,14 +96,14 @@ describe('the Transcript pill', () => {
   it('shows beside Notes and Links for an episode with a transcript', async () => {
     await openEpisode({ transcript: cues })
 
-    const sections = await screen.findByRole('group', { name: 'Show notes sections' })
+    const sections = await screen.findByRole('group', { name: 'Episode sections' })
     expect(within(sections).getAllByRole('button').map((button) => button.textContent)).toEqual(['Notes', 'Links', 'Transcript'])
   })
 
   it('doesn’t show for an episode without one', async () => {
     await openEpisode()
 
-    const sections = await screen.findByRole('group', { name: 'Show notes sections' })
+    const sections = await screen.findByRole('group', { name: 'Episode sections' })
     expect(within(sections).queryByRole('button', { name: 'Transcript' })).not.toBeInTheDocument()
   })
 
@@ -114,13 +114,26 @@ describe('the Transcript pill', () => {
     await chooseTranscript(user)
     expect(await within(transcriptCard()).findByText('Welcome to the show.')).toBeInTheDocument()
   })
+
+  it('shows when the episode’s screen is opened from now playing', async () => {
+    const { user } = await openEpisode({ transcript: cues })
+    await user.click(screen.getByRole('button', { name: 'Play' }))
+    await user.click(screen.getByRole('button', { name: `Back to ${show.title}` }))
+    await user.click(within(screen.getByRole('region', { name: 'Mini player' })).getByRole('button', { name: new RegExp(episode.title) }))
+
+    await user.click(screen.getByRole('button', { name: 'Show notes' }))
+
+    await screen.findByRole('button', { name: 'Back to Now Playing' })
+    await chooseTranscript(user)
+    expect(await within(transcriptCard()).findByText('Welcome to the show.')).toBeInTheDocument()
+  })
 })
 
 describe('an episode’s transcript', () => {
   it('is asked for only once Transcript is chosen, and says so while it loads', async () => {
     const data = fakeDataApi()
     const { episodeId, user } = await openEpisode({ data, transcript: cues })
-    await screen.findByRole('group', { name: 'Show notes sections' })
+    await screen.findByRole('group', { name: 'Episode sections' })
     expect(data.transcriptAskedFor(episodeId)).toBe(0)
     data.holdTranscripts()
 
