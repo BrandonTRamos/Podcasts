@@ -75,7 +75,7 @@ Two seams, one per deployable, and the builds themselves, run as three Vitest pr
 - **builds** (`scripts/**/*.test.ts`, node): runs the real Vite build of each client and checks what it leaves on disk. Also builds scripts around a made-up backend configuration, and checks that it can be read back out of them. Others make a git history and run `amplify.yml`'s marker command in it, to check what counts as production being this commit. No test deploys anything or uses the network.
 - **Swift** (`ios/App/AppTests/`): tests what can be told apart from Apple's audio and app classes. `npm run check` doesn't run them. `iphone.yml` does, on macOS, for every pull request. More is in "Native code" below, and [`docs/iphone/capacitor-and-swift.md`](docs/iphone/capacitor-and-swift.md) has how to add one.
 
-`amplify/alerts/alerts.test.ts` (backend project) synthesizes the alerts into a CloudFormation template with the CDK's `Template` assertions and checks the budget, the alarms and the email subscription; it deploys nothing.
+`amplify/alerts/alerts.test.ts` (backend project) synthesizes the alerts into a CloudFormation template with the CDK's `Template` assertions and checks the budget, the alarms and the email subscription; it deploys nothing. `amplify/nodeVersion/nodeVersion.test.ts` does the same for the backend's Node version rule, and checks it against `.nvmrc`.
 
 `src/installable.test.ts` (client project) checks what a desktop browser reads to install the app: the manifest, the `<head>` tags and the icon files in `public/`. `src/appShell.test.ts` (client project) drives the service worker's install, activate and fetch events, with a fake Cache Storage and network, rather than rendering `<App>`.
 
@@ -139,6 +139,23 @@ There is one environment: `main` is production. Development uses the sandbox abo
   Build logs: AWS console → Amplify → TinCan → `main` → Deployments.
 
 No secrets or personal details live in the repo; the alert address is an Amplify environment variable (see Alerts). Amplify reaches GitHub through its GitHub App, and builds run as the IAM role `AmplifyBackendDeploy-TinCan` (AWS managed policy `AmplifyBackendDeployFullAccess`).
+
+## Node version
+
+TinCan runs on Node 24, said in two places:
+
+- **`.nvmrc`**, for everything that runs Node outside Lambda: your machine (`nvm use`), CI, the production build and the iPhone app's web build.
+- **`BACKEND_NODE_VERSION`** in `amplify/nodeVersion/nodeVersion.ts`, for every Lambda function in the backend. `amplify/backend.ts` applies it once, as a rule over the whole backend: at synthesis, any function on an older Node is raised to it, Amplify's own included (its branch linker is fixed at Node 22 inside Amplify), and any function added later. No function definition names a runtime, so don't add one.
+
+`amplify/nodeVersion/nodeVersion.test.ts` fails if the two differ.
+
+**Moving to the next version**, when AWS emails that Lambda is ending support for this one: check that Lambda supports the new version (https://docs.aws.amazon.com/lambda/latest/dg/lambda-runtimes.html) and that the dependencies allow it, change both places, run `nvm install` and `npm install` (commit the lockfile it leaves), and `npm run check`. Deploy the sandbox (`npx ampx sandbox --once`) and invoke a function there before opening the pull request.
+
+**What is still on an old version**, as AWS sees it (one region; TinCan's functions are only in us-east-1). Production's start `amplify-d1s9jkcv1hp6j9-`, the sandbox's `amplify-tincan-`; the others belong to other apps:
+
+```sh
+aws lambda list-functions --region us-east-1 --function-version ALL --output text --query "Functions[?Runtime=='nodejs22.x'].FunctionArn"
+```
 
 ## iPhone app
 
