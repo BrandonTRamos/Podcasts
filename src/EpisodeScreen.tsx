@@ -40,6 +40,8 @@ export function EpisodeScreen({
   // Wait for the listening state, so playing from here still resumes.
   const statesStatus = useEpisodeStates(listening, episode.podcastId)
   const transcript = useTranscript(data, episode.id)
+  // Kept here, not in the transcript's card, which goes when another pill is chosen.
+  const [transcriptSearch, setTranscriptSearch] = useState('')
   const seekDisabled = statesStatus === 'loading' || unavailable
   const seek = (seconds: number) => onSeek(episode, seconds)
 
@@ -84,7 +86,11 @@ export function EpisodeScreen({
         seekDisabled={seekDisabled}
         transcript={
           episode.hasTranscript ? (
-            <TranscriptView transcript={transcript.state} onRetry={transcript.load} onSeek={seek} seekDisabled={seekDisabled} />
+            <TranscriptView
+              transcript={transcript.state}
+              search={transcriptSearch}
+              onSearch={setTranscriptSearch}
+              onRetry={transcript.load} onSeek={seek} seekDisabled={seekDisabled} />
           ) : null
         }
         onChooseTranscript={transcript.load}

@@ -1645,6 +1645,28 @@ button.transcript-time {
   gap: 0.625rem;
 }
 
+/* Searching the transcript: the field over the cues, the count under it, and each match marked in the cues. */
+input.transcript-search {
+  height: 2.5rem;
+}
+
+.transcript > p.transcript-search-status {
+  margin: 0.375rem 0.125rem 0.5rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+/* Empty takes no room, yet stays in the page, so a screen reader still hears what comes into it. */
+.transcript > p.transcript-search-status:empty {
+  margin: 0 0 0.75rem;
+}
+
+.transcript-cues mark {
+  border-radius: 0.125rem;
+  background: color-mix(in srgb, var(--star) 35%, transparent);
+  color: inherit;
+}
+
 /* Notes with no paragraphs or breaks of their own separate lines with newlines alone. */
 .show-notes-line-breaks {
   white-space: pre-line;
