@@ -153,3 +153,54 @@ describe('feed URLs are not written to logs', () => {
     expect(logged.join('\n')).not.toContain(secret)
   })
 })
+
+describe('chapters and transcript addresses are not written to logs', () => {
+  // A private feed's chapters and transcript addresses can carry its token, as its own address does.
+  const fileSecret = 'f1le-token'
+  const publicFeedUrl = 'https://feeds.example.com/show.xml'
+  const tokenedFeed = fixture('show.xml')
+    .replace('ep2-chapters.json', `ep2-chapters.json?token=${fileSecret}`)
+    .replace('ep2.vtt', `ep2.vtt?token=${fileSecret}`)
+
+  it('when subscribing, refreshing, searching and keeping, and the episodes have them', async () => {
+    fakeHttp({ [publicFeedUrl]: { body: tokenedFeed, headers: { ETag: '"v1"' } } })
+    const flow = feedHandlers()
+    const { podcastId } = await flow.subscribeAndIngest(publicFeedUrl)
+
+    await flow.refreshAll()
+    fakeHttp({ [publicFeedUrl]: { body: tokenedFeed.replace(/ep2/g, 'ep2b'), headers: { ETag: '"v2"' } } })
+    await flow.refreshPodcast(podcastId!)
+    const found = await flow.searchEpisodes(podcastId!, 'sequel')
+    await flow.keepEpisode(podcastId!, found.episodes[0].id)
+
+    expect(flow.data.episodesOf(podcastId!).map((episode) => episode.transcriptUrl)).toContain(
+      `https://cdn.example.com/show/ep2b.vtt?token=${fileSecret}`,
+    )
+    expect(JSON.stringify(found)).not.toContain(fileSecret)
+    expect(logged.join('\n')).not.toContain(fileSecret)
+  })
+
+  it.each(['createEpisode', 'updateEpisode'] as const)(
+    'when %s fails with them in its error, which is not passed on either',
+    async (write) => {
+      fakeHttp({ [publicFeedUrl]: fixture('show.xml') })
+      const flow = feedHandlers()
+      const { podcastId } = await flow.subscribeAndIngest(publicFeedUrl)
+      if (write === 'createEpisode') await flow.unsubscribe(podcastId!)
+      fakeHttp({ [publicFeedUrl]: tokenedFeed })
+      flow.data.store[write] = async (episode) => {
+        throw new Error(`Write failed for ${JSON.stringify(episode)} (${encodeURIComponent(episode.chaptersUrl ?? '')})`)
+      }
+
+      const failure = write === 'createEpisode' ? flow.subscribeAndIngest(publicFeedUrl) : flow.refreshAll()
+      const error = await failure.then(
+        () => null,
+        (reason: Error) => reason,
+      )
+
+      expect(error).toBeInstanceOf(Error)
+      expect(`${error!.message}\n${error!.stack}`).not.toContain(fileSecret)
+      expect(logged.join('\n')).not.toContain(fileSecret)
+    },
+  )
+})

@@ -30,6 +30,9 @@ const schema = a
         lastFetchedAt: a.datetime(),
         // Why the latest refresh failed; absent when it succeeded.
         lastFetchError: a.ref('FeedError'),
+        // The feed reader's version that last read the feed in full (FEED_READER_VERSION in
+        // feeds/parseFeed.ts). Absent on podcasts stored before it; one behind is read in full once.
+        feedReaderVersion: a.integer(),
         // The listener's category for it, set by the client; absent for none (Other).
         // Not a relationship: deleting a category leaves its podcasts naming it, which counts as none.
         categoryId: a.id(),
@@ -51,6 +54,9 @@ const schema = a
 
     FeedError: a.enum(['invalidUrl', 'unreachable', 'notAFeed', 'failed']),
 
+    // The kinds of transcript file taken from a feed.
+    TranscriptKind: a.enum(['json', 'webvtt', 'srt', 'text']),
+
     Episode: a
       .model({
         // Derived from the podcast and the item's GUID (see feeds/storeEpisodes.ts).
@@ -65,6 +71,13 @@ const schema = a
         enclosureUrl: a.string().required(),
         enclosureType: a.string(),
         showNotes: a.string(),
+        // The feed's chapters file and one transcript, absent when it gives none (see
+        // feeds/parseFeed.ts). The two addresses are secrets, as the feed's is: a private
+        // feed's can carry its token. The client never asks for them; the kind says there is a transcript.
+        chaptersUrl: a.string(),
+        transcriptUrl: a.string(),
+        // Present whenever transcriptUrl is.
+        transcriptKind: a.ref('TranscriptKind'),
         // Always LATEST_LISTING (see latestEpisodes.ts): puts every episode in one index partition.
         listing: a.string(),
       })

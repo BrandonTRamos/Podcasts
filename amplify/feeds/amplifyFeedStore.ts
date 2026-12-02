@@ -184,6 +184,7 @@ function toPodcast(podcast: Schema['Podcast']['type']): PodcastRecord {
     lastModified: podcast.lastModified ?? null,
     lastFetchedAt: podcast.lastFetchedAt ?? null,
     lastFetchError: podcast.lastFetchError ?? null,
+    feedReaderVersion: podcast.feedReaderVersion ?? null,
   }
 }
 
@@ -207,5 +208,9 @@ function toEpisode(episode: Schema['Episode']['type']): EpisodeRecord {
     enclosureUrl: episode.enclosureUrl,
     enclosureType: episode.enclosureType ?? null,
     showNotes: episode.showNotes ?? null,
+    // Absent on episodes stored before feeds' chapters and transcripts were taken.
+    chaptersUrl: episode.chaptersUrl ?? null,
+    transcriptUrl: episode.transcriptUrl ?? null,
+    transcriptKind: episode.transcriptKind ?? null,
   }
 }

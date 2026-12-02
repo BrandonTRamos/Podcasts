@@ -148,8 +148,15 @@ describe('the searchEpisodes query', () => {
 })
 
 describe('the keepEpisode mutation', () => {
-  it('stores an older episode found by a search, show notes included, and nothing else', async () => {
-    fakeHttp({ [longUrl]: feedWithEpisodes(30).replace('<title>Episode 7</title>', '<title>Episode 7</title><description>Seven’s notes</description>') })
+  it('stores an older episode found by a search, show notes, chapters and transcript included, and nothing else', async () => {
+    fakeHttp({
+      [longUrl]: feedWithEpisodes(30).replace(
+        '<title>Episode 7</title>',
+        `<title>Episode 7</title><description>Seven’s notes</description>
+          <podcast:chapters url="https://cdn.example.com/long/7-chapters.json" type="application/json+chapters"/>
+          <podcast:transcript url="https://cdn.example.com/long/7.json" type="application/json"/>`,
+      ),
+    })
     const flow = feedHandlers({ episodeLimit: 5 })
     const podcastId = await subscribedTo(flow, longUrl)
     const found = await find(flow, podcastId, 'Episode 7')
@@ -169,6 +176,9 @@ describe('the keepEpisode mutation', () => {
       enclosureUrl: 'https://cdn.example.com/long/7.mp3',
       enclosureType: 'audio/mpeg',
       showNotes: 'Seven’s notes',
+      chaptersUrl: 'https://cdn.example.com/long/7-chapters.json',
+      transcriptUrl: 'https://cdn.example.com/long/7.json',
+      transcriptKind: 'json',
     })
   })
 
