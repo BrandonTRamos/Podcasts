@@ -7,6 +7,7 @@ import {
   type DeviceFiles,
   type DeviceStorage,
   type Category,
+  type Chapter,
   type DirectoryGenre,
   type DirectoryPodcast,
   type Episode,
@@ -140,6 +141,15 @@ export function fakeDataApi() {
   const episodes: Episode[] = []
   /** Each episode's show notes, by ID, kept apart as the client fetches them apart. */
   const showNotes = new Map<string, string | null>()
+  /** Each episode's published chapters, by ID: those its feed's chapters file lists, as the backend reads them. */
+  const publishedChapters = new Map<string, Chapter[]>()
+  /** Every episode whose published chapters were asked for, once for each time, in order. */
+  const publishedChaptersRequests: string[] = []
+  /** Whether the backend answers that chapters files can't be fetched just now. */
+  let chaptersFilesUnavailable = false
+  /** Asks for show notes and published chapters not yet answered, while they are held. */
+  let heldShowNotes: (() => void)[] | null = null
+  let heldPublishedChapters: (() => void)[] | null = null
   /** Episodes each podcast's feed lists further back than the library keeps, until one is kept. */
   const olderEpisodes: Episode[] = []
   /** The podcasts whose feeds can't be fetched just now. */
@@ -350,7 +360,15 @@ export function fakeDataApi() {
       },
       async getShowNotes(episodeId) {
         reach(connection)
+        if (heldShowNotes) await new Promise<void>((release) => heldShowNotes!.push(release))
         return showNotes.get(episodeId) ?? null
+      },
+      async getPublishedChapters(episodeId) {
+        reach(connection)
+        publishedChaptersRequests.push(episodeId)
+        if (heldPublishedChapters) await new Promise<void>((release) => heldPublishedChapters!.push(release))
+        if (chaptersFilesUnavailable) throw new Error('The chapters file could not be fetched')
+        return (publishedChapters.get(episodeId) ?? []).map((chapter) => ({ ...chapter }))
       },
       async refreshPodcast(podcastId) {
         reach(connection)
@@ -632,18 +650,19 @@ export function fakeDataApi() {
     /**
      * Delivers ingested episodes, as the background step does after adding the
      * podcast, or a refresh does on finding new ones. An episode given no
-     * enclosure URL gets one of its own, and one given no show notes has none.
-     * Returns their IDs.
+     * enclosure URL gets one of its own, and one given no show notes or
+     * published chapters has none. Returns their IDs.
      */
     ingest(
       podcastId: string,
       newEpisodes: (Omit<Episode, 'podcastId' | 'id' | 'enclosureUrl'> &
-        Partial<Pick<Episode, 'enclosureUrl'>> & { showNotes?: string | null })[],
+        Partial<Pick<Episode, 'enclosureUrl'>> & { showNotes?: string | null; publishedChapters?: Chapter[] })[],
     ) {
-      const ids = newEpisodes.map(({ showNotes: notes = null, ...episode }) => {
+      const ids = newEpisodes.map(({ showNotes: notes = null, publishedChapters: chapters = [], ...episode }) => {
         const id = `episode-${nextId++}`
         episodes.push({ id, podcastId, enclosureUrl: `https://media.example.com/${id}.mp3`, ...episode })
         showNotes.set(id, notes)
+        publishedChapters.set(id, chapters)
         return id
       })
       notify(episodeListeners.get(podcastId), episodesOf(podcastId))
@@ -669,6 +688,40 @@ export function fakeDataApi() {
     /** The feed drops an older episode it listed, as a publisher trimming its feed does. */
     withdrawOlderEpisode(episodeId: string) {
       removeWhere(olderEpisodes, (episode) => episode.id === episodeId)
+    },
+    /** Asks for show notes stop being answered, as if slow, until `releaseShowNotes`. */
+    holdShowNotes() {
+      heldShowNotes = []
+    },
+    /** Answers the asks for show notes held; later ones are answered at once. */
+    releaseShowNotes() {
+      const held = heldShowNotes ?? []
+      heldShowNotes = null
+      held.forEach((release) => release())
+    },
+    /** Asks for published chapters stop being answered, as if slow, until `releasePublishedChapters`. */
+    holdPublishedChapters() {
+      heldPublishedChapters = []
+    },
+    /** Answers the asks for published chapters held; later ones are answered at once. */
+    releasePublishedChapters() {
+      const held = heldPublishedChapters ?? []
+      heldPublishedChapters = null
+      held.forEach((release) => release())
+    },
+    /**
+     * Asks for published chapters fail, until `repairPublishedChapters`, as
+     * they do when the backend can't fetch the chapters file (unavailable).
+     */
+    failPublishedChapters() {
+      chaptersFilesUnavailable = true
+    },
+    repairPublishedChapters() {
+      chaptersFilesUnavailable = false
+    },
+    /** How many times the episode's published chapters have reached the backend. */
+    publishedChaptersAskedFor(episodeId: string): number {
+      return publishedChaptersRequests.filter((id) => id === episodeId).length
     },
     /** The podcast's feed stops answering, for searches of it and for keeping episodes from it. */
     breakFeedOf(podcastId: string) {

@@ -37,5 +37,9 @@ _Avoid_: Debug log, diagnostics
 **Chapter**:
 A stretch of an episode with a title, from where it starts to where the next one does.
 
+**Published chapters**:
+The **Chapters** in a file that the episode's feed points to. Used before **Show-notes chapters** when an episode has both.
+_Avoid_: JSON chapters, Podcasting 2.0 chapters, cloud chapters
+
 **Show-notes chapters**:
 The **Chapters** read from timestamps in the episode's show notes.

@@ -1,6 +1,7 @@
 import { type CSSProperties, type RefObject, useEffect, useRef, useState } from 'react'
 import { ChapterListDialog } from './ChapterList'
-import { type Chapter, chapterIndexAt, nextChapterStart, previousChapterStart, useChapters } from './chapters'
+import { useChapters } from './chapterSources'
+import { type Chapter, chapterIndexAt, nextChapterStart, previousChapterStart } from './chapters'
 import { formatClock } from './format'
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, InfoIcon, PauseIcon, PlayIcon, QueueIcon, SkipBackIcon, SkipForwardIcon } from './Icons'
 import { Artwork } from './LibraryScreen'
@@ -33,8 +34,8 @@ export function NowPlayingScreen({
   onOpenShowNotes,
   onOpenQueue,
 }: {
-  /** Where the episode's show notes, and so its chapters, come from. */
-  data: Pick<DataApi, 'getShowNotes'>
+  /** Where the episode's chapters come from: its published chapters and its show notes. */
+  data: Pick<DataApi, 'getShowNotes' | 'getPublishedChapters'>
   state: LoadedState
   player: Player
   onClose: () => void
@@ -49,7 +50,7 @@ export function NowPlayingScreen({
   const [choosingSkip, setChoosingSkip] = useState<SkipDirection | null>(null)
   const holdBack = useLongPress(() => setChoosingSkip('back'))
   const holdForward = useLongPress(() => setChoosingSkip('forward'))
-  const chapters = playableChapters(useChapters(data, episode.id), duration)
+  const chapters = useChapters(data, episode.id, duration)
   // The chapter's title opens the list of chapters, and has focus back once it closes.
   const [chapterListOpen, setChapterListOpen] = useState(false)
   const chapterListButton = useRef<HTMLButtonElement>(null)
@@ -200,14 +201,6 @@ export function NowPlayingScreen({
     </main>
   )
 }
-
-/** The chapters inside the episode's length, if two or more are: a feed's list can run past the file's end. */
-function playableChapters(chapters: Chapter[], duration: number | null): Chapter[] {
-  const playable = duration === null ? chapters : chapters.filter((chapter) => chapter.start < duration)
-  return playable.length >= 2 ? playable : NO_CHAPTERS
-}
-
-const NO_CHAPTERS: Chapter[] = []
 
 /**
  * The chapter playing, which opens the list of chapters, and buttons to the

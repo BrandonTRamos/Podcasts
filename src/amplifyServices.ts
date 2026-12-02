@@ -284,6 +284,13 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
         return data?.showNotes ?? null
       },
 
+      async getPublishedChapters(episodeId) {
+        const { data, errors } = await client.queries.publishedChapters({ episodeId })
+        if (errors?.length || !data) throw new Error(errors?.map((e) => e.message).join('; ') ?? 'No result')
+        if (data.outcome === 'unavailable') throw new Error('The chapters file could not be fetched')
+        return data.chapters.map(({ start, title }) => ({ start, title }))
+      },
+
       async searchEpisodes(podcastId, term): Promise<EpisodeSearch> {
         const { data, errors } = await client.queries.searchEpisodes({ podcastId, term })
         if (errors?.length || !data) throw new Error(errors?.map((e) => e.message).join('; ') ?? 'No result')
