@@ -13,6 +13,7 @@ import {
 } from './playerSettings'
 import {
   type AudioElement,
+  type Chapter,
   HAVE_FUTURE_DATA,
   type LoadedState,
   type LocalCopyOf,
@@ -102,6 +103,9 @@ interface PlayerEngine extends Omit<Player, 'keepsPlace' | 'connect' | 'setUpcom
   /** A file waiting to be tried again is tried at once: the network is back, or the listener is. */
   retryNow(): void
 }
+
+/** A browser gives a page no way to read the chapters held in a file. */
+const NO_EMBEDDED_CHAPTERS: Chapter[] = []
 
 function createPlayerEngine(
   audio: AudioElement,
@@ -464,7 +468,7 @@ function createPlayerEngine(
     lastTick = null
     playedOn = 0
     const start = Math.max(startAt, 0)
-    set({ episode, playing: false, loading: false, position: start, duration: episode.durationSeconds, failed: false, speed: state.speed, skip: state.skip })
+    set({ episode, playing: false, loading: false, position: start, duration: episode.durationSeconds, failed: false, speed: state.speed, skip: state.skip, embeddedChapters: NO_EMBEDDED_CHAPTERS })
     // A recovery starts where the episode had got to, which may be past what was last saved.
     if (!recovery) savedPosition = start
     audio.preload = preload
@@ -755,7 +759,8 @@ function onlyPositionMoved(from: PlayerState, to: PlayerState): boolean {
     from.duration === to.duration &&
     from.failed === to.failed &&
     from.speed === to.speed &&
-    from.skip === to.skip
+    from.skip === to.skip &&
+    from.embeddedChapters === to.embeddedChapters
   )
 }
 

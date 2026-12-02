@@ -3,14 +3,14 @@ import { parseChapters } from './chapters'
 import type { Chapter, DataApi } from './services'
 
 /** Where an episode's chapters can come from. */
-export type ChapterSource = 'published' | 'showNotes'
+export type ChapterSource = 'published' | 'embedded' | 'showNotes'
 
 /**
  * The sources, best first. The first that has two or more chapters inside the
  * file's length is used. A new source goes in its place here, and in what
  * `useChapters` gives `chaptersInUse`.
  */
-const BEST_FIRST: readonly ChapterSource[] = ['published', 'showNotes']
+const BEST_FIRST: readonly ChapterSource[] = ['published', 'embedded', 'showNotes']
 
 /** What each source has given so far: missing while it hasn't answered. A source that failed gave none. */
 export type FoundChapters = Partial<Record<ChapterSource, Chapter[]>>
@@ -34,17 +34,19 @@ export function chaptersInUse(found: FoundChapters, duration: number | null): Ch
  * The chapters to use for this episode (see `chaptersInUse`). Each source is
  * asked for by itself, and none waits for another: whatever has answered is
  * used, and a better source takes over when it arrives. None while nothing
- * has, or if nothing can be had (offline, say).
+ * has, or if nothing can be had (offline, say). The embedded chapters are the
+ * player's, which has them once it has read them from the file.
  */
 export function useChapters(
   data: Pick<DataApi, 'getShowNotes' | 'getPublishedChapters'>,
   episodeId: string,
   duration: number | null,
+  embedded: Chapter[],
 ): Chapter[] {
   const [found, setFound] = useState<{ episodeId: string; chapters: FoundChapters } | null>(null)
   useEffect(() => {
     let cancelled = false
-    const sources: Record<ChapterSource, () => Promise<Chapter[]>> = {
+    const sources: Record<Exclude<ChapterSource, 'embedded'>, () => Promise<Chapter[]>> = {
       published: () => data.getPublishedChapters(episodeId),
       showNotes: () => data.getShowNotes(episodeId).then(parseChapters),
     }
@@ -64,7 +66,7 @@ export function useChapters(
     }
   }, [data, episodeId])
   const answered = found?.episodeId === episodeId ? found.chapters : {}
-  return chaptersInUse(answered, duration)
+  return chaptersInUse({ ...answered, embedded }, duration)
 }
 
 const NONE: Chapter[] = []
