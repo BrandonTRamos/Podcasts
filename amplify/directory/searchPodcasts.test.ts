@@ -54,6 +54,7 @@ describe('the searchPodcasts query', () => {
       lastModified: null,
       lastFetchedAt: null,
       lastFetchError: null,
+      feedReaderVersion: null,
     })
 
     const result = await search('rome')

@@ -1,4 +1,4 @@
-import type { Command, NativeAudioState, NativeLoaded } from './native/audio'
+import type { Command, NativeAudioState, NativeChapter, NativeLoaded } from './native/audio'
 import type { NativeBridge } from './native/bridge'
 import { overHttps, refusal } from './native/calls'
 import type { StoredChange, StoredChanges } from './native/changes'
@@ -12,15 +12,17 @@ import {
   storeSpeed,
   toSpeedStep,
 } from './playerSettings'
-import type {
-  LoadedState,
-  PlayableEpisode,
-  PlaybackLog,
-  Player,
-  PlayerApp,
-  PlayerState,
-  SkipDirection,
-  UpcomingEpisode,
+import {
+  type Chapter,
+  type LoadedState,
+  NO_CHAPTERS,
+  type PlayableEpisode,
+  type PlaybackLog,
+  type Player,
+  type PlayerApp,
+  type PlayerState,
+  type SkipDirection,
+  type UpcomingEpisode,
 } from './services'
 
 /** Tells this page's commands from any other's. Not `crypto.randomUUID`, which needs a secure page. */
@@ -29,6 +31,19 @@ let commandsGiven = 0
 
 /** An answer from the phone's storage takes a moment. After this long, JavaScript was probably stopped meanwhile. */
 const READING_LATE_MS = 5_000
+
+/**
+ * The chapters that native code has read from the loaded file, as the app is
+ * to have them. The same ones as `before` are kept as they were, as they come
+ * with every report, about twice a second while playing.
+ */
+function embeddedChapters(read: NativeChapter[] | undefined, before: Chapter[]): Chapter[] {
+  const chapters = (read ?? NO_CHAPTERS).map(({ start, title }) => ({ start, title }))
+  const same =
+    chapters.length === before.length &&
+    chapters.every((chapter, i) => chapter.start === before[i].start && chapter.title === before[i].title)
+  return same ? before : chapters
+}
 
 /** The episode as native code is given it. Its artwork is for the lock screen. */
 const forNative = (episode: PlayableEpisode): PlayableEpisode => ({
@@ -155,7 +170,7 @@ export function createIphonePlayer(
       if (state.episode) forget()
       return
     }
-    const { episode, status, position, duration } = loaded
+    const { episode, status, position, duration, chapters } = loaded
     const playing = status === 'playing' || status === 'waiting'
     // Native code has moved on to it or this page didn't load it, or it plays on as the one asked for wasn't loaded.
     const joining = state.episode?.id !== episode.id
@@ -175,6 +190,7 @@ export function createIphonePlayer(
       failed,
       speed: state.speed,
       skip: state.skip,
+      embeddedChapters: embeddedChapters(chapters, joining || !state.episode ? NO_CHAPTERS : state.embeddedChapters),
     })
     if (failed && !failedBefore) {
       log.record(`player failed at ${position.toFixed(1)}: ${loaded.error ?? 'no reason given'}`)
@@ -342,6 +358,7 @@ export function createIphonePlayer(
       failed: false,
       speed: state.speed,
       skip: state.skip,
+      embeddedChapters: NO_CHAPTERS,
     })
     // Native code has then stored where the one before got to.
     void send('load', (command) =>

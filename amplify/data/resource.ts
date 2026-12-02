@@ -2,12 +2,14 @@ import { type ClientSchema, a, defineData } from '@aws-amplify/backend'
 import { DIRECTORY_GENRES } from '../directory/genres'
 import { ingestFeedFunction } from '../functions/ingest-feed/resource'
 import { keepEpisodeFunction } from '../functions/keep-episode/resource'
+import { publishedChaptersFunction } from '../functions/published-chapters/resource'
 import { refreshFeedsFunction } from '../functions/refresh-feeds/resource'
 import { searchEpisodesFunction } from '../functions/search-episodes/resource'
 import { searchPodcastsFunction } from '../functions/search-podcasts/resource'
 import { stageDownloadFunction } from '../functions/stage-download/resource'
 import { subscribeFunction } from '../functions/subscribe/resource'
 import { topPodcastsFunction } from '../functions/top-podcasts/resource'
+import { transcriptFunction } from '../functions/transcript/resource'
 import { unsubscribeFunction } from '../functions/unsubscribe/resource'
 
 // Single-user app: every model is readable and writable by the signed-in user
@@ -30,6 +32,9 @@ const schema = a
         lastFetchedAt: a.datetime(),
         // Why the latest refresh failed; absent when it succeeded.
         lastFetchError: a.ref('FeedError'),
+        // The feed reader's version that last read the feed in full (FEED_READER_VERSION in
+        // feeds/parseFeed.ts). Absent on podcasts stored before it; one behind is read in full once.
+        feedReaderVersion: a.integer(),
         // The listener's category for it, set by the client; absent for none (Other).
         // Not a relationship: deleting a category leaves its podcasts naming it, which counts as none.
         categoryId: a.id(),
@@ -51,6 +56,9 @@ const schema = a
 
     FeedError: a.enum(['invalidUrl', 'unreachable', 'notAFeed', 'failed']),
 
+    // The kinds of transcript file taken from a feed.
+    TranscriptKind: a.enum(['json', 'webvtt', 'srt', 'text']),
+
     Episode: a
       .model({
         // Derived from the podcast and the item's GUID (see feeds/storeEpisodes.ts).
@@ -65,6 +73,13 @@ const schema = a
         enclosureUrl: a.string().required(),
         enclosureType: a.string(),
         showNotes: a.string(),
+        // The feed's chapters file and one transcript, absent when it gives none (see
+        // feeds/parseFeed.ts). The two addresses are secrets, as the feed's is: a private
+        // feed's can carry its token. The client never asks for them; the kind says there is a transcript.
+        chaptersUrl: a.string(),
+        transcriptUrl: a.string(),
+        // Present whenever transcriptUrl is.
+        transcriptKind: a.ref('TranscriptKind'),
         // Always LATEST_LISTING (see latestEpisodes.ts): puts every episode in one index partition.
         listing: a.string(),
       })
@@ -197,6 +212,61 @@ const schema = a
       .authorization((allow) => [allow.authenticated()])
       .handler(a.handler.function(keepEpisodeFunction)),
 
+    // A chapter as the file an episode's feed points to gives it (episodeFiles/readPublishedChapters.ts).
+    PublishedChapter: a.customType({
+      // Seconds from the start.
+      start: a.float().required(),
+      // "Chapter N" when the file gives none.
+      title: a.string().required(),
+      // Absolute http or https addresses, absent otherwise. The publisher's public content, unlike the file's address.
+      picture: a.string(),
+      link: a.string(),
+    }),
+
+    // How asking for a file an episode's feed points to ended (episodeFiles/episodeFile.ts). `none`: no
+    // such file, no such episode, or nothing usable in it. `unavailable`: it couldn't be fetched, was too
+    // large or took too long, and asking again may find it.
+    EpisodeFileOutcome: a.enum(['found', 'none', 'unavailable']),
+
+    PublishedChaptersResult: a.customType({
+      outcome: a.ref('EpisodeFileOutcome').required(),
+      // In order of start. Empty unless found.
+      chapters: a.ref('PublishedChapter').required().array().required(),
+    }),
+
+    // An episode's published chapters: the function fetches the file its feed points to,
+    // which the browser can't, and reads it. The file's address is never returned.
+    publishedChapters: a
+      .query()
+      .arguments({ episodeId: a.id().required() })
+      .returns(a.ref('PublishedChaptersResult').required())
+      .authorization((allow) => [allow.authenticated()])
+      .handler(a.handler.function(publishedChaptersFunction)),
+
+    // A passage of a transcript (episodeFiles/readTranscript.ts). Plain text: nothing in it is markup.
+    TranscriptCue: a.customType({
+      // Seconds from the start; absent when the file gives no time, or a bad one.
+      startSeconds: a.float(),
+      // Who speaks it, when the file names them.
+      speaker: a.string(),
+      text: a.string().required(),
+    }),
+
+    TranscriptResult: a.customType({
+      outcome: a.ref('EpisodeFileOutcome').required(),
+      // In the file's order. Empty unless found.
+      cues: a.ref('TranscriptCue').required().array().required(),
+    }),
+
+    // An episode's transcript: the function fetches the file its feed points to,
+    // which the browser can't, and reads it. The file's address is never returned.
+    transcript: a
+      .query()
+      .arguments({ episodeId: a.id().required() })
+      .returns(a.ref('TranscriptResult').required())
+      .authorization((allow) => [allow.authenticated()])
+      .handler(a.handler.function(transcriptFunction)),
+
     DownloadStagingStatus: a.enum(['preparing', 'ready', 'unavailable', 'failed']),
 
     // A temporary copy of an episode's file, made for a publisher whose host
@@ -271,6 +341,8 @@ const schema = a
     allow.resource(searchPodcastsFunction),
     allow.resource(searchEpisodesFunction),
     allow.resource(keepEpisodeFunction),
+    allow.resource(publishedChaptersFunction),
+    allow.resource(transcriptFunction),
     allow.resource(topPodcastsFunction),
     allow.resource(stageDownloadFunction),
   ])

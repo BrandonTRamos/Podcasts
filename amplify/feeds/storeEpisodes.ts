@@ -6,10 +6,24 @@ import type { ParsedEpisode } from './parseFeed'
  * Stores the newest `limit` of a feed's episodes for a podcast: adds those not
  * yet stored and updates those the feed has changed (a new audio URL, say),
  * leaving the rest unwritten. Older items are left out, so a feed carrying
- * thousands is never ingested in full. Safe to run again after failing part-way.
+ * thousands is never ingested in full; with `andOlderStored`, those of them
+ * already stored are updated too. Safe to run again after failing part-way.
  */
-export async function storeEpisodes(store: FeedStore, podcastId: string, episodes: ParsedEpisode[], limit: number) {
-  for (const parsed of newestFirst(episodes).slice(0, limit)) await storeEpisode(store, podcastId, parsed)
+export async function storeEpisodes(
+  store: FeedStore,
+  podcastId: string,
+  episodes: ParsedEpisode[],
+  limit: number,
+  { andOlderStored = false } = {},
+) {
+  const sorted = newestFirst(episodes)
+  for (const parsed of sorted.slice(0, limit)) await storeEpisode(store, podcastId, parsed)
+  if (!andOlderStored) return
+  // Episodes kept from further back (see `keepEpisode.ts`), brought up to date too.
+  const stored = new Set(await store.listEpisodeIds(podcastId))
+  for (const parsed of sorted.slice(limit)) {
+    if (stored.has(episodeId(podcastId, parsed.guid))) await storeEpisode(store, podcastId, parsed)
+  }
 }
 
 /** Stores one of a feed's episodes: adds it if it is not yet stored, or updates it if the feed has changed it. */
@@ -41,6 +55,9 @@ const compared: Record<Exclude<keyof EpisodeRecord, 'id'>, true> = {
   enclosureUrl: true,
   enclosureType: true,
   showNotes: true,
+  chaptersUrl: true,
+  transcriptUrl: true,
+  transcriptKind: true,
 }
 
 function sameEpisode(a: EpisodeRecord, b: EpisodeRecord): boolean {

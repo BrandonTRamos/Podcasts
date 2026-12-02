@@ -5,8 +5,10 @@ import { ChevronLeftIcon, PlayIcon } from './Icons'
 import { type ListeningStore, useEpisodeStates } from './listening'
 import type { DataApi, DownloadState, Episode } from './services'
 import { ShowNotes, type ShowNotesState } from './ShowNotes'
+import { TranscriptView } from './Transcript'
+import { useTranscript } from './useTranscript'
 
-/** One episode: its title, podcast, date and duration, buttons to play and download it, and its show notes. */
+/** One episode: its title, podcast, date and duration, buttons to play and download it, its show notes, and its transcript if it has one. */
 export function EpisodeScreen({
   data,
   episode,
@@ -20,7 +22,7 @@ export function EpisodeScreen({
   onDownload,
   unavailable,
 }: {
-  data: Pick<DataApi, 'getShowNotes'>
+  data: Pick<DataApi, 'getShowNotes' | 'getTranscript'>
   episode: Episode
   podcastTitle: string | undefined
   listening: ListeningStore
@@ -37,6 +39,11 @@ export function EpisodeScreen({
   const [notes, setNotes] = useState<ShowNotesState>({ status: 'loading' })
   // Wait for the listening state, so playing from here still resumes.
   const statesStatus = useEpisodeStates(listening, episode.podcastId)
+  const transcript = useTranscript(data, episode.id)
+  // Kept here, not in the transcript's card, which goes when another pill is chosen.
+  const [transcriptSearch, setTranscriptSearch] = useState('')
+  const seekDisabled = statesStatus === 'loading' || unavailable
+  const seek = (seconds: number) => onSeek(episode, seconds)
 
   useEffect(() => {
     let cancelled = false
@@ -75,8 +82,18 @@ export function EpisodeScreen({
       {statesStatus === 'failed' && <p role="alert">Couldn’t load what you’ve played.</p>}
       <ShowNotes
         notes={notes}
-        onSeek={(seconds) => onSeek(episode, seconds)}
-        seekDisabled={statesStatus === 'loading' || unavailable}
+        onSeek={seek}
+        seekDisabled={seekDisabled}
+        transcript={
+          episode.hasTranscript ? (
+            <TranscriptView
+              transcript={transcript.state}
+              search={transcriptSearch}
+              onSearch={setTranscriptSearch}
+              onRetry={transcript.load} onSeek={seek} seekDisabled={seekDisabled} />
+          ) : null
+        }
+        onChooseTranscript={transcript.load}
       />
     </main>
   )

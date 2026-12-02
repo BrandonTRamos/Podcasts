@@ -14,6 +14,7 @@ import {
 import {
   type AudioElement,
   HAVE_FUTURE_DATA,
+  NO_CHAPTERS,
   type LoadedState,
   type LocalCopyOf,
   type MediaSessionControls,
@@ -464,7 +465,8 @@ function createPlayerEngine(
     lastTick = null
     playedOn = 0
     const start = Math.max(startAt, 0)
-    set({ episode, playing: false, loading: false, position: start, duration: episode.durationSeconds, failed: false, speed: state.speed, skip: state.skip })
+    // A browser gives a page no way to read the chapters held in a file.
+    set({ episode, playing: false, loading: false, position: start, duration: episode.durationSeconds, failed: false, speed: state.speed, skip: state.skip, embeddedChapters: NO_CHAPTERS })
     // A recovery starts where the episode had got to, which may be past what was last saved.
     if (!recovery) savedPosition = start
     audio.preload = preload
@@ -755,7 +757,8 @@ function onlyPositionMoved(from: PlayerState, to: PlayerState): boolean {
     from.duration === to.duration &&
     from.failed === to.failed &&
     from.speed === to.speed &&
-    from.skip === to.skip
+    from.skip === to.skip &&
+    from.embeddedChapters === to.embeddedChapters
   )
 }
 

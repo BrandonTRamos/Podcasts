@@ -141,4 +141,19 @@ export interface NativeLoaded {
   duration?: number
   /** The latest failure's domain and code, which hold no address. Missing if there was none. */
   error?: string
+  /**
+   * The chapters held in the file itself, once read, off the main queue and
+   * without delaying the audio. Missing until then, and when it holds fewer
+   * than two. In order, one for each start, at most 100, with titles of at
+   * most 200 characters (`EmbeddedChapters.swift`). Read again from the
+   * stored copy when it takes the stream's place, as it can differ.
+   */
+  chapters?: NativeChapter[]
+}
+
+/** A chapter held in the audio file. */
+export interface NativeChapter {
+  /** Seconds from the start. */
+  start: number
+  title: string
 }

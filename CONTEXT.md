@@ -31,3 +31,31 @@ _Avoid_: Update, save, sync event
 **Playback log**:
 A device's own record of what happened during playback, which the owner copies out of Settings to find the cause of a fault.
 _Avoid_: Debug log, diagnostics
+
+### Chapters
+
+**Chapter**:
+A stretch of an episode with a title, from where it starts to where the next one does.
+
+**Published chapters**:
+The **Chapters** in a file that the episode's feed points to. Used before **Show-notes chapters** when an episode has both.
+_Avoid_: JSON chapters, Podcasting 2.0 chapters, cloud chapters
+
+**Embedded chapters**:
+The **Chapters** held in the episode's audio file itself, which only the **iPhone app** can read. Used after **Published chapters** and before **Show-notes chapters**.
+_Avoid_: ID3 chapters, MP4 chapters
+
+**Show-notes chapters**:
+The **Chapters** read from timestamps in the episode's show notes.
+
+### Transcripts
+
+**Transcript**:
+The episode's words as text, in a file that its feed points to. Fetched only when asked for, and kept in memory only.
+
+**Cue**:
+A stretch of a **Transcript**, with the time it is spoken at if the file says, and who speaks it if the file says. Short **Passages** from one speaker are joined into cues of a few sentences.
+_Avoid_: Caption, segment, line
+
+**Passage**:
+One piece of a **Transcript** as its file gives it, before passages are joined into **Cues**: a caption, a segment or a paragraph.

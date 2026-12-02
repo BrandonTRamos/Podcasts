@@ -73,6 +73,23 @@ export interface Category {
   name: string
 }
 
+/** A stretch of an episode, from where it starts to where the next one does. */
+export interface Chapter {
+  /** Seconds from the start. */
+  start: number
+  title: string
+  /**
+   * A picture and a page the publisher gives the chapter, when it gives them:
+   * untrusted addresses, checked again before either reaches the page.
+   * Show-notes chapters have neither.
+   */
+  picture?: string
+  link?: string
+}
+
+/** No chapters: one list, so that state holding none keeps its identity and nothing redraws for it. */
+export const NO_CHAPTERS: Chapter[] = []
+
 export interface Episode {
   id: string
   podcastId: string
@@ -81,6 +98,22 @@ export interface Episode {
   durationSeconds: number | null
   /** The audio file on the publisher's host. Streamed from there directly. */
   enclosureUrl: string
+  /**
+   * Whether its feed points to a transcript, learned from the transcript's
+   * kind: its address is a secret, never asked for. Missing from an episode in
+   * a local copy made before this, a stored download or a search of a feed's
+   * older episodes, which count as having none.
+   */
+  hasTranscript?: boolean
+}
+
+/** A stretch of a transcript. Plain text: nothing in it is markup. */
+export interface Cue {
+  /** Seconds from the start; null when the file gives no time. */
+  startSeconds: number | null
+  /** Who speaks it, when the file names them. */
+  speaker?: string
+  text: string
 }
 
 /** The listener's place in an episode and whether they have heard it. Synced across devices. */
@@ -273,6 +306,22 @@ export interface DataApi {
    */
   getShowNotes(episodeId: string): Promise<string | null>
   /**
+   * The episode's published chapters: those in the file its feed points to,
+   * which the backend fetches and reads. In order of start; empty when it has
+   * none, no longer exists, or its file holds fewer than two. Throws when the
+   * backend can't be reached, and when it can't fetch the file (unreachable,
+   * too large or too slow), so asking again may find them.
+   */
+  getPublishedChapters(episodeId: string): Promise<Chapter[]>
+  /**
+   * The episode's transcript, which the backend fetches and reads: its cues,
+   * in order. Empty when it has none, no longer exists, or its file holds no
+   * cues. Throws when the backend can't be reached, when it can't fetch the
+   * file (unreachable, too large or too slow), and when its cues are too large
+   * to carry back, so asking again may find it.
+   */
+  getTranscript(episodeId: string): Promise<Cue[]>
+  /**
    * Searches the podcast's whole feed, however far back it goes, for episodes
    * whose title or show notes have every word of the term. The library holds
    * only each feed's newest episodes; this reaches the rest, and stores
@@ -380,6 +429,8 @@ export interface PlayableEpisode {
   durationSeconds: number | null
   podcastTitle: string | null
   artworkUrl: string | null
+  /** As the episode's own (`Episode.hasTranscript`), so its screen opened from now playing offers it. */
+  hasTranscript?: boolean
 }
 
 export interface LoadedState {
@@ -399,6 +450,12 @@ export interface LoadedState {
   /** The playback rate: 1 is normal speed. */
   speed: number
   skip: SkipSeconds
+  /**
+   * The chapters held in the loaded file itself, once read: none until then,
+   * and none if it holds none. Only the iPhone app can read them, so the
+   * web's player reports none.
+   */
+  embeddedChapters: Chapter[]
 }
 
 /** The speed and skips are the listener's choice for every episode, so they stay when none is loaded. */

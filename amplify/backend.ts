@@ -8,12 +8,14 @@ import { auth } from './auth/resource'
 import { data } from './data/resource'
 import { ingestFeedFunction } from './functions/ingest-feed/resource'
 import { keepEpisodeFunction } from './functions/keep-episode/resource'
+import { publishedChaptersFunction } from './functions/published-chapters/resource'
 import { refreshFeedsFunction } from './functions/refresh-feeds/resource'
 import { searchEpisodesFunction } from './functions/search-episodes/resource'
 import { searchPodcastsFunction } from './functions/search-podcasts/resource'
 import { stageDownloadFunction } from './functions/stage-download/resource'
 import { subscribeFunction } from './functions/subscribe/resource'
 import { topPodcastsFunction } from './functions/top-podcasts/resource'
+import { transcriptFunction } from './functions/transcript/resource'
 import { unsubscribeFunction } from './functions/unsubscribe/resource'
 import { raiseNodeVersion } from './runtime/runtime'
 
@@ -27,6 +29,8 @@ const backend = defineBackend({
   searchPodcastsFunction,
   searchEpisodesFunction,
   keepEpisodeFunction,
+  publishedChaptersFunction,
+  transcriptFunction,
   topPodcastsFunction,
   stageDownloadFunction,
 })

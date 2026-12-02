@@ -1,4 +1,6 @@
 import { createElement, Fragment, type ReactNode, useState } from 'react'
+import { ExternalLink } from './ExternalLink'
+import { safeHref, shortAddress } from './webAddresses'
 import { decodeEntities, looksLikeHtml, timestampSeconds } from './notesText'
 
 /**
@@ -22,23 +24,51 @@ import { decodeEntities, looksLikeHtml, timestampSeconds } from './notesText'
  *
  * They sit on a card. Notes with text have two pills above it: Notes, and
  * Links, which lists the links found in them by themselves. Notes with no
- * links have nothing behind Links, so it can't be chosen.
+ * links have nothing behind Links, so it can't be chosen. An episode with a
+ * transcript has a third, Transcript, and the pills show whatever the notes
+ * hold; choosing it shows `transcript` on the card, and tells `onChooseTranscript`.
  */
-export function ShowNotes({ notes, onSeek, seekDisabled = false }: {
+export function ShowNotes({ notes, onSeek, seekDisabled = false, transcript = null, onChooseTranscript }: {
   notes: ShowNotesState
   onSeek: (seconds: number) => void
   seekDisabled?: boolean
+  /** What the card shows when Transcript is chosen; null when the episode has no transcript. */
+  transcript?: ReactNode
+  onChooseTranscript?: () => void
 }) {
-  const [chosen, setChosen] = useState<'notes' | 'links'>('notes')
+  const [chosen, setChosen] = useState<Section>('notes')
   const rendered = notes.status === 'loaded' && notes.notes !== null
     ? sanitise(notes.notes, { onSeek, disabled: seekDisabled })
     : null
   const links = rendered?.links ?? []
-  const showing = links.length > 0 ? chosen : 'notes'
+  const hasTranscript = transcript !== null
+  const showing = sectionShown(chosen, { hasLinks: links.length > 0, hasTranscript })
+
+  let card: ReactNode
+  switch (showing) {
+    case 'transcript':
+      card = transcript
+      break
+    case 'links':
+      card = <NoteLinks links={links} />
+      break
+    case 'notes':
+      card = (
+        <section
+          aria-label="Show notes"
+          className={rendered?.keepLineBreaks ? 'show-notes show-notes-line-breaks' : 'show-notes'}
+        >
+          {notes.status === 'loading' && <p>Loading show notes…</p>}
+          {notes.status === 'failed' && <p role="alert">Couldn’t load the show notes.</p>}
+          {notes.status === 'loaded' &&
+            (rendered?.hasText ? rendered.content : <p className="show-notes-empty">This episode has no show notes.</p>)}
+        </section>
+      )
+  }
   return (
     <div className="show-notes-area tray">
-      {rendered?.hasText && (
-        <div className="show-notes-sections" role="group" aria-label="Show notes sections">
+      {(rendered?.hasText || hasTranscript) && (
+        <div className="show-notes-sections" role="group" aria-label="Episode sections">
           <button type="button" aria-pressed={showing === 'notes'} onClick={() => setChosen('notes')}>
             Notes
           </button>
@@ -50,25 +80,33 @@ export function ShowNotes({ notes, onSeek, seekDisabled = false }: {
           >
             Links
           </button>
+          {hasTranscript && (
+            <button
+              type="button"
+              aria-pressed={showing === 'transcript'}
+              onClick={() => {
+                setChosen('transcript')
+                onChooseTranscript?.()
+              }}
+            >
+              Transcript
+            </button>
+          )}
         </div>
       )}
-      <div className="show-notes-card">
-        {showing === 'links' ? (
-          <NoteLinks links={links} />
-        ) : (
-          <section
-            aria-label="Show notes"
-            className={rendered?.keepLineBreaks ? 'show-notes show-notes-line-breaks' : 'show-notes'}
-          >
-            {notes.status === 'loading' && <p>Loading show notes…</p>}
-            {notes.status === 'failed' && <p role="alert">Couldn’t load the show notes.</p>}
-            {notes.status === 'loaded' &&
-              (rendered?.hasText ? rendered.content : <p className="show-notes-empty">This episode has no show notes.</p>)}
-          </section>
-        )}
-      </div>
+      <div className="show-notes-card">{card}</div>
     </div>
   )
+}
+
+/** What the card can show, chosen by the pills above it. */
+type Section = 'notes' | 'links' | 'transcript'
+
+/** The section chosen, or the notes when there is nothing behind it. */
+function sectionShown(chosen: Section, { hasLinks, hasTranscript }: { hasLinks: boolean; hasTranscript: boolean }): Section {
+  if (chosen === 'links' && !hasLinks) return 'notes'
+  if (chosen === 'transcript' && !hasTranscript) return 'notes'
+  return chosen
 }
 
 /** A link found in the notes: where it leads, and what the notes call it (the address itself, when they only wrote that). */
@@ -96,12 +134,6 @@ function NoteLinks({ links }: { links: NoteLink[] }) {
 /** Whether a link's label is just its address, written out. */
 function isAddress(label: string, href: string): boolean {
   return safeHref(label) === href || label === shortAddress(href)
-}
-
-/** Where a link leads, in brief: a web address's site, or who an email goes to. */
-function shortAddress(href: string): string {
-  const url = new URL(href)
-  return url.protocol === 'mailto:' ? url.pathname : url.host.replace(/^www\./, '')
 }
 
 function addLink(links: NoteLink[], link: NoteLink) {
@@ -299,28 +331,5 @@ function TimestampButton({ seconds, label, controls, children }: {
     >
       {children}
     </button>
-  )
-}
-
-/** An absolute http, https or mailto address, or null for anything else: scripts, data, or a relative address into the app. */
-function safeHref(raw: string | null): string | null {
-  if (raw === null) return null
-  let url: URL
-  try {
-    // No base, so a relative address, which would point into the app, doesn't parse.
-    url = new URL(raw.trim())
-  } catch {
-    return null
-  }
-  if (url.protocol === 'mailto:') return url.href
-  if ((url.protocol === 'http:' || url.protocol === 'https:') && url.host) return url.href
-  return null
-}
-
-function ExternalLink({ href, children }: { href: string; children: ReactNode }) {
-  return (
-    <a href={href} target="_blank" rel="noopener noreferrer">
-      {children}
-    </a>
   )
 }

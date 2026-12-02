@@ -12,6 +12,8 @@ For any ticket with a step on the iPhone. Also follow "Guiding the owner" in `do
 
 Never ask the owner to delete TinCan: that deletes what the app has stored. In TestFlight the app is called "TinCan Podcasts BR", as "TinCan" was taken. On the home screen it is TinCan.
 
+**A ticket branch whose backend changes the data model can't be checked on the phone.** Its build talks to the production backend, which doesn't have the new fields yet. If the client asks for a field production lacks, Amplify throws while it builds the query, and the app shows a white screen. That happened on 2026-12-02 with build 17.1 (chapters and transcripts, `Episode.transcriptKind`). For such a ticket, check on the build from `main` after its pull request has merged: that build waits for production. If a test build goes white, have the owner install the last `main` build from Previous Builds.
+
 ## Run the check
 
 - **About two minutes locked is the most to ask for.** An hour locked was planned for ticket 02, and the owner turned it down. Don't plan it again. Longer listening and long pauses are tried in normal use, with the phone free to use, and a problem found there is dealt with then.

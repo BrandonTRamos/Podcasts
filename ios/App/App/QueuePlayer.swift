@@ -60,6 +60,8 @@ final class QueuePlayer {
 
     private struct Loaded {
         var item: Item
+        /// Tells this load of it from any other, even of the same episode.
+        let number: Int
         let since: Date
         /// Its file, or nil while there is none: it has failed, and not been loaded afresh since.
         var file: AVPlayerItem?
@@ -87,6 +89,10 @@ final class QueuePlayer {
         var pausedItself: Date?
         /// What stopped it last, for the log.
         var stoppedBy: StaticString = "listener"
+        /// The chapters held in its file, once read (`readChapters`). None until then, and none if it holds none.
+        var chapters: [EmbeddedChapter] = []
+        /// The file whose chapters were last asked for. Each is read once, but again if that failed.
+        var chaptersFrom: URL?
     }
 
     /// The next episode's file, which the player has after the loaded one's.
@@ -149,6 +155,8 @@ final class QueuePlayer {
         use: { [weak self] control in self?.use(control) }
     )
     private var loaded: Loaded?
+    /// How many episodes have been loaded, for each to have a number of its own.
+    private var loads = 0
     private var queue = UpcomingQueue<Item>()
     /// How many finished and taken episodes have been stored since the app started, for JavaScript to tell that there
     /// is a new one.
@@ -243,8 +251,9 @@ final class QueuePlayer {
             )
         }
         log.loaded(item.id, at: now)
+        loads += 1
         loaded = Loaded(
-            item: item, since: now, source: EpisodeSource(stream: item.url),
+            item: item, number: loads, since: now, source: EpisodeSource(stream: item.url),
             place: Place(at: position.isFinite ? max(position, 0) : 0)
         )
     }
@@ -430,6 +439,7 @@ final class QueuePlayer {
         ]
         if let duration = loaded.duration { state["duration"] = duration }
         if let failure = loaded.failure { state["error"] = failure.summary }
+        if !loaded.chapters.isEmpty { state["chapters"] = loaded.chapters.map(\.forJavaScript) }
         all["loaded"] = state
         return all
     }
@@ -787,11 +797,51 @@ final class QueuePlayer {
             ])
             durationChanged(file)
             putInPlace()
+            readChapters(of: file)
             changed()
         case .failed:
             fileFailed(file.error, at: at)
         default:
             break
+        }
+    }
+
+    /// Reads the chapters held in the loaded file, once it is ready, off the main queue: playback never waits for it.
+    /// A stored copy is read too as it takes the stream's place, as it can differ (ADR 2). A file with none, or a read
+    /// that fails, changes nothing. What arrives once another episode, or another of its files, is loaded is thrown
+    /// away.
+    private func readChapters(of file: AVPlayerItem) {
+        guard let loaded, let url = (file.asset as? AVURLAsset)?.url, url != loaded.chaptersFrom else { return }
+        self.loaded?.chaptersFrom = url
+        let number = loaded.number
+        let from: LogValue = loaded.source.isCopy ? "stored" : "stream"
+        let asset = file.asset
+        Task { [weak self] in
+            let result: Result<[FoundChapter], Error>
+            do {
+                result = .success(try await ChapterReader.read(asset))
+            } catch {
+                result = .failure(error)
+            }
+            self?.chaptersRead(result, number: number, url: url, from: from)
+        }
+    }
+
+    private func chaptersRead(_ result: Result<[FoundChapter], Error>, number: Int, url: URL, from: LogValue) {
+        guard loaded?.number == number, loaded?.chaptersFrom == url else { return }
+        switch result {
+        case .success(let found):
+            let chapters = EmbeddedChapters.reported(found)
+            // How many, and never their titles, which come from the publisher.
+            record("chapters read", ["found": .whole(found.count), "chapters": .whole(chapters.count), "from": from])
+            guard !chapters.isEmpty, chapters != loaded?.chapters else { return }
+            loaded?.chapters = chapters
+            // JavaScript is told as it is of any change: not in the background, where it asks on its return.
+            tellOfChange()
+        case .failure(let error):
+            record("chapters not read", ["error": .failure(Failure(error)), "from": from])
+            // Read again if the file is loaded afresh.
+            loaded?.chaptersFrom = nil
         }
     }
 
