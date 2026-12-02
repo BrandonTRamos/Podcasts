@@ -19,7 +19,8 @@ import {
   type SubscribeStart,
 } from './services'
 
-const episodeFields = ['id', 'podcastId', 'title', 'publishedAt', 'durationSeconds', 'enclosureUrl'] as const
+// Never the chapters or transcript address: they are secrets. The transcript's kind says whether there is one.
+const episodeFields = ['id', 'podcastId', 'title', 'publishedAt', 'durationSeconds', 'enclosureUrl', 'transcriptKind'] as const
 const stateFields = ['id', 'podcastId', 'positionSeconds', 'played', 'queueOrder', 'addedAt', 'updatedAt'] as const
 const podcastFields = ['id', 'title', 'author', 'artworkUrl', 'lastFetchedAt', 'lastFetchError', 'categoryId', 'libraryOrder', 'favoriteOrder'] as const
 const categoryFields = ['id', 'name'] as const
@@ -289,6 +290,17 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
         if (errors?.length || !data) throw new Error(errors?.map((e) => e.message).join('; ') ?? 'No result')
         if (data.outcome === 'unavailable') throw new Error('The chapters file could not be fetched')
         return data.chapters.map(({ start, title }) => ({ start, title }))
+      },
+
+      async getTranscript(episodeId) {
+        const { data, errors } = await client.queries.transcript({ episodeId })
+        if (errors?.length || !data) throw new Error(errors?.map((e) => e.message).join('; ') ?? 'No result')
+        if (data.outcome === 'unavailable') throw new Error('The transcript could not be fetched')
+        return data.cues.map(({ startSeconds, speaker, text }) => ({
+          startSeconds: startSeconds ?? null,
+          ...(speaker ? { speaker } : {}),
+          text,
+        }))
       },
 
       async searchEpisodes(podcastId, term): Promise<EpisodeSearch> {
@@ -600,6 +612,8 @@ interface EpisodeFields {
   publishedAt?: string | null
   durationSeconds?: number | null
   enclosureUrl: string
+  /** Absent from a search of a feed's older episodes, which counts as none. */
+  transcriptKind?: string | null
 }
 
 function toPodcast(record: {
@@ -649,6 +663,7 @@ function toEpisode(record: EpisodeFields): Episode {
     publishedAt: record.publishedAt ?? null,
     durationSeconds: record.durationSeconds ?? null,
     enclosureUrl: record.enclosureUrl,
+    hasTranscript: Boolean(record.transcriptKind),
   }
 }
 

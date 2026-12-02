@@ -8,6 +8,7 @@ import {
   type DeviceStorage,
   type Category,
   type Chapter,
+  type Cue,
   type DirectoryGenre,
   type DirectoryPodcast,
   type Episode,
@@ -150,6 +151,13 @@ export function fakeDataApi() {
   /** Asks for show notes and published chapters not yet answered, while they are held. */
   let heldShowNotes: (() => void)[] | null = null
   let heldPublishedChapters: (() => void)[] | null = null
+  /** Each episode's transcript, by ID, as the backend reads it: absent when its feed points to none. */
+  const transcripts = new Map<string, Cue[]>()
+  /** Every episode whose transcript was asked for, once for each time, in order. */
+  const transcriptRequests: string[] = []
+  /** Whether the backend answers that transcripts can't be fetched just now. */
+  let transcriptsUnavailable = false
+  let heldTranscripts: (() => void)[] | null = null
   /** Episodes each podcast's feed lists further back than the library keeps, until one is kept. */
   const olderEpisodes: Episode[] = []
   /** The podcasts whose feeds can't be fetched just now. */
@@ -369,6 +377,13 @@ export function fakeDataApi() {
         if (heldPublishedChapters) await new Promise<void>((release) => heldPublishedChapters!.push(release))
         if (chaptersFilesUnavailable) throw new Error('The chapters file could not be fetched')
         return (publishedChapters.get(episodeId) ?? []).map((chapter) => ({ ...chapter }))
+      },
+      async getTranscript(episodeId) {
+        reach(connection)
+        transcriptRequests.push(episodeId)
+        if (heldTranscripts) await new Promise<void>((release) => heldTranscripts!.push(release))
+        if (transcriptsUnavailable) throw new Error('The transcript could not be fetched')
+        return (transcripts.get(episodeId) ?? []).map((cue) => ({ ...cue }))
       },
       async refreshPodcast(podcastId) {
         reach(connection)
@@ -650,19 +665,27 @@ export function fakeDataApi() {
     /**
      * Delivers ingested episodes, as the background step does after adding the
      * podcast, or a refresh does on finding new ones. An episode given no
-     * enclosure URL gets one of its own, and one given no show notes or
-     * published chapters has none. Returns their IDs.
+     * enclosure URL gets one of its own, and one given no show notes,
+     * published chapters or transcript has none. One given a transcript, even
+     * an empty one, has one as far as its feed says. Returns their IDs.
      */
     ingest(
       podcastId: string,
       newEpisodes: (Omit<Episode, 'podcastId' | 'id' | 'enclosureUrl'> &
-        Partial<Pick<Episode, 'enclosureUrl'>> & { showNotes?: string | null; publishedChapters?: Chapter[] })[],
+        Partial<Pick<Episode, 'enclosureUrl'>> & { showNotes?: string | null; publishedChapters?: Chapter[]; transcript?: Cue[] })[],
     ) {
-      const ids = newEpisodes.map(({ showNotes: notes = null, publishedChapters: chapters = [], ...episode }) => {
+      const ids = newEpisodes.map(({ showNotes: notes = null, publishedChapters: chapters = [], transcript, ...episode }) => {
         const id = `episode-${nextId++}`
-        episodes.push({ id, podcastId, enclosureUrl: `https://media.example.com/${id}.mp3`, ...episode })
+        episodes.push({
+          id,
+          podcastId,
+          enclosureUrl: `https://media.example.com/${id}.mp3`,
+          ...episode,
+          ...(transcript ? { hasTranscript: true } : {}),
+        })
         showNotes.set(id, notes)
         publishedChapters.set(id, chapters)
+        if (transcript) transcripts.set(id, transcript)
         return id
       })
       notify(episodeListeners.get(podcastId), episodesOf(podcastId))
@@ -718,6 +741,27 @@ export function fakeDataApi() {
     },
     repairPublishedChapters() {
       chaptersFilesUnavailable = false
+    },
+    /** Asks for transcripts stop being answered, as if slow, until `releaseTranscripts`. */
+    holdTranscripts() {
+      heldTranscripts = []
+    },
+    /** Answers the asks for transcripts held; later ones are answered at once. */
+    releaseTranscripts() {
+      const held = heldTranscripts ?? []
+      heldTranscripts = null
+      held.forEach((release) => release())
+    },
+    /** Asks for transcripts fail, until `repairTranscripts`, as they do when the backend can't fetch one (unavailable). */
+    failTranscripts() {
+      transcriptsUnavailable = true
+    },
+    repairTranscripts() {
+      transcriptsUnavailable = false
+    },
+    /** How many times the episode's transcript has reached the backend. */
+    transcriptAskedFor(episodeId: string): number {
+      return transcriptRequests.filter((id) => id === episodeId).length
     },
     /** How many times the episode's published chapters have reached the backend. */
     publishedChaptersAskedFor(episodeId: string): number {

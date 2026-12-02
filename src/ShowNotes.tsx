@@ -22,22 +22,28 @@ import { decodeEntities, looksLikeHtml, timestampSeconds } from './notesText'
  *
  * They sit on a card. Notes with text have two pills above it: Notes, and
  * Links, which lists the links found in them by themselves. Notes with no
- * links have nothing behind Links, so it can't be chosen.
+ * links have nothing behind Links, so it can't be chosen. An episode with a
+ * transcript has a third, Transcript, and the pills show whatever the notes
+ * hold; choosing it shows `transcript` on the card, and tells `onChooseTranscript`.
  */
-export function ShowNotes({ notes, onSeek, seekDisabled = false }: {
+export function ShowNotes({ notes, onSeek, seekDisabled = false, transcript = null, onChooseTranscript }: {
   notes: ShowNotesState
   onSeek: (seconds: number) => void
   seekDisabled?: boolean
+  /** What the card shows when Transcript is chosen; null when the episode has no transcript. */
+  transcript?: ReactNode
+  onChooseTranscript?: () => void
 }) {
-  const [chosen, setChosen] = useState<'notes' | 'links'>('notes')
+  const [chosen, setChosen] = useState<'notes' | 'links' | 'transcript'>('notes')
   const rendered = notes.status === 'loaded' && notes.notes !== null
     ? sanitise(notes.notes, { onSeek, disabled: seekDisabled })
     : null
   const links = rendered?.links ?? []
-  const showing = links.length > 0 ? chosen : 'notes'
+  const hasTranscript = transcript !== null
+  const showing = chosen === 'links' && links.length === 0 ? 'notes' : chosen === 'transcript' && !hasTranscript ? 'notes' : chosen
   return (
     <div className="show-notes-area tray">
-      {rendered?.hasText && (
+      {(rendered?.hasText || hasTranscript) && (
         <div className="show-notes-sections" role="group" aria-label="Show notes sections">
           <button type="button" aria-pressed={showing === 'notes'} onClick={() => setChosen('notes')}>
             Notes
@@ -50,10 +56,24 @@ export function ShowNotes({ notes, onSeek, seekDisabled = false }: {
           >
             Links
           </button>
+          {hasTranscript && (
+            <button
+              type="button"
+              aria-pressed={showing === 'transcript'}
+              onClick={() => {
+                setChosen('transcript')
+                onChooseTranscript?.()
+              }}
+            >
+              Transcript
+            </button>
+          )}
         </div>
       )}
       <div className="show-notes-card">
-        {showing === 'links' ? (
+        {showing === 'transcript' ? (
+          transcript
+        ) : showing === 'links' ? (
           <NoteLinks links={links} />
         ) : (
           <section

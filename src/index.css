@@ -1582,6 +1582,69 @@ button.show-notes-timestamp {
   text-underline-offset: 0.15em;
 }
 
+/* The transcript: one cue to a row, its time and speaker over its text. */
+.transcript {
+  font-size: 0.9375rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.transcript > p {
+  margin: 0;
+}
+
+.transcript-cues {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.transcript-cues li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 0.5rem;
+  padding-block: 0.5rem;
+}
+
+.transcript-cues li:first-child {
+  padding-top: 0;
+}
+
+.transcript-cues li:last-child {
+  padding-bottom: 0;
+}
+
+button.transcript-time {
+  min-height: 0;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.transcript-speaker {
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.transcript-text {
+  flex-basis: 100%;
+  margin: 0.125rem 0 0;
+}
+
+.transcript-failed {
+  display: grid;
+  justify-items: start;
+  gap: 0.625rem;
+}
+
 /* Notes with no paragraphs or breaks of their own separate lines with newlines alone. */
 .show-notes-line-breaks {
   white-space: pre-line;

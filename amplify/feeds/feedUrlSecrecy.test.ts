@@ -272,4 +272,67 @@ describe('chapters and transcript addresses are not written to logs', () => {
       expect(logged.join('\n')).not.toContain(fileSecret)
     })
   })
+  describe('when asked for an episode’s transcript', () => {
+    const transcriptUrl = `https://cdn.example.com/show/ep2.vtt?token=${fileSecret}`
+    const transcript = `WEBVTT\n\n00:00:00.000 --> 00:00:02.000\n<v Ann>Hello from ${transcriptUrl.replace(fileSecret, 'elsewhere')}.\n`
+
+    /** Subscribes to the tokened feed, with its transcript served so, and returns the second episode's ID. */
+    async function subscribed(file: Parameters<typeof fakeHttp>[0][string] | undefined) {
+      fakeHttp({ [publicFeedUrl]: tokenedFeed, ...(file === undefined ? {} : { [transcriptUrl]: file }) })
+      const flow = feedHandlers()
+      const { podcastId } = await flow.subscribeAndIngest(publicFeedUrl)
+      const episodeId = flow.data.episodesOf(podcastId!).find((episode) => episode.transcriptUrl === transcriptUrl)!.id
+      return { flow, episodeId }
+    }
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it.each([
+      ['found', transcript, 'found'],
+      ['missing', { status: 404, body: `Not found: ${transcriptUrl}` }, 'unavailable'],
+      ['unreachable', undefined, 'unavailable'],
+      ['too large', { body: transcript, headers: { 'Content-Length': String(11 * 1024 * 1024) } }, 'unavailable'],
+      ['not readable', `<html>${transcriptUrl}</html>`, 'unavailable'],
+      ['empty', 'WEBVTT\n', 'none'],
+    ])('and the file is %s', async (_case, file, outcome) => {
+      const { flow, episodeId } = await subscribed(file)
+
+      const answer = await flow.transcript(episodeId)
+
+      expect(answer.outcome).toBe(outcome)
+      expect(JSON.stringify(answer)).not.toContain(fileSecret)
+      expect(logged.join('\n')).not.toContain(fileSecret)
+    })
+
+    it('and the file is too slow', async () => {
+      const { flow, episodeId } = await subscribed({ hangs: true })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+
+      const answering = flow.transcript(episodeId)
+      await vi.advanceTimersByTimeAsync(10_000)
+      const answer = await answering
+
+      expect(answer.outcome).toBe('unavailable')
+      expect(JSON.stringify(answer)).not.toContain(fileSecret)
+      expect(logged.join('\n')).not.toContain(fileSecret)
+    })
+
+    it('and the data store fails with the address in its error, which is not passed on either', async () => {
+      const { flow, episodeId } = await subscribed(transcript)
+      flow.data.store.getEpisode = async (id) => {
+        throw new Error(`Read failed for ${id} (${transcriptUrl}, ${encodeURIComponent(transcriptUrl)})`)
+      }
+
+      const error = await flow.transcript(episodeId).then(
+        () => null,
+        (reason: Error) => reason,
+      )
+
+      expect(error).toBeInstanceOf(Error)
+      expect(`${error!.message}\n${error!.stack}`).not.toContain(fileSecret)
+      expect(logged.join('\n')).not.toContain(fileSecret)
+    })
+  })
 })
