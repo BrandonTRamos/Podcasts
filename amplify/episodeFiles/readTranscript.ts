@@ -1,4 +1,4 @@
-/** One passage of a transcript, as the client is given it. */
+/** A stretch of a transcript, as the client is given it. */
 export interface Cue {
   /** Seconds from the start; null when the file gives no time, or a bad one. */
   startSeconds: number | null

@@ -104,7 +104,7 @@ export interface Episode {
   hasTranscript?: boolean
 }
 
-/** One passage of a transcript. Plain text: nothing in it is markup. */
+/** A stretch of a transcript. Plain text: nothing in it is markup. */
 export interface Cue {
   /** Seconds from the start; null when the file gives no time. */
   startSeconds: number | null
@@ -313,9 +313,9 @@ export interface DataApi {
   /**
    * The episode's transcript, which the backend fetches and reads: its cues,
    * in order. Empty when it has none, no longer exists, or its file holds no
-   * cues. Throws when the backend can't be reached, and when it can't fetch
-   * or read the file (unreachable, too large, too slow, or a format not
-   * read), so asking again may find it.
+   * cues. Throws when the backend can't be reached, when it can't fetch the
+   * file (unreachable, too large or too slow), and when its cues are too large
+   * to carry back, so asking again may find it.
    */
   getTranscript(episodeId: string): Promise<Cue[]>
   /**
