@@ -13,7 +13,7 @@ const BETWEEN_WORDS = '[^\\p{L}\\p{N}]'
 
 /** A test of whether a text matches the search, or null when the search has no words. */
 export function wordMatcher(term: string): ((text: string) => boolean) | null {
-  const words = fold(term).split(new RegExp(`${BETWEEN_WORDS}+`, 'u')).filter(Boolean)
+  const words = searchWords(term)
   if (words.length === 0) return null
   // Letters and digits only, so nothing in a word needs escaping.
   const patterns = words.map((word) => new RegExp(`(?:^|${BETWEEN_WORDS})${word}`, 'u'))
@@ -23,10 +23,100 @@ export function wordMatcher(term: string): ((text: string) => boolean) | null {
   }
 }
 
+/** Where a match lies in a text: from `start` up to, not including, `end`, in UTF-16 units of the text as given. */
+export type WordMark = { start: number; end: number }
+
+/** A text made ready for `wordFinder`: folded once, to be searched as often as wanted. */
+export type FoldedText = {
+  readonly folded: string
+  /** Where each unit of `folded` came from in the text given. */
+  readonly starts: Uint32Array
+  readonly ends: Uint32Array
+}
+
+/**
+ * The same test as `wordMatcher`, across several texts taken as one (a cue's
+ * speaker and its words), that also says where each match lies in each text,
+ * so it can be marked. Null when the search has no words; the function gives
+ * null when the texts don't match, else each text's marks, in order, with
+ * overlapping ones merged. A mark covers whole letters of the text as given,
+ * accents included.
+ */
+export function wordFinder(term: string): ((texts: FoldedText[]) => WordMark[][] | null) | null {
+  const words = searchWords(term)
+  if (words.length === 0) return null
+  // Starts of words only: after the start of the text, or after anything between words.
+  const patterns = words.map((word) => new RegExp(`(?<=^|${BETWEEN_WORDS})${word}`, 'gu'))
+  return (texts) => {
+    if (!patterns.every((pattern) => texts.some(({ folded }) => folded.search(pattern) !== -1))) return null
+    return texts.map(({ folded, starts, ends }) => {
+      const spans: WordMark[] = []
+      for (const [w, pattern] of patterns.entries()) {
+        for (const match of folded.matchAll(pattern)) {
+          spans.push({ start: starts[match.index], end: ends[match.index + words[w].length - 1] })
+        }
+      }
+      return merged(spans)
+    })
+  }
+}
+
+function searchWords(term: string): string[] {
+  return fold(term).split(new RegExp(`${BETWEEN_WORDS}+`, 'u')).filter(Boolean)
+}
+
+function merged(spans: WordMark[]): WordMark[] {
+  const sorted = [...spans].sort((a, b) => a.start - b.start)
+  const out: WordMark[] = []
+  for (const span of sorted) {
+    const last = out.at(-1)
+    if (last && span.start <= last.end) last.end = Math.max(last.end, span.end)
+    else out.push({ ...span })
+  }
+  return out
+}
+
+/**
+ * A text folded as `fold` does, one character at a time, with where each unit
+ * of it came from in the text given. A character's end takes in the accents
+ * that follow it, so a mark never splits a letter from its accent.
+ */
+export function foldForSearch(text: string): FoldedText {
+  let folded = ''
+  const starts: number[] = []
+  const ends: number[] = []
+  let at = 0
+  for (const character of text) {
+    const start = at
+    at += character.length
+    // Plain ASCII needs no normalizing, which is most of the work.
+    const units = character < '\u0080' ? (character === "'" ? '' : character.toLowerCase()) : fold(character)
+    if (units === '') {
+      // An accent on its own: the letter before it takes it in.
+      if (ends.length > 0 && /\p{M}/u.test(character)) {
+        for (let i = ends.length - 1; i >= 0 && ends[i] === start; i--) ends[i] = at
+      }
+      continue
+    }
+    for (let i = 0; i < units.length; i++) {
+      starts.push(start)
+      ends.push(at)
+    }
+    folded += units
+  }
+  return { folded, starts: Uint32Array.from(starts), ends: Uint32Array.from(ends) }
+}
+
+/**
+ * Case, accents and apostrophes dropped. Gives the same text whether folded
+ * whole or one character at a time (a final sigma is folded as any other), so
+ * `foldForSearch` agrees with `wordMatcher`.
+ */
 function fold(text: string): string {
   return text
     .normalize('NFD')
     .replace(/\p{M}/gu, '')
     .replace(/['‘’]/g, '')
     .toLowerCase()
+    .replace(/ς/g, 'σ')
 }

@@ -23,6 +23,14 @@ const cues: Cue[] = [
   { startSeconds: null, text: 'A passage with no time.' },
 ]
 
+/** A transcript to search: each word below is in some cues and not others. */
+const searchable: Cue[] = [
+  { startSeconds: 0, speaker: 'Ann', text: 'Welcome to the show.' },
+  { startSeconds: 30, speaker: 'Bob', text: 'Thanks for the invite, Ann.' },
+  { startSeconds: 60, speaker: 'Bob', text: 'Glad to be here.' },
+  { startSeconds: 90, text: 'Then the news.' },
+]
+
 type User = ReturnType<typeof userEvent.setup>
 
 /**
@@ -75,6 +83,13 @@ function cuesShown() {
       speaker: item.querySelector('.transcript-speaker')?.textContent ?? null,
       text: item.querySelector('.transcript-text')?.textContent ?? null,
     }))
+}
+
+/** The text of each mark in each cue shown, speaker first. */
+function marksShown() {
+  return within(transcriptCard())
+    .getAllByRole('listitem')
+    .map((item) => Array.from(item.querySelectorAll('mark'), (mark) => mark.textContent))
 }
 
 describe('the Transcript pill', () => {
@@ -294,5 +309,171 @@ describe('the transcripts remembered', () => {
     expect([0, 2, 3].map((i) => backend.transcriptAskedFor(ids[i]))).toEqual([1, 1, 1])
     await askAbout(1)
     expect(backend.transcriptAskedFor(ids[1])).toBe(2)
+  })
+})
+
+const searchField = () => within(transcriptCard()).queryByRole('searchbox', { name: 'Search the transcript' })
+
+describe('searching a transcript', () => {
+  it('has a field once the transcript has loaded, and none while it loads or when it failed', async () => {
+    const data = fakeDataApi()
+    data.holdTranscripts()
+    data.failTranscripts()
+    const { user } = await openEpisode({ data, transcript: cues })
+
+    await chooseTranscript(user)
+    expect(transcriptCard()).toHaveTextContent('Loading the transcript…')
+    expect(searchField()).not.toBeInTheDocument()
+    await act(async () => data.releaseTranscripts())
+    await within(transcriptCard()).findByRole('alert')
+    expect(searchField()).not.toBeInTheDocument()
+
+    data.repairTranscripts()
+    await user.click(within(transcriptCard()).getByRole('button', { name: 'Try again' }))
+    await within(transcriptCard()).findByText('Welcome to the show.')
+    expect(searchField()).toBeInTheDocument()
+  })
+
+  it('shows only the passages with every word, in order, whatever the case, counting the speaker as part of the passage', async () => {
+    const { user } = await openEpisode({ transcript: searchable })
+    await chooseTranscript(user)
+    await within(transcriptCard()).findByText('Welcome to the show.')
+
+    await user.type(searchField()!, 'THE')
+    expect(cuesShown().map((cue) => cue.text)).toEqual(['Welcome to the show.', 'Thanks for the invite, Ann.', 'Then the news.'])
+
+    await user.type(searchField()!, ' ann')
+    expect(cuesShown().map((cue) => cue.text)).toEqual(['Welcome to the show.', 'Thanks for the invite, Ann.'])
+
+    await user.clear(searchField()!)
+    await user.type(searchField()!, 'bob invite')
+    expect(cuesShown().map((cue) => cue.text)).toEqual(['Thanks for the invite, Ann.'])
+  })
+
+  it('marks each match, in the speaker and the text, and shows each result’s speaker', async () => {
+    const { user } = await openEpisode({ transcript: searchable })
+    await chooseTranscript(user)
+    await within(transcriptCard()).findByText('Welcome to the show.')
+
+    await user.type(searchField()!, 'the an')
+
+    expect(cuesShown()).toEqual([
+      { time: 'Play from 0:00', speaker: 'Ann', text: 'Welcome to the show.' },
+      { time: 'Play from 0:30', speaker: 'Bob', text: 'Thanks for the invite, Ann.' },
+    ])
+    expect(marksShown()).toEqual([['An', 'the'], ['the', 'An']])
+
+    await user.clear(searchField()!)
+    await user.type(searchField()!, 'bob')
+    expect(cuesShown().map((cue) => cue.speaker)).toEqual(['Bob', 'Bob'])
+  })
+
+  it('marks whole letters, ignoring accents and apostrophes as the search does', async () => {
+    const { user } = await openEpisode({
+      transcript: [{ startSeconds: 0, speaker: 'Zoë', text: 'Café with O’Brien, and a cafe\u0301 too.' }],
+    })
+    await chooseTranscript(user)
+    await within(transcriptCard()).findByText(/Café with/)
+
+    await user.type(searchField()!, 'zoe CAFE obrien')
+
+    expect(marksShown()).toEqual([['Zoë', 'Café', 'O’Brien', 'cafe\u0301']])
+    expect(cuesShown()[0].text).toBe('Café with O’Brien, and a cafe\u0301 too.')
+  })
+
+  it('shows a transcript, or a search, full of markup as text', async () => {
+    const hostile: Cue[] = [
+      { startSeconds: 1, speaker: '<img src=x onerror="alert(1)">', text: '<script>alert(1)</script> <b>bold</b> &amp;' },
+    ]
+    const { user } = await openEpisode({ transcript: hostile })
+    await chooseTranscript(user)
+    await within(transcriptCard()).findByText(hostile[0].text)
+
+    await user.type(searchField()!, '<b>script</b> img')
+
+    const card = transcriptCard()
+    expect(cuesShown()).toEqual([{ time: 'Play from 0:01', speaker: hostile[0].speaker!, text: hostile[0].text }])
+    expect(marksShown()).toEqual([['img', 'script', 'script', 'b', 'b', 'b']])
+    expect(card.querySelectorAll('script, img, b, [onerror], [src]')).toHaveLength(0)
+  })
+
+  it('says, and announces, how many passages match, or that none does, and shows them all again once cleared', async () => {
+    const { user } = await openEpisode({ transcript: searchable })
+    await chooseTranscript(user)
+    await within(transcriptCard()).findByText('Welcome to the show.')
+    const status = within(transcriptCard()).getByRole('status')
+    expect(status).toHaveTextContent(/^$/)
+
+    await user.type(searchField()!, 'the')
+    expect(status).toHaveTextContent('3 passages match.')
+    await user.type(searchField()!, ' ann')
+    expect(status).toHaveTextContent('2 passages match.')
+    await user.type(searchField()!, ' welcome')
+    expect(status).toHaveTextContent('1 passage matches.')
+    await user.type(searchField()!, ' zebra')
+    expect(status).toHaveTextContent('Nothing in the transcript matches “the ann welcome zebra”.')
+    expect(within(transcriptCard()).queryByRole('listitem')).not.toBeInTheDocument()
+
+    await user.clear(searchField()!)
+    expect(status).toHaveTextContent(/^$/)
+    expect(cuesShown().map((cue) => cue.speaker)).toEqual(['Ann', 'Bob', null, null])
+    expect(marksShown().flat()).toEqual([])
+  })
+
+  it('leaves the results’ times playing from there, and disabled offline without a download', async () => {
+    const { audio, device, user } = await openEpisode({ transcript: searchable })
+    await chooseTranscript(user)
+    await within(transcriptCard()).findByText('Welcome to the show.')
+    await user.type(searchField()!, 'glad')
+
+    await user.click(within(transcriptCard()).getByRole('button', { name: 'Play from 1:00' }))
+    expect(audio.src).toBe(episode.enclosureUrl)
+    expect(audio.currentTime).toBe(60)
+
+    act(() => device.goOffline())
+    expect(within(transcriptCard()).getByRole('button', { name: 'Play from 1:00' })).toBeDisabled()
+  })
+
+  it('keeps the words while the episode’s screen is open, through a change of pill, and forgets them when it is opened again', async () => {
+    const { data, episodeId, user } = await openEpisode({ transcript: searchable })
+    await chooseTranscript(user)
+    await within(transcriptCard()).findByText('Welcome to the show.')
+    await user.type(searchField()!, 'glad')
+
+    await user.click(screen.getByRole('button', { name: 'Notes' }))
+    await chooseTranscript(user)
+    expect(searchField()).toHaveValue('glad')
+    expect(cuesShown().map((cue) => cue.text)).toEqual(['Glad to be here.'])
+
+    await user.click(screen.getByRole('button', { name: `Back to ${show.title}` }))
+    await reopenEpisode(user)
+    await chooseTranscript(user)
+    expect(await within(transcriptCard()).findByText('Welcome to the show.')).toBeInTheDocument()
+    expect(searchField()).toHaveValue('')
+    expect(cuesShown()).toHaveLength(searchable.length)
+    // The search is of the transcript already loaded: nothing more is asked for.
+    expect(data.transcriptAskedFor(episodeId)).toBe(1)
+    expect(data.episodeSearches()).toEqual([])
+  })
+
+  it('keeps up with typing in a transcript of several hundred passages', async () => {
+    const long: Cue[] = Array.from({ length: 800 }, (_, i) => ({
+      startSeconds: i * 15,
+      speaker: i % 2 ? 'Ann' : 'Bob',
+      text: `Passage number ${i}, about ${i % 7 === 0 ? 'rivers' : 'mountains'} and the weather in some detail, as people say.`,
+    }))
+    const { user } = await openEpisode({ transcript: long })
+    await chooseTranscript(user)
+    await within(transcriptCard()).findByText(long[0].text)
+
+    const started = performance.now()
+    await user.type(searchField()!, 'rivers ann')
+    const took = performance.now() - started
+
+    // 800 / 7 rounded up have rivers; of those, the odd ones are Ann's.
+    expect(within(transcriptCard()).getByRole('status')).toHaveTextContent('57 passages match.')
+    expect(cuesShown()[0].text).toBe(long[7].text)
+    // Generous, for a slow machine: ten keystrokes, each filtering 800 passages and rendering the results.
+    expect(took).toBeLessThan(5000)
   })
 })
