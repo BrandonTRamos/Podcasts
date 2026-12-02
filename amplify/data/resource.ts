@@ -9,6 +9,7 @@ import { searchPodcastsFunction } from '../functions/search-podcasts/resource'
 import { stageDownloadFunction } from '../functions/stage-download/resource'
 import { subscribeFunction } from '../functions/subscribe/resource'
 import { topPodcastsFunction } from '../functions/top-podcasts/resource'
+import { transcriptFunction } from '../functions/transcript/resource'
 import { unsubscribeFunction } from '../functions/unsubscribe/resource'
 
 // Single-user app: every model is readable and writable by the signed-in user
@@ -241,6 +242,34 @@ const schema = a
       .authorization((allow) => [allow.authenticated()])
       .handler(a.handler.function(publishedChaptersFunction)),
 
+    // A passage of a transcript (episodeFiles/readTranscript.ts). Plain text: nothing in it is markup.
+    TranscriptCue: a.customType({
+      // Seconds from the start; absent when the file gives no time, or a bad one.
+      startSeconds: a.float(),
+      // Who speaks it, when the file names them.
+      speaker: a.string(),
+      text: a.string().required(),
+    }),
+
+    // `none`: no transcript, no such episode, or no cues in it. `unavailable`: it couldn't be fetched,
+    // was too large or took too long, or is in a format not read; asking again may find it.
+    TranscriptOutcome: a.enum(['found', 'none', 'unavailable']),
+
+    TranscriptResult: a.customType({
+      outcome: a.ref('TranscriptOutcome').required(),
+      // In the file's order. Empty unless found.
+      cues: a.ref('TranscriptCue').required().array().required(),
+    }),
+
+    // An episode's transcript: the function fetches the file its feed points to,
+    // which the browser can't, and reads it. The file's address is never returned.
+    transcript: a
+      .query()
+      .arguments({ episodeId: a.id().required() })
+      .returns(a.ref('TranscriptResult').required())
+      .authorization((allow) => [allow.authenticated()])
+      .handler(a.handler.function(transcriptFunction)),
+
     DownloadStagingStatus: a.enum(['preparing', 'ready', 'unavailable', 'failed']),
 
     // A temporary copy of an episode's file, made for a publisher whose host
@@ -316,6 +345,7 @@ const schema = a
     allow.resource(searchEpisodesFunction),
     allow.resource(keepEpisodeFunction),
     allow.resource(publishedChaptersFunction),
+    allow.resource(transcriptFunction),
     allow.resource(topPodcastsFunction),
     allow.resource(stageDownloadFunction),
   ])

@@ -95,6 +95,22 @@ export interface Episode {
   durationSeconds: number | null
   /** The audio file on the publisher's host. Streamed from there directly. */
   enclosureUrl: string
+  /**
+   * Whether its feed points to a transcript, learned from the transcript's
+   * kind: its address is a secret, never asked for. Missing from an episode in
+   * a local copy made before this, a stored download or a search of a feed's
+   * older episodes, which count as having none.
+   */
+  hasTranscript?: boolean
+}
+
+/** One passage of a transcript. Plain text: nothing in it is markup. */
+export interface Cue {
+  /** Seconds from the start; null when the file gives no time. */
+  startSeconds: number | null
+  /** Who speaks it, when the file names them. */
+  speaker?: string
+  text: string
 }
 
 /** The listener's place in an episode and whether they have heard it. Synced across devices. */
@@ -294,6 +310,14 @@ export interface DataApi {
    * too large or too slow), so asking again may find them.
    */
   getPublishedChapters(episodeId: string): Promise<Chapter[]>
+  /**
+   * The episode's transcript, which the backend fetches and reads: its cues,
+   * in order. Empty when it has none, no longer exists, or its file holds no
+   * cues. Throws when the backend can't be reached, and when it can't fetch
+   * or read the file (unreachable, too large, too slow, or a format not
+   * read), so asking again may find it.
+   */
+  getTranscript(episodeId: string): Promise<Cue[]>
   /**
    * Searches the podcast's whole feed, however far back it goes, for episodes
    * whose title or show notes have every word of the term. The library holds

@@ -15,6 +15,7 @@ import { searchPodcastsFunction } from './functions/search-podcasts/resource'
 import { stageDownloadFunction } from './functions/stage-download/resource'
 import { subscribeFunction } from './functions/subscribe/resource'
 import { topPodcastsFunction } from './functions/top-podcasts/resource'
+import { transcriptFunction } from './functions/transcript/resource'
 import { unsubscribeFunction } from './functions/unsubscribe/resource'
 import { raiseNodeVersion } from './runtime/runtime'
 
@@ -29,6 +30,7 @@ const backend = defineBackend({
   searchEpisodesFunction,
   keepEpisodeFunction,
   publishedChaptersFunction,
+  transcriptFunction,
   topPodcastsFunction,
   stageDownloadFunction,
 })
