@@ -61,12 +61,13 @@ export function createPreviewPodcastHandler({
 
 const NULL_JSON_BYTES = 4
 
-function buildPreview({ podcast, episodes }: ParsedFeed): PreviewPodcast {
+function buildPreview({ podcast, titled, episodes }: ParsedFeed): PreviewPodcast {
+  const title = titled ? podcast.title : ''
   const description = podcast.description !== null ? capText(podcast.description, PREVIEW_DESCRIPTION_LIMIT_BYTES) : null
   const newest = newestFirst(episodes).slice(0, PREVIEW_EPISODE_LIMIT)
-  const baseEpisodes: PreviewEpisode[] = newest.map(({ guid, title, publishedAt, durationSeconds, enclosureUrl }) => ({
+  const baseEpisodes: PreviewEpisode[] = newest.map(({ guid, title: episodeTitle, publishedAt, durationSeconds, enclosureUrl }) => ({
     guid,
-    title,
+    title: episodeTitle,
     publishedAt,
     durationSeconds,
     enclosureUrl,
@@ -75,7 +76,7 @@ function buildPreview({ podcast, episodes }: ParsedFeed): PreviewPodcast {
   const basePayload: PreviewPodcastResult = {
     outcome: 'found',
     podcast: {
-      title: podcast.title,
+      title,
       author: podcast.author,
       artworkUrl: podcast.artworkUrl,
       description,
@@ -94,7 +95,7 @@ function buildPreview({ podcast, episodes }: ParsedFeed): PreviewPodcast {
   })
 
   return {
-    title: podcast.title,
+    title,
     author: podcast.author,
     artworkUrl: podcast.artworkUrl,
     description,

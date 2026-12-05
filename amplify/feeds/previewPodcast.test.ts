@@ -144,4 +144,28 @@ describe('the previewPodcast query', () => {
     expect(result.podcast!.episodes[0].showNotes).not.toBeNull()
     expect(Buffer.byteLength(JSON.stringify(result), 'utf8')).toBeLessThanOrEqual(512 * 1024)
   })
+
+  it.each([
+    ['omits <title>', '<description>A show without a title tag.</description>'],
+    ['has a blank <title>', '<title>   </title><description>A show with a blank title tag.</description>'],
+  ])('returns an empty title when the feed %s, while ingestFeed still falls back to Untitled podcast', async (_case, channelBody) => {
+    fakeHttp({ [showUrl]: feed(channelBody) })
+    const flow = feedHandlers()
+
+    const preview = await flow.previewPodcast(showUrl)
+    expect(preview.outcome).toBe('found')
+    expect(preview.podcast!.title).toBe('')
+
+    const { podcastId } = await flow.subscribeAndIngest(showUrl)
+    expect(flow.data.podcast(podcastId!)?.title).toBe('Untitled podcast')
+  })
+
+  it('preserves a feed that is literally titled Untitled podcast', async () => {
+    fakeHttp({ [showUrl]: feed('<title>Untitled podcast</title>') })
+    const flow = feedHandlers()
+
+    const preview = await flow.previewPodcast(showUrl)
+    expect(preview.outcome).toBe('found')
+    expect(preview.podcast!.title).toBe('Untitled podcast')
+  })
 })

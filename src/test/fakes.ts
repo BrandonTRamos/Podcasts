@@ -442,7 +442,11 @@ export function fakeDataApi() {
         if (configured) {
           return {
             outcome: 'found',
-            podcast: { ...configured, episodes: configured.episodes.map((episode) => ({ ...episode })) },
+            podcast: {
+              ...configured,
+              // Mirrors the backend `previewPodcast` cap of 25 episodes.
+              episodes: configured.episodes.slice(0, 25).map((episode) => ({ ...episode })),
+            },
           }
         }
         if (!/^https?:\/\//.test(feedUrl)) return { outcome: 'invalidUrl' }

@@ -287,6 +287,34 @@ describe('PreviewScreen header, description, episodes, and caching', () => {
     expect(await screen.findByText('Episode 1')).toBeInTheDocument()
     expect(data.previewAskedFor(rome.feedUrl)).toBe(1)
   })
+
+  it.each([
+    ['an empty title', ''],
+    ['a whitespace-only title', '   '],
+  ])('keeps the directory title when the preview feed returns %s', async (_case, feedTitle) => {
+    const data = fakeDataApi()
+    data.listInDirectory(rome)
+    data.publishPreview(rome.feedUrl, {
+      title: feedTitle,
+      author: null,
+      artworkUrl: null,
+      description: 'Feed without a channel title.',
+      episodes: [{ title: 'Episode 1', publishedAt: '2026-10-01T08:00:00.000Z', durationSeconds: 900, showNotes: '<p>Notes.</p>' }],
+    })
+    const { user } = await renderSignedIn(data)
+
+    await openSearch(user)
+    await screen.findByRole('list', { name: 'Top shows' })
+    await user.click(resultCard('The History of Rome'))
+
+    expect(await screen.findByText('Episode 1')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'The History of Rome' })).toBeInTheDocument()
+    expect(screen.getByText('Mike Duncan')).toBeInTheDocument()
+
+    // Preview episode show notes also carry the directory title fallback.
+    await user.click(screen.getByRole('button', { name: 'Show notes for Episode 1' }))
+    expect(await screen.findByRole('button', { name: 'Back to The History of Rome' })).toBeInTheDocument()
+  })
 })
 
 describe('PreviewScreen error states and Retry', () => {

@@ -5,7 +5,7 @@ import { App } from './App'
 import { KEEP_PLACE_MS } from './keptPlace'
 import { previewEpisodeId, previewPodcastId } from './services'
 import { FakeAudio, fakeAuth, fakeDataApi, FakeDevice, FakeMediaSession, fakeWebServices } from './test/fakes'
-import { chooseAction, openLibrary } from './test/ui'
+import { chooseAction, episodeRow, miniPlayer, openLibrary, openPreview } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 
@@ -33,8 +33,6 @@ const ep2 = {
   showNotes: '<p>Notes for episode 2.</p>',
 }
 
-type User = ReturnType<typeof userEvent.setup>
-
 async function renderSignedIn(
   data = fakeDataApi(),
   {
@@ -48,33 +46,6 @@ async function renderSignedIn(
   const { unmount } = render(<App services={fakeWebServices({ auth, data, device, audio, mediaSession })} />)
   await screen.findByRole('navigation', { name: 'Sections' })
   return { data, device, audio, mediaSession, user: userEvent.setup(), unmount }
-}
-
-async function openPreview(user: User, title = rome.title) {
-  if (!screen.queryByRole('heading', { name: 'Search' })) {
-    await user.click(within(screen.getByRole('navigation', { name: 'Sections' })).getByRole('button', { name: 'Search' }))
-    await screen.findByRole('heading', { name: 'Search' })
-  }
-  await screen.findByRole('list', { name: 'Top shows' })
-  const card = screen
-    .getAllByRole('listitem')
-    .find((li) => within(li).queryByRole('heading', { name: title }) !== null)
-  if (!card) throw new Error(`No search result titled ${title}`)
-  await user.click(card)
-  await screen.findByRole('list', { name: 'Episodes' })
-}
-
-function miniPlayer() {
-  return screen.getByRole('region', { name: 'Mini player' })
-}
-
-function episodeRow(title: string) {
-  const list = screen.getByRole('list', { name: 'Episodes' })
-  const item = within(list)
-    .getAllByRole('listitem')
-    .find((li) => within(li).queryByRole('heading', { name: title }) !== null)
-  if (!item) throw new Error(`No episode row titled ${title}`)
-  return item
 }
 
 afterEach(() => {
@@ -94,7 +65,7 @@ describe('ephemeral playback from PreviewScreen', () => {
       episodes: [ep1, ep2],
     })
     const { audio, mediaSession, user } = await renderSignedIn(data)
-    await openPreview(user)
+    await openPreview(user, rome.title)
 
     const row1 = episodeRow(ep1.title)
     // Play circle button exists beside the title.
@@ -149,6 +120,35 @@ describe('ephemeral playback from PreviewScreen', () => {
     act(() => mediaSession.press('play'))
     expect(audio.paused).toBe(false)
   })
+
+  it('pauses a playing preview episode when its title is tapped, and resumes when tapped again', async () => {
+    const data = fakeDataApi()
+    data.listInDirectory(rome)
+    data.publishPreview(rome.feedUrl, {
+      title: rome.title,
+      author: rome.author,
+      artworkUrl: rome.artworkUrl,
+      episodes: [ep1, ep2],
+    })
+    const { audio, user } = await renderSignedIn(data)
+    await openPreview(user, rome.title)
+
+    const titleButton = () => within(episodeRow(ep1.title)).getByRole('button', { name: ep1.title })
+
+    await user.click(titleButton())
+    expect(audio.paused).toBe(false)
+    expect(within(miniPlayer()).getByRole('button', { name: 'Pause' })).toBeInTheDocument()
+
+    // Tapping the playing episode's title pauses playback.
+    await user.click(titleButton())
+    expect(audio.paused).toBe(true)
+    expect(within(miniPlayer()).getByRole('button', { name: 'Play' })).toBeInTheDocument()
+
+    // Tapping the title again resumes playback.
+    await user.click(titleButton())
+    expect(audio.paused).toBe(false)
+    expect(within(miniPlayer()).getByRole('button', { name: 'Pause' })).toBeInTheDocument()
+  })
 })
 
 describe('preview EpisodeScreen Play button and timestamp seeks', () => {
@@ -162,7 +162,7 @@ describe('preview EpisodeScreen Play button and timestamp seeks', () => {
       episodes: [ep1, ep2],
     })
     const { audio, user } = await renderSignedIn(data)
-    await openPreview(user)
+    await openPreview(user, rome.title)
 
     // Open preview episode 1's show notes directly (not yet playing).
     await user.click(screen.getByRole('button', { name: `Show notes for ${ep1.title}` }))
@@ -208,7 +208,7 @@ describe('NowPlayingScreen chapters and Info for preview episodes', () => {
       episodes: [ep1],
     })
     const { audio, user } = await renderSignedIn(data)
-    await openPreview(user)
+    await openPreview(user, rome.title)
 
     await user.click(within(episodeRow(ep1.title)).getByRole('button', { name: ep1.title }))
     act(() => audio.loadMetadata(1800))
@@ -253,7 +253,7 @@ describe('ephemeral guarantees (no persistence, no listening state, no relaunch 
     })
     const device = new FakeDevice()
     const { audio, user, unmount } = await renderSignedIn(data, { device })
-    await openPreview(user)
+    await openPreview(user, rome.title)
 
     vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     await user.click(within(episodeRow(ep1.title)).getByRole('button', { name: ep1.title }))
@@ -282,7 +282,7 @@ describe('ephemeral guarantees (no persistence, no listening state, no relaunch 
     expect(device.storage.get('unsynced')).toBeNull()
 
     // Hiding while Now Playing is open on a preview episode stores nowPlayingOpen: false.
-    await openPreview(user)
+    await openPreview(user, rome.title)
     await user.click(within(episodeRow(ep1.title)).getByRole('button', { name: ep1.title }))
     await user.click(within(miniPlayer()).getByRole('button', { name: new RegExp(ep1.title) }))
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
@@ -349,7 +349,7 @@ describe('offline preview playback', () => {
     })
     const device = new FakeDevice()
     const { audio, user } = await renderSignedIn(data, { device })
-    await openPreview(user)
+    await openPreview(user, rome.title)
 
     // Go offline after the preview is loaded.
     act(() => {
@@ -388,7 +388,7 @@ describe('subscribing mid-play and queue advance after a preview episode', () =>
       episodes: [ep1],
     })
     const { audio, user } = await renderSignedIn(data)
-    await openPreview(user)
+    await openPreview(user, rome.title)
 
     await user.click(within(episodeRow(ep1.title)).getByRole('button', { name: ep1.title }))
     act(() => audio.loadMetadata(1800))
@@ -447,7 +447,7 @@ describe('subscribing mid-play and queue advance after a preview episode', () =>
     const writesBeforePreview = data.stateWrites().length
 
     // Play the preview episode and let it finish.
-    await openPreview(user)
+    await openPreview(user, rome.title)
     await user.click(within(episodeRow(ep1.title)).getByRole('button', { name: ep1.title }))
     act(() => audio.loadMetadata(1800))
     act(() => audio.playToEnd())
