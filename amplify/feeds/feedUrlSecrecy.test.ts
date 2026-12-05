@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPreviewPodcastHandler } from './previewPodcast'
 import { fakeHttp, fixture } from '../test/fakes'
 import { feedHandlers } from '../test/feedHandlers'
 
@@ -152,6 +153,37 @@ describe('feed URLs are not written to logs', () => {
     expect(`${error!.message}\n${error!.stack}`).not.toContain(secret)
     expect(logged.join('\n')).not.toContain(secret)
   })
+
+  it('when previewing a feed, whether it answers, fails, or is not a feed', async () => {
+    const flow = feedHandlers()
+
+    fakeHttp({ [feedUrl]: fixture('show.xml') })
+    const found = await flow.previewPodcast(feedUrl)
+    fakeHttp({})
+    await flow.previewPodcast(feedUrl)
+    fakeHttp({ [feedUrl]: '<html></html>' })
+    await flow.previewPodcast(feedUrl)
+
+    expect(JSON.stringify(found)).not.toContain(secret)
+    expect(logged.join('\n')).not.toContain(secret)
+  })
+
+  it('when previewing fails unexpectedly with the URL in its error, which is not passed on either', async () => {
+    const preview = createPreviewPodcastHandler({
+      readFeed: async () => {
+        throw new Error(`Fetch exploded for ${feedUrl} (${encodeURIComponent(feedUrl)})`)
+      },
+    })
+
+    const error = await preview({ arguments: { feedUrl } }).then(
+      () => null,
+      (reason: Error) => reason,
+    )
+
+    expect(error).toBeInstanceOf(Error)
+    expect(`${error!.message}\n${error!.stack}`).not.toContain(secret)
+    expect(logged.join('\n')).not.toContain(secret)
+  })
 })
 
 describe('chapters and transcript addresses are not written to logs', () => {
@@ -172,11 +204,13 @@ describe('chapters and transcript addresses are not written to logs', () => {
     await flow.refreshPodcast(podcastId!)
     const found = await flow.searchEpisodes(podcastId!, 'sequel')
     await flow.keepEpisode(podcastId!, found.episodes[0].id)
+    const preview = await flow.previewPodcast(publicFeedUrl)
 
     expect(flow.data.episodesOf(podcastId!).map((episode) => episode.transcriptUrl)).toContain(
       `https://cdn.example.com/show/ep2b.vtt?token=${fileSecret}`,
     )
     expect(JSON.stringify(found)).not.toContain(fileSecret)
+    expect(JSON.stringify(preview)).not.toContain(fileSecret)
     expect(logged.join('\n')).not.toContain(fileSecret)
   })
 
