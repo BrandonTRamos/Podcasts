@@ -8,6 +8,7 @@ import {
   type EpisodeSearch,
   LATEST_EPISODES_LIMIT,
   type Podcast,
+  type PodcastPreviewResult,
   type PodcastSearch,
   type EpisodeStateChange,
   type Observer,
@@ -17,6 +18,8 @@ import {
   type StagingState,
   type StoredSession,
   type SubscribeStart,
+  previewEpisodeId,
+  previewPodcastId,
 } from './services'
 
 // Never the chapters or transcript address: they are secrets. The transcript's kind says whether there is one.
@@ -331,6 +334,12 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
         const { data, errors } = await client.queries.topPodcasts({ genre })
         if (errors?.length || !data) throw new Error(errors?.map((e) => e.message).join('; ') ?? 'No result')
         return toPodcastSearch(data)
+      },
+
+      async previewPodcast(feedUrl): Promise<PodcastPreviewResult> {
+        const { data, errors } = await client.queries.previewPodcast({ feedUrl })
+        if (errors?.length || !data) throw new Error(errors?.map((e) => e.message).join('; ') ?? 'No result')
+        return toPodcastPreview(feedUrl, data)
       },
 
       async subscribeToFeed(feedUrl): Promise<SubscribeStart> {
@@ -659,6 +668,33 @@ function toPodcastSearch(data: Schema['SearchPodcastsResult']['type']): PodcastS
       feedUrl: podcast.feedUrl,
       podcastId: podcast.podcastId ?? null,
     })),
+  }
+}
+
+/** A podcast preview answer, mapping episodes to deterministic synthetic preview IDs. */
+function toPodcastPreview(feedUrl: string, data: Schema['PreviewPodcastResult']['type']): PodcastPreviewResult {
+  if (data.outcome !== 'found' || !data.podcast) {
+    return { outcome: data.outcome === 'found' ? 'unreachable' : data.outcome }
+  }
+  const podcastId = previewPodcastId(feedUrl)
+  return {
+    outcome: 'found',
+    podcast: {
+      title: data.podcast.title,
+      author: data.podcast.author ?? null,
+      artworkUrl: data.podcast.artworkUrl ?? null,
+      description: data.podcast.description ?? null,
+      episodes: data.podcast.episodes.map((episode) => ({
+        id: previewEpisodeId(feedUrl, episode.guid),
+        podcastId,
+        guid: episode.guid,
+        title: episode.title,
+        publishedAt: episode.publishedAt ?? null,
+        durationSeconds: episode.durationSeconds ?? null,
+        enclosureUrl: episode.enclosureUrl,
+        showNotes: episode.showNotes ?? null,
+      })),
+    },
   }
 }
 

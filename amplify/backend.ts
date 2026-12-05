@@ -8,6 +8,7 @@ import { auth } from './auth/resource'
 import { data } from './data/resource'
 import { ingestFeedFunction } from './functions/ingest-feed/resource'
 import { keepEpisodeFunction } from './functions/keep-episode/resource'
+import { previewPodcastFunction } from './functions/preview-podcast/resource'
 import { publishedChaptersFunction } from './functions/published-chapters/resource'
 import { refreshFeedsFunction } from './functions/refresh-feeds/resource'
 import { searchEpisodesFunction } from './functions/search-episodes/resource'
@@ -33,6 +34,7 @@ const backend = defineBackend({
   transcriptFunction,
   topPodcastsFunction,
   stageDownloadFunction,
+  previewPodcastFunction,
 })
 
 // Functions' Node version: see amplify/runtime/runtime.ts.
