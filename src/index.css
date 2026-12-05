@@ -840,6 +840,50 @@ button.category-toggle {
   min-width: 0;
 }
 
+.show-description {
+  margin: 0 0.25rem 0.625rem;
+}
+
+.show-description:last-child {
+  margin-bottom: 0.25rem;
+}
+
+.show-description-body {
+  color: var(--muted);
+  font-size: 0.875rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.show-description-body.clamped {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
+.show-description-body p {
+  margin-block: 0.5rem;
+}
+
+.show-description-body > :first-child {
+  margin-top: 0;
+}
+
+.show-description-body > :last-child {
+  margin-bottom: 0;
+}
+
+button.show-description-toggle {
+  margin-top: 0.25rem;
+  min-height: 0;
+  padding: 0.125rem 0;
+  color: var(--accent);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
 /* Under the header, across the tray: the podcast's category, and the way to unsubscribe. */
 .podcast-actions {
   display: flex;

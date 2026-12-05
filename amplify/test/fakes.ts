@@ -40,7 +40,7 @@ export function fakeFeedStore() {
       return podcasts.get(id) ?? null
     },
     async createPodcast(podcast) {
-      const record = { ...podcast, id: `podcast-${nextId++}` }
+      const record: PodcastRecord = { ...podcast, description: podcast.description ?? null, id: `podcast-${nextId++}` }
       podcasts.set(record.id, record)
       writes.push(`createPodcast ${record.id}`)
       return record
