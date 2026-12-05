@@ -14,6 +14,8 @@ import { useOpmlImport } from './opmlImport'
 import { SCREENS_RESTORED } from './playbackLog'
 import { usePlayer } from './player'
 import { PodcastScreen, type PodcastView } from './PodcastScreen'
+import { usePodcastSearch } from './podcastSearch'
+import { PreviewScreen } from './PreviewScreen'
 import { PullToRefresh } from './PullToRefresh'
 import { QueueScreen } from './QueueScreen'
 import { SearchScreen } from './SearchScreen'
@@ -21,17 +23,21 @@ import { withSessionMemory } from './sessionMemory'
 import { SettingsPill, SettingsScreen } from './SettingsScreen'
 import { type Tab, TabBar } from './TabBar'
 import { UpdateBanner } from './UpdateBanner'
-import type {
-  Category,
-  DataApi,
-  Device,
-  DeviceStorage,
-  DownloadsService,
-  Episode,
-  PlayableEpisode,
-  Player,
-  Podcast,
-  SaveListeningState,
+import {
+  isPreviewEpisode,
+  isPreviewPodcast,
+  type Category,
+  type DataApi,
+  type Device,
+  type DeviceStorage,
+  type DirectoryPodcast,
+  type DownloadsService,
+  type Episode,
+  type PlayableEpisode,
+  type Player,
+  type Podcast,
+  type PreviewEpisode,
+  type SaveListeningState,
 } from './services'
 import type { Theme } from './theme'
 import { tellUpcoming } from './upcoming'
@@ -69,13 +75,34 @@ const hasStrings = (value: unknown, ...fields: string[]): boolean =>
 function isMainScreen(value: unknown): value is MainScreen {
   if (!hasStrings(value, 'name')) return false
   const { name } = value as { name: string }
-  return name === 'podcast' ? hasStrings(value, 'podcastId') : Object.hasOwn(BACK_LABELS, name)
+  if (name === 'podcast') {
+    const { from } = value as { from?: unknown }
+    return hasStrings(value, 'podcastId') && (from === undefined || from === 'library' || from === 'search')
+  }
+  return Object.hasOwn(BACK_LABELS, name)
 }
 
 function isScreen(value: unknown): value is Screen {
   if (!hasStrings(value, 'name') || (value as { name: string }).name !== 'episode') return isMainScreen(value)
   const { episode, from, fromNowPlaying } = value as Record<string, unknown>
-  return hasStrings(episode, 'id', 'podcastId', 'title', 'enclosureUrl') && isMainScreen(from) && typeof fromNowPlaying === 'boolean'
+  return (
+    hasStrings(episode, 'id', 'podcastId', 'title', 'enclosureUrl') &&
+    !isPreviewPodcast((episode as { podcastId: string }).podcastId) &&
+    isMainScreen(from) &&
+    typeof fromNowPlaying === 'boolean'
+  )
+}
+
+/** Previews and preview episodes are ephemeral: fall back to Search so preview data is never written to storage. */
+function storableView(current: View): View {
+  const { screen } = current
+  if (
+    screen.name === 'preview' ||
+    (screen.name === 'episode' && (screen.from.name === 'preview' || screen.preview !== undefined || isPreviewEpisode(screen.episode)))
+  ) {
+    return { ...current, screen: { name: 'search' } }
+  }
+  return current
 }
 
 /**
@@ -114,7 +141,8 @@ const PULL_TO_REFRESH: ReadonlySet<Screen['name']> = new Set(['library', 'latest
 
 /** A screen a tab or another screen leads to; an episode's own screen is opened over one of these. */
 type MainScreen =
-  | { name: 'podcast'; podcastId: string }
+  | { name: 'podcast'; podcastId: string; from?: 'library' | 'search' }
+  | { name: 'preview'; podcast: DirectoryPodcast }
   | { name: 'latest' }
   | { name: 'library' }
   | { name: 'queue' }
@@ -122,8 +150,8 @@ type MainScreen =
   | { name: 'downloads' }
   | { name: 'settings' }
 
-/** What an episode's back button calls the screen it returns to; a podcast goes by its title. The library lists episodes in progress. */
-const BACK_LABELS: Record<Exclude<MainScreen['name'], 'podcast'>, string> = {
+/** What an episode's back button calls the screen it returns to; a podcast or preview goes by its title. The library lists episodes in progress. */
+const BACK_LABELS: Record<Exclude<MainScreen['name'], 'podcast' | 'preview'>, string> = {
   latest: 'Latest episodes',
   library: 'In Progress',
   queue: 'Queue',
@@ -138,7 +166,14 @@ type Screen =
    * One episode, with its show notes. Going back returns to the screen it was
    * opened from or, opened from now playing, to now playing over that screen.
    */
-  | { name: 'episode'; episode: Episode; from: MainScreen; fromNowPlaying: boolean }
+  | {
+      name: 'episode'
+      episode: Episode
+      from: MainScreen
+      fromNowPlaying: boolean
+      /** Present for a preview episode: carries its in-memory show notes and podcast title. */
+      preview?: { showNotes: string | null; podcastTitle: string }
+    }
 
 export function SignedInApp({
   data: dataApi,
@@ -197,6 +232,8 @@ export function SignedInApp({
   const online = useOnline(device)
   // Here rather than on the library, so an import carries on while the listener goes elsewhere.
   const opmlImport = useOpmlImport(backend)
+  // Here rather than on Search, so navigating to a show or preview and coming back preserves results.
+  const podcastSearch = usePodcastSearch(data)
   const saveListeningState = useCallback<SaveListeningState>(
     (episode, { positionSeconds, played }, changedAt) => {
       const change = played ? { positionSeconds, played } : { positionSeconds }
@@ -325,6 +362,7 @@ export function SignedInApp({
     await data.unsubscribe(podcastId)
     listening.forgetPodcast(podcastId)
     void downloads.removePodcast(podcastId)
+    podcastSearch.forgetSubscribedPodcast(podcastId)
     setScreen({ name: 'library' })
   }
 
@@ -354,7 +392,7 @@ export function SignedInApp({
   }, [screen, nowPlayingOpen, libraryView, podcastView])
   useEffect(() => {
     const keepWhileHidden = () => {
-      if (document.visibilityState === 'hidden') writeJson(device.storage, VIEW_KEY, view.current)
+      if (document.visibilityState === 'hidden') writeJson(device.storage, VIEW_KEY, storableView(view.current))
       else device.storage.remove(VIEW_KEY)
     }
     // Showing now, so what an earlier launch kept has served.
@@ -362,11 +400,20 @@ export function SignedInApp({
     document.addEventListener('visibilitychange', keepWhileHidden)
     return () => document.removeEventListener('visibilitychange', keepWhileHidden)
   }, [device.storage])
-  const openPodcast = useCallback((podcastId: string) => {
+  const openPodcast = useCallback((podcastId: string, from: 'library' | 'search' = 'library') => {
     setEpisodeSearch('')
     setPodcastView('episodes')
-    setScreen({ name: 'podcast', podcastId })
+    setScreen({ name: 'podcast', podcastId, from })
   }, [])
+
+  const { markSubscribed } = podcastSearch
+  const handleSubscribedFromPreview = useCallback(
+    (feedUrl: string, podcastId: string) => {
+      markSubscribed(feedUrl, podcastId)
+      openPodcast(podcastId, 'search')
+    },
+    [markSubscribed, openPodcast],
+  )
 
   const podcastById = (podcastId: string) => findPodcast(podcasts, podcastId)
 
@@ -423,17 +470,40 @@ export function SignedInApp({
     setNowPlayingOpen(false)
   }
 
+  /** Opens a preview episode's read-only show notes over the preview screen. */
+  function openPreviewEpisode(episode: PreviewEpisode, podcastTitle: string) {
+    const { showNotes, ...rest } = episode
+    setScreen({
+      name: 'episode',
+      episode: rest,
+      from: screen.name === 'episode' ? screen.from : screen,
+      fromNowPlaying: false,
+      preview: { showNotes, podcastTitle },
+    })
+    setNowPlayingOpen(false)
+  }
+
   function openQueue() {
     setNowPlayingOpen(false)
     setScreen({ name: 'queue' })
   }
 
   /**
-   * The tab the current screen belongs to: a podcast is in the library, and an
-   * episode is where it was opened from. Settings, opened from the top, is in none.
+   * The tab the current screen belongs to: a podcast belongs to Library (or
+   * Search when opened from there), and an episode is where it was opened from.
+   * Settings, opened from the top, is in none.
    */
   const under = screen.name === 'episode' ? screen.from : screen
-  const tab: Tab | null = under.name === 'settings' ? null : under.name === 'podcast' ? 'library' : under.name
+  const tab: Tab | null =
+    under.name === 'settings'
+      ? null
+      : under.name === 'preview'
+        ? 'search'
+        : under.name === 'podcast'
+          ? under.from === 'search'
+            ? 'search'
+            : 'library'
+          : under.name
 
   const showingNowPlaying = nowPlayingOpen && playerState.episode !== null
 
@@ -467,30 +537,33 @@ export function SignedInApp({
       />
     )
   } else if (screen.name === 'episode') {
-    const { episode, from, fromNowPlaying } = screen
+    const { episode, from, fromNowPlaying, preview } = screen
     content = (
       <EpisodeScreen
         key={episode.id}
         data={data}
         episode={episode}
-        podcastTitle={podcastById(episode.podcastId)?.title}
+        podcastTitle={preview?.podcastTitle ?? podcastById(episode.podcastId)?.title}
         listening={listening}
         backLabel={
           fromNowPlaying
             ? 'Now Playing'
             : from.name === 'podcast'
               ? (podcastById(from.podcastId)?.title ?? 'Podcast')
-              : BACK_LABELS[from.name]
+              : from.name === 'preview'
+                ? (preview?.podcastTitle ?? from.podcast.title)
+                : BACK_LABELS[from.name]
         }
         onBack={() => {
           setScreen(from)
           if (fromNowPlaying) setNowPlayingOpen(true)
         }}
-        onPlay={playEpisode}
-        onSeek={seekEpisode}
-        download={downloads.get(episode.id)}
-        onDownload={downloads.download}
+        onPlay={preview ? undefined : playEpisode}
+        onSeek={preview ? undefined : seekEpisode}
+        download={preview ? undefined : downloads.get(episode.id)}
+        onDownload={preview ? undefined : downloads.download}
         unavailable={unavailable(episode.id)}
+        preview={preview ? { showNotes: preview.showNotes } : undefined}
       />
     )
   } else if (screen.name === 'latest') {
@@ -520,7 +593,21 @@ export function SignedInApp({
       <SearchScreen
         data={data}
         podcasts={podcasts}
-        onOpenPodcast={openPodcast}
+        search={podcastSearch}
+        onOpenPodcast={(podcastId) => openPodcast(podcastId, 'search')}
+        onOpenPreview={(podcast) => setScreen({ name: 'preview', podcast })}
+      />
+    )
+  } else if (screen.name === 'preview') {
+    content = (
+      <PreviewScreen
+        key={screen.podcast.feedUrl}
+        data={data}
+        podcast={screen.podcast}
+        online={online}
+        onBack={() => setScreen({ name: 'search' })}
+        onSubscribed={handleSubscribedFromPreview}
+        onOpenEpisode={openPreviewEpisode}
       />
     )
   } else if (screen.name === 'podcast') {
@@ -535,7 +622,8 @@ export function SignedInApp({
         onSelectView={setPodcastView}
         searchTerm={episodeSearch}
         onSearchTermChange={setEpisodeSearch}
-        onBack={() => setScreen({ name: 'library' })}
+        backLabel={screen.from === 'search' ? 'Search' : 'Library'}
+        onBack={() => setScreen(screen.from === 'search' ? { name: 'search' } : { name: 'library' })}
         onUnsubscribe={() => unsubscribe(screen.podcastId)}
         {...episodeActions}
       />
