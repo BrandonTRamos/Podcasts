@@ -1,15 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import { EpisodeMeta, ShowNotesButton, UnavailableOffline } from './EpisodeRow'
+import { EpisodeRowMain } from './EpisodeRow'
 import { formatDuration } from './format'
-import { ChevronLeftIcon, PauseIcon, PlayIcon } from './Icons'
+import { ChevronLeftIcon } from './Icons'
 import { Artwork } from './LibraryScreen'
 import { directorySubscribeErrors } from './podcastSearch'
+import type { PreviewEpisodeContext } from './previewSession'
 import type { DataApi, DirectoryPodcast, PodcastPreview, PreviewEpisode } from './services'
 import { ShowDescription } from './ShowDescription'
 import { failureMessage, useSubscribe } from './subscribing'
-
-/** Maximum number of recent episodes shown on a podcast preview. */
-const PREVIEW_EPISODE_LIMIT = 25
 
 type PreviewFailure = 'offline' | 'unreachable' | 'invalidUrl' | 'notAFeed'
 
@@ -23,11 +21,6 @@ const previewFailureMessages: Record<PreviewFailure, string> = {
   unreachable: 'Couldn’t load this podcast. Check your connection and try again.',
   invalidUrl: 'The directory gave this show a feed that doesn’t work.',
   notAFeed: 'The directory gave this show a feed that doesn’t work.',
-}
-
-export interface PreviewEpisodeContext {
-  podcastTitle: string
-  artworkUrl: string | null
 }
 
 /**
@@ -114,10 +107,10 @@ export function PreviewScreen({
   }, [data, podcast.feedUrl, attempt])
 
   const loaded = load.status === 'loaded' ? load.preview : null
-  const title = loaded?.title || podcast.title
-  const author = loaded?.author || podcast.author
+  const title = loaded?.title.trim() || podcast.title
+  const author = loaded?.author?.trim() || podcast.author
   const artworkUrl = loaded?.artworkUrl || podcast.artworkUrl
-  const episodes = loaded ? loaded.episodes.slice(0, PREVIEW_EPISODE_LIMIT) : null
+  const episodes = loaded?.episodes ?? null
   const unavailable = !online
 
   return (
@@ -165,44 +158,21 @@ export function PreviewScreen({
           <div className="tray">
             <ol className="episodes" aria-label="Episodes">
               {episodes.map((episode) => {
+                const playing = isPlaying(episode.id)
                 const context: PreviewEpisodeContext = { podcastTitle: title, artworkUrl }
                 return (
                   <li key={episode.id} className="episode-row preview-episode-row">
-                    <div className="episode-row-main">
-                      <EpisodeMeta episode={episode} withDuration={false} />
-                      <h2>
-                        <button
-                          type="button"
-                          className="plain"
-                          onClick={() => onPlayEpisode(episode, context)}
-                          disabled={unavailable}
-                        >
-                          {episode.title}
-                        </button>
-                      </h2>
-                      <div className="episode-line">
-                        {isPlaying(episode.id) ? (
-                          <button type="button" className="play-circle" onClick={onPause} aria-label={`Pause ${episode.title}`}>
-                            <PauseIcon size={16} />
-                          </button>
-                        ) : (
-                          // A second way to the title's action for a pointer or a thumb; the title carries it for everyone else.
-                          <button
-                            type="button"
-                            className="play-circle"
-                            tabIndex={-1}
-                            aria-hidden="true"
-                            onClick={() => onPlayEpisode(episode, context)}
-                            disabled={unavailable}
-                          >
-                            <PlayIcon size={16} />
-                          </button>
-                        )}
-                        <ShowNotesButton episode={episode} onOpen={(ep) => onOpenEpisode(ep, context)} />
-                        {episode.durationSeconds !== null && <span>{formatDuration(episode.durationSeconds)}</span>}
-                      </div>
-                      {unavailable && <UnavailableOffline />}
-                    </div>
+                    <EpisodeRowMain
+                      episode={episode}
+                      playing={playing}
+                      unavailable={unavailable}
+                      onTitleClick={() => (playing ? onPause() : onPlayEpisode(episode, context))}
+                      titleDisabled={!playing && unavailable}
+                      onPlay={() => onPlayEpisode(episode, context)}
+                      onPause={onPause}
+                      onOpen={(ep) => onOpenEpisode(ep, context)}
+                      lineDetails={episode.durationSeconds !== null && <span>{formatDuration(episode.durationSeconds)}</span>}
+                    />
                   </li>
                 )
               })}

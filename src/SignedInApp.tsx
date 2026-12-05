@@ -15,7 +15,13 @@ import { SCREENS_RESTORED } from './playbackLog'
 import { usePlayer } from './player'
 import { PodcastScreen, type PodcastView } from './PodcastScreen'
 import { usePodcastSearch } from './podcastSearch'
-import { PreviewScreen, type PreviewEpisodeContext } from './PreviewScreen'
+import { PreviewScreen } from './PreviewScreen'
+import {
+  createPreviewSession,
+  sanitiseViewForStorage,
+  trackedEpisode,
+  type PreviewEpisodeContext,
+} from './previewSession'
 import { PullToRefresh } from './PullToRefresh'
 import { QueueScreen } from './QueueScreen'
 import { SearchScreen } from './SearchScreen'
@@ -92,20 +98,6 @@ function isScreen(value: unknown): value is Screen {
     isMainScreen(from) &&
     typeof fromNowPlaying === 'boolean'
   )
-}
-
-/** Previews and preview episodes are ephemeral: fall back to Search and hide Now Playing so preview data is never written to storage. */
-function storableView(current: View, previewLoaded: boolean): View {
-  const { screen } = current
-  const isPreviewScreen =
-    screen.name === 'preview' ||
-    (screen.name === 'episode' && (screen.from.name === 'preview' || screen.preview !== undefined || isPreviewEpisode(screen.episode)))
-  if (!isPreviewScreen && !previewLoaded) return current
-  return {
-    ...current,
-    ...(isPreviewScreen ? { screen: { name: 'search' as const } } : {}),
-    ...(previewLoaded ? { nowPlayingOpen: false } : {}),
-  }
 }
 
 /**
@@ -238,10 +230,7 @@ export function SignedInApp({
   // Here rather than on Search, so navigating to a show or preview and coming back preserves results.
   const podcastSearch = usePodcastSearch(data)
   // In-memory metadata for preview episodes played or opened during this session (cleared on sign-out).
-  const previewEpisodes = useRef(new Map<string, { episode: PreviewEpisode; podcastTitle: string; artworkUrl: string | null }>())
-  const rememberPreviewEpisode = useCallback((episode: PreviewEpisode, context: PreviewEpisodeContext) => {
-    previewEpisodes.current.set(episode.id, { episode, ...context })
-  }, [])
+  const [previewSession] = useState(createPreviewSession)
   const saveListeningState = useCallback<SaveListeningState>(
     (episode, { positionSeconds, played }, changedAt) => {
       if (isPreviewPodcast(episode.podcastId)) return
@@ -254,19 +243,7 @@ export function SignedInApp({
   )
   const toPlayable = useCallback(
     (episode: Episode): PlayableEpisode => {
-      if (isPreviewPodcast(episode.podcastId)) {
-        const meta = previewEpisodes.current.get(episode.id)
-        return {
-          id: episode.id,
-          podcastId: episode.podcastId,
-          title: episode.title,
-          enclosureUrl: episode.enclosureUrl,
-          durationSeconds: episode.durationSeconds,
-          podcastTitle: meta?.podcastTitle ?? null,
-          artworkUrl: meta?.artworkUrl ?? null,
-          preview: true,
-        }
-      }
+      if (isPreviewPodcast(episode.podcastId)) return previewSession.toPlayable(episode)
       const podcast = findPodcast(podcasts, episode.podcastId)
       return {
         id: episode.id,
@@ -279,7 +256,7 @@ export function SignedInApp({
         ...(episode.hasTranscript ? { hasTranscript: true } : {}),
       }
     },
-    [podcasts],
+    [podcasts, previewSession],
   )
   const downloads = useDownloads(downloadsService)
   const playerState = usePlayer(player, {
@@ -307,9 +284,10 @@ export function SignedInApp({
     if (place) listening.update(place.episodeId, place.podcastId, { positionSeconds: place.positionSeconds }, place.at)
     if (lastEpisode) player.cue(lastEpisode, resumePosition(listening.get(lastEpisode.id)) ?? 0)
   }, [player, listening, lastEpisode, device.storage])
+  const trackedLoaded = trackedEpisode(loaded)
   useEffect(() => {
-    if (loaded && !isPreviewEpisode(loaded)) writeJson(device.storage, LAST_EPISODE_KEY, loaded)
-  }, [device.storage, loaded])
+    if (trackedLoaded) writeJson(device.storage, LAST_EPISODE_KEY, trackedLoaded)
+  }, [device.storage, trackedLoaded])
   useEffect(() => (player.keepsPlace ? undefined : keepPlace(player, device.storage)), [player, device.storage])
 
   // The queue is kept current for as long as the app is open, so the player
@@ -319,7 +297,6 @@ export function SignedInApp({
   // Keep the loaded episode's state current wherever the listener is, so a
   // position saved on another device reaches it. Preview episodes are ephemeral
   // and never observed in the backend.
-  const trackedLoaded = loaded && !isPreviewEpisode(loaded) ? loaded : null
   useEpisodeStates(listening, trackedLoaded?.podcastId ?? null)
   const loadedId = trackedLoaded?.id ?? null
   const loadedResumePosition = loadedId === null ? null : resumePosition(listening.get(loadedId))
@@ -420,8 +397,7 @@ export function SignedInApp({
   useEffect(() => {
     const keepWhileHidden = () => {
       if (document.visibilityState === 'hidden') {
-        const currentLoaded = player.getState().episode
-        writeJson(device.storage, VIEW_KEY, storableView(view.current, currentLoaded !== null && isPreviewEpisode(currentLoaded)))
+        writeJson(device.storage, VIEW_KEY, sanitiseViewForStorage(view.current, player.getState().episode, { name: 'search' }))
       } else device.storage.remove(VIEW_KEY)
     }
     // Showing now, so what an earlier launch kept has served.
@@ -474,7 +450,7 @@ export function SignedInApp({
 
   /** Plays a preview episode ephemerally and remembers its in-memory metadata for Now Playing. */
   function playPreviewEpisode(episode: PreviewEpisode, context: PreviewEpisodeContext) {
-    rememberPreviewEpisode(episode, context)
+    previewSession.remember(episode, context)
     playEpisode(episode)
   }
 
@@ -511,7 +487,7 @@ export function SignedInApp({
 
   /** Opens a preview episode's show notes over the preview screen or now playing. */
   function openPreviewEpisode(episode: PreviewEpisode, context: PreviewEpisodeContext, fromNowPlaying = false) {
-    rememberPreviewEpisode(episode, context)
+    previewSession.remember(episode, context)
     const { showNotes, ...rest } = episode
     setScreen({
       name: 'episode',
@@ -549,9 +525,8 @@ export function SignedInApp({
 
   let content
   if (nowPlayingOpen && playerState.episode) {
-    const { id, podcastId, title, durationSeconds, enclosureUrl, hasTranscript } = playerState.episode
-    const previewEpisode = isPreviewEpisode(playerState.episode)
-    const previewMeta = previewEpisode ? previewEpisodes.current.get(id) : undefined
+    const loadedEpisode = playerState.episode
+    const preview = previewSession.nowPlayingPreview(loadedEpisode)
     content = (
       <NowPlayingScreen
         data={data}
@@ -560,29 +535,17 @@ export function SignedInApp({
         online={online}
         onClose={() => setNowPlayingOpen(false)}
         // The player doesn't keep when an episode came out, so its screen goes without the date.
-        onOpenShowNotes={() =>
-          previewEpisode
-            ? openPreviewEpisode(
-                previewMeta?.episode ?? {
-                  id,
-                  podcastId,
-                  guid: id,
-                  title,
-                  publishedAt: null,
-                  durationSeconds,
-                  enclosureUrl,
-                  showNotes: null,
-                },
-                {
-                  podcastTitle: previewMeta?.podcastTitle ?? playerState.episode.podcastTitle ?? '',
-                  artworkUrl: previewMeta?.artworkUrl ?? playerState.episode.artworkUrl,
-                },
-                true,
-              )
-            : openEpisode({ id, podcastId, title, durationSeconds, enclosureUrl, hasTranscript, publishedAt: null }, true)
-        }
+        onOpenShowNotes={() => {
+          if (preview) {
+            const { episode, podcastTitle, artworkUrl } = previewSession.resolveFromPlayer(loadedEpisode)
+            openPreviewEpisode(episode, { podcastTitle, artworkUrl }, true)
+          } else {
+            const { id, podcastId, title, durationSeconds, enclosureUrl, hasTranscript } = loadedEpisode
+            openEpisode({ id, podcastId, title, durationSeconds, enclosureUrl, hasTranscript, publishedAt: null }, true)
+          }
+        }}
         onOpenQueue={openQueue}
-        preview={previewEpisode ? { showNotes: previewMeta?.episode.showNotes ?? null } : undefined}
+        preview={preview}
       />
     )
   } else if (screen.name === 'queue') {

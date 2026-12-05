@@ -11,7 +11,7 @@ import {
   fakeIphoneServices,
   FakeNativeBridge,
 } from './test/fakes'
-import { chooseAction, openLibrary, setIphoneVisibility } from './test/ui'
+import { chooseAction, episodeRow, miniPlayer, openLibrary, openPreview, setIphoneVisibility } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 
@@ -37,8 +37,6 @@ const embedded: Chapter[] = [
   { start: 1200, title: 'Embedded end' },
 ]
 
-type User = ReturnType<typeof userEvent.setup>
-
 async function launchIphone(
   data: FakeDataApi,
   native = new FakeNativeBridge(),
@@ -50,33 +48,6 @@ async function launchIphone(
   const { unmount } = render(<App services={services} />)
   await screen.findByRole('navigation', { name: 'Sections' })
   return { data, native, audio: native.audio, device, user: userEvent.setup(), unmount }
-}
-
-async function openPreview(user: User, title = rome.title) {
-  if (!screen.queryByRole('heading', { name: 'Search' })) {
-    await user.click(within(screen.getByRole('navigation', { name: 'Sections' })).getByRole('button', { name: 'Search' }))
-    await screen.findByRole('heading', { name: 'Search' })
-  }
-  await screen.findByRole('list', { name: 'Top shows' })
-  const card = screen
-    .getAllByRole('listitem')
-    .find((li) => within(li).queryByRole('heading', { name: title }) !== null)
-  if (!card) throw new Error(`No search result titled ${title}`)
-  await user.click(card)
-  await screen.findByRole('list', { name: 'Episodes' })
-}
-
-function miniPlayer() {
-  return screen.getByRole('region', { name: 'Mini player' })
-}
-
-function episodeRow(title: string) {
-  const list = screen.getByRole('list', { name: 'Episodes' })
-  const item = within(list)
-    .getAllByRole('listitem')
-    .find((li) => within(li).queryByRole('heading', { name: title }) !== null)
-  if (!item) throw new Error(`No episode row titled ${title}`)
-  return item
 }
 
 afterEach(() => {
@@ -94,7 +65,7 @@ describe('iPhone ephemeral preview playback', () => {
       episodes: [ep1],
     })
     const { audio, device, user } = await launchIphone(data)
-    await openPreview(user)
+    await openPreview(user, rome.title)
 
     await user.click(within(episodeRow(ep1.title)).getByRole('button', { name: ep1.title }))
     await waitFor(() => expect(audio.loaded?.episode.id).toBe(previewEp1.id))
@@ -134,7 +105,7 @@ describe('iPhone ephemeral preview playback', () => {
       episodes: [ep1],
     })
     const app = await launchIphone(data)
-    await openPreview(app.user)
+    await openPreview(app.user, rome.title)
 
     await app.user.click(within(episodeRow(ep1.title)).getByRole('button', { name: ep1.title }))
     await waitFor(() => expect(app.audio.loaded?.episode.id).toBe(previewEp1.id))
@@ -209,7 +180,7 @@ describe('iPhone ephemeral preview playback', () => {
     const writesBeforePreview = data.stateWrites().length
 
     // Play the preview episode and let native audio finish it.
-    await openPreview(user)
+    await openPreview(user, rome.title)
     await user.click(within(episodeRow(ep1.title)).getByRole('button', { name: ep1.title }))
     await waitFor(() => expect(audio.loaded?.episode.id).toBe(previewEp1.id))
     act(() => audio.playTo(60, 1800))
@@ -237,7 +208,7 @@ describe('iPhone ephemeral preview playback', () => {
     const native = new FakeNativeBridge()
     const device = new FakeDevice()
     const firstPage = await launchIphone(data, native, device)
-    await openPreview(firstPage.user)
+    await openPreview(firstPage.user, rome.title)
     await firstPage.user.click(within(episodeRow(ep1.title)).getByRole('button', { name: ep1.title }))
     await waitFor(() => expect(native.audio.loaded?.episode.id).toBe(previewEp1.id))
     act(() => native.audio.playTo(90, 1800))

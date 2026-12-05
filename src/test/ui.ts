@@ -52,3 +52,33 @@ export async function pull(distance: number) {
   fireEvent.touchEnd(window, { touches: [], changedTouches: [{ clientX: 150, clientY: 100 + distance }] })
   await act(() => Promise.resolve())
 }
+
+/** Opens Search, taps the listed podcast titled `title`, and waits for its preview episodes to load. */
+export async function openPreview(user: User, title: string) {
+  if (!screen.queryByRole('heading', { name: 'Search' })) {
+    await user.click(within(screen.getByRole('navigation', { name: 'Sections' })).getByRole('button', { name: 'Search' }))
+    await screen.findByRole('heading', { name: 'Search' })
+  }
+  await screen.findByRole('list', { name: 'Top shows' })
+  const card = screen
+    .getAllByRole('listitem')
+    .find((li) => within(li).queryByRole('heading', { name: title }) !== null)
+  if (!card) throw new Error(`No search result titled ${title}`)
+  await user.click(card)
+  await screen.findByRole('list', { name: 'Episodes' })
+}
+
+/** The mini player region at the foot of the screen. */
+export function miniPlayer() {
+  return screen.getByRole('region', { name: 'Mini player' })
+}
+
+/** The list item in the Episodes list whose heading is `title`. */
+export function episodeRow(title: string) {
+  const list = screen.getByRole('list', { name: 'Episodes' })
+  const item = within(list)
+    .getAllByRole('listitem')
+    .find((li) => within(li).queryByRole('heading', { name: title }) !== null)
+  if (!item) throw new Error(`No episode row titled ${title}`)
+  return item
+}

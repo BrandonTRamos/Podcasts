@@ -30,8 +30,8 @@ export function EpisodeScreen({
   /** Where going back leads, as the back button shows it. */
   backLabel: string
   onBack: () => void
-  onPlay?: (episode: Episode) => void
-  onSeek?: (episode: Episode, seconds: number) => void
+  onPlay: (episode: Episode) => void
+  onSeek: (episode: Episode, seconds: number) => void
   download?: DownloadState
   onDownload?: (episode: Episode) => void
   /** It can't play now: the device is offline and it is not downloaded. */
@@ -47,8 +47,8 @@ export function EpisodeScreen({
   const transcript = useTranscript(data, episode.id)
   // Kept here, not in the transcript's card, which goes when another pill is chosen.
   const [transcriptSearch, setTranscriptSearch] = useState('')
-  const seekDisabled = !onSeek || statesStatus === 'loading' || unavailable
-  const seek = (seconds: number) => onSeek?.(episode, seconds)
+  const seekDisabled = statesStatus === 'loading' || unavailable
+  const seek = (seconds: number) => onSeek(episode, seconds)
 
   useEffect(() => {
     if (isPreview) return
@@ -75,20 +75,16 @@ export function EpisodeScreen({
       <header className="tray">
         <h1>{episode.title}</h1>
         <EpisodeMeta episode={episode} podcastTitle={podcastTitle} />
-        {onPlay && (
-          <>
-            <button
-              type="button"
-              className="primary episode-play"
-              onClick={() => onPlay(episode)}
-              disabled={statesStatus === 'loading' || unavailable}
-            >
-              <PlayIcon size={18} />
-              Play
-            </button>
-            {unavailable && <UnavailableOffline />}
-          </>
-        )}
+        <button
+          type="button"
+          className="primary episode-play"
+          onClick={() => onPlay(episode)}
+          disabled={statesStatus === 'loading' || unavailable}
+        >
+          <PlayIcon size={18} />
+          Play
+        </button>
+        {unavailable && <UnavailableOffline />}
         {!isPreview && download && onDownload && <DownloadControl download={download} onDownload={() => onDownload(episode)} />}
       </header>
       {statesStatus === 'failed' && <p role="alert">Couldn’t load what you’ve played.</p>}
