@@ -1,8 +1,13 @@
-import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react'
+import { type FormEvent, type MouseEvent, useEffect } from 'react'
 import { Artwork } from './LibraryScreen'
-import { DIRECTORY_GENRES, type DataApi, type DirectoryGenre, type DirectoryPodcast, type Podcast, type PodcastSearch } from './services'
+import {
+  directorySubscribeErrors,
+  type PodcastSearchController,
+  type SearchListing,
+} from './podcastSearch'
+import { DIRECTORY_GENRES, type DataApi, type DirectoryGenre, type DirectoryPodcast, type Podcast } from './services'
 import type { LoadState } from './SignedInApp'
-import { failureMessage, type SubscribeFailure, useSubscribe } from './subscribing'
+import { failureMessage, useSubscribe } from './subscribing'
 
 const genreNames: Record<DirectoryGenre, string> = {
   arts: 'Arts',
@@ -26,22 +31,8 @@ const genreNames: Record<DirectoryGenre, string> = {
   tvFilm: 'TV & Film',
 }
 
-/** What the screen lists: one of the directory's charts (null: the chart of all podcasts), or what a search found. */
-type Listing = { kind: 'chart'; genre: DirectoryGenre | null } | { kind: 'search'; term: string }
-
-interface Shown {
-  listing: Listing
-  /** Counts the listings asked for, so each one's results start afresh. */
-  number: number
-  load:
-    | { status: 'loading' }
-    | { status: 'done'; result: PodcastSearch }
-    /** The call itself failed. */
-    | { status: 'offline' }
-}
-
 /** What each kind of listing says while it loads, when it fails, and over its results. */
-function wording(listing: Listing) {
+function wording(listing: SearchListing) {
   if (listing.kind === 'search') {
     return {
       loading: 'Searching…',
@@ -59,69 +50,32 @@ function wording(listing: Listing) {
 }
 
 /**
- * Finds podcasts in the public directory, to subscribe to in one tap: by
- * browsing its top shows, over all or in one genre, or by searching by name.
+ * Finds podcasts in the public directory, to preview or subscribe to in one tap:
+ * by browsing its top shows, over all or in one genre, or by searching by name.
  */
 export function SearchScreen({
   data,
   podcasts,
+  search,
   onOpenPodcast,
+  onOpenPreview,
 }: {
   data: DataApi
   podcasts: LoadState<Podcast>
+  search: PodcastSearchController
   onOpenPodcast: (podcastId: string) => void
+  onOpenPreview: (podcast: DirectoryPodcast) => void
 }) {
-  const [term, setTerm] = useState('')
-  /** The chart last browsed, shown again when a search is cleared. */
-  const [genre, setGenre] = useState<DirectoryGenre | null>(null)
-  const [shown, setShown] = useState<Shown>({ listing: { kind: 'chart', genre: null }, number: 0, load: { status: 'loading' } })
-  /** The number of the listing last asked for. */
-  const latest = useRef(0)
-  // Read when a listing is asked for, so a fresh copy of the data API doesn't ask again for what is showing.
-  const dataRef = useRef(data)
-  useEffect(() => {
-    dataRef.current = data
-  }, [data])
+  const { term, shown, subscribedByFeedUrl, ensureLoaded, submit, updateTerm, browse, markSubscribed } = search
 
-  const show = useCallback(async (listing: Listing) => {
-    const number = ++latest.current
-    setShown({ listing, number, load: { status: 'loading' } })
-    let load: Shown['load']
-    try {
-      const result =
-        listing.kind === 'chart'
-          ? await dataRef.current.topPodcasts(listing.genre)
-          : await dataRef.current.searchPodcasts(listing.term)
-      load = { status: 'done', result }
-    } catch {
-      load = { status: 'offline' }
-    }
-    // Only the listing last asked for is shown: an earlier one answering late is dropped.
-    if (latest.current === number) setShown({ listing, number, load })
-  }, [])
-
-  // The screen opens on the top shows over all.
+  // Load the initial top-shows chart once; revisiting Search keeps whatever was showing.
   useEffect(() => {
-    void show({ kind: 'chart', genre: null })
-  }, [show])
+    ensureLoaded()
+  }, [ensureLoaded])
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault()
-    const wanted = term.trim()
-    if (wanted) void show({ kind: 'search', term: wanted })
-  }
-
-  function handleTerm(next: string) {
-    setTerm(next)
-    // Clearing the search goes back to browsing.
-    if (!next.trim() && shown.listing.kind === 'search') void show({ kind: 'chart', genre })
-  }
-
-  /** Browses a chart. Choosing the one showing loads it again. */
-  function browse(next: DirectoryGenre | null) {
-    setGenre(next)
-    setTerm('')
-    void show({ kind: 'chart', genre: next })
+    submit()
   }
 
   /** Whether the podcast is in the library: when the library has loaded, it is the judge. */
@@ -140,7 +94,7 @@ export function SearchScreen({
         <form className="search-form" role="search" onSubmit={handleSubmit}>
           <label>
             Podcast name
-            <input type="search" autoComplete="off" value={term} onChange={(e) => handleTerm(e.target.value)} />
+            <input type="search" autoComplete="off" value={term} onChange={(e) => updateTerm(e.target.value)} />
           </label>
           <button type="submit" className="primary" disabled={listing.kind === 'search' && load.status === 'loading'}>
             Search
@@ -170,8 +124,11 @@ export function SearchScreen({
               key={`${shown.number} ${result.feedUrl}`}
               data={data}
               result={result}
+              subscribedId={subscribedByFeedUrl[result.feedUrl] ?? null}
               inLibrary={inLibrary}
+              onSubscribed={markSubscribed}
               onOpenPodcast={onOpenPodcast}
+              onOpenPreview={onOpenPreview}
             />
           ))}
         </ul>
@@ -180,44 +137,56 @@ export function SearchScreen({
   )
 }
 
-const errorMessages: Record<SubscribeFailure, string> = {
-  invalidUrl: 'The directory gave this show a feed that doesn’t work.',
-  unreachable: 'Couldn’t reach that feed. Try again later.',
-  notAFeed: 'The directory gave this show a feed that doesn’t work.',
-  failed: 'Couldn’t subscribe. Try again.',
-  offline: 'Couldn’t subscribe. Check your connection and try again.',
-  lost: 'Couldn’t check on the subscription. Reload to see if it was added.',
-}
-
 function SearchResult({
   data,
   result,
+  subscribedId,
   inLibrary,
+  onSubscribed,
   onOpenPodcast,
+  onOpenPreview,
 }: {
   data: DataApi
   result: DirectoryPodcast
+  subscribedId: string | null
   inLibrary: (podcastId: string) => boolean
+  onSubscribed: (feedUrl: string, podcastId: string) => void
   onOpenPodcast: (podcastId: string) => void
+  onOpenPreview: (podcast: DirectoryPodcast) => void
 }) {
   const { state, busy, subscribe } = useSubscribe(data)
   const subscribedNow = state?.status === 'subscribed' || state?.status === 'alreadySubscribed' ? state.podcastId : null
-  const podcastId = subscribedNow ?? (result.podcastId && inLibrary(result.podcastId) ? result.podcastId : null)
-  const error = failureMessage(state, errorMessages)
+
+  useEffect(() => {
+    if (subscribedNow) onSubscribed(result.feedUrl, subscribedNow)
+  }, [subscribedNow, result.feedUrl, onSubscribed])
+
+  const knownId = subscribedNow ?? subscribedId ?? result.podcastId
+  const podcastId = knownId && inLibrary(knownId) ? knownId : null
+  const error = failureMessage(state, directorySubscribeErrors)
+
+  function open() {
+    if (podcastId) onOpenPodcast(podcastId)
+    else onOpenPreview(result)
+  }
+
+  function handleCardClick(event: MouseEvent<HTMLLIElement>) {
+    if ((event.target as HTMLElement).closest('button, a')) return
+    open()
+  }
 
   return (
-    <li>
+    <li className="search-result" onClick={handleCardClick}>
       <Artwork url={result.artworkUrl} />
-      <h2>{result.title}</h2>
+      <h2>
+        <button type="button" className="plain search-result-open" onClick={open}>
+          {result.title}
+        </button>
+      </h2>
       {result.author && <p className="podcast-author">{result.author}</p>}
       <div className="search-result-action">
         {podcastId ? (
-          <>
-            <span>Subscribed</span>
-            <button type="button" onClick={() => onOpenPodcast(podcastId)}>
-              Open
-            </button>
-          </>
+          <span>Subscribed</span>
         ) : busy ? (
           <span role="status">Subscribing…</span>
         ) : (

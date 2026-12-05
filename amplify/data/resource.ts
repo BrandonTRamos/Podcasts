@@ -2,6 +2,7 @@ import { type ClientSchema, a, defineData } from '@aws-amplify/backend'
 import { DIRECTORY_GENRES } from '../directory/genres'
 import { ingestFeedFunction } from '../functions/ingest-feed/resource'
 import { keepEpisodeFunction } from '../functions/keep-episode/resource'
+import { previewPodcastFunction } from '../functions/preview-podcast/resource'
 import { publishedChaptersFunction } from '../functions/published-chapters/resource'
 import { refreshFeedsFunction } from '../functions/refresh-feeds/resource'
 import { searchEpisodesFunction } from '../functions/search-episodes/resource'
@@ -24,6 +25,7 @@ const schema = a
         title: a.string().required(),
         author: a.string(),
         artworkUrl: a.string(),
+        description: a.string(),
         // The feed's version as last fetched in full, sent back with each refresh
         // to ask whether it has changed (a conditional GET).
         etag: a.string(),
@@ -331,6 +333,42 @@ const schema = a
       .returns(a.ref('SearchPodcastsResult').required())
       .authorization((allow) => [allow.authenticated()])
       .handler(a.handler.function(topPodcastsFunction)),
+
+    PreviewOutcome: a.enum(['found', 'invalidUrl', 'unreachable', 'notAFeed']),
+
+    // An episode in a live podcast preview: carries its show notes directly and is never stored.
+    PreviewEpisode: a.customType({
+      guid: a.string().required(),
+      title: a.string().required(),
+      publishedAt: a.datetime(),
+      durationSeconds: a.integer(),
+      enclosureUrl: a.string().required(),
+      showNotes: a.string(),
+    }),
+
+    // An unsubscribed podcast read live from its public RSS feed.
+    PreviewPodcast: a.customType({
+      title: a.string().required(),
+      author: a.string(),
+      artworkUrl: a.string(),
+      description: a.string(),
+      // Newest first, up to 25 episodes.
+      episodes: a.ref('PreviewEpisode').required().array().required(),
+    }),
+
+    PreviewPodcastResult: a.customType({
+      outcome: a.ref('PreviewOutcome').required(),
+      podcast: a.ref('PreviewPodcast'),
+    }),
+
+    // Fetches a public RSS feed and returns its description and newest 25 episodes
+    // without storing anything in DynamoDB.
+    previewPodcast: a
+      .query()
+      .arguments({ feedUrl: a.string().required() })
+      .returns(a.ref('PreviewPodcastResult').required())
+      .authorization((allow) => [allow.authenticated()])
+      .handler(a.handler.function(previewPodcastFunction)),
   })
   .authorization((allow) => [
     allow.authenticated(),

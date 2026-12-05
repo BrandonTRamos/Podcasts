@@ -44,6 +44,7 @@ export interface Podcast {
   title: string
   author: string | null
   artworkUrl: string | null
+  description: string | null
   /** When the feed was last fetched in full (ISO 8601); null if never. A check that finds it unchanged leaves this. */
   lastFetchedAt: string | null
   /** Why the latest refresh failed; null if it succeeded. */
@@ -223,6 +224,59 @@ export type PodcastSearch =
   /** The directory couldn't be reached, or gave no usable answer. */
   | { outcome: 'directoryUnavailable' }
 
+/** Prefix marking synthetic IDs assigned to unsubscribed podcast previews and their episodes. */
+export const PREVIEW_ID_PREFIX = 'preview:'
+
+/** Deterministic synthetic podcast ID for a podcast preview. */
+export function previewPodcastId(feedUrl: string): string {
+  return `${PREVIEW_ID_PREFIX}${feedUrl}`
+}
+
+/** Deterministic synthetic episode ID for a preview episode. */
+export function previewEpisodeId(feedUrl: string, guid: string): string {
+  return `${PREVIEW_ID_PREFIX}${feedUrl}#${guid}`
+}
+
+/** Whether the podcast ID belongs to an unsubscribed podcast preview rather than a stored library podcast. */
+export function isPreviewPodcast(podcastId: string): boolean {
+  return podcastId.startsWith(PREVIEW_ID_PREFIX)
+}
+
+/** Whether the episode belongs to an unsubscribed podcast preview rather than the library. */
+export function isPreviewEpisode(episode: Pick<PlayableEpisode, 'podcastId'> & { preview?: true }): boolean {
+  return episode.preview === true || isPreviewPodcast(episode.podcastId)
+}
+
+/** An episode listed in a podcast preview: readable and playable ephemerally, never stored in the library. */
+export interface PreviewEpisode {
+  id: string
+  podcastId: string
+  guid: string
+  title: string
+  publishedAt: string | null
+  durationSeconds: number | null
+  /** The audio file on the publisher's host. Streamed from there directly. */
+  enclosureUrl: string
+  /** Untrusted HTML or plain text from the feed, to sanitise before display. */
+  showNotes: string | null
+}
+
+/** An unsubscribed podcast read live from its public RSS feed. */
+export interface PodcastPreview {
+  title: string
+  author: string | null
+  artworkUrl: string | null
+  /** Untrusted HTML or plain text from the feed, to sanitise before display. */
+  description: string | null
+  /** The newest episodes from the feed, newest first (up to 25). */
+  episodes: PreviewEpisode[]
+}
+
+/** What asking the backend to preview a podcast's feed answers with. */
+export type PodcastPreviewResult =
+  | { outcome: 'found'; podcast: PodcastPreview }
+  | { outcome: 'invalidUrl' | 'unreachable' | 'notAFeed' }
+
 /** What searching a podcast's whole feed for episodes answers with. */
 export type EpisodeSearch =
   /**
@@ -355,6 +409,12 @@ export interface DataApi {
    * genre, or with null over all. Throws when the backend can't be reached.
    */
   topPodcasts(genre: DirectoryGenre | null): Promise<PodcastSearch>
+  /**
+   * Fetches a public podcast's RSS feed to show its description and newest
+   * episodes without adding it to the library. Stores nothing on the backend.
+   * Throws when the backend can't be reached.
+   */
+  previewPodcast(feedUrl: string): Promise<PodcastPreviewResult>
   /** Returns at once; the feed is fetched and checked in the background. */
   subscribeToFeed(feedUrl: string): Promise<SubscribeStart>
   /**
@@ -431,6 +491,8 @@ export interface PlayableEpisode {
   artworkUrl: string | null
   /** As the episode's own (`Episode.hasTranscript`), so its screen opened from now playing offers it. */
   hasTranscript?: boolean
+  /** True for an ephemeral preview episode from an unsubscribed podcast. */
+  preview?: true
 }
 
 export interface LoadedState {

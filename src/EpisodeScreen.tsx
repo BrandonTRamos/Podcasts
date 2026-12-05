@@ -21,6 +21,7 @@ export function EpisodeScreen({
   download,
   onDownload,
   unavailable,
+  preview,
 }: {
   data: Pick<DataApi, 'getShowNotes' | 'getTranscript'>
   episode: Episode
@@ -31,14 +32,18 @@ export function EpisodeScreen({
   onBack: () => void
   onPlay: (episode: Episode) => void
   onSeek: (episode: Episode, seconds: number) => void
-  download: DownloadState
-  onDownload: (episode: Episode) => void
+  download?: DownloadState
+  onDownload?: (episode: Episode) => void
   /** It can't play now: the device is offline and it is not downloaded. */
   unavailable: boolean
+  /** Present for a preview episode: uses in-memory show notes with no backend lookup, listening-state wait, download, or transcript. */
+  preview?: { showNotes: string | null }
 }) {
+  const isPreview = preview !== undefined
   const [notes, setNotes] = useState<ShowNotesState>({ status: 'loading' })
-  // Wait for the listening state, so playing from here still resumes.
-  const statesStatus = useEpisodeStates(listening, episode.podcastId)
+  // Wait for the listening state on library episodes, so playing from here still resumes.
+  const observedStates = useEpisodeStates(listening, isPreview ? null : episode.podcastId)
+  const statesStatus = isPreview ? 'loaded' : observedStates
   const transcript = useTranscript(data, episode.id)
   // Kept here, not in the transcript's card, which goes when another pill is chosen.
   const [transcriptSearch, setTranscriptSearch] = useState('')
@@ -46,6 +51,7 @@ export function EpisodeScreen({
   const seek = (seconds: number) => onSeek(episode, seconds)
 
   useEffect(() => {
+    if (isPreview) return
     let cancelled = false
     data.getShowNotes(episode.id).then(
       (loaded) => cancelled || setNotes({ status: 'loaded', notes: loaded }),
@@ -54,7 +60,9 @@ export function EpisodeScreen({
     return () => {
       cancelled = true
     }
-  }, [data, episode.id])
+  }, [data, episode.id, isPreview])
+
+  const shownNotes: ShowNotesState = preview ? { status: 'loaded', notes: preview.showNotes } : notes
 
   return (
     <main className="episode">
@@ -77,20 +85,23 @@ export function EpisodeScreen({
           Play
         </button>
         {unavailable && <UnavailableOffline />}
-        <DownloadControl download={download} onDownload={() => onDownload(episode)} />
+        {!isPreview && download && onDownload && <DownloadControl download={download} onDownload={() => onDownload(episode)} />}
       </header>
       {statesStatus === 'failed' && <p role="alert">Couldn’t load what you’ve played.</p>}
       <ShowNotes
-        notes={notes}
+        notes={shownNotes}
         onSeek={seek}
         seekDisabled={seekDisabled}
         transcript={
-          episode.hasTranscript ? (
+          !isPreview && episode.hasTranscript ? (
             <TranscriptView
               transcript={transcript.state}
               search={transcriptSearch}
               onSearch={setTranscriptSearch}
-              onRetry={transcript.load} onSeek={seek} seekDisabled={seekDisabled} />
+              onRetry={transcript.load}
+              onSeek={seek}
+              seekDisabled={seekDisabled}
+            />
           ) : null
         }
         onChooseTranscript={transcript.load}

@@ -10,6 +10,7 @@ import { Artwork } from './LibraryScreen'
 import { type ListeningStore, useEpisodeStates } from './listening'
 import { useFeedSearch } from './feedSearch'
 import { OlderEpisodes } from './OlderEpisodes'
+import { ShowDescription } from './ShowDescription'
 import type { Category, DataApi, Episode, EpisodeState, FeedError, Podcast } from './services'
 import type { LoadState } from './SignedInApp'
 
@@ -31,6 +32,7 @@ export function PodcastScreen({
   onSelectView,
   searchTerm,
   onSearchTermChange,
+  backLabel = 'Library',
   onBack,
   onUnsubscribe,
   ...actions
@@ -48,6 +50,8 @@ export function PodcastScreen({
   /** What the listener is searching its episodes for; empty for nothing. Kept by the app, so it outlasts a visit to an episode. */
   searchTerm: string
   onSearchTermChange: (term: string) => void
+  /** Where going back leads, as the back button shows it. */
+  backLabel?: 'Library' | 'Search'
   onBack: () => void
   /** Removes the podcast from the library. Rejects if that failed. */
   onUnsubscribe: () => Promise<void>
@@ -75,9 +79,14 @@ export function PodcastScreen({
   return (
     <main className="podcast">
       <nav>
-        <button type="button" className="back" onClick={onBack} aria-label="Back to library">
+        <button
+          type="button"
+          className="back"
+          onClick={onBack}
+          aria-label={backLabel === 'Library' ? 'Back to library' : `Back to ${backLabel}`}
+        >
           <ChevronLeftIcon size={18} />
-          <span>Library</span>
+          <span>{backLabel}</span>
         </button>
       </nav>
       {podcast ? (
@@ -90,6 +99,7 @@ export function PodcastScreen({
             </div>
             <FavoriteToggle podcast={podcast} data={data} />
           </header>
+          <ShowDescription description={podcast.description} />
           <div className="podcast-actions">
             {categories && <CategoryPicker podcast={podcast} categories={categories} data={data} />}
             <Unsubscribe podcastTitle={podcast.title} onUnsubscribe={onUnsubscribe} />

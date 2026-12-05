@@ -5,6 +5,7 @@ import { createPublishedChaptersHandler } from '../episodeFiles/publishedChapter
 import { createTranscriptHandler } from '../episodeFiles/transcript'
 import { createIngestFeedHandler } from '../feeds/ingestFeed'
 import { createKeepEpisodeHandler } from '../feeds/keepEpisode'
+import { createPreviewPodcastHandler } from '../feeds/previewPodcast'
 import { createRefreshFeedsHandler } from '../feeds/refreshFeeds'
 import { createSearchEpisodesHandler } from '../feeds/searchEpisodes'
 import { createSubscribeHandler } from '../feeds/subscribe'
@@ -34,6 +35,7 @@ export function feedHandlers({ episodeLimit = 100 } = {}) {
   const keepEpisodeHandler = createKeepEpisodeHandler({ store: data.store })
   const publishedChaptersHandler = createPublishedChaptersHandler({ store: data.store })
   const transcriptHandler = createTranscriptHandler({ store: data.store })
+  const previewPodcastHandler = createPreviewPodcastHandler()
 
   return {
     data,
@@ -66,5 +68,7 @@ export function feedHandlers({ episodeLimit = 100 } = {}) {
     search: (term: string) => searchHandler({ arguments: { term } }),
     /** The `topPodcasts` query: one genre's chart, or with none the chart of all podcasts. */
     top: (genre?: DirectoryGenre) => topHandler({ arguments: { genre } }),
+    /** The `previewPodcast` query: fetches a public RSS feed without storing anything. */
+    previewPodcast: (feedUrl: string) => previewPodcastHandler({ arguments: { feedUrl } }),
   }
 }

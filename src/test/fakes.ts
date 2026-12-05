@@ -22,7 +22,10 @@ import {
   type MediaSessionControls,
   type Observer,
   type Podcast,
+  type PodcastPreview,
+  type PodcastPreviewResult,
   type PodcastSearch,
+  type PreviewEpisode,
   type QueuedEpisode,
   type QueueSnapshot,
   type SavedEpisodeState,
@@ -40,6 +43,8 @@ import {
   HAVE_METADATA,
   HAVE_NOTHING,
   LATEST_EPISODES_LIMIT,
+  previewEpisodeId,
+  previewPodcastId,
 } from '../services'
 import { createWebDownloads } from '../downloads'
 import { isInProgress, newestFirst } from '../episodes'
@@ -147,6 +152,9 @@ export function fakeDataApi() {
   /** Asks for published chapters: failing as when the backend can't fetch the chapters file (unavailable). */
   const publishedChaptersAsks = episodeFileAsks('The chapters file could not be fetched')
   const showNotesAsks = heldAsks()
+  const showNotesRequests: string[] = []
+  /** Every podcast ID whose episode states were observed, in order. */
+  const episodeStateObservations: string[] = []
   /** Each episode's transcript, by ID, as the backend reads it: absent when its feed points to none. */
   const transcripts = new Map<string, Cue[]>()
   /** Asks for transcripts: failing as when the backend can't fetch one (unavailable). */
@@ -164,15 +172,21 @@ export function fakeDataApi() {
   const changeTimes = new Map<string, string>()
   /** Every listening-state change the backend received, in order. */
   const stateWrites: EpisodeStateChange[] = []
-  const feeds = new Map<string, Pick<Podcast, 'title' | 'author' | 'artworkUrl'> | 'notAFeed' | 'failed'>()
+  const feeds = new Map<string, Pick<Podcast, 'title' | 'author' | 'artworkUrl' | 'description'> | 'notAFeed' | 'failed'>()
   const requests = new Map<string, { feedUrl: string; state: SubscribeRequestState }>()
   /** The public podcast directory's listings. */
   const directory: (Omit<DirectoryPodcast, 'podcastId'> & { genre: DirectoryGenre | null })[] = []
   let directoryBroken = false
+  /** Every search term asked of the directory, in order. */
+  const searchRequests: string[] = []
   /** Every chart asked for, in order: a genre, or null for the chart of all podcasts. */
   const chartRequests: (DirectoryGenre | null)[] = []
   /** The charts asked for and not yet answered, while they are held. */
   let heldCharts: (() => void)[] | null = null
+  /** Configured preview responses by feed URL: a podcast preview, non-found outcome, or error to reject with. */
+  const previews = new Map<string, PodcastPreview | 'invalidUrl' | 'unreachable' | 'notAFeed' | Error>()
+  /** Asks for podcast previews: counted per feed URL, and able to be held or failed. */
+  const previewAsks = episodeFileAsks('Could not load podcast preview')
   const podcastListeners = new Set<Listener<Podcast[]>>()
   const categories: Category[] = []
   const categoryListeners = new Set<Listener<Category[]>>()
@@ -361,6 +375,7 @@ export function fakeDataApi() {
       },
       async getShowNotes(episodeId) {
         reach(connection)
+        showNotesRequests.push(episodeId)
         await showNotesAsks.answered()
         return showNotes.get(episodeId) ?? null
       },
@@ -406,6 +421,7 @@ export function fakeDataApi() {
       },
       async searchPodcasts(term): Promise<PodcastSearch> {
         reach(connection)
+        searchRequests.push(term)
         if (directoryBroken) return { outcome: 'directoryUnavailable' }
         const wanted = term.trim().toLowerCase()
         return { outcome: 'found', podcasts: listed((listing) => wanted !== '' && listing.title.toLowerCase().includes(wanted)) }
@@ -416,6 +432,37 @@ export function fakeDataApi() {
         if (heldCharts) await new Promise<void>((release) => heldCharts!.push(release))
         if (directoryBroken) return { outcome: 'directoryUnavailable' }
         return { outcome: 'found', podcasts: listed((listing) => genre === null || listing.genre === genre) }
+      },
+      async previewPodcast(feedUrl): Promise<PodcastPreviewResult> {
+        await previewAsks.ask(feedUrl)
+        reach(connection)
+        const configured = previews.get(feedUrl)
+        if (configured instanceof Error) throw configured
+        if (typeof configured === 'string') return { outcome: configured }
+        if (configured) {
+          return {
+            outcome: 'found',
+            podcast: {
+              ...configured,
+              // Mirrors the backend `previewPodcast` cap of 25 episodes.
+              episodes: configured.episodes.slice(0, 25).map((episode) => ({ ...episode })),
+            },
+          }
+        }
+        if (!/^https?:\/\//.test(feedUrl)) return { outcome: 'invalidUrl' }
+        const feed = feeds.get(feedUrl)
+        if (feed === undefined || feed === 'failed') return { outcome: 'unreachable' }
+        if (feed === 'notAFeed') return { outcome: 'notAFeed' }
+        return {
+          outcome: 'found',
+          podcast: {
+            title: feed.title,
+            author: feed.author,
+            artworkUrl: feed.artworkUrl,
+            description: feed.description,
+            episodes: [],
+          },
+        }
       },
       async subscribeToFeed(feedUrl): Promise<SubscribeStart> {
         reach(connection)
@@ -442,6 +489,7 @@ export function fakeDataApi() {
         return listen(connection, listenersFor(requestListeners, requestId), observer, () => requests.get(requestId)!.state)
       },
       observeEpisodeStates(podcastId, observer) {
+        episodeStateObservations.push(podcastId)
         return listen(connection, listenersFor(stateListeners, podcastId), observer, () => statesOf(podcastId))
       },
       async saveEpisodeState(episodeId, podcastId, change, changedAt) {
@@ -523,9 +571,54 @@ export function fakeDataApi() {
     /** A second device (another phone or computer) on the same account. */
     anotherDevice: device,
     /** Makes a feed reachable. */
-    publishFeed(feedUrl: string, podcast: Pick<Podcast, 'title'> & Partial<Pick<Podcast, 'author' | 'artworkUrl'>>) {
-      feeds.set(feedUrl, { author: null, artworkUrl: null, ...podcast })
+    publishFeed(feedUrl: string, podcast: Pick<Podcast, 'title'> & Partial<Pick<Podcast, 'author' | 'artworkUrl' | 'description'>>) {
+      feeds.set(feedUrl, { author: null, artworkUrl: null, description: null, ...podcast })
     },
+    /** Configures a podcast preview response for `feedUrl` with deterministic synthetic preview IDs. Returns its episodes. */
+    publishPreview(
+      feedUrl: string,
+      preview: {
+        title: string
+        author?: string | null
+        artworkUrl?: string | null
+        description?: string | null
+        episodes?: (Omit<PreviewEpisode, 'id' | 'podcastId' | 'guid' | 'enclosureUrl' | 'showNotes'> &
+          Partial<Pick<PreviewEpisode, 'guid' | 'enclosureUrl' | 'showNotes'>>)[]
+      },
+    ): PreviewEpisode[] {
+      const podcastId = previewPodcastId(feedUrl)
+      const builtEpisodes: PreviewEpisode[] = (preview.episodes ?? []).map((episode, index) => {
+        const guid = episode.guid ?? `preview-ep-${index + 1}`
+        return {
+          id: previewEpisodeId(feedUrl, guid),
+          podcastId,
+          guid,
+          title: episode.title,
+          publishedAt: episode.publishedAt,
+          durationSeconds: episode.durationSeconds,
+          enclosureUrl: episode.enclosureUrl ?? `https://media.example.com/preview-${nextId++}.mp3`,
+          showNotes: episode.showNotes ?? null,
+        }
+      })
+      previews.set(feedUrl, {
+        title: preview.title,
+        author: preview.author ?? null,
+        artworkUrl: preview.artworkUrl ?? null,
+        description: preview.description ?? null,
+        episodes: builtEpisodes,
+      })
+      return builtEpisodes.map((episode) => ({ ...episode }))
+    },
+    /** Configures a non-found outcome or thrown error for `previewPodcast(feedUrl)`. */
+    setPreviewOutcome(feedUrl: string, outcome: 'invalidUrl' | 'unreachable' | 'notAFeed' | Error) {
+      previews.set(feedUrl, outcome)
+    },
+    holdPreviews: previewAsks.hold,
+    releasePreviews: previewAsks.release,
+    failPreviews: previewAsks.fail,
+    repairPreviews: previewAsks.repair,
+    /** How many times `previewPodcast` has been asked for this feed URL. */
+    previewAskedFor: previewAsks.askedFor,
     /**
      * Lists a show in the public directory, which a search for part of its
      * title finds. The chart of all podcasts lists it too, after those listed
@@ -539,11 +632,21 @@ export function fakeDataApi() {
       directory.push({ ...listing, genre })
       if (feed === 'published') {
         const { title, author, artworkUrl } = listing
-        feeds.set(listing.feedUrl, { title, author, artworkUrl })
+        feeds.set(listing.feedUrl, { title, author, artworkUrl, description: null })
       }
     },
+    /** Every search term asked of the directory, in order. */
+    searchRequests,
     /** Every chart asked for, in order: a genre, or null for the chart of all podcasts. */
     chartRequests,
+    /** How many times `getShowNotes` has been asked for this episode ID. */
+    showNotesAskedFor(episodeId: string) {
+      return showNotesRequests.filter((id) => id === episodeId).length
+    },
+    /** How many times `observeEpisodeStates` has been asked for this podcast ID. */
+    episodeStatesObservedFor(podcastId: string) {
+      return episodeStateObservations.filter((id) => id === podcastId).length
+    },
     /** Charts stop being answered, as if slow on the way, until `releaseCharts`. */
     holdCharts() {
       heldCharts = []
@@ -624,6 +727,7 @@ export function fakeDataApi() {
       return addPodcast(feedUrl, {
         author: null,
         artworkUrl: null,
+        description: null,
         lastFetchedAt: null,
         lastFetchError: null,
         categoryId: null,

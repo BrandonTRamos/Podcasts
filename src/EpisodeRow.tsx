@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { DownloadControl, DownloadedBadge } from './DownloadControl'
 import { formatDate, formatDuration } from './format'
 import { InfoIcon, PauseIcon, PlayIcon } from './Icons'
@@ -79,41 +80,28 @@ export function EpisodeRow({
   return (
     <li className={className}>
       {withArtwork && <Artwork url={artworkUrl} />}
-      <div className="episode-row-main">
-        <EpisodeMeta episode={episode} podcastTitle={podcastTitle} withDuration={false} />
-        <h2>
-          <button type="button" className="plain" onClick={() => onPlay(episode)} disabled={unavailable}>
-            {episode.title}
-          </button>
-        </h2>
-        <div className="episode-line">
-          {isPlaying(episode.id) ? (
-            <button type="button" className="play-circle" onClick={onPause} aria-label={`Pause ${episode.title}`}>
-              <PauseIcon size={16} />
-            </button>
-          ) : (
-            // A second way to the title's action for a pointer or a thumb; the title carries it for everyone else.
-            <button
-              type="button"
-              className="play-circle"
-              tabIndex={-1}
-              aria-hidden="true"
-              onClick={() => onPlay(episode)}
-              disabled={unavailable}
-            >
-              <PlayIcon size={16} />
-            </button>
-          )}
-          <ShowNotesButton episode={episode} onOpen={onOpen} />
-          <ListeningProgress episode={episode} state={state} isNew={isNew} />
-          {state?.queueOrder != null && <span className="episode-queued">Queued</span>}
-          {download.status === 'downloaded' && <DownloadedBadge />}
-        </div>
-        {unavailable && <UnavailableOffline />}
-        {download.status !== 'none' && download.status !== 'downloaded' && (
-          <DownloadControl download={download} onDownload={() => onDownload(episode)} />
-        )}
-      </div>
+      <EpisodeRowMain
+        episode={episode}
+        podcastTitle={podcastTitle}
+        playing={isPlaying(episode.id)}
+        unavailable={unavailable}
+        onTitleClick={() => onPlay(episode)}
+        onPlay={() => onPlay(episode)}
+        onPause={onPause}
+        onOpen={onOpen}
+        lineDetails={
+          <>
+            <ListeningProgress episode={episode} state={state} isNew={isNew} />
+            {state?.queueOrder != null && <span className="episode-queued">Queued</span>}
+            {download.status === 'downloaded' && <DownloadedBadge />}
+          </>
+        }
+        footer={
+          download.status !== 'none' && download.status !== 'downloaded' ? (
+            <DownloadControl download={download} onDownload={() => onDownload(episode)} />
+          ) : undefined
+        }
+      />
       {onSetAdded && (
         <button
           type="button"
@@ -142,6 +130,95 @@ export function EpisodeRow({
         )}
       </MoreActions>
     </li>
+  )
+}
+
+/**
+ * The play/pause circle button beside an episode's show-notes icon: pauses
+ * while playing, and otherwise offers a pointer/thumb target alongside the
+ * episode's title button.
+ */
+export function PlayCircleButton({
+  title,
+  playing,
+  unavailable,
+  onPlay,
+  onPause,
+}: {
+  title: string
+  playing: boolean
+  unavailable: boolean
+  onPlay: () => void
+  onPause: () => void
+}) {
+  if (playing) {
+    return (
+      <button type="button" className="play-circle" onClick={onPause} aria-label={`Pause ${title}`}>
+        <PauseIcon size={16} />
+      </button>
+    )
+  }
+  // A second way to the title's action for a pointer or a thumb; the title carries it for everyone else.
+  return (
+    <button
+      type="button"
+      className="play-circle"
+      tabIndex={-1}
+      aria-hidden="true"
+      onClick={onPlay}
+      disabled={unavailable}
+    >
+      <PlayIcon size={16} />
+    </button>
+  )
+}
+
+/**
+ * The shared core of an episode row: its metadata line, tappable title,
+ * play/pause circle and show-notes button (with caller-supplied trailing line
+ * details), and offline notice (with optional footer below).
+ */
+export function EpisodeRowMain<E extends Episode>({
+  episode,
+  podcastTitle,
+  playing,
+  unavailable,
+  onTitleClick,
+  titleDisabled = unavailable,
+  onPlay,
+  onPause,
+  onOpen,
+  lineDetails,
+  footer,
+}: {
+  episode: E
+  podcastTitle?: string
+  playing: boolean
+  unavailable: boolean
+  onTitleClick: () => void
+  titleDisabled?: boolean
+  onPlay: () => void
+  onPause: () => void
+  onOpen: (episode: E) => void
+  lineDetails?: ReactNode
+  footer?: ReactNode
+}) {
+  return (
+    <div className="episode-row-main">
+      <EpisodeMeta episode={episode} podcastTitle={podcastTitle} withDuration={false} />
+      <h2>
+        <button type="button" className="plain" onClick={onTitleClick} disabled={titleDisabled}>
+          {episode.title}
+        </button>
+      </h2>
+      <div className="episode-line">
+        <PlayCircleButton title={episode.title} playing={playing} unavailable={unavailable} onPlay={onPlay} onPause={onPause} />
+        <ShowNotesButton episode={episode} onOpen={onOpen} />
+        {lineDetails}
+      </div>
+      {unavailable && <UnavailableOffline />}
+      {footer}
+    </div>
   )
 }
 

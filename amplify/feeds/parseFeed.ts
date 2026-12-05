@@ -6,6 +6,7 @@ export interface ParsedPodcast {
   title: string
   author: string | null
   artworkUrl: string | null
+  description: string | null
 }
 
 export interface ParsedEpisode {
@@ -33,6 +34,8 @@ export type TranscriptKind = 'json' | 'webvtt' | 'srt' | 'text'
 
 export interface ParsedFeed {
   podcast: ParsedPodcast
+  /** Whether the feed gave a non-empty `<title>` (false when `podcast.title` fell back to `'Untitled podcast'`). */
+  titled: boolean
   /** In feed order. Items without audio are left out, as are repeats of a GUID. */
   episodes: ParsedEpisode[]
 }
@@ -44,8 +47,9 @@ export interface ParsedFeed {
  * stored episodes gain what is now taken (see `refreshFeeds.ts`).
  *
  * 1: chapters and transcript addresses.
+ * 2: podcast descriptions.
  */
-export const FEED_READER_VERSION = 1
+export const FEED_READER_VERSION = 2
 
 const parser = new XMLParser({
   ignoreAttributes: false,
@@ -69,12 +73,15 @@ export function parseFeed(xml: string): ParsedFeed | null {
   const channel = child(child(document, 'rss'), 'channel')
   if (!isObject(channel)) return null
 
+  const rawTitle = text(channel.title)
   return {
     podcast: {
-      title: text(channel.title) ?? 'Untitled podcast',
+      title: rawTitle ?? 'Untitled podcast',
       author: text(channel['itunes:author']) ?? text(channel.managingEditor),
       artworkUrl: attribute(channel['itunes:image'], 'href') ?? text(child(channel.image, 'url')),
+      description: text(channel.description) ?? text(channel['itunes:summary']),
     },
+    titled: rawTitle !== null,
     episodes: parseItems(channel.item),
   }
 }
