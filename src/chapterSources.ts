@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { parseChapters } from './chapters'
 import { type Chapter, type DataApi, NO_CHAPTERS } from './services'
 
@@ -42,9 +42,17 @@ export function useChapters(
   episodeId: string,
   duration: number | null,
   embedded: Chapter[],
+  preview?: { showNotes: string | null },
 ): Chapter[] {
+  const isPreview = preview !== undefined
+  const previewShowNotes = preview?.showNotes ?? null
+  const previewChapters = useMemo(
+    () => (isPreview ? parseChapters(previewShowNotes) : undefined),
+    [isPreview, previewShowNotes],
+  )
   const [found, setFound] = useState<{ episodeId: string; chapters: FoundChapters } | null>(null)
   useEffect(() => {
+    if (isPreview) return
     let cancelled = false
     const sources: Record<Exclude<ChapterSource, 'embedded'>, () => Promise<Chapter[]>> = {
       published: () => data.getPublishedChapters(episodeId),
@@ -64,7 +72,11 @@ export function useChapters(
     return () => {
       cancelled = true
     }
-  }, [data, episodeId])
-  const answered = found?.episodeId === episodeId ? found.chapters : {}
+  }, [data, episodeId, isPreview])
+  const answered: FoundChapters = isPreview
+    ? { showNotes: previewChapters }
+    : found?.episodeId === episodeId
+      ? found.chapters
+      : {}
   return chaptersInUse({ ...answered, embedded }, duration)
 }
