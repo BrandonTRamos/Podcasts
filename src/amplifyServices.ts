@@ -22,7 +22,7 @@ import {
 // Never the chapters or transcript address: they are secrets. The transcript's kind says whether there is one.
 const episodeFields = ['id', 'podcastId', 'title', 'publishedAt', 'durationSeconds', 'enclosureUrl', 'transcriptKind'] as const
 const stateFields = ['id', 'podcastId', 'positionSeconds', 'played', 'queueOrder', 'addedAt', 'updatedAt'] as const
-const podcastFields = ['id', 'title', 'author', 'artworkUrl', 'lastFetchedAt', 'lastFetchError', 'categoryId', 'libraryOrder', 'favoriteOrder'] as const
+const podcastFields = ['id', 'title', 'author', 'artworkUrl', 'description', 'lastFetchedAt', 'lastFetchError', 'categoryId', 'libraryOrder', 'favoriteOrder'] as const
 const categoryFields = ['id', 'name'] as const
 
 /** Told which of the four calls behind the latest episodes failed, and why. */
@@ -626,6 +626,7 @@ function toPodcast(record: {
   title: string
   author?: string | null
   artworkUrl?: string | null
+  description?: string | null
   lastFetchedAt?: string | null
   lastFetchError?: Podcast['lastFetchError'] | null
   categoryId?: string | null
@@ -637,6 +638,7 @@ function toPodcast(record: {
     title: record.title,
     author: record.author ?? null,
     artworkUrl: record.artworkUrl ?? null,
+    description: record.description ?? null,
     lastFetchedAt: record.lastFetchedAt ?? null,
     lastFetchError: record.lastFetchError ?? null,
     categoryId: record.categoryId ?? null,

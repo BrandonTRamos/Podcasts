@@ -44,6 +44,7 @@ export interface Podcast {
   title: string
   author: string | null
   artworkUrl: string | null
+  description: string | null
   /** When the feed was last fetched in full (ISO 8601); null if never. A check that finds it unchanged leaves this. */
   lastFetchedAt: string | null
   /** Why the latest refresh failed; null if it succeeded. */

@@ -10,6 +10,7 @@ import { Artwork } from './LibraryScreen'
 import { type ListeningStore, useEpisodeStates } from './listening'
 import { useFeedSearch } from './feedSearch'
 import { OlderEpisodes } from './OlderEpisodes'
+import { ShowDescription } from './ShowDescription'
 import type { Category, DataApi, Episode, EpisodeState, FeedError, Podcast } from './services'
 import type { LoadState } from './SignedInApp'
 
@@ -90,6 +91,7 @@ export function PodcastScreen({
             </div>
             <FavoriteToggle podcast={podcast} data={data} />
           </header>
+          <ShowDescription description={podcast.description} />
           <div className="podcast-actions">
             {categories && <CategoryPicker podcast={podcast} categories={categories} data={data} />}
             <Unsubscribe podcastTitle={podcast.title} onUnsubscribe={onUnsubscribe} />

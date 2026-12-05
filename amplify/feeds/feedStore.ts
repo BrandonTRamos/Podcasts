@@ -16,6 +16,7 @@ export interface PodcastRecord {
   title: string
   author: string | null
   artworkUrl: string | null
+  description: string | null
   /** The feed's version as last fetched in full, sent back to ask whether it has changed since. */
   etag: string | null
   lastModified: string | null

@@ -180,6 +180,7 @@ function toPodcast(podcast: Schema['Podcast']['type']): PodcastRecord {
     title: podcast.title,
     author: podcast.author ?? null,
     artworkUrl: podcast.artworkUrl ?? null,
+    description: podcast.description ?? null,
     etag: podcast.etag ?? null,
     lastModified: podcast.lastModified ?? null,
     lastFetchedAt: podcast.lastFetchedAt ?? null,

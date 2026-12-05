@@ -164,7 +164,7 @@ export function fakeDataApi() {
   const changeTimes = new Map<string, string>()
   /** Every listening-state change the backend received, in order. */
   const stateWrites: EpisodeStateChange[] = []
-  const feeds = new Map<string, Pick<Podcast, 'title' | 'author' | 'artworkUrl'> | 'notAFeed' | 'failed'>()
+  const feeds = new Map<string, Pick<Podcast, 'title' | 'author' | 'artworkUrl' | 'description'> | 'notAFeed' | 'failed'>()
   const requests = new Map<string, { feedUrl: string; state: SubscribeRequestState }>()
   /** The public podcast directory's listings. */
   const directory: (Omit<DirectoryPodcast, 'podcastId'> & { genre: DirectoryGenre | null })[] = []
@@ -523,8 +523,8 @@ export function fakeDataApi() {
     /** A second device (another phone or computer) on the same account. */
     anotherDevice: device,
     /** Makes a feed reachable. */
-    publishFeed(feedUrl: string, podcast: Pick<Podcast, 'title'> & Partial<Pick<Podcast, 'author' | 'artworkUrl'>>) {
-      feeds.set(feedUrl, { author: null, artworkUrl: null, ...podcast })
+    publishFeed(feedUrl: string, podcast: Pick<Podcast, 'title'> & Partial<Pick<Podcast, 'author' | 'artworkUrl' | 'description'>>) {
+      feeds.set(feedUrl, { author: null, artworkUrl: null, description: null, ...podcast })
     },
     /**
      * Lists a show in the public directory, which a search for part of its
@@ -539,7 +539,7 @@ export function fakeDataApi() {
       directory.push({ ...listing, genre })
       if (feed === 'published') {
         const { title, author, artworkUrl } = listing
-        feeds.set(listing.feedUrl, { title, author, artworkUrl })
+        feeds.set(listing.feedUrl, { title, author, artworkUrl, description: null })
       }
     },
     /** Every chart asked for, in order: a genre, or null for the chart of all podcasts. */
@@ -624,6 +624,7 @@ export function fakeDataApi() {
       return addPodcast(feedUrl, {
         author: null,
         artworkUrl: null,
+        description: null,
         lastFetchedAt: null,
         lastFetchError: null,
         categoryId: null,

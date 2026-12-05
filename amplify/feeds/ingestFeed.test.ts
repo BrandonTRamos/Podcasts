@@ -18,11 +18,12 @@ describe('the background step of subscribing', () => {
         title: 'The Example Show',
         author: 'Example Media',
         artworkUrl: 'https://cdn.example.com/show/artwork.jpg',
+        description: 'A show used in tests.',
         etag: null,
         lastModified: null,
         lastFetchedAt: '2026-11-14T09:00:00.000Z',
         lastFetchError: null,
-        feedReaderVersion: 1,
+        feedReaderVersion: 2,
       },
     ])
     expect(request).toMatchObject({ status: 'subscribed', podcastId: data.podcasts()[0].id })

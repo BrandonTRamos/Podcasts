@@ -24,6 +24,7 @@ const schema = a
         title: a.string().required(),
         author: a.string(),
         artworkUrl: a.string(),
+        description: a.string(),
         // The feed's version as last fetched in full, sent back with each refresh
         // to ask whether it has changed (a conditional GET).
         etag: a.string(),

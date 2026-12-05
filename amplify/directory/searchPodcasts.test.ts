@@ -50,6 +50,7 @@ describe('the searchPodcasts query', () => {
       title: 'Rome Daily',
       author: null,
       artworkUrl: null,
+      description: null,
       etag: null,
       lastModified: null,
       lastFetchedAt: null,
