@@ -32,6 +32,7 @@ export function PodcastScreen({
   onSelectView,
   searchTerm,
   onSearchTermChange,
+  backLabel = 'Library',
   onBack,
   onUnsubscribe,
   ...actions
@@ -49,6 +50,8 @@ export function PodcastScreen({
   /** What the listener is searching its episodes for; empty for nothing. Kept by the app, so it outlasts a visit to an episode. */
   searchTerm: string
   onSearchTermChange: (term: string) => void
+  /** Where going back leads, as the back button shows it. */
+  backLabel?: 'Library' | 'Search'
   onBack: () => void
   /** Removes the podcast from the library. Rejects if that failed. */
   onUnsubscribe: () => Promise<void>
@@ -76,9 +79,14 @@ export function PodcastScreen({
   return (
     <main className="podcast">
       <nav>
-        <button type="button" className="back" onClick={onBack} aria-label="Back to library">
+        <button
+          type="button"
+          className="back"
+          onClick={onBack}
+          aria-label={backLabel === 'Library' ? 'Back to library' : `Back to ${backLabel}`}
+        >
           <ChevronLeftIcon size={18} />
-          <span>Library</span>
+          <span>{backLabel}</span>
         </button>
       </nav>
       {podcast ? (

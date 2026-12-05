@@ -120,7 +120,8 @@ describe('searching for a podcast', () => {
     await search(user, 'rome')
     await results()
 
-    await user.click(within(result('The History of Rome')).getByRole('button', { name: 'Open' }))
+    expect(within(result('The History of Rome')).queryByRole('button', { name: 'Open' })).not.toBeInTheDocument()
+    await user.click(result('The History of Rome'))
 
     expect(await screen.findByRole('heading', { name: 'The History of Rome', level: 1 })).toBeInTheDocument()
   })
@@ -328,7 +329,7 @@ describe('browsing the directory’s top shows', () => {
     await chart('Top shows in Comedy')
 
     expect(result('Giggles')).toHaveTextContent('Subscribed')
-    expect(within(result('Giggles')).getByRole('button', { name: 'Open' })).toBeInTheDocument()
+    expect(within(result('Giggles')).queryByRole('button', { name: 'Open' })).not.toBeInTheDocument()
     await user.click(within(result('Laughs')).getByRole('button', { name: 'Subscribe' }))
     expect(result('Laughs')).toHaveTextContent('Subscribing…')
     act(() => data.finishSubscribing())

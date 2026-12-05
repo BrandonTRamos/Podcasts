@@ -152,6 +152,9 @@ export function fakeDataApi() {
   /** Asks for published chapters: failing as when the backend can't fetch the chapters file (unavailable). */
   const publishedChaptersAsks = episodeFileAsks('The chapters file could not be fetched')
   const showNotesAsks = heldAsks()
+  const showNotesRequests: string[] = []
+  /** Every podcast ID whose episode states were observed, in order. */
+  const episodeStateObservations: string[] = []
   /** Each episode's transcript, by ID, as the backend reads it: absent when its feed points to none. */
   const transcripts = new Map<string, Cue[]>()
   /** Asks for transcripts: failing as when the backend can't fetch one (unavailable). */
@@ -174,6 +177,8 @@ export function fakeDataApi() {
   /** The public podcast directory's listings. */
   const directory: (Omit<DirectoryPodcast, 'podcastId'> & { genre: DirectoryGenre | null })[] = []
   let directoryBroken = false
+  /** Every search term asked of the directory, in order. */
+  const searchRequests: string[] = []
   /** Every chart asked for, in order: a genre, or null for the chart of all podcasts. */
   const chartRequests: (DirectoryGenre | null)[] = []
   /** The charts asked for and not yet answered, while they are held. */
@@ -370,6 +375,7 @@ export function fakeDataApi() {
       },
       async getShowNotes(episodeId) {
         reach(connection)
+        showNotesRequests.push(episodeId)
         await showNotesAsks.answered()
         return showNotes.get(episodeId) ?? null
       },
@@ -415,6 +421,7 @@ export function fakeDataApi() {
       },
       async searchPodcasts(term): Promise<PodcastSearch> {
         reach(connection)
+        searchRequests.push(term)
         if (directoryBroken) return { outcome: 'directoryUnavailable' }
         const wanted = term.trim().toLowerCase()
         return { outcome: 'found', podcasts: listed((listing) => wanted !== '' && listing.title.toLowerCase().includes(wanted)) }
@@ -478,6 +485,7 @@ export function fakeDataApi() {
         return listen(connection, listenersFor(requestListeners, requestId), observer, () => requests.get(requestId)!.state)
       },
       observeEpisodeStates(podcastId, observer) {
+        episodeStateObservations.push(podcastId)
         return listen(connection, listenersFor(stateListeners, podcastId), observer, () => statesOf(podcastId))
       },
       async saveEpisodeState(episodeId, podcastId, change, changedAt) {
@@ -623,8 +631,18 @@ export function fakeDataApi() {
         feeds.set(listing.feedUrl, { title, author, artworkUrl, description: null })
       }
     },
+    /** Every search term asked of the directory, in order. */
+    searchRequests,
     /** Every chart asked for, in order: a genre, or null for the chart of all podcasts. */
     chartRequests,
+    /** How many times `getShowNotes` has been asked for this episode ID. */
+    showNotesAskedFor(episodeId: string) {
+      return showNotesRequests.filter((id) => id === episodeId).length
+    },
+    /** How many times `observeEpisodeStates` has been asked for this podcast ID. */
+    episodeStatesObservedFor(podcastId: string) {
+      return episodeStateObservations.filter((id) => id === podcastId).length
+    },
     /** Charts stop being answered, as if slow on the way, until `releaseCharts`. */
     holdCharts() {
       heldCharts = []

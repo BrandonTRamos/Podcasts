@@ -4,21 +4,21 @@
 
 **Blocked by:** 01, 02
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Read first:** `.scratch/tincan-podcast-preview/spec.md` (Implementation Decisions); `src/SearchScreen.tsx`, `src/PodcastScreen.tsx`, `src/EpisodeScreen.tsx`, `src/SignedInApp.tsx`, `src/Search.test.tsx`, and `CONTEXT.md`.
 
-- [ ] Search state (`term`, `genre`, active listing/results, and `subscribedByFeedUrl`) is lifted so navigating from Search to a preview, a subscribed podcast, or an episode—and pressing Back—preserves the query/genre and results without re-fetching
-- [ ] Tapping anywhere on an unsubscribed Search result card (outside its `Subscribe` button) opens `PreviewScreen`; tapping `Subscribe` still subscribes directly without opening preview; no nested `<button>` elements
-- [ ] Tapping anywhere on an already-subscribed Search result card opens its `PodcastScreen`; the separate `Open` button is removed and replaced by the `Subscribed` label
-- [ ] `PodcastScreen` opened from Search displays `← Search` as its back button, returns to Search when pressed, and keeps the `Search` tab highlighted in `TabBar`
-- [ ] `PreviewScreen` renders artwork, title, author, and `Subscribe` button immediately from the Search directory result while `data.previewPodcast(result.feedUrl)` loads
-- [ ] Once loaded, `PreviewScreen` shows the clamped sanitised `ShowDescription` (when present) and the newest 25 episodes (`date`, `title`, `duration`, and info button to open read-only show notes), with no Add button, MoreActions menu, episode search, or Recently Added tab
-- [ ] Loading, empty (`No episodes yet.`), offline, `unreachable`, `invalidUrl`, and `notAFeed` states show clear status/alert messages, with a `Retry` button on failures that re-fetches
-- [ ] Tapping an episode's info button on `PreviewScreen` opens `EpisodeScreen` using the preview episode's in-memory `showNotes` directly (no `data.getShowNotes` call, no `useEpisodeStates` wait, no Download control, no Transcript pill), with Back returning to `PreviewScreen`
-- [ ] Tapping `Subscribe` on `PreviewScreen` subscribes via `useSubscribe(data)`; on `subscribed` or `alreadySubscribed`, `subscribedByFeedUrl` records `feedUrl → podcastId` and the screen transitions in place to `PodcastScreen` (whose Back button still returns to Search, where the card now shows `Subscribed`)
-- [ ] `PullToRefresh` is disabled on `PreviewScreen`; `VIEW_KEY` falls back to `{ name: 'search' }` if the app is hidden while on `PreviewScreen` or a preview episode's screen (never writing preview data to `DeviceStorage`)
-- [ ] `CONTEXT.md` gains **Podcast preview** and **Preview episode** under Language, matching the spec
-- [ ] Tests drive the full app over fake `DataApi` covering Search card taps, preserved Search state on Back, newly-subscribed state reflected on Back, immediate directory header + feed loading, cached revisit (single `previewPodcast` call), failure + Retry, clamped description, read-only preview episode show notes, and in-place transition on subscribe from preview
-- [ ] Existing Search tests are updated only where the `Open` button removal applies; all other suites pass unchanged
-- [ ] `npm run check` is green
+- [x] Search state (`term`, `genre`, active listing/results, and `subscribedByFeedUrl`) is lifted so navigating from Search to a preview, a subscribed podcast, or an episode—and pressing Back—preserves the query/genre and results without re-fetching
+- [x] Tapping anywhere on an unsubscribed Search result card (outside its `Subscribe` button) opens `PreviewScreen`; tapping `Subscribe` still subscribes directly without opening preview; no nested `<button>` elements
+- [x] Tapping anywhere on an already-subscribed Search result card opens its `PodcastScreen`; the separate `Open` button is removed and replaced by the `Subscribed` label
+- [x] `PodcastScreen` opened from Search displays `← Search` as its back button, returns to Search when pressed, and keeps the `Search` tab highlighted in `TabBar`
+- [x] `PreviewScreen` renders artwork, title, author, and `Subscribe` button immediately from the Search directory result while `data.previewPodcast(result.feedUrl)` loads
+- [x] Once loaded, `PreviewScreen` shows the clamped sanitised `ShowDescription` (when present) and the newest 25 episodes (`date`, `title`, `duration`, and info button to open read-only show notes), with no Add button, MoreActions menu, episode search, or Recently Added tab
+- [x] Loading, empty (`No episodes yet.`), offline, `unreachable`, `invalidUrl`, and `notAFeed` states show clear status/alert messages, with a `Retry` button on failures that re-fetches
+- [x] Tapping an episode's info button on `PreviewScreen` opens `EpisodeScreen` using the preview episode's in-memory `showNotes` directly (no `data.getShowNotes` call, no `useEpisodeStates` wait, no Download control, no Transcript pill), with Back returning to `PreviewScreen`
+- [x] Tapping `Subscribe` on `PreviewScreen` subscribes via `useSubscribe(data)`; on `subscribed` or `alreadySubscribed`, `subscribedByFeedUrl` records `feedUrl → podcastId` and the screen transitions in place to `PodcastScreen` (whose Back button still returns to Search, where the card now shows `Subscribed`)
+- [x] `PullToRefresh` is disabled on `PreviewScreen`; `VIEW_KEY` falls back to `{ name: 'search' }` if the app is hidden while on `PreviewScreen` or a preview episode's screen (never writing preview data to `DeviceStorage`)
+- [x] `CONTEXT.md` gains **Podcast preview** and **Preview episode** under Language, matching the spec
+- [x] Tests drive the full app over fake `DataApi` covering Search card taps, preserved Search state on Back, newly-subscribed state reflected on Back, immediate directory header + feed loading, cached revisit (single `previewPodcast` call), failure + Retry, clamped description, read-only preview episode show notes, and in-place transition on subscribe from preview
+- [x] Existing Search tests are updated only where the `Open` button removal applies; all other suites pass unchanged
+- [x] `npm run check` is green

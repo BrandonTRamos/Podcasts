@@ -59,3 +59,11 @@ _Avoid_: Caption, segment, line
 
 **Passage**:
 One piece of a **Transcript** as its file gives it, before passages are joined into **Cues**: a caption, a segment or a paragraph.
+
+### Preview
+
+**Podcast preview**:
+A read-only view of an unsubscribed podcast fetched live from its public RSS feed, showing its description and recent episodes without adding it to the library.
+
+**Preview episode**:
+An episode listed in a **Podcast preview**. It can be read and streamed ephemerally, but has no stored **Listening state**, queue entry, download, published chapters, or transcript.
