@@ -35,6 +35,7 @@ export function NowPlayingScreen({
   onClose,
   onOpenShowNotes,
   onOpenQueue,
+  preview,
 }: {
   /** Where the episode's chapters come from: its published chapters and its show notes. */
   data: Pick<DataApi, 'getShowNotes' | 'getPublishedChapters'>
@@ -46,6 +47,8 @@ export function NowPlayingScreen({
   /** Opens the screen of the episode playing, with its show notes. */
   onOpenShowNotes: () => void
   onOpenQueue: () => void
+  /** Present for a preview episode: uses in-memory show notes for chapters and skips backend lookups. */
+  preview?: { showNotes: string | null }
 }) {
   const { episode, position, duration, failed } = state
   // The slider stays out of the way until the speed shown is tapped.
@@ -54,7 +57,7 @@ export function NowPlayingScreen({
   const [choosingSkip, setChoosingSkip] = useState<SkipDirection | null>(null)
   const holdBack = useLongPress(() => setChoosingSkip('back'))
   const holdForward = useLongPress(() => setChoosingSkip('forward'))
-  const chapters = useChapters(data, episode.id, duration, state.embeddedChapters)
+  const chapters = useChapters(data, episode.id, duration, state.embeddedChapters, preview)
   // The chapter's title opens the list of chapters, and has focus back once it closes.
   const [chapterListOpen, setChapterListOpen] = useState(false)
   const chapterListButton = useRef<HTMLButtonElement>(null)

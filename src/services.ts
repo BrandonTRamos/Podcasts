@@ -491,6 +491,8 @@ export interface PlayableEpisode {
   artworkUrl: string | null
   /** As the episode's own (`Episode.hasTranscript`), so its screen opened from now playing offers it. */
   hasTranscript?: boolean
+  /** True for an ephemeral preview episode from an unsubscribed podcast. */
+  preview?: true
 }
 
 export interface LoadedState {

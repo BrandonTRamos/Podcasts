@@ -1,5 +1,5 @@
 import { readJson, writeJson } from './localCopy'
-import type { DeviceStorage, Player } from './services'
+import { type DeviceStorage, isPreviewEpisode, isPreviewPodcast, type Player } from './services'
 
 /** While an episode plays, its place is kept on the device this often. */
 export const KEEP_PLACE_MS = 5_000
@@ -29,7 +29,7 @@ export function keepPlace(player: Pick<Player, 'getState' | 'subscribe'>, storag
   let keptAt = 0
   return player.subscribe(() => {
     const state = player.getState()
-    if (!state.episode || !state.playing || state.failed) {
+    if (!state.episode || !state.playing || state.failed || isPreviewEpisode(state.episode)) {
       playing = null
       return
     }
@@ -67,6 +67,7 @@ export function keptPlace(storage: DeviceStorage): KeptPlace | undefined {
     place !== null &&
     typeof place.episodeId === 'string' &&
     typeof place.podcastId === 'string' &&
+    !isPreviewPodcast(place.podcastId) &&
     typeof place.positionSeconds === 'number' &&
     Number.isFinite(place.positionSeconds) &&
     place.positionSeconds >= 0 &&

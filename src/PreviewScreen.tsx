@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { EpisodeMeta, ShowNotesButton } from './EpisodeRow'
+import { EpisodeMeta, ShowNotesButton, UnavailableOffline } from './EpisodeRow'
 import { formatDuration } from './format'
-import { ChevronLeftIcon } from './Icons'
+import { ChevronLeftIcon, PauseIcon, PlayIcon } from './Icons'
 import { Artwork } from './LibraryScreen'
 import { directorySubscribeErrors } from './podcastSearch'
 import type { DataApi, DirectoryPodcast, PodcastPreview, PreviewEpisode } from './services'
@@ -25,6 +25,11 @@ const previewFailureMessages: Record<PreviewFailure, string> = {
   notAFeed: 'The directory gave this show a feed that doesn’t work.',
 }
 
+export interface PreviewEpisodeContext {
+  podcastTitle: string
+  artworkUrl: string | null
+}
+
 /**
  * A read-only view of an unsubscribed podcast fetched live from its public RSS
  * feed. Shows the directory's artwork, title, author, and Subscribe button
@@ -38,13 +43,19 @@ export function PreviewScreen({
   onBack,
   onSubscribed,
   onOpenEpisode,
+  onPlayEpisode,
+  onPause,
+  isPlaying,
 }: {
   data: Pick<DataApi, 'previewPodcast' | 'subscribeToFeed' | 'observeSubscribeRequest'>
   podcast: DirectoryPodcast
   online: boolean
   onBack: () => void
   onSubscribed: (feedUrl: string, podcastId: string) => void
-  onOpenEpisode: (episode: PreviewEpisode, podcastTitle: string) => void
+  onOpenEpisode: (episode: PreviewEpisode, context: PreviewEpisodeContext) => void
+  onPlayEpisode: (episode: PreviewEpisode, context: PreviewEpisodeContext) => void
+  onPause: () => void
+  isPlaying: (episodeId: string) => boolean
 }) {
   const [settled, setSettled] = useState<{
     feedUrl: string
@@ -107,6 +118,7 @@ export function PreviewScreen({
   const author = loaded?.author || podcast.author
   const artworkUrl = loaded?.artworkUrl || podcast.artworkUrl
   const episodes = loaded ? loaded.episodes.slice(0, PREVIEW_EPISODE_LIMIT) : null
+  const unavailable = !online
 
   return (
     <main className="podcast preview">
@@ -152,18 +164,48 @@ export function PreviewScreen({
         ) : (
           <div className="tray">
             <ol className="episodes" aria-label="Episodes">
-              {episodes.map((episode) => (
-                <li key={episode.id} className="episode-row preview-episode-row">
-                  <div className="episode-row-main">
-                    <EpisodeMeta episode={episode} withDuration={false} />
-                    <h2>{episode.title}</h2>
-                    <div className="episode-line">
-                      <ShowNotesButton episode={episode} onOpen={(ep) => onOpenEpisode(ep, title)} />
-                      {episode.durationSeconds !== null && <span>{formatDuration(episode.durationSeconds)}</span>}
+              {episodes.map((episode) => {
+                const context: PreviewEpisodeContext = { podcastTitle: title, artworkUrl }
+                return (
+                  <li key={episode.id} className="episode-row preview-episode-row">
+                    <div className="episode-row-main">
+                      <EpisodeMeta episode={episode} withDuration={false} />
+                      <h2>
+                        <button
+                          type="button"
+                          className="plain"
+                          onClick={() => onPlayEpisode(episode, context)}
+                          disabled={unavailable}
+                        >
+                          {episode.title}
+                        </button>
+                      </h2>
+                      <div className="episode-line">
+                        {isPlaying(episode.id) ? (
+                          <button type="button" className="play-circle" onClick={onPause} aria-label={`Pause ${episode.title}`}>
+                            <PauseIcon size={16} />
+                          </button>
+                        ) : (
+                          // A second way to the title's action for a pointer or a thumb; the title carries it for everyone else.
+                          <button
+                            type="button"
+                            className="play-circle"
+                            tabIndex={-1}
+                            aria-hidden="true"
+                            onClick={() => onPlayEpisode(episode, context)}
+                            disabled={unavailable}
+                          >
+                            <PlayIcon size={16} />
+                          </button>
+                        )}
+                        <ShowNotesButton episode={episode} onOpen={(ep) => onOpenEpisode(ep, context)} />
+                        {episode.durationSeconds !== null && <span>{formatDuration(episode.durationSeconds)}</span>}
+                      </div>
+                      {unavailable && <UnavailableOffline />}
                     </div>
-                  </div>
-                </li>
-              ))}
+                  </li>
+                )
+              })}
             </ol>
           </div>
         ))}

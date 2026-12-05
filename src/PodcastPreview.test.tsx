@@ -424,10 +424,10 @@ describe('read-only preview episode show notes', () => {
     expect(data.showNotesAskedFor(ep1.id)).toBe(0)
     expect(data.episodeStatesObservedFor(ep1.podcastId)).toBe(0)
 
-    // No Download control, no Transcript pill, and read-only (no Play button in Ticket 03).
+    // No Download control and no Transcript pill; Play button is enabled for ephemeral playback.
     expect(screen.queryByRole('button', { name: 'Download' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Transcript' })).not.toBeInTheDocument()
-    expect(within(screen.getByRole('main')).queryByRole('button', { name: 'Play' })).not.toBeInTheDocument()
+    expect(within(screen.getByRole('main')).getByRole('button', { name: 'Play' })).toBeEnabled()
 
     // Back returns to PreviewScreen without re-fetching, and Back again returns to preserved Search.
     await user.click(screen.getByRole('button', { name: 'Back to The History of Rome' }))
