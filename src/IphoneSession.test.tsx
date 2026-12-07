@@ -1,5 +1,5 @@
 import { Amplify } from 'aws-amplify'
-import { fetchAuthSession, getCurrentUser, signIn as amplifySignIn } from 'aws-amplify/auth'
+import { fetchAuthSession, getCurrentUser } from 'aws-amplify/auth'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -128,16 +128,6 @@ async function expectSignedOutForGood(native: FakeNativeBridge, app: ReturnType<
   expect(inKeychain(next) ?? {}).toEqual({})
 }
 
-/** Signs in as the builds before this one did, with the tokens in web storage. Returns them. */
-async function signedInBefore() {
-  Amplify.configure(fakeOutputs)
-  await amplifySignIn({ username: owner.email, password: owner.password })
-  localStorage.setItem('tincan.example', 'kept')
-  const tokens = inWebStorage()
-  expect(Object.keys(tokens).length).toBeGreaterThanOrEqual(5)
-  return tokens
-}
-
 /** The app is open, and signed in. */
 async function expectSignedIn(app: ReturnType<typeof launch>) {
   await appOpen()
@@ -163,6 +153,19 @@ describe('once signed in', () => {
       status: 'signedIn',
       user: { email: owner.email },
     })
+  })
+
+  it('reads an item still marked as a copy from web storage like any other, whatever web storage holds', async () => {
+    const native = await signedIn()
+    const tokens = inKeychain(native)!
+    native.tokens.item = JSON.stringify({ version: 1, tokens, copied: true })
+    // As an earlier build could have left it.
+    for (const key of Object.keys(tokens)) if (key.endsWith('.refreshToken')) localStorage.setItem(key, 'other-refresh')
+
+    const app = launch(native)
+
+    await expectSignedIn(app)
+    expect(inKeychain(native)).toEqual(tokens)
   })
 })
 
@@ -248,246 +251,6 @@ describe('when the keychain can’t be read', () => {
     expect(signInScreen()).not.toBeInTheDocument()
     await waitFor(async () => expect((await app.services.auth.storedSession()).status).toBe('signedIn'))
   }, 20_000)
-})
-
-describe('the tokens that earlier builds kept in web storage', () => {
-  it('are moved to the keychain, and nothing else is', async () => {
-    const before = await signedInBefore()
-    const native = new FakeNativeBridge()
-
-    const app = launch(native)
-
-    await expectSignedIn(app)
-    await waitFor(() => expect(inWebStorage()).toEqual({}))
-    expect(inKeychain(native)).toEqual(before)
-    expect(logged(app, 'sign-in moved to the keychain')).toBe(1)
-    expect(localStorage.getItem('tincan.example')).toBe('kept')
-    app.unmount()
-    await expectSignedIn(launch(native.endApp()))
-  })
-
-  it('are removed only once the copy has been read back and is the same', async () => {
-    const before = await signedInBefore()
-    const native = new FakeNativeBridge()
-    let answer!: () => void
-    native.tokens.afterWrite = () => {
-      native.tokens.insteadOfRead = async () => {
-        await new Promise<void>((resolve) => (answer = resolve))
-        return { found: true, item: native.tokens.item! }
-      }
-    }
-
-    await expectSignedIn(launch(native))
-    await settle()
-    expect(inKeychain(native)).toEqual(before)
-    expect(inWebStorage()).toEqual(before)
-
-    answer()
-    await waitFor(() => expect(inWebStorage()).toEqual({}))
-  })
-
-  const cutOffs: Record<string, (native: FakeNativeBridge) => void> = {
-    'before the keychain is read': (native) => {
-      native.tokens.insteadOfRead = () => new Promise(() => {})
-    },
-    'just after the copy is written': (native) => {
-      native.tokens.afterWrite = () => native.endPage()
-    },
-    'as the copy is read back': (native) => {
-      native.tokens.afterWrite = () => {
-        native.tokens.insteadOfRead = () => new Promise(() => {})
-      }
-    },
-    'with only some removed from web storage': () => {
-      const remove = Storage.prototype.removeItem
-      let removed = 0
-      vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(function (this: Storage, key) {
-        if (key.startsWith('Cognito') && ++removed > 2) throw new Error('The app has ended')
-        remove.call(this, key)
-      })
-    },
-  }
-  for (const [when, cutOff] of Object.entries(cutOffs)) {
-    it(`are all moved by the next launch if the app ends ${when}`, async () => {
-      const before = await signedInBefore()
-      const native = new FakeNativeBridge()
-      cutOff(native)
-      const { unmount } = launch(native)
-      await settle()
-      unmount()
-      const next = native.endApp()
-      vi.restoreAllMocks()
-      expect({ ...inKeychain(next), ...inWebStorage() }).toEqual(before)
-
-      const app = launch(next)
-
-      await expectSignedIn(app)
-      await waitFor(() => expect(inWebStorage()).toEqual({}))
-      expect(inKeychain(next)).toEqual(before)
-    })
-  }
-
-  const failures: Record<string, (native: FakeNativeBridge) => void> = {
-    'can’t be written': (native) => {
-      native.tokens.unwritable = true
-    },
-    'can’t be read back': (native) => {
-      native.tokens.afterWrite = () => {
-        native.tokens.unreadable = true
-      }
-    },
-    'isn’t there when it is read back': (native) => {
-      native.tokens.afterWrite = () => {
-        native.tokens.item = null
-      }
-    },
-    'is different when it is read back': (native) => {
-      native.tokens.afterWrite = () => {
-        native.tokens.item = native.tokens.item!.replaceAll('fake-', 'other-')
-      }
-    },
-  }
-  for (const [what, fail] of Object.entries(failures)) {
-    it(`stay there, and are used, if the copy ${what}, and are moved by the next launch`, async () => {
-      const before = await signedInBefore()
-      const native = new FakeNativeBridge()
-      fail(native)
-
-      const app = launch(native)
-      await expectSignedIn(app)
-      await settle()
-      expect(inWebStorage()).toEqual(before)
-      expect(logged(app, 'sign-in not moved to the keychain')).toBe(1)
-      app.unmount()
-
-      const next = native.endApp()
-      Object.assign(next.tokens, { unwritable: false, unreadable: false })
-      await expectSignedIn(launch(next))
-      await waitFor(() => expect(inWebStorage()).toEqual({}))
-      expect(inKeychain(next)).toEqual(before)
-    })
-  }
-
-  it('are moved once the listener comes back, if the keychain can then be written to', async () => {
-    const before = await signedInBefore()
-    const native = new FakeNativeBridge()
-    native.tokens.unwritable = true
-    await expectSignedIn(launch(native))
-    await settle()
-
-    native.tokens.unwritable = false
-    await comeBack()
-
-    await waitFor(() => expect(inWebStorage()).toEqual({}))
-    expect(inKeychain(native)).toEqual(before)
-  })
-
-  it('never replace those in the keychain, and are removed', async () => {
-    await signedInBefore()
-    const old = inWebStorage()
-    localStorage.clear()
-    const native = await signedIn()
-    await settle()
-    const newer = inKeychain(native)
-    Object.entries(old).forEach(([key, token]) => localStorage.setItem(key, token))
-
-    const app = launch(native)
-
-    await expectSignedIn(app)
-    await waitFor(() => expect(inWebStorage()).toEqual({}))
-    expect(inKeychain(native)).toEqual(newer)
-  })
-
-  it('never replace those renewed since they were moved, if they couldn’t be removed', async () => {
-    const before = await signedInBefore()
-    const native = new FakeNativeBridge()
-    const remove = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation((key) => {
-      if (key.startsWith('Cognito')) throw new Error('Not removed')
-    })
-    const app = launch(native)
-    await expectSignedIn(app)
-    await settle()
-    expect(inWebStorage()).toEqual(before)
-    await act(() => fetchAuthSession({ forceRefresh: true }))
-    await settle()
-    const renewed = inKeychain(native)
-    expect(renewed).not.toEqual(before)
-    app.unmount()
-    remove.mockRestore()
-
-    const next = native.endApp()
-    await expectSignedIn(launch(next))
-    await waitFor(() => expect(inWebStorage()).toEqual({}))
-    expect(inKeychain(next)).toEqual(renewed)
-  })
-
-  it('are copied again if a build from before the keychain has changed them since, with the copy never used', async () => {
-    await signedInBefore()
-    const native = new FakeNativeBridge()
-    native.tokens.afterWrite = () => native.endPage()
-    launch(native).unmount()
-    await settle()
-    expect(inKeychain(native)).not.toBeNull()
-    localStorage.clear()
-    const newer = await signedInBefore()
-
-    const next = native.endApp()
-    await expectSignedIn(launch(next))
-
-    await waitFor(() => expect(inWebStorage()).toEqual({}))
-    expect(inKeychain(next)).toEqual(newer)
-  })
-
-  it('make way for a new sign-in, if they couldn’t be moved and their session is over', async () => {
-    cognito.tokenSeconds = -60
-    await signedInBefore()
-    cognito.tokenSeconds = 3600
-    cognito.sessionOver = true
-    const native = new FakeNativeBridge()
-    native.tokens.unwritable = true
-    const app = launch(native)
-    await screen.findByLabelText('Password')
-    await settle()
-    native.tokens.unwritable = false
-    cognito.sessionOver = false
-
-    await signIn(app.user)
-    await appOpen()
-
-    expect(native.tokens.written.join()).not.toContain('fake-refresh-1')
-    expect(JSON.stringify(inKeychain(native))).toContain('fake-refresh-2')
-    expect(inWebStorage()).toEqual({})
-  })
-
-  it('are left alone while the keychain can’t be read', async () => {
-    const before = await signedInBefore()
-    const native = new FakeNativeBridge()
-    native.tokens.unreadable = true
-
-    launch(native)
-    await appOpen()
-    await comeBack()
-
-    expect(inWebStorage()).toEqual(before)
-    expect(native.tokens.writes).toBe(0)
-  })
-
-  it('are used as they are if web storage can be read only later', async () => {
-    await signedInBefore()
-    const native = new FakeNativeBridge()
-    const get = vi.spyOn(Storage.prototype, 'key').mockImplementation(() => {
-      throw new Error('Not read')
-    })
-    const app = launch(native)
-    await appOpen()
-    expect(await app.services.auth.storedSession()).toEqual({ status: 'unconfirmed' })
-
-    get.mockRestore()
-    await comeBack()
-
-    await expectSignedIn(app)
-    expect(inKeychain(native)).not.toBeNull()
-  })
 })
 
 describe('renewing the session', () => {
@@ -594,55 +357,14 @@ describe('signing out', () => {
     await expectSignedOutForGood(native, app)
   })
 
-  it('is never undone by tokens left in web storage', async () => {
-    const left = await signedInBefore()
-    localStorage.clear()
-    const { native, app } = await running()
-    await signOut(app.user)
-    await screen.findByLabelText('Password')
-    app.unmount()
-    Object.entries(left).forEach(([key, token]) => localStorage.setItem(key, token))
-
-    const relaunched = launch(native.endApp())
-
-    expect(await screen.findByLabelText('Password')).toBeInTheDocument()
-    await waitFor(() => expect(inWebStorage()).toEqual({}))
-    await expectSignedOutForGood(native, relaunched)
-  })
-
   it('is done on the phone even if the app ends while Cognito is being told', async () => {
-    await signedInBefore()
-    const native = new FakeNativeBridge()
-    native.tokens.unwritable = true
-    const app = launch(native)
-    await expectSignedIn(app)
-    native.tokens.unwritable = false
+    const { native, app } = await running()
     const revoking = cognito.hold('RevokeToken')
 
     await signOut(app.user)
 
     await waitFor(() => expect(revoking.waiting()).toBe(1))
     await expectSignedOutForGood(native, app)
-  })
-
-  it('is finished by the next launch if the app ends with the keychain emptied, and not web storage', async () => {
-    const before = await signedInBefore()
-    const native = new FakeNativeBridge()
-    native.tokens.unwritable = true
-    const app = launch(native)
-    await expectSignedIn(app)
-    native.tokens.unwritable = false
-    native.tokens.afterWrite = () => native.endPage()
-
-    await signOut(app.user)
-    await settle()
-    expect(inKeychain(native)).toEqual({})
-    expect(inWebStorage()).toEqual(before)
-    app.unmount()
-
-    const relaunched = launch(native.endApp())
-    expect(await screen.findByLabelText('Password')).toBeInTheDocument()
-    await expectSignedOutForGood(native, relaunched)
   })
 
   const failures: Record<string, (native: FakeNativeBridge) => void> = {
@@ -681,21 +403,15 @@ describe('signing out', () => {
     })
   }
 
-  it('says that it hasn’t been done if web storage still has them', async () => {
-    const before = await signedInBefore()
-    const native = new FakeNativeBridge()
-    native.tokens.unwritable = true
-    const app = launch(native)
-    await expectSignedIn(app)
-    await settle()
-    native.tokens.unwritable = false
-    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {})
+  it('never puts back what it did remove, though it says that it hasn’t been done', async () => {
+    const { native, app } = await running()
+    native.tokens.unreadable = true
 
     await signOut(app.user)
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t sign out')
-    expect(inWebStorage()).toEqual(before)
     expect(inKeychain(native)).toEqual({})
+    native.tokens.unreadable = false
     // What was removed is never put back, though the listener hasn't tried again.
     await comeBack()
     await act(() => fetchAuthSession({ forceRefresh: true }))
@@ -732,11 +448,11 @@ describe('signing out', () => {
     await expectSignedOutForGood(native, app)
   })
 
-  it('works if the keychain can’t be written to, when it has nothing and only web storage has them', async () => {
-    await signedInBefore()
+  it('works if the keychain can’t be written to, when it has nothing', async () => {
     const native = new FakeNativeBridge()
     native.tokens.unwritable = true
     const app = launch(native)
+    await signIn(app.user)
     await expectSignedIn(app)
 
     await signOut(app.user)
