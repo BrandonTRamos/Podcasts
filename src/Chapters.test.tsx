@@ -1,9 +1,10 @@
-import { act, render, screen, within } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from './App'
 import { chapterIndexAt, nextChapterStart, parseChapters, previousChapterStart } from './chapters'
-import { FakeAudio, fakeAuth, fakeDataApi, fakeWebServices } from './test/fakes'
+import { fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
+import { failFile, loadLength, playback, playTo } from './test/nativePlayback'
 import { openLibrary } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
@@ -33,43 +34,43 @@ async function playWithNotes(
   data.ingest(podcastId, [{ ...episode, durationSeconds: feedLength, showNotes }])
   const auth = fakeAuth(owner)
   await auth.signIn(owner.email, owner.password)
-  const audio = new FakeAudio()
-  render(<App services={fakeWebServices({ auth, data, audio })} />)
+  const native = new FakeNativeBridge()
+  render(<App services={fakeIphoneServices({ auth, data, native })} />)
   const user = userEvent.setup()
   await openLibrary(user)
   await user.click(await screen.findByRole('button', { name: /The Example Show/ }))
   await user.click(await screen.findByRole('button', { name: episode.title }))
   const miniPlayer = screen.getByRole('region', { name: 'Mini player' })
   await user.click(within(miniPlayer).getByRole('button', { name: new RegExp(episode.title) }))
-  if (fileLoads) act(() => audio.loadMetadata(3600))
-  return { audio, user }
+  if (fileLoads) await loadLength(native, 3600)
+  return { native, user }
 }
 
 describe('chapters in now playing', () => {
   it('shows the chapter playing, and steps between chapters', async () => {
-    const { audio, user } = await playWithNotes(chapterNotes)
+    const { native, user } = await playWithNotes(chapterNotes)
 
     expect(await screen.findByText('Intro')).toBeInTheDocument()
     expect(screen.getByText('Ch 1 / 3')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Previous chapter' })).toBeDisabled()
 
     await user.click(screen.getByRole('button', { name: 'Next chapter' }))
-    expect(audio.currentTime).toBe(330)
+    expect(playback(native).position).toBe(330)
     expect(screen.getByText('Why RSS still wins')).toBeInTheDocument()
     expect(screen.getByText('Ch 2 / 3')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Next chapter' }))
-    expect(audio.currentTime).toBe(720)
+    expect(playback(native).position).toBe(720)
     // The chapter past the file's end is left out, so this is the last.
     expect(screen.getByText('Ch 3 / 3')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Next chapter' })).toBeDisabled()
 
     // A minute in, back returns to this chapter's start; right at it, to the one before.
-    act(() => audio.progressTo(780))
+    await playTo(native, 780)
     await user.click(screen.getByRole('button', { name: 'Previous chapter' }))
-    expect(audio.currentTime).toBe(720)
+    expect(playback(native).position).toBe(720)
     await user.click(screen.getByRole('button', { name: 'Previous chapter' }))
-    expect(audio.currentTime).toBe(330)
+    expect(playback(native).position).toBe(330)
   })
 
   it('marks where each chapter starts on the seek bar', async () => {
@@ -109,33 +110,33 @@ describe('the list of chapters', () => {
   })
 
   it('goes to the start of the chapter chosen and closes, playing on', async () => {
-    const { audio, user } = await playWithNotes(chapterNotes)
-    expect(audio.paused).toBe(false)
+    const { native, user } = await playWithNotes(chapterNotes)
+    expect(playback(native).playing).toBe(true)
 
     await user.click(await screen.findByRole('button', { name: /^Chapter 1 of 3: Intro/ }))
     await user.click(screen.getByRole('button', { name: /^Local AI, starts at 12:00/ }))
 
-    expect(audio.currentTime).toBe(720)
-    expect(audio.paused).toBe(false)
+    expect(playback(native).position).toBe(720)
+    expect(playback(native).playing).toBe(true)
     expect(screen.queryByRole('dialog', { name: 'Chapters' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Chapter 3 of 3: Local AI. Show all chapters' })).toHaveFocus()
   })
 
   it('leaves a paused episode paused', async () => {
-    const { audio, user } = await playWithNotes(chapterNotes)
+    const { native, user } = await playWithNotes(chapterNotes)
     await user.click(screen.getByRole('button', { name: 'Pause' }))
 
     await user.click(await screen.findByRole('button', { name: /^Chapter 1 of 3: Intro/ }))
     await user.click(screen.getByRole('button', { name: /^Why RSS still wins, starts at 5:30/ }))
 
-    expect(audio.currentTime).toBe(330)
-    expect(audio.paused).toBe(true)
+    expect(playback(native).position).toBe(330)
+    expect(playback(native).playing).toBe(false)
     expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument()
   })
 
   it('closes without going anywhere by Close, Escape or a tap outside it', async () => {
-    const { audio, user } = await playWithNotes(chapterNotes)
-    act(() => audio.progressTo(100))
+    const { native, user } = await playWithNotes(chapterNotes)
+    await playTo(native, 100)
     const title = await screen.findByRole('button', { name: /^Chapter 1 of 3: Intro/ })
 
     await user.click(title)
@@ -151,12 +152,12 @@ describe('the list of chapters', () => {
     await user.click(screen.getByRole('dialog', { name: 'Chapters' }).parentElement!)
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 
-    expect(audio.currentTime).toBe(100)
+    expect(playback(native).position).toBe(100)
   })
 
   it('marks the chapter playing, and opens on it', async () => {
-    const { audio, user } = await playWithNotes(chapterNotes)
-    act(() => audio.progressTo(400))
+    const { native, user } = await playWithNotes(chapterNotes)
+    await playTo(native, 400)
 
     await user.click(await screen.findByRole('button', { name: /^Chapter 2 of 3: Why RSS still wins/ }))
 
@@ -177,8 +178,8 @@ describe('the list of chapters', () => {
   })
 
   it('lets no chapter be chosen while the file has failed', async () => {
-    const { audio, user } = await playWithNotes(chapterNotes, { fileLoads: false })
-    act(() => audio.failToLoad())
+    const { native, user } = await playWithNotes(chapterNotes, { fileLoads: false })
+    await failFile(native)
     expect(await screen.findByRole('alert')).toBeInTheDocument()
 
     await user.click(await screen.findByRole('button', { name: /^Chapter 1 of 3: Intro/ }))
@@ -189,7 +190,7 @@ describe('the list of chapters', () => {
   })
 
   it("follows the chapters in use as they change, and gives the last no length until the file's is known", async () => {
-    const { audio, user } = await playWithNotes(chapterNotes, { feedLength: null, fileLoads: false })
+    const { native, user } = await playWithNotes(chapterNotes, { feedLength: null, fileLoads: false })
 
     await user.click(await screen.findByRole('button', { name: /^Chapter 1 of 4: Intro/ }))
     const dialog = screen.getByRole('dialog', { name: 'Chapters' })
@@ -201,7 +202,7 @@ describe('the list of chapters', () => {
     ])
 
     // The file turns out shorter than the last chapter's start, which is left out.
-    act(() => audio.loadMetadata(3600))
+    await loadLength(native, 3600)
     expect(within(dialog).getAllByRole('button', { name: /starts at/ }).map((row) => row.getAttribute('aria-label'))).toEqual([
       'Intro, starts at 0:00, 6 min long',
       'Why RSS still wins, starts at 5:30, 7 min long',
