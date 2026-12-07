@@ -71,7 +71,7 @@ Trivial dead references fixed here, as each is only a comment or a test's name: 
 | --- | --- | --- | --- | --- |
 | Client production code | `src/**/*.{ts,tsx}`, less tests and `src/test/` | 14,098 | 11,448 | −2,650 |
 | Client styles | `src/*.css` | 2,531 | 2,490 | −41 |
-| Client tests and test support | `src/**/*.test.{ts,tsx}`, `src/test/` | 20,335 | 15,644 | −4,691 |
+| Client tests and test support | `src/**/*.test.{ts,tsx}`, `src/test/` | 20,335 | 15,643 | −4,692 |
 | Backend production code | `amplify/**/*.ts`, less tests and `amplify/test/` | 3,423 | 3,052 | −371 |
 | Backend tests and stand-ins | `amplify/**/*.test.ts`, `amplify/test/*.ts` | 4,073 | 3,633 | −440 |
 | Swift | `ios/**/*.swift`, less the generated `Package.swift` | 9,173 | 9,162 | −11 |
@@ -86,7 +86,7 @@ All 1,208 tests passed before, and all 957 after. The three home-screen PNGs wen
 **Against the spec's "Expected size":**
 
 - Client production code: −2,650 against about −2,500. As expected.
-- Client tests and test support: −4,691 against about −5,800 to −6,400 (3,250 web-only, 1,950 repeats, 580 of stand-ins, and part of the 600 of leftovers). About 1,100 to 1,700 fewer went. Tests: −235 against −254 (160 web-only, 94 repeats) plus the sure duplicates. Why: moved tests got longer, as driving native code's stand-in takes more lines than the fake audio element did; ticket 09 moved 14 that the audit called repeats, as no iPhone test could be named for them; ticket 06 added 2 touch tests; the review fixes restored 6 (#136); and the iPhone stand-ins gained helpers (`src/test/nativePlayback.ts`).
+- Client tests and test support: −4,692 against about −5,800 to −6,400 (3,250 web-only, 1,950 repeats, 580 of stand-ins, and part of the 600 of leftovers). About 1,100 to 1,700 fewer went. Tests: −235 against −254 (160 web-only, 94 repeats) plus the sure duplicates. Why: moved tests got longer, as driving native code's stand-in takes more lines than the fake audio element did; ticket 09 moved 14 that the audit called repeats, as no iPhone test could be named for them; ticket 06 added 2 touch tests; the review fixes restored 6 (#136); and the iPhone stand-ins gained helpers (`src/test/nativePlayback.ts`).
 - Backend production code: −371 against about −370. As expected.
 - Backend tests: −440 against about −360, as ticket 01's sure duplicates went too.
 - Swift: −11, the two leftovers.
