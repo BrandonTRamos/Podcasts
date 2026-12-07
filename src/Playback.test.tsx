@@ -337,11 +337,11 @@ describe('choosing how far the skips move', () => {
   }
 
   it('asks how far skip back moves when it is held, without skipping', async () => {
-    const { audio, user } = await playFirst()
+    const { native, user } = await playFirstOnIphone()
 
     hold(screen.getByRole('button', { name: 'Skip back 15 seconds' }))
 
-    expect(audio.currentTime).toBe(750)
+    expect(playback(native).position).toBe(750)
     const dialog = screen.getByRole('dialog', { name: 'Skip back by' })
     expect(within(dialog).getByRole('button', { name: '15 seconds' })).toHaveAttribute('aria-pressed', 'true')
 
@@ -349,9 +349,9 @@ describe('choosing how far the skips move', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Skip back 10 seconds' }))
-    expect(audio.currentTime).toBe(740)
+    expect(playback(native).position).toBe(740)
     await user.click(screen.getByRole('button', { name: 'Skip forward 30 seconds' }))
-    expect(audio.currentTime).toBe(770)
+    expect(playback(native).position).toBe(770)
   })
 
   it('asks how far skip forward moves when it is held, or right-clicked', async () => {

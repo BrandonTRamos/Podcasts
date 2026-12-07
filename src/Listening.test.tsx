@@ -4,8 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import type { DataApi } from './services'
 import { FakeAudio, fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge, fakeWebServices } from './test/fakes'
-import { playback } from './test/nativePlayback'
-import { chooseAction, openLibrary, setIphoneVisibility } from './test/ui'
+import { loadLength, playback } from './test/nativePlayback'
+import { chooseAction, openLibrary, saveOn, setIphoneVisibility } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 const feedUrl = 'https://feeds.example.com/show.xml'
@@ -166,15 +166,13 @@ describe('resuming', () => {
   it('opens a part-played episode at the saved position', async () => {
     const { data, podcastId, firstId } = backendWithShow()
     data.seedEpisodeState({ episodeId: firstId, podcastId, positionSeconds: 600, played: false })
-    const device = await openShowOn(data)
+    const device = await openShowOnIphone(data)
 
     await device.tap(first.title)
 
-    expect(device.audio.src).toBe(first.enclosureUrl)
-    expect(device.audio.currentTime).toBe(600)
-    expect(device.audio.paused).toBe(false)
-    act(() => device.audio.loadMetadata(2712))
-    expect(device.audio.currentTime).toBe(600)
+    expect(playback(device.native)).toMatchObject({ address: first.enclosureUrl, position: 600, playing: true })
+    await loadLength(device.native, 2712)
+    expect(playback(device.native).position).toBe(600)
     await device.user.click(within(device.miniPlayer()).getByRole('button', { name: new RegExp(first.title) }))
     expect(device.ui.getByRole('slider', { name: 'Seek' })).toHaveValue('600')
     expect(device.ui.getByText('10:00')).toBeInTheDocument()
@@ -211,12 +209,11 @@ describe('resuming', () => {
   it('starts a played episode from the beginning', async () => {
     const { data, podcastId, firstId } = backendWithShow()
     data.seedEpisodeState({ episodeId: firstId, podcastId, positionSeconds: 2700, played: true })
-    const device = await openShowOn(data)
+    const device = await openShowOnIphone(data)
 
     await device.tap(first.title)
 
-    expect(device.audio.currentTime).toBe(0)
-    expect(device.audio.paused).toBe(false)
+    expect(playback(device.native)).toMatchObject({ position: 0, playing: true })
   })
 })
 
@@ -240,7 +237,7 @@ describe('following the listener between devices', () => {
     await setIphoneVisibility(phone, 'hidden')
     data.sleep()
     // Played there to 25:00, and paused.
-    await act(async () => void (await data.anotherDevice().saveEpisodeState(firstId, podcastId, { positionSeconds: 1500 }, new Date().toISOString())))
+    await saveOn(data.anotherDevice(), firstId, podcastId, { positionSeconds: 1500 })
 
     data.wake()
     await setIphoneVisibility(phone, 'visible')

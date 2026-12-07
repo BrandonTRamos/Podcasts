@@ -13,7 +13,7 @@ import {
   fakeWebServices,
 } from './test/fakes'
 import { download, playTo } from './test/nativePlayback'
-import { chooseAction, openLibrary, setIphoneVisibility } from './test/ui'
+import { chooseAction, openLibrary, saveOn, setIphoneVisibility } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 const feedUrl = 'https://feeds.example.com/show.xml'
@@ -505,12 +505,8 @@ describe('a network that seems up but reaches nothing', () => {
 describe('the same episode changed on two devices', () => {
   const at = (time: string) => vi.setSystemTime(new Date(`2026-11-14T${time}:00.000Z`))
 
-  /**
-   * The other device, the backend's own view here, as the phone's is its
-   * `anotherDevice`: the episode is played there to `position`, and paused, now.
-   */
-  const playedElsewhere = (data: FakeDataApi, podcastId: string, episodeId: string, position: number) =>
-    act(async () => void (await data.saveEpisodeState(episodeId, podcastId, { positionSeconds: position }, new Date().toISOString())))
+  // The other device is the backend's own view here, as the phone's is its
+  // `anotherDevice`. Playing an episode there to a place, and pausing, saves that place.
 
   it('keeps the later change, though the earlier one reached the backend last', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
@@ -523,7 +519,7 @@ describe('the same episode changed on two devices', () => {
     await chooseAction(phone.user, phone.row(first.title), 'Mark played')
 
     at('12:00')
-    await playedElsewhere(data, podcastId, firstId, 900)
+    await saveOn(data, firstId, podcastId, { positionSeconds: 900 })
 
     at('14:00')
     goOnline(phoneData, phoneDevice)
@@ -540,7 +536,7 @@ describe('the same episode changed on two devices', () => {
     const phoneDevice = new FakeDevice()
     const phone = await prepareIphoneForFlight(phoneData, phoneDevice)
     at('10:00')
-    await playedElsewhere(data, podcastId, firstId, 900)
+    await saveOn(data, firstId, podcastId, { positionSeconds: 900 })
 
     goOffline(phoneData, phoneDevice)
     at('12:00')

@@ -1,5 +1,8 @@
 import { act, fireEvent, screen, within } from '@testing-library/react'
 import type userEvent from '@testing-library/user-event'
+import { type MockInstance, vi } from 'vitest'
+import { HOLD_MS } from '../holdToDrag'
+import type { DataApi, EpisodeStateChange } from '../services'
 import type { FakeNativeBridge } from './fakeNativeBridge'
 
 type User = ReturnType<typeof userEvent.setup>
@@ -43,6 +46,14 @@ export async function setIphoneVisibility({ native }: { native: FakeNativeBridge
   await act(async () => void document.dispatchEvent(new Event('visibilitychange')))
 }
 
+/**
+ * A change to an episode, saved now on another device, whose view of the fake
+ * backend is `device`. The app under test hears of it as it would.
+ */
+export async function saveOn(device: Pick<DataApi, 'saveEpisodeState'>, episodeId: string, podcastId: string, change: EpisodeStateChange) {
+  await act(async () => void (await device.saveEpisodeState(episodeId, podcastId, change, new Date().toISOString())))
+}
+
 /** Drags a finger down the page from near its top by `distance`, then lets go. */
 export async function pull(distance: number) {
   const at = (y: number) => ({ touches: [{ clientX: 150, clientY: y }], changedTouches: [{ clientX: 150, clientY: y }] })
@@ -51,6 +62,40 @@ export async function pull(distance: number) {
   fireEvent.touchMove(window, at(100 + distance))
   fireEvent.touchEnd(window, { touches: [], changedTouches: [{ clientX: 150, clientY: 100 + distance }] })
   await act(() => Promise.resolve())
+}
+
+/** A finger at `y`, as a touch event carries it. */
+export const finger = (y: number) => ({ touches: [{ clientX: 10, clientY: y }], changedTouches: [{ clientX: 10, clientY: y }] })
+
+/** The finger at `y` lifted, as a touch's last event carries it. */
+export const lifted = (y: number) => ({ touches: [], changedTouches: [{ clientX: 10, clientY: y }] })
+
+/** Lets a press last long enough to pick up what the finger is on. */
+export const hold = () => act(() => new Promise((resolve) => setTimeout(resolve, HOLD_MS + 50)))
+
+/** Where the last drag's `to` was stood in for. */
+let standIn: MockInstance | null = null
+
+/**
+ * Holds `row` with a finger, then drags it over `to` (in its top half, or its
+ * bottom), and gives where the finger is. jsdom has no layout, so `to` is
+ * stood in for, and everything else lies nowhere: an earlier drag's stand-in
+ * is taken away. A touch's events all go to what it began on.
+ */
+export async function holdAndMove(row: HTMLElement, to: HTMLElement, half: 'top' | 'bottom' = 'top') {
+  standIn?.mockRestore()
+  standIn = vi.spyOn(to, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 300, 60))
+  fireEvent.touchStart(row, finger(10))
+  await hold()
+  const y = half === 'top' ? 110 : 150
+  fireEvent.touchMove(row, finger(y))
+  return y
+}
+
+/** As `holdAndMove`, then lets go. */
+export async function holdAndDrag(row: HTMLElement, to: HTMLElement, half: 'top' | 'bottom' = 'top') {
+  const y = await holdAndMove(row, to, half)
+  fireEvent.touchEnd(row, lifted(y))
 }
 
 /** Opens Search, taps the listed podcast titled `title`, and waits for its preview episodes to load. */
