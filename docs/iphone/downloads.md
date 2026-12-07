@@ -123,7 +123,7 @@ Each queued episode is given with its `localCopy`. The one fetched ahead has its
 **Nothing has been decided or deleted. It is the owner's choice.** Before ticket 13, the iPhone app used the web's downloads, kept in the page's own storage (OPFS, with `download:` records in web storage). Native code can't play them. **They are neither moved nor deleted.** They no longer show, their episodes can be downloaded again, and **they go on taking up space that the app can't free**. The spec says not to move the installed web app's, but says nothing of deleting these. So deleting them needs the owner's say. To do that, remove every file in OPFS and the `download:` records, in the iPhone app only. The installed web app had storage of its own, which none of this touched. It is retired (ADR 3), and the owner has deleted it from the home screen. **Don't suggest deleting the app**: that deletes the new downloads too.
 
 ## Signing out, and the space shown
-Signing out keeps downloads, as the web app did. Those interrupted are resumed only once the listener is signed in. **The space shown is the audio alone**, as in the web app: not the artwork or records, nor a file that is lost but still partly there.
+Signing out keeps downloads, as the web app did. Those interrupted are resumed only once the listener is signed in. **The space shown is the audio alone**: not the artwork or records, nor a file that is lost but still partly there.
 
 ## Not known until a phone shows it
 - whether iOS ever reports on a download while the records can't be read, and if the file can be moved then
