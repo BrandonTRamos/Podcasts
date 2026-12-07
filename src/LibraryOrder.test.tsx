@@ -81,19 +81,32 @@ function titlesIn(list: string) {
 
 const rowOf = (title: string) => screen.getByText(title).closest('li')!
 
+/** A finger at `y`, as a touch event carries it. */
+const finger = (y: number) => ({ touches: [{ clientX: 10, clientY: y }], changedTouches: [{ clientX: 10, clientY: y }] })
+const lifted = (y: number) => ({ touches: [], changedTouches: [{ clientX: 10, clientY: y }] })
+
+/** Lets the hold run long enough to pick up what the finger is on. */
+const hold = () => act(() => new Promise((resolve) => setTimeout(resolve, HOLD_MS + 50)))
+
 /**
- * Holds `title`'s row, then drags it over `to` (in its top half, or its
- * bottom) and lets go. The browser's layout is stood in for: jsdom has none,
- * so everything else lies nowhere.
+ * Holds `title`'s row with a finger, then drags it over `to` (in its top half,
+ * or its bottom). The browser's layout is stood in for: jsdom has none, so
+ * everything else lies nowhere. A touch's events all go to what it began on.
  */
-async function holdAndDrag(title: string, to: HTMLElement, half: 'top' | 'bottom' = 'top') {
+async function holdAndMove(title: string, to: HTMLElement, half: 'top' | 'bottom' = 'top') {
   const row = rowOf(title)
   vi.spyOn(to, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 300, 60))
-  fireEvent.mouseDown(row, { button: 0, clientX: 10, clientY: 10 })
-  await act(() => new Promise((resolve) => setTimeout(resolve, HOLD_MS + 50)))
+  fireEvent.touchStart(row, finger(10))
+  await hold()
   const y = half === 'top' ? 110 : 150
-  fireEvent.mouseMove(window, { clientX: 10, clientY: y })
-  fireEvent.mouseUp(window, { clientX: 10, clientY: y })
+  fireEvent.touchMove(row, finger(y))
+  return { row, y }
+}
+
+/** As `holdAndMove`, then lets go. */
+async function holdAndDrag(title: string, to: HTMLElement, half: 'top' | 'bottom' = 'top') {
+  const { row, y } = await holdAndMove(title, to, half)
+  fireEvent.touchEnd(row, lifted(y))
 }
 
 describe('dragging a podcast in the library', () => {
@@ -160,6 +173,42 @@ describe('dragging a podcast in the library', () => {
     fireEvent.click(screen.getByRole('button', { name: /Bravo/ }))
 
     expect(screen.getByRole('heading', { name: 'Library' })).toBeInTheDocument()
+  })
+
+  it('leaves it where it was when the system takes the touch away part way', async () => {
+    const data = fakeDataApi()
+    data.seedPodcast('https://feeds.example.com/a.xml', { title: 'Alpha' })
+    data.seedPodcast('https://feeds.example.com/b.xml', { title: 'Bravo' })
+    data.seedPodcast('https://feeds.example.com/c.xml', { title: 'Charlie' })
+    await launch(data)
+    await screen.findByRole('list', { name: 'Podcasts' })
+
+    const { row } = await holdAndMove('Charlie', rowOf('Alpha'), 'top')
+    fireEvent.touchCancel(row, { touches: [] })
+
+    expect(titlesIn('Podcasts')).toEqual(['Alpha', 'Bravo', 'Charlie'])
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+    expect(titlesIn('Podcasts')).toEqual(['Alpha', 'Bravo', 'Charlie'])
+  })
+
+  it('picks nothing up when a second finger joins the press', async () => {
+    const data = fakeDataApi()
+    data.seedPodcast('https://feeds.example.com/a.xml', { title: 'Alpha' })
+    data.seedPodcast('https://feeds.example.com/b.xml', { title: 'Bravo' })
+    data.seedPodcast('https://feeds.example.com/c.xml', { title: 'Charlie' })
+    await launch(data)
+    await screen.findByRole('list', { name: 'Podcasts' })
+    const row = rowOf('Charlie')
+    vi.spyOn(rowOf('Alpha'), 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 300, 60))
+
+    fireEvent.touchStart(row, finger(10))
+    fireEvent.touchStart(row, { touches: [{ clientX: 10, clientY: 10 }, { clientX: 60, clientY: 10 }] })
+    await hold()
+    fireEvent.touchMove(row, finger(110))
+    fireEvent.touchEnd(row, lifted(110))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+
+    expect(titlesIn('Podcasts')).toEqual(['Alpha', 'Bravo', 'Charlie'])
   })
 
   it('puts it back and says so when the move can’t be saved', async () => {
