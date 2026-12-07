@@ -4,8 +4,20 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { KEEP_PLACE_MS } from './keptPlace'
 import { RETRY_DELAYS_MS, SETTLED_SECONDS, STALE_PAUSE_MS, STUCK_MS } from './player'
-import { FakeAudio, fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, FakeMediaSession, fakeWebServices } from './test/fakes'
-import { openLibrary } from './test/ui'
+import type { Services } from './services'
+import {
+  FakeAudio,
+  fakeAuth,
+  type FakeDataApi,
+  fakeDataApi,
+  FakeDevice,
+  fakeIphoneServices,
+  FakeMediaSession,
+  FakeNativeBridge,
+  fakeWebServices,
+} from './test/fakes'
+import { playback, playTo } from './test/nativePlayback'
+import { openLibrary, setIphoneVisibility } from './test/ui'
 
 // What the app does while it is in the background (another app in front, or
 // the phone locked), and when the listener comes back to it. iOS may suspend
@@ -37,14 +49,22 @@ async function setUp() {
 async function launch(data: FakeDataApi, device: FakeDevice) {
   const audio = new FakeAudio()
   const mediaSession = new FakeMediaSession()
+  return { audio, mediaSession, ...(await open(fakeWebServices({ auth: fakeAuth(owner), data, audio, mediaSession, device }), device)) }
+}
+
+/** The same, for the iPhone app. Native code starts from nothing, as iOS closed the app that came before. */
+async function launchOnIphone(data: FakeDataApi, device: FakeDevice) {
+  const native = new FakeNativeBridge()
+  return { native, ...(await open(fakeIphoneServices({ auth: fakeAuth(owner), data, native, device }), device)) }
+}
+
+async function open(services: Services, device: FakeDevice) {
   const container = document.body.appendChild(document.createElement('div'))
-  const { unmount } = render(<App services={fakeWebServices({ auth: fakeAuth(owner), data, audio, mediaSession, device })} />, { container })
+  const { unmount } = render(<App services={services} />, { container })
   await waitFor(() => expect(container).not.toBeEmptyDOMElement())
   await act(async () => {})
   const ui = within(container)
   return {
-    audio,
-    mediaSession,
     device,
     ui,
     user: userEvent.setup(),
@@ -65,6 +85,15 @@ async function launchAndPlay(data: FakeDataApi, device: FakeDevice) {
   await app.user.click(within(app.ui.getByRole('list', { name: 'Episodes' })).getByRole('button', { name: first.title }))
   act(() => app.audio.loadMetadata(2712))
   act(() => app.audio.progressTo(600))
+  return app
+}
+
+/** The same, on the iPhone app. */
+async function launchAndPlayOnIphone(data: FakeDataApi, device: FakeDevice) {
+  const app = await launchOnIphone(data, device)
+  await app.openShow()
+  await app.user.click(within(app.ui.getByRole('list', { name: 'Episodes' })).getByRole('button', { name: first.title }))
+  await playTo(app.native, 600, 2712)
   return app
 }
 
@@ -599,13 +628,13 @@ describe('an app iOS closed while it played in the background', () => {
 describe('an app iOS closed while it was in the background', () => {
   it('opens, when the listener comes back, on the screen they were on', async () => {
     const { data, device } = await setUp()
-    const before = await launch(data, device)
+    const before = await launchOnIphone(data, device)
     await before.openShow()
-    setVisibility('hidden')
+    await setIphoneVisibility(before, 'hidden')
     before.unmount()
     Reflect.deleteProperty(document, 'visibilityState')
 
-    const app = await launch(data, device)
+    const app = await launchOnIphone(data, device)
 
     expect(await app.ui.findByRole('heading', { level: 1, name: show.title })).toBeInTheDocument()
     expect(app.ui.queryByRole('heading', { level: 1, name: 'Library' })).not.toBeInTheDocument()
@@ -636,30 +665,30 @@ describe('an app iOS closed while it was in the background', () => {
 
   it('opens on now playing, if that was open, with the episode ready to play', async () => {
     const { data, device } = await setUp()
-    const before = await launchAndPlay(data, device)
+    const before = await launchAndPlayOnIphone(data, device)
     await before.user.click(within(before.miniPlayer()).getByRole('button', { name: new RegExp(first.title) }))
-    act(() => before.mediaSession.press('pause'))
-    setVisibility('hidden')
+    await act(async () => before.native.audio.useControl('pause'))
+    await setIphoneVisibility(before, 'hidden')
     before.unmount()
     Reflect.deleteProperty(document, 'visibilityState')
 
-    const app = await launch(data, device)
+    const app = await launchOnIphone(data, device)
 
     expect(await app.ui.findByRole('button', { name: 'Close now playing' })).toBeInTheDocument()
     expect(app.ui.getByRole('heading', { level: 1, name: first.title })).toBeInTheDocument()
     await app.user.click(app.ui.getByRole('button', { name: 'Play' }))
-    expect(app.audio.currentTime).toBe(600)
+    expect(playback(app.native).position).toBe(600)
   })
 
   it('opens on Latest once it has been closed in plain sight', async () => {
     const { data, device } = await setUp()
-    const before = await launch(data, device)
+    const before = await launchOnIphone(data, device)
     await before.openShow()
-    setVisibility('hidden')
-    setVisibility('visible')
+    await setIphoneVisibility(before, 'hidden')
+    await setIphoneVisibility(before, 'visible')
     before.unmount()
 
-    const app = await launch(data, device)
+    const app = await launchOnIphone(data, device)
 
     expect(await app.ui.findByRole('heading', { level: 1, name: 'Latest episodes' })).toBeInTheDocument()
   })
@@ -668,7 +697,7 @@ describe('an app iOS closed while it was in the background', () => {
     const { data, device } = await setUp()
     device.storage.set('view', JSON.stringify({ screen: { name: 'podcast' }, nowPlayingOpen: true }))
 
-    const app = await launch(data, device)
+    const app = await launchOnIphone(data, device)
 
     expect(await app.ui.findByRole('heading', { level: 1, name: 'Latest episodes' })).toBeInTheDocument()
   })

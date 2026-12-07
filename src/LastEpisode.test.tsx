@@ -2,7 +2,18 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from './App'
-import { FakeAudio, fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, FakeMediaSession, fakeWebServices } from './test/fakes'
+import {
+  FakeAudio,
+  fakeAuth,
+  type FakeDataApi,
+  fakeDataApi,
+  FakeDevice,
+  fakeIphoneServices,
+  FakeMediaSession,
+  FakeNativeBridge,
+  fakeWebServices,
+} from './test/fakes'
+import { playTo } from './test/nativePlayback'
 import { chooseLibraryAction, openLibrary } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
@@ -35,6 +46,16 @@ async function launch(data: FakeDataApi, device: FakeDevice, audio = new FakeAud
   return { audio, mediaSession, user, unmount }
 }
 
+/** Launches the iPhone app on the device and opens the library. Native code starts from nothing, as after the app was closed. */
+async function launchOnIphone(data: FakeDataApi, device: FakeDevice) {
+  const native = new FakeNativeBridge()
+  const { unmount } = render(<App services={fakeIphoneServices({ auth: fakeAuth(owner), data, native, device })} />)
+  const user = userEvent.setup()
+  await openLibrary(user)
+  await act(async () => {})
+  return { native, user, unmount }
+}
+
 async function openShow(user: User) {
   await user.click(within(await screen.findByRole('list', { name: 'Podcasts' })).getByRole('button', { name: /The Example Show/ }))
   await screen.findByRole('list', { name: 'Episodes' })
@@ -56,6 +77,16 @@ async function playThenClose(data: FakeDataApi, device: FakeDevice) {
   await user.click(within(screen.getByRole('list', { name: 'Episodes' })).getByRole('button', { name: first.title }))
   act(() => audio.loadMetadata(2712))
   act(() => audio.progressTo(750))
+  await user.click(within(miniPlayer()).getByRole('button', { name: 'Pause' }))
+  unmount()
+}
+
+/** The same, on the iPhone app. */
+async function playThenCloseOnIphone(data: FakeDataApi, device: FakeDevice) {
+  const { native, user, unmount } = await launchOnIphone(data, device)
+  await openShow(user)
+  await user.click(within(screen.getByRole('list', { name: 'Episodes' })).getByRole('button', { name: first.title }))
+  await playTo(native, 750, 2712)
   await user.click(within(miniPlayer()).getByRole('button', { name: 'Pause' }))
   unmount()
 }
@@ -139,9 +170,9 @@ describe('the episode last played', () => {
 
   it('shows where it will start in now playing, before it plays', async () => {
     const { data, device } = await setUp()
-    await playThenClose(data, device)
+    await playThenCloseOnIphone(data, device)
 
-    const { user } = await launch(data, device)
+    const { user } = await launchOnIphone(data, device)
     await user.click(within(await screen.findByRole('region', { name: 'Mini player' })).getByRole('button', { name: new RegExp(first.title) }))
 
     expect(await screen.findByText('12:30')).toBeInTheDocument()
@@ -196,15 +227,15 @@ describe('the episode last played', () => {
 
   it('is not ready after unsubscribing from its podcast', async () => {
     const { data, device } = await setUp()
-    await playThenClose(data, device)
-    const relaunched = await launch(data, device)
+    await playThenCloseOnIphone(data, device)
+    const relaunched = await launchOnIphone(data, device)
     await openShow(relaunched.user)
     await relaunched.user.click(screen.getByRole('button', { name: 'Unsubscribe' }))
     const dialog = screen.getByRole('alertdialog', { name: `Unsubscribe from ${show.title}?` })
     await relaunched.user.click(within(dialog).getByRole('button', { name: 'Unsubscribe' }))
     relaunched.unmount()
 
-    await launch(data, device)
+    await launchOnIphone(data, device)
 
     expect(screen.queryByRole('region', { name: 'Mini player' })).not.toBeInTheDocument()
   })
