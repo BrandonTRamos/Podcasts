@@ -211,12 +211,11 @@ describe('resuming', () => {
   it('starts a played episode from the beginning', async () => {
     const { data, podcastId, firstId } = backendWithShow()
     data.seedEpisodeState({ episodeId: firstId, podcastId, positionSeconds: 2700, played: true })
-    const device = await openShowOn(data)
+    const device = await openShowOnIphone(data)
 
     await device.tap(first.title)
 
-    expect(device.audio.currentTime).toBe(0)
-    expect(device.audio.paused).toBe(false)
+    expect(playback(device.native)).toMatchObject({ position: 0, playing: true })
   })
 })
 
