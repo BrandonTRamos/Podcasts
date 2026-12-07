@@ -55,16 +55,20 @@ async function openPodcast(user: User, title: string) {
 const star = () => screen.getByRole('button', { name: 'Favorite' })
 const backToLibrary = (user: User) => user.click(screen.getByRole('button', { name: 'Back to library' }))
 
-/** Holds `row`, drags it over `to` (in its top half, or its bottom) and lets go. jsdom has no layout, so `to` is stood in for. */
+/**
+ * Holds `row` with a finger, drags it over `to` (in its top half, or its
+ * bottom) and lets go. jsdom has no layout, so `to` is stood in for. A touch's
+ * events all go to what it began on.
+ */
 async function holdAndDrag(row: HTMLElement, to: HTMLElement, half: 'top' | 'bottom' = 'top') {
   // Only `to` lies there: an earlier drag's stand-in is taken away.
   vi.restoreAllMocks()
   vi.spyOn(to, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 300, 60))
-  fireEvent.mouseDown(row, { button: 0, clientX: 10, clientY: 10 })
+  fireEvent.touchStart(row, { touches: [{ clientX: 10, clientY: 10 }] })
   await act(() => new Promise((resolve) => setTimeout(resolve, HOLD_MS + 50)))
   const y = half === 'top' ? 110 : 150
-  fireEvent.mouseMove(window, { clientX: 10, clientY: y })
-  fireEvent.mouseUp(window, { clientX: 10, clientY: y })
+  fireEvent.touchMove(row, { touches: [{ clientX: 10, clientY: y }] })
+  fireEvent.touchEnd(row, { touches: [], changedTouches: [{ clientX: 10, clientY: y }] })
 }
 
 describe('starring a podcast', () => {
