@@ -118,7 +118,7 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
       try {
         if (signedOut !== 'no' || !unsaved || !tokens) return
         unsaved = false
-        await inTime(native.write({ item: toItem({ tokens }) }))
+        await inTime(native.write({ item: toItem(tokens) }))
       } catch {
         say('sign-in not saved to the keychain')
         unsaved = true
@@ -150,7 +150,7 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
    * with no tokens. Whether none is left, as far as reading it shows.
    */
   async function empty(): Promise<boolean> {
-    const item = toItem({ tokens: {} })
+    const item = toItem({})
     try {
       // Whether this worked is for the keychain to say. It could be that nothing can be written, and nothing is there.
       await inTime(native.write({ item })).catch(() => {})
@@ -259,7 +259,7 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
   }
 }
 
-const toItem = (item: Omit<Item, 'version'>) => JSON.stringify({ version: 1, ...item } satisfies Item)
+const toItem = (tokens: Tokens) => JSON.stringify({ version: 1, tokens } satisfies Item)
 
 const refreshTokens = (tokens: Tokens) =>
   Object.entries(tokens).flatMap(([key, token]) => (key.endsWith('.refreshToken') ? [token] : []))
