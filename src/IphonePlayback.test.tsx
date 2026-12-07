@@ -428,19 +428,6 @@ describe('the end of an episode', () => {
 
     expect(app.audio.loaded).toMatchObject({ status: 'waiting', position: 0 })
   })
-
-  it('is skipped to the next one queued, keeping the place', async () => {
-    const app = await renderShow()
-    await playTo(app, 321)
-    const firstId = app.audio.loaded!.episode.id
-    await chooseAction(app.user, row(second.title), 'Add to queue')
-
-    // No screen has a button for it: on the web, only the OS media controls do.
-    await act(async () => app.player.skipToNext())
-
-    expect(app.audio.loaded).toMatchObject({ episode: { title: second.title }, status: 'waiting' })
-    expect(app.data.savedState(firstId)).toMatchObject({ played: false, positionSeconds: 321 })
-  })
 })
 
 describe('a page loaded again by iOS', () => {

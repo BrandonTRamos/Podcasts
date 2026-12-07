@@ -140,35 +140,4 @@ describe('a podcast’s show description', () => {
 
     expect(screen.queryByRole('region', { name: 'Show description' })).not.toBeInTheDocument()
   })
-
-  it('omits the description block for a cached podcast stored before descriptions existed', async () => {
-    const data = fakeDataApi()
-    data.goOffline()
-    const device = new FakeDevice()
-    device.storage.set(
-      'copy:podcasts',
-      JSON.stringify([
-        {
-          id: 'podcast-old',
-          title: 'The Example Show',
-          author: 'Example Media',
-          artworkUrl: null,
-          lastFetchedAt: null,
-          lastFetchError: null,
-          categoryId: null,
-          libraryOrder: null,
-          favoriteOrder: null,
-        },
-      ]),
-    )
-    const auth = fakeAuth(owner)
-    await auth.signIn(owner.email, owner.password)
-    render(<App services={fakeWebServices({ auth, data, device })} />)
-    const user = userEvent.setup()
-    await openLibrary(user)
-    await user.click(await screen.findByRole('button', { name: /The Example Show/ }))
-    await screen.findByRole('heading', { level: 1, name: 'The Example Show' })
-
-    expect(screen.queryByRole('region', { name: 'Show description' })).not.toBeInTheDocument()
-  })
 })

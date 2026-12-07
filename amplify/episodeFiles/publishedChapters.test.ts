@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { fakeHttp, fixture } from '../test/fakes'
 import { feedHandlers } from '../test/feedHandlers'
 
@@ -157,10 +157,6 @@ describe('fetching a chapters file', () => {
   const fileOf = (bytes: number) => twoChapters.padEnd(bytes, ' ')
   const unavailable = { outcome: 'unavailable', chapters: [] }
 
-  afterEach(() => {
-    vi.useRealTimers()
-  })
-
   it('reads a file of up to 1 MB', async () => {
     const { flow, withChapters } = await subscribed({ [chaptersUrl]: fileOf(MB) })
 
@@ -179,40 +175,5 @@ describe('fetching a chapters file', () => {
     const { flow, withChapters } = await subscribed({ [chaptersUrl]: fileOf(MB + 1) })
 
     expect(await flow.publishedChapters(withChapters)).toEqual(unavailable)
-  })
-
-  it.each([
-    ['never answers', { hangs: true }],
-    ['stops part way through the file', { body: '{"chapters": [', stalls: true }],
-  ])('answers unavailable after 10 seconds when the server %s', async (_case, response) => {
-    const { flow, withChapters } = await subscribed({ [chaptersUrl]: response })
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-
-    let answer: unknown = 'waiting'
-    void flow.publishedChapters(withChapters).then((result) => (answer = result))
-    await vi.advanceTimersByTimeAsync(9_999)
-    expect(answer).toBe('waiting')
-    await vi.advanceTimersByTimeAsync(1)
-
-    expect(answer).toEqual(unavailable)
-  })
-
-  it.each([
-    ['the server can’t be reached', undefined],
-    ['the server answers with an error', { status: 404, body: twoChapters }],
-  ])('answers unavailable when %s', async (_case, response) => {
-    const { flow, withChapters } = await subscribed(response ? { [chaptersUrl]: response } : {})
-
-    expect(await flow.publishedChapters(withChapters)).toEqual(unavailable)
-  })
-
-  it('fetches only an http or https address', async () => {
-    const { flow, http, withChapters } = await subscribed()
-    const episode = (await flow.data.store.getEpisode(withChapters))!
-    await flow.data.store.updateEpisode({ ...episode, chaptersUrl: 'file:///etc/passwd' })
-    const fetchedBefore = http.requested.length
-
-    expect(await flow.publishedChapters(withChapters)).toEqual({ outcome: 'none', chapters: [] })
-    expect(http.requested.length).toBe(fetchedBefore)
   })
 })

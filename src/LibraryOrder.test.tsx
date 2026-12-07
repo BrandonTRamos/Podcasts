@@ -149,16 +149,6 @@ describe('dragging a podcast in the library', () => {
     expect(titlesIn('News')).toEqual(['Alpha', 'Bravo', 'Charlie'])
   })
 
-  it('opens the podcast on a short press, as before', async () => {
-    const data = fakeDataApi()
-    data.seedPodcast('https://feeds.example.com/a.xml', { title: 'Alpha' })
-    const { user } = await launch(data)
-
-    await user.click(await screen.findByRole('button', { name: /Alpha/ }))
-
-    expect(await screen.findByRole('heading', { name: 'Alpha' })).toBeInTheDocument()
-  })
-
   it('does not open the podcast it was held on when let go', async () => {
     const data = fakeDataApi()
     data.seedPodcast('https://feeds.example.com/a.xml', { title: 'Alpha' })

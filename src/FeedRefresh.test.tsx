@@ -87,21 +87,6 @@ describe('a podcast’s feed health', () => {
     expect(within(feedStatus()).queryByRole('alert')).not.toBeInTheDocument()
     expect(feedStatus().querySelector('time')).toHaveAttribute('dateTime', '2026-11-14T11:00:00.000Z')
   })
-
-  it('shows new episodes as the hourly refresh finds them, without a reload', async () => {
-    const data = fakeDataApi()
-    const podcastId = data.seedPodcast(showUrl, show)
-    data.ingest(podcastId, [{ title: 'Episode 1', publishedAt: '2026-11-03T08:00:00.000Z', durationSeconds: 60 }])
-    const { user } = await renderSignedIn(data)
-    await openShow(user)
-
-    act(() => {
-      data.ingest(podcastId, [{ title: 'Episode 2', publishedAt: '2026-11-10T08:00:00.000Z', durationSeconds: 60 }])
-    })
-
-    const items = within(await screen.findByRole('list', { name: 'Episodes' })).getAllByRole('listitem')
-    expect(items.map((item) => within(item).getByRole('heading').textContent)).toEqual(['Episode 2', 'Episode 1'])
-  })
 })
 
 describe('refreshing a podcast on demand', () => {

@@ -59,8 +59,6 @@ final class PlaybackLog: @unchecked Sendable {
     /// the app launches.
     @MainActor
     func start() {
-        // The builds before this one kept their records here, some with episodes' addresses. They are never read.
-        try? FileManager.default.removeItem(at: Self.folder.appending(path: "audio-records.jsonl"))
         let isInBackground = UIApplication.shared.applicationState == .background
         let ios = UIDevice.current.systemVersion
         queue.sync {

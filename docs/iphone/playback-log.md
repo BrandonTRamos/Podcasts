@@ -49,7 +49,7 @@ Only what iOS said is written. **Anything else is "cause unknown"**: iOS or the 
 - The file is limited to 256 KB. Past that, about the newest half is kept. It is replaced as a whole, by renaming a new file over it. Its protection and backup exclusion are set again each time, as Apple says that file operations can [reset them](https://developer.apple.com/documentation/foundation/optimizing-your-app-s-data-for-icloud-backup) (read).
 - **A file that can't be read isn't an empty one.** Before the phone is first unlocked, lines wait in memory, up to 200, and neither file is replaced.
 - What the next launch needs is in `playback-runs.json`, so dropping lines loses none of it. While an episode plays, it is written every 10 s, so the `seen` time and the position can be that old.
-- **`audio-records.jsonl`, from earlier builds, could hold episodes' addresses.** It is deleted at launch and never read. What JavaScript had in its log before this build is kept, with any addresses taken out (`withoutPrivate`).
+- **`audio-records.jsonl`, from the builds before ticket 06, could hold episodes' addresses.** It is never read. Builds up to 8.1 deleted it at launch, and the owner's phone has had 8.1, so nothing deletes it now. What JavaScript had in its log before this build is kept, with any addresses taken out (`withoutPrivate`).
 
 ## For later tickets
 From research, and not checked again unless it says so.

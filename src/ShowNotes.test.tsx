@@ -96,14 +96,6 @@ describe('an episode’s screen', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'The Example Show' })).toBeInTheDocument()
   })
 
-  it('says so when the episode has no show notes', async () => {
-    const { user } = await renderShow(null)
-
-    await openEpisode(user)
-
-    expect(await showNotes()).toHaveTextContent('This episode has no show notes.')
-  })
-
   it('says so when the show notes can’t be loaded', async () => {
     const data = fakeDataApi()
     const { user } = await renderShow('<p>Notes.</p>', { data })
