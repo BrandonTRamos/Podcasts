@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
+import { SAVE_INTERVAL_MS } from './playerSettings'
 import { previewEpisodeId, previewPodcastId } from './services'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { loadLength, playback, playTo } from './test/nativePlayback'
@@ -244,13 +245,15 @@ describe('ephemeral guarantees (no persistence, no listening state, no relaunch 
       episodes: [ep1],
     })
     const device = new FakeDevice()
+    // From the start, so that the player's sending every so often runs on this clock.
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
     const { native, user, unmount } = await renderSignedInOnIphone(data, { device })
     await openPreview(user, rome.title)
 
-    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     await user.click(within(episodeRow(ep1.title)).getByRole('button', { name: ep1.title }))
     await playTo(native, 300, 1800)
-    act(() => void vi.advanceTimersByTime(6_000))
+    // Long enough for the player to send what it has while playing.
+    await act(async () => void vi.advanceTimersByTime(SAVE_INTERVAL_MS))
     await playTo(native, 420)
     vi.useRealTimers()
 

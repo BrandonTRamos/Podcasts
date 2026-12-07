@@ -875,7 +875,7 @@ interface Listener<T> {
 export type FakeDataApi = ReturnType<typeof fakeDataApi>
 
 /** Stands in for the browser's `localStorage`, one per device: records held in memory. */
-export class FakeDeviceStorage implements DeviceStorage {
+class FakeDeviceStorage implements DeviceStorage {
   /** There is no room for anything more. */
   full = false
   #records = new Map<string, string>()
