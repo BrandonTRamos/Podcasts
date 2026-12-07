@@ -32,3 +32,7 @@ The tests to move, by the audit of 2026-12-06. Titles are shortened: find each b
   - Moved: Playback "asks how far skip back moves when it is held, without skipping". The iPhone test named for it holds Skip forward only.
   - Preview playback "never calls saveEpisodeState…" now goes to the background with `setIphoneVisibility` and relaunches over `native.endApp()`, not a raw `visibilitychange` and a fresh bridge.
   - Tests 1177 before and after: moves in place.
+- Owner decision, 2026-12-07 (pull request "04, 05: Owner-accepted iPhone behaviour, tests moved"): the iPhone behaviour is accepted for a last episode whose file fails at launch, before it is played. The mini player shows "Couldn’t load this episode…" and has no Play button; the listener retries by tapping the episode in a list. No app change.
+  - Moved in place: LastEpisode "shows no failure, and saves nothing, if its file fails to load before it is played; it loads again when played", renamed "shows that its file failed, if it fails to load before it is played, and saves nothing; tapped in a list, it loads again and plays". It asserts the alert, no Play button, nothing saved, and that the tap plays it from 12:30 with the alert gone. Native code reloads a failed file when asked to play it, so the JavaScript side sends `play`, not a second `load`; the test doesn't count loads.
+  - Checked: it fails if the failure isn't shown, and if playing a failed episode does nothing.
+  - Tests 1177 before and after: a move in place.

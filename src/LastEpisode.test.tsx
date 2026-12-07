@@ -13,7 +13,7 @@ import {
   FakeNativeBridge,
   fakeWebServices,
 } from './test/fakes'
-import { playTo } from './test/nativePlayback'
+import { failFile, playback, playTo } from './test/nativePlayback'
 import { chooseLibraryAction, openLibrary } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
@@ -150,22 +150,24 @@ describe('the episode last played', () => {
     expect(showsLoading(miniPlayer())).toBe(false)
   })
 
-  it('shows no failure, and saves nothing, if its file fails to load before it is played; it loads again when played', async () => {
+  it('shows that its file failed, if it fails to load before it is played, and saves nothing; tapped in a list, it loads again and plays', async () => {
     const { data, device } = await setUp()
-    await playThenClose(data, device)
-    const { audio, user } = await launch(data, device)
+    await playThenCloseOnIphone(data, device)
+    const { native, user } = await launchOnIphone(data, device)
+    expect(playback(native)).toMatchObject({ address: first.enclosureUrl, position: 750, playing: false, loads: 1 })
     const writes = data.stateWrites().length
 
-    act(() => audio.failToLoad())
+    await failFile(native)
 
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    expect(within(miniPlayer()).getByRole('button', { name: 'Play' })).toBeEnabled()
-    await user.click(within(miniPlayer()).getByRole('button', { name: 'Play' }))
-    expect(audio.loads).toBe(2)
-    expect(audio.src).toBe(first.enclosureUrl)
-    expect(audio.currentTime).toBe(750)
-    expect(audio.paused).toBe(false)
+    // The iPhone app shows the failure, and has no Play for it, as the owner accepted on 2026-12-07.
+    expect(within(miniPlayer()).getByRole('alert')).toHaveTextContent('Couldn’t load this episode from the publisher')
+    expect(within(miniPlayer()).queryByRole('button', { name: 'Play' })).not.toBeInTheDocument()
     expect(data.stateWrites()).toHaveLength(writes)
+    await openShow(user)
+    await user.click(within(screen.getByRole('list', { name: 'Episodes' })).getByRole('button', { name: first.title }))
+    // Native code deals with a failed file afresh when asked to play it.
+    expect(playback(native)).toMatchObject({ address: first.enclosureUrl, position: 750, playing: true })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('shows where it will start in now playing, before it plays', async () => {

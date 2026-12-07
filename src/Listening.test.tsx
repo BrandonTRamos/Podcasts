@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import type { DataApi } from './services'
 import { FakeAudio, fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge, fakeWebServices } from './test/fakes'
-import { loadLength, playback } from './test/nativePlayback'
+import { loadLength, playback, playTo } from './test/nativePlayback'
 import { chooseAction, openLibrary, saveOn, setIphoneVisibility } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
@@ -248,17 +248,18 @@ describe('following the listener between devices', () => {
   })
 
   it('keeps an episode marked played on another device played when this one saves its position', async () => {
-    const { data, firstId } = backendWithShow()
-    const phone = await openShowOn(data)
+    const { data, podcastId, firstId } = backendWithShow()
+    const phone = await openShowOnIphone(data)
     await phone.tap(first.title)
-    act(() => phone.audio.progressTo(600))
+    await playTo(phone.native, 600, 2700)
     data.sleep()
-    const desktop = await openShowOn(data.anotherDevice())
-    await chooseAction(desktop.user, desktop.row(first.title), 'Mark played')
+    await saveOn(data.anotherDevice(), firstId, podcastId, { played: true })
 
     await phone.user.click(within(phone.miniPlayer()).getByRole('button', { name: 'Pause' }))
 
-    expect(data.savedState(firstId)).toMatchObject({ positionSeconds: 600, played: true })
+    expect(data.stateWrites()).toContainEqual(expect.objectContaining({ positionSeconds: 600 }))
+    // The place is stamped when playback reached it, before the Mark played, so it loses whole (accepted by the owner, 2026-12-07).
+    expect(data.savedState(firstId)).toMatchObject({ positionSeconds: 0, played: true })
   })
 
   it('moves an episode left paused on to where another device got to', async () => {

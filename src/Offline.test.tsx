@@ -12,7 +12,7 @@ import {
   FakeNativeBridge,
   fakeWebServices,
 } from './test/fakes'
-import { download, playTo } from './test/nativePlayback'
+import { download, playback, playTo } from './test/nativePlayback'
 import { chooseAction, openLibrary, saveOn, setIphoneVisibility } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
@@ -158,6 +158,7 @@ function goOnline(data: Data, device: FakeDevice) {
 }
 
 afterEach(() => {
+  Reflect.deleteProperty(document, 'visibilityState')
   vi.useRealTimers()
 })
 
@@ -265,22 +266,22 @@ describe('opening TinCan with no network', () => {
     await waitFor(() => expect(data.savedState(firstId)).toMatchObject({ played: true }))
   })
 
-  it('has the episode that was playing ready after signing in again, and saves its place as soon as it plays on', async () => {
+  it('has the episode that was playing ready after signing in again, and saves its place once it plays on and the app goes to the background', async () => {
     const { data, firstId } = await backendWithShow()
     const device = new FakeDevice()
-    const before = await prepareForFlight(data, device)
+    const before = await prepareIphoneForFlight(data, device)
+    const closed = before.native.endApp()
     before.unmount()
     before.auth.expireSession({ renewable: false })
     goOffline(data, device)
-    const app = launch(data, device)
+    const app = launchIphone(data, device, closed)
     await app.openShow()
     await app.tap(first.title)
-    act(() => app.audio.loadMetadata(2700))
-    act(() => app.audio.progressTo(100))
+    await playTo(app.native, 100, 2700)
     goOnline(data, device)
     const notice = await app.ui.findByRole('status', { name: 'Session expired' })
     await app.user.click(within(notice).getByRole('button', { name: 'Sign in' }))
-    expect(app.audio.paused).toBe(true)
+    expect(playback(app.native).playing).toBe(false)
 
     await app.user.type(app.ui.getByLabelText('Email'), owner.email)
     await app.user.type(app.ui.getByLabelText('Password'), owner.password)
@@ -288,8 +289,9 @@ describe('opening TinCan with no network', () => {
     const miniPlayer = await app.ui.findByRole('region', { name: 'Mini player' })
     expect(miniPlayer).toHaveTextContent(first.title)
     await app.user.click(within(miniPlayer).getByRole('button', { name: 'Play' }))
-    act(() => app.audio.loadMetadata(2700))
-    act(() => app.audio.progressTo(101))
+    await playTo(app.native, 101, 2700)
+    // The iPhone app sends the place on going to the background, and once a minute, not at once (accepted by the owner, 2026-12-07).
+    await setIphoneVisibility(app, 'hidden')
 
     await waitFor(() => expect(data.savedState(firstId)).toMatchObject({ positionSeconds: 101 }))
   })
@@ -498,7 +500,6 @@ describe('a network that seems up but reaches nothing', () => {
     await setIphoneVisibility(app, 'visible')
 
     expect(await app.ui.findByRole('button', { name: /Another Show/ })).toBeInTheDocument()
-    Reflect.deleteProperty(document, 'visibilityState')
   })
 })
 
