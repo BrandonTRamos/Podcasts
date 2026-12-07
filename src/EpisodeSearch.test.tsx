@@ -2,7 +2,8 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from './App'
-import { FakeAudio, fakeAuth, fakeDataApi, fakeWebServices } from './test/fakes'
+import { fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
+import { playback } from './test/nativePlayback'
 import { chooseAction, openLibrary, openShowNotes } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
@@ -32,13 +33,13 @@ async function renderShow({ data = fakeDataApi(), sequelPlayed = false } = {}) {
   const [fallId, foundingId] = data.publishOlderEpisodes(podcastId, [fall, founding])
   const auth = fakeAuth(owner)
   await auth.signIn(owner.email, owner.password)
-  const audio = new FakeAudio()
-  render(<App services={fakeWebServices({ auth, data, audio })} />)
+  const native = new FakeNativeBridge()
+  render(<App services={fakeIphoneServices({ auth, data, native })} />)
   const user = userEvent.setup()
   await openLibrary(user)
   await user.click(await screen.findByRole('button', { name: /The Example Show/ }))
   await screen.findByRole('list', { name: 'Episodes' })
-  return { audio, data, user, podcastId, sequelId, cafeId, guestId, fallId, foundingId }
+  return { native, data, user, podcastId, sequelId, cafeId, guestId, fallId, foundingId }
 }
 
 const searchBox = () => screen.getByRole('searchbox', { name: 'Search episodes' })
@@ -149,7 +150,7 @@ describe('searching a podcast’s older episodes', () => {
   })
 
   it('adds an older episode to the podcast’s episodes, to play like any other', async () => {
-    const { audio, data, user, fallId } = await renderShow()
+    const { native, data, user, fallId } = await renderShow()
     await user.type(searchBox(), 'fall{Enter}')
     const list = await screen.findByRole('list', { name: 'More from the feed' })
 
@@ -161,7 +162,7 @@ describe('searching a podcast’s older episodes', () => {
     expect(within(list).getByRole('button', { name: `Add ${fall.title}` })).toHaveAttribute('aria-pressed', 'true')
 
     await user.click(within(list).getByRole('button', { name: fall.title }))
-    expect(audio.src).toBe(`https://media.example.com/${fallId}.mp3`)
+    expect(playback(native).address).toBe(`https://media.example.com/${fallId}.mp3`)
 
     await chooseAction(user, rowIn(list, fall.title), 'Add to queue')
     await waitFor(() => expect(data.savedState(fallId)?.queueOrder).not.toBeNull())

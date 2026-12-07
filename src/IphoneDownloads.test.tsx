@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { App } from './App'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { storedAt } from './test/fakeNativeDownloads'
+import { download as downloadWhole, startDownload as startDownloadOf } from './test/nativePlayback'
 import { chooseAction, chooseLibraryAction, openLibrary, setIphoneVisibility } from './test/ui'
 
 // The iPhone app's downloads, which native code and iOS do, over a fake of both.
@@ -66,13 +67,10 @@ function row(title: string) {
 
 const miniPlayer = () => screen.getByRole('region', { name: 'Mini player' })
 
-const startDownload = ({ user }: Running, title: string) => chooseAction(user, row(title), 'Download')
+const startDownload = (app: Running, title: string) => startDownloadOf(app, row(title))
 
 /** Downloads the whole episode. */
-async function download(app: Running, title: string) {
-  await startDownload(app, title)
-  act(() => app.downloads.finish(title))
-}
+const download = (app: Running, title: string) => downloadWhole(app, title, row(title))
 
 /** Taps the episode in the show's list, as opposed to the mini player. */
 async function tap({ user }: Pick<Running, 'user'>, title: string) {

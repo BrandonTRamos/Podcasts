@@ -2,20 +2,19 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
-import { fakeAuth, fakeDataApi, FakeDevice, fakeWebServices } from './test/fakes'
+import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { chooseLibraryAction } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 
-/** Opens TinCan on `device` with the owner signed in. */
-async function launch(device = new FakeDevice()) {
+/** Opens TinCan on `device`, over `native`, with the owner signed in. */
+async function launch(device = new FakeDevice(), native = new FakeNativeBridge()) {
   const auth = fakeAuth(owner, { device })
   await auth.signIn(owner.email, owner.password)
-  const view = render(
-    <App services={fakeWebServices({ auth, data: fakeDataApi(), device })} />,
-  )
+  const services = fakeIphoneServices({ auth, data: fakeDataApi(), native, device })
+  const view = render(<App services={services} />)
   await screen.findByRole('navigation', { name: 'Sections' })
-  return { user: userEvent.setup(), device, unmount: view.unmount }
+  return { user: userEvent.setup(), device, native, log: services.device.playbackLog, unmount: view.unmount }
 }
 
 type User = ReturnType<typeof userEvent.setup>
@@ -84,7 +83,7 @@ describe('the theme', () => {
     first.unmount()
     delete document.documentElement.dataset.theme
 
-    const relaunched = await launch(first.device)
+    const relaunched = await launch(first.device, first.native.endApp())
 
     expect(pageTheme()).toBe('dark')
     await openSettings(relaunched.user)
@@ -106,26 +105,26 @@ describe('the theme', () => {
 
 describe('the playback log', () => {
   it('is copied from settings', async () => {
-    const { user, device } = await launch()
-    device.playbackLog.record('control play')
-    device.playbackLog.record('audio play t=600.0 unpaused')
+    const { user, log } = await launch()
+    log.record('control play')
+    log.record('audio play t=600.0 unpaused')
     await openSettings(user)
 
     await user.click(screen.getByRole('button', { name: 'Copy playback log' }))
 
     // The launch's own line, on the screens, and these two.
     expect(await screen.findByText('Copied 3 lines.')).toBeInTheDocument()
-    expect((await navigator.clipboard.readText()).split('\n')).toEqual(device.playbackLog.lines())
+    expect((await navigator.clipboard.readText()).split('\n')).toEqual(log.lines())
   })
 
   it('is shown to copy by hand where the browser won’t copy it', async () => {
-    const { user, device } = await launch()
-    device.playbackLog.record('control play')
+    const { user, log } = await launch()
+    log.record('control play')
     await openSettings(user)
     vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new DOMException('Not allowed', 'NotAllowedError'))
 
     await user.click(screen.getByRole('button', { name: 'Copy playback log' }))
 
-    expect(await screen.findByRole('textbox', { name: 'Playback log' })).toHaveValue(device.playbackLog.lines().join('\n'))
+    expect(await screen.findByRole('textbox', { name: 'Playback log' })).toHaveValue(log.lines().join('\n'))
   })
 })
