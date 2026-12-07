@@ -1,0 +1,27 @@
+# 04: Playback tests the iPhone suites lack move over
+
+**What to build:** What the web-side playback suites test of the screens, and no iPhone suite tests yet, is tested over the iPhone app's stand-ins. After this, nothing about the player's screens is covered only through the web's player. No production code changes, and nothing is deleted. (Spec: the table under "Every web-side test is one of three kinds", column "Moves"; stories 19, 20, 22, 39.)
+
+**Blocked by:** 03
+
+**Status:** ready-for-agent
+
+**Read first:** the spec's "Testing Decisions"; ticket 03's pull request, for the shared helpers; the iPhone suite beside each suite below.
+
+The tests to move, by the audit of 2026-12-06. Titles are shortened: find each by reading the suite.
+
+- **Playback (11):** the speed shown with its slider hidden; the slider's range and step; the exact 0.05 step; resetting the speed; the skip dialog opened from the long-press menu; cancelling it leaves the skip; the mini player on every screen; now playing's controls, and closing it; pausing from a list; moving on to the next one started; the failure message with the app still usable
+- **Last episode (2):** shows where it will start; not made ready after unsubscribing
+- **Chapters (11):** stepping between chapters, the marks on the seek bar, and the chapter list. The five tests of chapter parsing use no services and stay as they are
+- **Preview playback (7):** the title, play circle and now playing; a tap on the title pauses and resumes; the Play button and timestamps; nothing of a preview episode is stored; stored records ignore a preview; a preview while offline; subscribing while one plays
+- **Background (4):** opens on the screen the listener was on; opens on now playing; opens on Latest once closed in plain sight; opens on Latest if the kept screen makes no sense
+
+- [ ] Each test above runs over `fakeIphoneServices` and asserts what it asserted before
+- [ ] Where a test above is only partly about shared behaviour, the shared part moves and the web-only part stays behind for ticket 12. The pull request lists these
+- [ ] A moved test stays in its own suite. Suites are not merged or renamed
+- [ ] The tests that die with the web's code, and those that repeat an iPhone test, are left exactly as they are, on the web's way of building the app. Tickets 09 and 12 remove them
+- [ ] A test the audit called a repeat that turns out to have no iPhone test covering it is moved here too, and the pull request says which
+- [ ] A test that fails once moved is a finding: its cause is fixed or reported in the pull request, and the test is not weakened
+- [ ] No production code changes
+- [ ] The pull request states the number of tests before and after, which are the same
+- [ ] `npm run check` is green
