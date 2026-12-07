@@ -5,7 +5,6 @@ import type { DownloadFailure, DownloadState } from './services'
 const failureMessages: Record<DownloadFailure, string> = {
   unavailable: 'This episode couldn’t be downloaded: its publisher’s host didn’t send the file.',
   noSpace: 'Not enough space on this device to download this episode.',
-  notPrepared: 'This episode couldn’t be prepared for download. Its publisher doesn’t allow direct downloads, and making a copy failed.',
   other: 'This episode couldn’t be downloaded.',
 }
 
@@ -28,7 +27,7 @@ export function DownloadControl({ download, onDownload }: { download: DownloadSt
     case 'downloading':
       return (
         <div className="episode-download">
-          {download.preparing ? <DownloadPreparing /> : <DownloadProgress bytes={download.bytes} total={download.total} />}
+          <DownloadProgress bytes={download.bytes} total={download.total} />
         </div>
       )
     case 'interrupted':
@@ -82,16 +81,6 @@ export function DownloadProgress({ bytes, total }: { bytes: number; total: numbe
     <span className="download-progress">
       <progress aria-label="Download progress" max={total} value={Math.min(bytes, total)} />
       <span>{percentOf(bytes, total)}%</span>
-    </span>
-  )
-}
-
-/** Says the backend is preparing a copy to download, as the publisher's host blocks direct download. */
-export function DownloadPreparing() {
-  return (
-    <span className="download-progress" role="status">
-      <progress aria-label="Preparing download" />
-      <span>Preparing download…</span>
     </span>
   )
 }
