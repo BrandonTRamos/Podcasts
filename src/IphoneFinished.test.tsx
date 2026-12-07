@@ -10,7 +10,6 @@ import {
   FakeDevice,
   fakeIphoneServices,
   FakeNativeBridge,
-  fakeWebServices,
 } from './test/fakes'
 import type { FakeNativeAudio } from './test/fakeNativeAudio'
 import { chooseAction, chooseLibraryAction, openLibrary, setIphoneVisibility } from './test/ui'
@@ -167,7 +166,7 @@ describe('episodes that finished while the phone was locked', () => {
     expect(phone.saved('Three')).toMatchObject({ played: false, positionSeconds: 300, queueOrder: null })
     expect(phone.saved('Four')).toMatchObject({ queueOrder: expect.any(Number) })
   })
-  it('are right on every screen as soon as the app opens, and in the web app once they are sent', async () => {
+  it('are right on every screen as soon as the app opens, and on another device once they are sent', async () => {
     const before = await setUp()
     const phone = endApp(before, await finishTwoLocked(before))
 
@@ -177,8 +176,8 @@ describe('episodes that finished while the phone was locked', () => {
     await waitFor(() => expect(phone.native.changes.stored).toEqual([]))
     app.unmount()
 
-    const services = fakeWebServices({ auth: fakeAuth(owner), data: phone.data.anotherDevice() })
-    render(<App services={services} />)
+    const other = fakeIphoneServices({ auth: fakeAuth(owner), data: phone.data.anotherDevice(), native: new FakeNativeBridge() })
+    render(<App services={other} />)
     const user = userEvent.setup()
     await openShow(user)
     await checkScreens(user)

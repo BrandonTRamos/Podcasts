@@ -2,7 +2,16 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
-import { FakeAudio, fakeAuth, fakeDataApi, FakeDevice, FakeMediaSession, fakeWebServices } from './test/fakes'
+import {
+  FakeAudio,
+  fakeAuth,
+  fakeDataApi,
+  FakeDevice,
+  fakeIphoneServices,
+  FakeMediaSession,
+  FakeNativeBridge,
+  fakeWebServices,
+} from './test/fakes'
 import { chooseAction, chooseLibraryAction, openLibrary } from './test/ui'
 
 // Signing out and back in, with the app open throughout: the downloads and the
@@ -57,6 +66,18 @@ function launch(data: ReturnType<typeof fakeDataApi>, device: FakeDevice, { reac
   const services = fakeWebServices({ auth: fakeAuth(owner), data, audio, mediaSession, device })
   const { unmount } = render(<App services={services} />, { reactStrictMode })
   return { audio, mediaSession, unmount, user: userEvent.setup() }
+}
+
+/** The same show, and the app open at its page on an iPhone, over the stand-in native bridge. */
+async function setUpIphone() {
+  const data = fakeDataApi()
+  data.ingest(data.seedPodcast('https://feeds.example.com/show.xml', show), [first, second])
+  await fakeAuth(owner).signIn(owner.email, owner.password)
+  const native = new FakeNativeBridge()
+  render(<App services={fakeIphoneServices({ auth: fakeAuth(owner), data, native })} />)
+  const user = userEvent.setup()
+  await openShow(user)
+  return { data, native, user }
 }
 
 async function openShow(user: User) {
@@ -362,7 +383,7 @@ describe('playback, after signing out and back in', () => {
   })
 
   it('uses the speed chosen before signing out', async () => {
-    const { audio, user } = await setUp()
+    const { native, user } = await setUpIphone()
     await playAndOpenNowPlaying(user)
     await user.click(screen.getByRole('button', { name: /Change speed/ }))
     fireEvent.change(screen.getByRole('slider', { name: 'Playback speed' }), { target: { value: '1.85' } })
@@ -372,7 +393,7 @@ describe('playback, after signing out and back in', () => {
     await signInToShow(user)
     await playAndOpenNowPlaying(user)
 
-    expect(audio.playbackRate).toBe(1.85)
+    await waitFor(() => expect(native.audio.speed).toBe(1.85))
   })
 })
 

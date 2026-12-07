@@ -1,11 +1,10 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { App } from './App'
 import { categoryNameProblem } from './categories'
-import { HOLD_MS } from './holdToDrag'
-import { fakeAuth, fakeDataApi, FakeDevice, fakeWebServices } from './test/fakes'
-import { openLibrary } from './test/ui'
+import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices } from './test/fakes'
+import { holdAndDrag, holdAndMove, lifted, openLibrary } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 
@@ -24,7 +23,7 @@ async function launch(data: ReturnType<typeof fakeDataApi>) {
   const device = new FakeDevice()
   const auth = fakeAuth(owner, { device })
   await auth.signIn(owner.email, owner.password)
-  render(<App services={fakeWebServices({ auth, data, device })} />)
+  render(<App services={fakeIphoneServices({ auth, data, device })} />)
   const user = userEvent.setup()
   await openLibrary(user)
   return { user }
@@ -52,20 +51,11 @@ async function openPodcast(user: User, title: string) {
   await screen.findByRole('heading', { name: title })
 }
 
+/** The title of the podcast shown lifted under the finger, if one is. */
+const held = () => document.querySelector('.dragged-podcast .podcast-title')?.textContent ?? null
+
 const star = () => screen.getByRole('button', { name: 'Favorite' })
 const backToLibrary = (user: User) => user.click(screen.getByRole('button', { name: 'Back to library' }))
-
-/** Holds `row`, drags it over `to` (in its top half, or its bottom) and lets go. jsdom has no layout, so `to` is stood in for. */
-async function holdAndDrag(row: HTMLElement, to: HTMLElement, half: 'top' | 'bottom' = 'top') {
-  // Only `to` lies there: an earlier drag's stand-in is taken away.
-  vi.restoreAllMocks()
-  vi.spyOn(to, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 300, 60))
-  fireEvent.mouseDown(row, { button: 0, clientX: 10, clientY: 10 })
-  await act(() => new Promise((resolve) => setTimeout(resolve, HOLD_MS + 50)))
-  const y = half === 'top' ? 110 : 150
-  fireEvent.mouseMove(window, { clientX: 10, clientY: y })
-  fireEvent.mouseUp(window, { clientX: 10, clientY: y })
-}
 
 describe('starring a podcast', () => {
   it('copies it into Favorites, pinned to the top and open, while it stays in its category', async () => {
@@ -170,8 +160,15 @@ describe('reordering favorites', () => {
     await screen.findByRole('region', { name: 'Favorites' })
     await user.click(toggle('News'))
 
-    await holdAndDrag(rowIn('Favorites', 'Garden Hour'), toggle('Other').closest('.category-heading')!)
-    await holdAndDrag(rowIn('News', 'The Daily Brief'), rowIn('Favorites', 'Garden Hour'))
+    // Each is picked up and held over where it may not go, then let go there.
+    const favorite = rowIn('Favorites', 'Garden Hour')
+    let y = await holdAndMove(favorite, toggle('Other').closest('.category-heading')!)
+    expect(held()).toBe('Garden Hour')
+    fireEvent.touchEnd(favorite, lifted(y))
+    const inCategory = rowIn('News', 'The Daily Brief')
+    y = await holdAndMove(inCategory, rowIn('Favorites', 'Garden Hour'))
+    expect(held()).toBe('The Daily Brief')
+    fireEvent.touchEnd(inCategory, lifted(y))
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
 
     expect(titlesIn('Favorites')).toEqual(['Garden Hour'])

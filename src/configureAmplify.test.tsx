@@ -4,7 +4,7 @@ import { amplifyServices } from './amplifyServices'
 import { App } from './App'
 import { configureAmplify } from './configureAmplify'
 import { FakeCognito, fakeOutputs } from './test/fakeCognito'
-import { fakeDataApi, fakeWebServices } from './test/fakes'
+import { fakeDataApi, fakeIphoneServices } from './test/fakes'
 import { pull } from './test/ui'
 
 // Amplify's own sign-in and requests, configured as the app configures it with
@@ -99,7 +99,7 @@ it('refreshes every podcast of a large library at once, with no call to the iden
     data.seedPodcast(`https://feeds.example.com/${i}.xml`, { title: `Show ${i}` }),
   )
   const refreshPodcast = amplify.data.refreshPodcast
-  render(<App services={fakeWebServices({ auth: amplify.auth, data: { ...data, refreshPodcast } })} />)
+  render(<App services={fakeIphoneServices({ auth: amplify.auth, data: { ...data, refreshPodcast } })} />)
   await screen.findByRole('navigation', { name: 'Sections' })
   await act(() => Promise.resolve())
 

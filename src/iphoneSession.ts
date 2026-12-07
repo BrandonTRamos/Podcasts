@@ -5,28 +5,21 @@ import type { AuthService, Device, SignInResult, SignOutResult } from './service
 /** By Amplify's own keys, whichever they are. */
 type Tokens = Record<string, string>
 
-/** What the keychain item holds, as JSON. */
+/**
+ * What the keychain item holds, as JSON. Only what is here counts, even if it
+ * is no tokens at all. Build 8.1 may have marked it `copied` from web storage,
+ * which is read like anything else it doesn't know.
+ */
 interface Item {
   version: 1
   tokens: Tokens
-  /**
-   * These are a copy of web storage's, and nothing has been stored since. So
-   * while web storage has any of its own, those are never older. Without
-   * this, only what is here counts, even if it is no tokens at all.
-   */
-  copied?: true
 }
-
-/** What the keys of all of Amplify's tokens start with. */
-const TOKEN_KEY = 'CognitoIdentityServiceProvider.'
 
 /** All that this says in the playback log. Each is written out, so that none can ever hold a token or a key. */
 type Line =
   | 'sign-in not read from the keychain'
   | 'sign-in item not understood'
   | 'sign-in read from the keychain after all'
-  | 'sign-in moved to the keychain'
-  | 'sign-in not moved to the keychain'
   | 'sign-in not saved to the keychain'
   | 'sign-in not removed'
 
@@ -52,8 +45,6 @@ const LAST_RETRY_MS = 60_000
 export function createIphoneSession(native: NativeTokens, log: { record(line: Line): void }) {
   /** What Amplify has stored. Null until the keychain has been read. */
   let tokens: Tokens | null = null
-  /** They are web storage's, and it keeps them until a copy is in the keychain. Later changes wait for that. */
-  let toCopy = false
   /** The keychain doesn't have the latest of them. */
   let unsaved = false
   let saving: ReturnType<typeof setTimeout> | undefined
@@ -97,13 +88,7 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
       const item = await stored()
       // Signing out doesn't wait for a read, and this one could be from before it.
       if (tokens) return true
-      if (item && (!item.copied || holds(item.tokens, webTokens()))) {
-        tokens = item.tokens
-        forgetWebTokens()
-      } else {
-        tokens = webTokens()
-        toCopy = Object.keys(tokens).length > 0
-      }
+      tokens = item?.tokens ?? {}
       accepted = { ...tokens }
     } catch (error) {
       say(error instanceof NotUnderstood ? 'sign-in item not understood' : 'sign-in not read from the keychain')
@@ -116,7 +101,6 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
       say('sign-in read from the keychain after all')
       waiting.forEach((tell) => queueMicrotask(tell))
     }
-    if (toCopy) void save()
     return true
   }
 
@@ -132,29 +116,14 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
   const save = () =>
     inTurn(async () => {
       try {
-        if (signedOut !== 'no') return
-        if (toCopy) await copy()
-        if (!unsaved || !tokens) return
+        if (signedOut !== 'no' || !unsaved || !tokens) return
         unsaved = false
-        await inTime(native.write({ item: toItem({ tokens }) }))
-        // Any there are from before, and no longer count.
-        forgetWebTokens()
+        await inTime(native.write({ item: toItem(tokens) }))
       } catch {
-        say(toCopy ? 'sign-in not moved to the keychain' : 'sign-in not saved to the keychain')
-        if (!toCopy) unsaved = true
+        say('sign-in not saved to the keychain')
+        unsaved = true
       }
     })
-
-  /** Copies web storage's tokens to the keychain. Only once the copy has been read back, and is the same, do they go. */
-  async function copy() {
-    const item = toItem({ tokens: webTokens(), copied: true })
-    await inTime(native.write({ item }))
-    const answer = await inTime(native.read())
-    if (answer.found !== true || answer.item !== item) throw new Error('Not the same')
-    toCopy = false
-    say('sign-in moved to the keychain')
-    forgetWebTokens()
-  }
 
   /**
    * Amplify stores one token after another, with no wait between them. They
@@ -177,21 +146,16 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
   }
 
   /**
-   * Removes every token from the keychain, then from web storage. Whether none
-   * is left in either, as far as reading them shows.
-   *
-   * An item with no tokens is left in the keychain, in one write. From then
-   * on, however soon the app ends, no launch takes up any of web storage's.
+   * Removes every token from the keychain, in one write that leaves an item
+   * with no tokens. Whether none is left, as far as reading it shows.
    */
   async function empty(): Promise<boolean> {
-    const item = toItem({ tokens: {} })
+    const item = toItem({})
     try {
       // Whether this worked is for the keychain to say. It could be that nothing can be written, and nothing is there.
       await inTime(native.write({ item })).catch(() => {})
       const left = await inTime(native.read())
-      if (left.found !== false && left.item !== item) return false
-      forgetWebTokens()
-      return Object.keys(webTokens()).length === 0
+      return left.found === false || left.item === item
     } catch {
       return false
     }
@@ -207,7 +171,6 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
     }
     // From here on, the phone no longer has them, whatever happens.
     tokens ??= {}
-    toCopy = false
     unsaved = false
     try {
       return await auth.signOut()
@@ -225,8 +188,6 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
     signedOut = 'no'
     const result = await auth.signIn(email, password)
     if (result.ok) {
-      // Web storage's are from a session that is over.
-      toCopy = false
       await accept()
     } else {
       signedOut = before
@@ -237,7 +198,7 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return
     if (!tokens) void open()
-    else if (toCopy || unsaved) void save()
+    else if (unsaved) void save()
   })
 
   async function opened(): Promise<Tokens> {
@@ -298,33 +259,10 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
   }
 }
 
-const toItem = (item: Omit<Item, 'version'>) => JSON.stringify({ version: 1, ...item } satisfies Item)
+const toItem = (tokens: Tokens) => JSON.stringify({ version: 1, tokens } satisfies Item)
 
 const refreshTokens = (tokens: Tokens) =>
   Object.entries(tokens).flatMap(([key, token]) => (key.endsWith('.refreshToken') ? [token] : []))
-
-/** Whether each of `some` is among `all`, and the same. */
-const holds = (all: Tokens, some: Tokens) => Object.entries(some).every(([key, token]) => all[key] === token)
-
-/** Those that Amplify has in web storage, where earlier builds kept them. Throws if it can't be read. */
-function webTokens(): Tokens {
-  const tokens: Tokens = {}
-  for (let i = 0; i < localStorage.length; i++) {
-    const key = localStorage.key(i)
-    const token = key?.startsWith(TOKEN_KEY) ? localStorage.getItem(key) : null
-    if (key !== null && token !== null) tokens[key] = token
-  }
-  return tokens
-}
-
-/** If it can't now, that is tried again at the next launch. */
-function forgetWebTokens() {
-  try {
-    for (const key of Object.keys(webTokens())) localStorage.removeItem(key)
-  } catch {
-    // Storage is unavailable.
-  }
-}
 
 /** Returns what does one thing at a time, in the order given. */
 function queueOfActs() {

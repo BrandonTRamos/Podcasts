@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { App } from './App'
 import type { Chapter } from './services'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
+import { playTo } from './test/nativePlayback'
 import { chooseAction, openLibrary, setIphoneVisibility } from './test/ui'
 
 // Embedded chapters: those that native code reads from the loaded file, on the iPhone app.
@@ -66,7 +67,7 @@ async function tap(user: User, title: string) {
 /** Plays the first episode, which native code says is 3600 seconds long, and opens now playing. */
 async function playFirst(app: Awaited<ReturnType<typeof renderShow>>) {
   await tap(app.user, first.title)
-  act(() => app.audio.playTo(10, 3600))
+  await playTo(app, 10, 3600)
   await openNowPlaying(app.user)
 }
 

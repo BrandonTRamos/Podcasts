@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from './App'
-import { FakeAudio, fakeAuth, fakeDataApi, FakeDevice, fakeWebServices } from './test/fakes'
+import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices } from './test/fakes'
 import hostileShowNotes from './test/fixtures/hostile-show-notes.html?raw'
 import { openLibrary } from './test/ui'
 
@@ -18,14 +18,13 @@ async function openPodcastWithDescription(description: string | null) {
   })
   const auth = fakeAuth(owner)
   await auth.signIn(owner.email, owner.password)
-  const audio = new FakeAudio()
   const device = new FakeDevice()
-  render(<App services={fakeWebServices({ auth, data, audio, device })} />)
+  render(<App services={fakeIphoneServices({ auth, data, device })} />)
   const user = userEvent.setup()
   await openLibrary(user)
   await user.click(await screen.findByRole('button', { name: /The Example Show/ }))
   await screen.findByRole('heading', { level: 1, name: 'The Example Show' })
-  return { user, data, audio }
+  return { user, data }
 }
 
 describe('a podcast’s show description', () => {
@@ -137,37 +136,6 @@ describe('a podcast’s show description', () => {
     ['hostile markup with no surviving text', '<script>window.pwned = true</script><iframe src="https://evil.example.com/"></iframe>'],
   ])('omits the description block when the description is %s', async (_case, description) => {
     await openPodcastWithDescription(description)
-
-    expect(screen.queryByRole('region', { name: 'Show description' })).not.toBeInTheDocument()
-  })
-
-  it('omits the description block for a cached podcast stored before descriptions existed', async () => {
-    const data = fakeDataApi()
-    data.goOffline()
-    const device = new FakeDevice()
-    device.storage.set(
-      'copy:podcasts',
-      JSON.stringify([
-        {
-          id: 'podcast-old',
-          title: 'The Example Show',
-          author: 'Example Media',
-          artworkUrl: null,
-          lastFetchedAt: null,
-          lastFetchError: null,
-          categoryId: null,
-          libraryOrder: null,
-          favoriteOrder: null,
-        },
-      ]),
-    )
-    const auth = fakeAuth(owner)
-    await auth.signIn(owner.email, owner.password)
-    render(<App services={fakeWebServices({ auth, data, device })} />)
-    const user = userEvent.setup()
-    await openLibrary(user)
-    await user.click(await screen.findByRole('button', { name: /The Example Show/ }))
-    await screen.findByRole('heading', { level: 1, name: 'The Example Show' })
 
     expect(screen.queryByRole('region', { name: 'Show description' })).not.toBeInTheDocument()
   })

@@ -3,7 +3,18 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { STALL_MS } from './downloads'
-import { FakeAudio, fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, FakeMediaSession, fakeWebServices } from './test/fakes'
+import {
+  FakeAudio,
+  fakeAuth,
+  type FakeDataApi,
+  fakeDataApi,
+  FakeDevice,
+  fakeIphoneServices,
+  FakeMediaSession,
+  FakeNativeBridge,
+  fakeWebServices,
+} from './test/fakes'
+import { download, playback } from './test/nativePlayback'
 import { chooseAction, openActions, openLibrary, openShowNotes } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
@@ -54,6 +65,21 @@ async function launch(data: FakeDataApi, device: FakeDevice) {
   await user.click(within(await screen.findByRole('list', { name: 'Podcasts' })).getByRole('button', { name: /The Example Show/ }))
   await screen.findByRole('list', { name: 'Episodes' })
   return { audio, mediaSession, user, unmount }
+}
+
+/** The same backend, with the owner signed in to the app on an iPhone at the show's page. Native code downloads. */
+async function setUpIphone() {
+  const data = fakeDataApi()
+  const podcastId = data.seedPodcast('https://feeds.example.com/show.xml', show)
+  data.ingest(podcastId, [first, second])
+  await fakeAuth(owner).signIn(owner.email, owner.password)
+  const native = new FakeNativeBridge()
+  render(<App services={fakeIphoneServices({ auth: fakeAuth(owner), data, native })} />)
+  const user = userEvent.setup()
+  await openLibrary(user)
+  await user.click(within(await screen.findByRole('list', { name: 'Podcasts' })).getByRole('button', { name: /The Example Show/ }))
+  await screen.findByRole('list', { name: 'Episodes' })
+  return { data, native, user }
 }
 
 /** The episode's entry in the list on screen. */
@@ -356,8 +382,9 @@ describe('downloading an episode', () => {
   })
 
   it('shows the badge in the latest episodes too', async () => {
-    const { user } = await setUp()
-    await startDownload(user, first.title)
+    const app = await setUpIphone()
+    const { user } = app
+    await download(app, first.title, row(first.title))
     await downloaded(first.title)
 
     await user.click(screen.getByRole('button', { name: 'Back to library' }))
@@ -369,8 +396,9 @@ describe('downloading an episode', () => {
   })
 
   it('shows the badge in the queue too', async () => {
-    const { user } = await setUp()
-    await startDownload(user, first.title)
+    const app = await setUpIphone()
+    const { user } = app
+    await download(app, first.title, row(first.title))
     await downloaded(first.title)
     await chooseAction(user, row(first.title), 'Add to queue')
     await chooseAction(user, row(second.title), 'Add to queue')
@@ -384,14 +412,16 @@ describe('downloading an episode', () => {
   })
 
   it('downloads from the episode’s own screen', async () => {
-    const { device, user } = await setUp()
+    const { native, user } = await setUpIphone()
     await openShowNotes(user, row(first.title))
     await screen.findByRole('heading', { level: 1, name: first.title })
 
     await user.click(screen.getByRole('button', { name: 'Download' }))
+    // What the web app fetched and stored itself, iOS is asked for, and stores.
+    expect(native.downloads.started).toMatchObject([{ title: first.title, address: first.enclosureUrl }])
+    act(() => native.downloads.finish(first.title, firstFile.length))
 
     expect(await screen.findByText('Downloaded')).toBeInTheDocument()
-    expect(device.files.onlyFile()).toEqual(firstFile)
   })
 
   it('says the download was interrupted, not blocked, when there is no connection', async () => {
@@ -529,14 +559,13 @@ describe('playing a downloaded episode', () => {
   })
 
   it('streams an episode whose download is unfinished', async () => {
-    const { audio, device, user } = await setUp()
-    device.network.throttle()
+    const { native, user } = await setUpIphone()
     await startDownload(user, first.title)
-    device.network.deliver(400)
+    act(() => native.downloads.arrive(first.title, 400, 1000))
     await within(row(first.title)).findByText('40%')
 
     await tap(user, first.title)
 
-    expect(audio.src).toBe(first.enclosureUrl)
+    expect(playback(native).address).toBe(first.enclosureUrl)
   })
 })

@@ -1,6 +1,6 @@
 # Staying signed in (ticket 15, 2026-11-29)
 
-**On build 8.1, the sign-in moved to the keychain once, and lasted through a force-quit. Nothing else here has been tried on a phone** (ticket 15's last comment). "Source" means read in the installed package. "Read" means read on Apple's or AWS's pages by ticket 15. "Research" means it was found before the ticket, and not checked again. "Tested" means with Amplify's own code over a fake keychain and a fake Cognito, in `src/IphoneSession.test.tsx`.
+**On build 8.1, the sign-in moved to the keychain once, and lasted through a force-quit. Nothing else here has been tried on a phone** (ticket 15's last comment). The move from web storage has since been removed (ticket 14 of `.scratch/tincan-iphone-only/`, 2026-12-06): the sign-in reads only the keychain. "Source" means read in the installed package. "Read" means read on Apple's or AWS's pages by ticket 15. "Research" means it was found before the ticket, and not checked again. "Tested" means with Amplify's own code over a fake keychain and a fake Cognito, in `src/IphoneSession.test.tsx`.
 
 Versions: `aws-amplify` 6.22.2, `@aws-amplify/auth` 6.21.2, `@aws-amplify/core` 6.19.3, `@aws-amplify/auth-construct` 1.12.0. **Check the Amplify parts again when they are updated.**
 
@@ -22,14 +22,14 @@ Versions: `aws-amplify` 6.22.2, `@aws-amplify/auth` 6.21.2, `@aws-amplify/core` 
 ## What is kept
 - One generic-password item, with the service `com.brandontramos.tincan.sign-in` and the account `tokens`. **Changing either signs the owner out.** It gives no access group, so it is in the app's own, which needs no entitlement or new profile. It isn't sent to iCloud.
 - It is `AfterFirstUnlockThisDeviceOnly`: read and written, locked or not, once the phone has been unlocked since it was turned on. It isn't moved to a new phone, so the owner signs in there. Read: Apple's default is `WhenUnlocked`, which would stop a renewal being saved just after the phone locks.
-- Its text is JSON: `{"version":1,"tokens":{…}}`, with every key that Amplify uses. **`copied: true` means that nothing has been stored since it was copied from web storage.** Otherwise only the keychain counts, **even with no tokens, as after signing out**. A build that doesn't know the version leaves it alone.
+- Its text is JSON: `{"version":1,"tokens":{…}}`, with every key that Amplify uses. Only the keychain counts, **even with no tokens, as after signing out**. Build 8.1 marked the copy it made from web storage `copied: true`. That is now read like any other item, and is gone at the next write. A build that doesn't know the version leaves it alone.
 - One write replaces everything. It updates the item, or adds it, and never deletes it first. Amplify stores its tokens one after another without waiting, so they are saved together (tested).
 
 ## Missing and failed stay different
 | The keychain | The app |
 | --- | --- |
 | Holds an item | Asks Amplify |
-| Says that there is none | Looks in web storage, then asks Amplify |
+| Says that there is none | Asks Amplify, which finds no session |
 | Can't be read, doesn't answer in 3 s, or gives an answer or item that isn't understood | `unconfirmed`: the app opens on its saved library. **Nothing is written or deleted** |
 
 - Swift throws for any status but "found" and "not found". It also doesn't believe "not found" while iOS says that protected data isn't available. That is only to be safe: nothing found shows that the keychain gives that answer wrongly.
@@ -37,23 +37,20 @@ Versions: `aws-amplify` 6.22.2, `@aws-amplify/auth` 6.21.2, `@aws-amplify/core` 
 - It is read again after 1 s, then after twice as long each time, up to a minute, and on return to the app. Once it can be read, whatever was waiting for the network tries again too (`withWaiting`).
 - **An item that is never understood stays as it is.** The way out is to sign out, which replaces it, and sign in again. The old session then can't be ended at Cognito.
 
-## Moving the tokens from web storage
-At each launch, before anything reads a token:
-1. If the keychain has an item that isn't `copied`, it wins, whatever web storage has. Web storage's tokens are removed.
-2. If it has none, web storage's tokens are used, and copied with `copied: true`. The copy is read back and compared, **and only then are the old ones removed**.
-3. If it has one that is `copied`, and everything left in web storage is also in it, the copy is used, and the rest is removed. If web storage has something different, it is copied again. It can't be older, as the copy has never been changed.
+## History: moving the tokens from web storage (no longer in the code)
+Builds before 8.1 kept the tokens in web storage. Build 8.1 moved them once on the owner's phone, and the code below was then removed. A build from before 8.1 can't see the keychain, so going back to one means signing in there, and **web storage's tokens are now never read**. This is how it worked. At each launch, before anything read a token:
+1. If the keychain had an item that wasn't `copied`, it won, whatever web storage had. Web storage's tokens were removed.
+2. If it had none, web storage's tokens were used, and copied with `copied: true`. The copy was read back and compared, **and only then were the old ones removed**.
+3. If it had one that was `copied`, and everything left in web storage was also in it, the copy was used, and the rest was removed. If web storage had something different, it was copied again.
 
-A failed copy leaves web storage as it is. The app goes on from memory, and tries again at the next change, return or launch. Until it works, **renewed tokens are only in memory**, which is harmless without rotation. Each step has been tested with the app ending there.
-
-**If the owner goes back to an older build**, it can't see the keychain, so they have to sign in there. When they update again, the keychain's older session is used, unless it is still `copied`.
+A failed copy left web storage as it was. The app went on from memory, and tried again at the next change, return or launch. Each step was tested with the app ending there.
 
 ## Signing out
-1. The keychain is given an item with no tokens, in one write, then read back. **This comes before telling Cognito, which can be slow.** If the app ends after this, the next launch finishes the job.
-2. Web storage's tokens are removed, and that is checked.
-3. Amplify tells Cognito, using the tokens still in memory. Then they go too.
+1. The keychain is given an item with no tokens, in one write, then read back. **This comes before telling Cognito, which can be slow.** If the app ends after this, it is signed out.
+2. Amplify tells Cognito, using the tokens still in memory. Then they go too.
 
-- If step 1 or 2 can't be confirmed, the app says so, stays signed in, and deletes nothing else. Nothing more is saved until the next sign-in, as that could put back what was removed. **If the app ended before step 1's write, it is as if it hadn't been asked.**
-- If the keychain can't be written to, but says that it has nothing, removing web storage's tokens is enough.
+- If step 1 can't be confirmed, the app says so, stays signed in, and deletes nothing else. Nothing more is saved until the next sign-in, as that could put back what was removed. **If the app ended before step 1's write, it is as if it hadn't been asked.**
+- If the keychain can't be written to, but says that it has nothing, that is enough.
 - After that, Amplify can't store anything until the next sign-in. A renewal that began before signing out, and ends after signing in again, is undone by its refresh token (tested). **Known and left:** if Cognito instead *refuses* such a late renewal, Amplify would delete the new tokens. The web app has this too.
 - **Research: keychain items usually outlast deleting the app, but Apple doesn't promise it.** So to remove access, **sign out before deleting the app**. Never clear the keychain on a "first launch": cleared storage looks the same.
 
@@ -64,4 +61,4 @@ A failed copy leaves web storage as it is. The app goes on from memory, and trie
 - The tests make their tokens as they run, and they can't be taken for real ones. Keep it that way.
 
 ## In the log
-`sign-in moved to the keychain` is the one to expect, once, after the update. The others mean that something went wrong: `not moved`, `not saved`, `not read`, `not understood` and `not removed`, each once for each page. `sign-in read from the keychain after all` means that it then worked. `native keychain not read` and `native keychain not written` give iOS's own `status` number, only for the first failure in a row. For example, `-25308` is `errSecInteractionNotAllowed`, and `-34018` is `errSecMissingEntitlement`.
+Every `sign-in` line means that something went wrong: `not saved`, `not read`, `not understood` and `not removed`, each once for each page. Build 8.1 also wrote `sign-in moved to the keychain` and `not moved`; no build does now. `sign-in read from the keychain after all` means that it then worked. `native keychain not read` and `native keychain not written` give iOS's own `status` number, only for the first failure in a row. For example, `-25308` is `errSecInteractionNotAllowed`, and `-34018` is `errSecMissingEntitlement`.

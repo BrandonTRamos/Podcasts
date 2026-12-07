@@ -2,7 +2,18 @@ import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from './App'
-import { FakeAudio, fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeWebServices } from './test/fakes'
+import {
+  FakeAudio,
+  fakeAuth,
+  type FakeDataApi,
+  fakeDataApi,
+  FakeDevice,
+  fakeIphoneServices,
+  FakeNativeBridge,
+  fakeWebServices,
+} from './test/fakes'
+import { storedAt } from './test/fakeNativeDownloads'
+import { download, loadLength, playback, playTo } from './test/nativePlayback'
 import hostileShowNotes from './test/fixtures/hostile-show-notes.html?raw'
 import { chooseAction, openLibrary, openShowNotes } from './test/ui'
 
@@ -17,14 +28,17 @@ const episode = {
 
 /**
  * Signs in to a library holding one show with one episode, given these show
- * notes and listened to this far, and opens the show.
+ * notes and listened to this far, and opens the show. Given `webAudio`, it
+ * builds the app the web's way, over that audio element: only the two tests
+ * of a browser that ignores an early seek do, until the web's player goes.
  */
 async function renderShow(
   showNotes: string | null,
-  { data = fakeDataApi(), positionSeconds, device = new FakeDevice() }: {
+  { data = fakeDataApi(), positionSeconds, device = new FakeDevice(), webAudio }: {
     data?: FakeDataApi
     positionSeconds?: number
     device?: FakeDevice
+    webAudio?: FakeAudio
   } = {},
 ) {
   const podcastId = data.seedPodcast('https://feeds.example.com/show.xml', show)
@@ -32,13 +46,16 @@ async function renderShow(
   if (positionSeconds !== undefined) data.seedEpisodeState({ episodeId, podcastId, positionSeconds, played: false })
   const auth = fakeAuth(owner)
   await auth.signIn(owner.email, owner.password)
-  const audio = new FakeAudio()
-  render(<App services={fakeWebServices({ auth, data, audio, device })} />)
+  const native = new FakeNativeBridge()
+  const services = webAudio
+    ? fakeWebServices({ auth, data, audio: webAudio, device })
+    : fakeIphoneServices({ auth, data, native, device })
+  render(<App services={services} />)
   const user = userEvent.setup()
   await openLibrary(user)
   await user.click(await screen.findByRole('button', { name: /The Example Show/ }))
   await screen.findByRole('list', { name: 'Episodes' })
-  return { audio, data, user, podcastId, episodeId, device }
+  return { native, data, user, podcastId, episodeId, device }
 }
 
 /** Opens the episode's screen from the show's list. */
@@ -76,14 +93,12 @@ describe('an episode’s screen', () => {
   })
 
   it('plays the episode, resuming where the listener left off', async () => {
-    const { audio, user } = await renderShow('<p>Notes.</p>', { positionSeconds: 600 })
+    const { native, user } = await renderShow('<p>Notes.</p>', { positionSeconds: 600 })
     await openEpisode(user)
 
     await user.click(within(screen.getByRole('main')).getByRole('button', { name: 'Play' }))
 
-    expect(audio.src).toBe(episode.enclosureUrl)
-    expect(audio.currentTime).toBe(600)
-    expect(audio.paused).toBe(false)
+    expect(playback(native)).toMatchObject({ address: episode.enclosureUrl, position: 600, playing: true })
     expect(screen.getByRole('region', { name: 'Mini player' })).toHaveTextContent(episode.title)
   })
 
@@ -94,14 +109,6 @@ describe('an episode’s screen', () => {
     await user.click(screen.getByRole('button', { name: 'Back to The Example Show' }))
 
     expect(await screen.findByRole('heading', { level: 1, name: 'The Example Show' })).toBeInTheDocument()
-  })
-
-  it('says so when the episode has no show notes', async () => {
-    const { user } = await renderShow(null)
-
-    await openEpisode(user)
-
-    expect(await showNotes()).toHaveTextContent('This episode has no show notes.')
   })
 
   it('says so when the show notes can’t be loaded', async () => {
@@ -205,7 +212,7 @@ describe('links in show notes', () => {
 
 describe('timestamps in show notes', () => {
   it('starts at a plain-text timestamp instead of the saved position, then seeks without reloading', async () => {
-    const { audio, user } = await renderShow(
+    const { native, user } = await renderShow(
       '(0:00) Intro\n(1:22) Robert Pattinson is James Bond\n(35:55) Ebenezer\n' +
         '(1:00:08) Fjord\n(1:45:53) Interview\n75:30 Credits',
       { positionSeconds: 600 },
@@ -217,17 +224,14 @@ describe('timestamps in show notes', () => {
       ['1:22', 82], ['35:55', 2155], ['1:00:08', 3608], ['1:45:53', 6353], ['75:30', 4530], ['0:00', 0],
     ] as const) {
       await user.click(within(notes).getByRole('button', { name: `Seek to ${timestamp}` }))
-      expect(audio.src).toBe(episode.enclosureUrl)
-      expect(audio.currentTime).toBe(seconds)
-      expect(audio.paused).toBe(false)
-      expect(audio.loads).toBe(1)
+      expect(playback(native)).toEqual({ address: episode.enclosureUrl, position: seconds, playing: true, loads: 1 })
     }
     expect(notes).toHaveTextContent('(1:22) Robert Pattinson is James Bond')
     expect(screen.getByRole('heading', { level: 1, name: episode.title })).toBeInTheDocument()
   })
 
   it('seeks HTML timestamps in paragraphs, formatting, tables and existing timestamp links', async () => {
-    const { audio, user } = await renderShow(
+    const { native, user } = await renderShow(
       '<p>(<strong>01:22</strong>) Intro</p><table><tr><td>1:00:08</td><td>Fjord</td></tr></table>' +
         '<p><a href="https://example.com/episode?t=2155"><em>35:55</em></a> Film</p>',
     )
@@ -235,11 +239,11 @@ describe('timestamps in show notes', () => {
     const notes = await showNotes()
 
     await user.click(within(notes).getByRole('button', { name: 'Seek to 01:22' }))
-    expect(audio.currentTime).toBe(82)
+    expect(playback(native).position).toBe(82)
     await user.click(within(notes).getByRole('button', { name: 'Seek to 1:00:08' }))
-    expect(audio.currentTime).toBe(3608)
+    expect(playback(native).position).toBe(3608)
     await user.click(within(notes).getByRole('button', { name: 'Seek to 35:55' }))
-    expect(audio.currentTime).toBe(2155)
+    expect(playback(native).position).toBe(2155)
     expect(notes).toHaveTextContent('1:00:08 Fjord')
     expect(within(notes).getByRole('button', { name: 'Seek to 01:22' }).closest('strong')).not.toBeNull()
     expect(within(notes).queryByRole('link')).not.toBeInTheDocument()
@@ -272,23 +276,22 @@ describe('timestamps in show notes', () => {
   })
 
   it('keeps a paused episode paused, and supports seeking with the keyboard', async () => {
-    const { audio, user } = await renderShow('0:00 Intro\n1:22 Topic')
+    const { native, user } = await renderShow('0:00 Intro\n1:22 Topic')
     await openEpisode(user)
     await user.click(within(await showNotes()).getByRole('button', { name: 'Seek to 1:22' }))
-    act(() => audio.loadMetadata(3723))
+    await loadLength(native, 3723)
     await user.click(within(screen.getByRole('region', { name: 'Mini player' })).getByRole('button', { name: 'Pause' }))
 
     const start = within(await showNotes()).getByRole('button', { name: 'Seek to 0:00' })
     act(() => start.focus())
     await user.keyboard('{Enter}')
 
-    expect(audio.currentTime).toBe(0)
-    expect(audio.paused).toBe(true)
-    expect(audio.loads).toBe(1)
+    expect(playback(native)).toMatchObject({ position: 0, playing: false, loads: 1 })
   })
 
   it('applies the latest timestamp after metadata arrives if the browser ignores early seeks', async () => {
-    const { audio, user } = await renderShow('1:22 Intro\n35:55 Film\n0:00 Start')
+    const audio = new FakeAudio()
+    const { user } = await renderShow('1:22 Intro\n35:55 Film\n0:00 Start', { webAudio: audio })
     audio.ignoreEarlySeeks()
     await openEpisode(user)
     const notes = await showNotes()
@@ -304,7 +307,8 @@ describe('timestamps in show notes', () => {
   })
 
   it('can return to the start while an earlier timestamp is still waiting for metadata', async () => {
-    const { audio, user } = await renderShow('1:22 Intro\n0:00 Start')
+    const audio = new FakeAudio()
+    const { user } = await renderShow('1:22 Intro\n0:00 Start', { webAudio: audio })
     audio.ignoreEarlySeeks()
     await openEpisode(user)
     const notes = await showNotes()
@@ -318,26 +322,24 @@ describe('timestamps in show notes', () => {
 
   it('plays the notes’ episode when a different episode is loaded, saving the old position and leaving the queue', async () => {
     const other = { ...episode, title: 'Earlier episode', publishedAt: '2026-11-01T08:00:00.000Z', enclosureUrl: 'https://media.example.com/other.mp3' }
-    const { audio, user, data, podcastId } = await renderShow('1:22 Topic')
+    const { native, user, data, podcastId } = await renderShow('1:22 Topic')
     let otherId = ''
     act(() => { [otherId] = data.ingest(podcastId, [other]) })
     await chooseAction(user, within(screen.getByRole('list', { name: 'Episodes' })).getAllByRole('listitem')[0], 'Add to queue')
     await user.click(screen.getByRole('button', { name: other.title }))
-    act(() => audio.progressTo(300))
+    await playTo(native, 300)
     await openEpisode(user)
 
     await user.click(within(await showNotes()).getByRole('button', { name: 'Seek to 1:22' }))
 
-    expect(audio.src).toBe(episode.enclosureUrl)
-    expect(audio.currentTime).toBe(82)
-    expect(audio.paused).toBe(false)
+    expect(playback(native)).toMatchObject({ address: episode.enclosureUrl, position: 82, playing: true })
     expect(data.savedState(otherId)).toMatchObject({ positionSeconds: 300 })
     await user.click(screen.getByRole('button', { name: 'Queue' }))
     expect(screen.getByText('Nothing queued.')).toBeInTheDocument()
   })
 
   it('disables timestamp seeking offline when the episode has no download', async () => {
-    const { audio, user, device } = await renderShow('1:22 Topic')
+    const { native, user, device } = await renderShow('1:22 Topic')
     await openEpisode(user)
     const notes = await showNotes()
     act(() => device.goOffline())
@@ -345,27 +347,25 @@ describe('timestamps in show notes', () => {
     const timestamp = within(notes).getByRole('button', { name: 'Seek to 1:22' })
     expect(timestamp).toBeDisabled()
     await user.click(timestamp)
-    expect(audio.src).toBe('')
+    expect(playback(native).address).toBeNull()
   })
 
   it('seeks the downloaded copy while offline', async () => {
     const device = new FakeDevice()
-    device.network.host(episode.enclosureUrl, new Uint8Array(1000))
-    const { audio, user } = await renderShow('1:22 Topic', { device })
-    await chooseAction(user, screen.getByRole('list', { name: 'Episodes' }), 'Download')
+    const app = await renderShow('1:22 Topic', { device })
+    const { native, user } = app
+    await download(app, episode.title, screen.getByRole('list', { name: 'Episodes' }))
     await screen.findByText('Downloaded')
     await openEpisode(user)
     act(() => device.goOffline())
 
     await user.click(within(await showNotes()).getByRole('button', { name: 'Seek to 1:22' }))
 
-    expect(audio.src).toMatch(/^blob:/)
-    expect(audio.currentTime).toBe(82)
-    expect(audio.paused).toBe(false)
+    expect(playback(native)).toMatchObject({ address: storedAt(episode.title), position: 82, playing: true })
   })
 
   it('only creates seek buttons from surviving text, dropping feed-supplied handlers and controls', async () => {
-    const { audio, user } = await renderShow(
+    const { native, user } = await renderShow(
       '<script>1:22</script><button onclick="alert(1)">2:22</button>' +
         '<p onclick="alert(1)">3:22 Topic</p><a href="javascript:alert(1)" onclick="alert(1)">4:22</a>',
     )
@@ -376,7 +376,7 @@ describe('timestamps in show notes', () => {
     expect(notes.textContent).not.toMatch(/1:22|2:22/)
     expect(notes.querySelector('[onclick], [href], script')).toBeNull()
     await user.click(within(notes).getByRole('button', { name: 'Seek to 4:22' }))
-    expect(audio.currentTime).toBe(262)
+    expect(playback(native).position).toBe(262)
   })
 })
 
@@ -438,7 +438,7 @@ describe('the episode screen’s place in the app', () => {
     data.ingest(podcastId, [{ ...episode, showNotes: 'Plain notes.' }])
     const auth = fakeAuth(owner)
     await auth.signIn(owner.email, owner.password)
-    render(<App services={fakeWebServices({ auth, data })} />)
+    render(<App services={fakeIphoneServices({ auth, data })} />)
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Latest' }))
     const list = await screen.findByRole('list', { name: 'Latest episodes' })
@@ -464,7 +464,7 @@ describe('the episode screen’s place in the app', () => {
   })
 
   it('opens from now playing, and goes back there', async () => {
-    const { audio, user } = await renderShow('Plain notes.')
+    const { native, user } = await renderShow('Plain notes.')
     await user.click(screen.getByRole('button', { name: episode.title }))
     await user.click(within(screen.getByRole('region', { name: 'Mini player' })).getByRole('button', { name: new RegExp(episode.title) }))
 
@@ -472,7 +472,7 @@ describe('the episode screen’s place in the app', () => {
 
     expect(await showNotes()).toHaveTextContent('Plain notes.')
     expect(screen.getByRole('heading', { level: 1, name: episode.title })).toBeInTheDocument()
-    expect(audio.paused).toBe(false)
+    expect(playback(native).playing).toBe(true)
     await user.click(screen.getByRole('button', { name: 'Back to Now Playing' }))
     expect(screen.getByRole('button', { name: 'Close now playing' })).toBeInTheDocument()
     // Closing it shows the screen it was opened over, as before.

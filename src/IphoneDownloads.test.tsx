@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { App } from './App'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { storedAt } from './test/fakeNativeDownloads'
+import { download, startDownload } from './test/nativePlayback'
 import { chooseAction, chooseLibraryAction, openLibrary, setIphoneVisibility } from './test/ui'
 
 // The iPhone app's downloads, which native code and iOS do, over a fake of both.
@@ -66,14 +67,6 @@ function row(title: string) {
 
 const miniPlayer = () => screen.getByRole('region', { name: 'Mini player' })
 
-const startDownload = ({ user }: Running, title: string) => chooseAction(user, row(title), 'Download')
-
-/** Downloads the whole episode. */
-async function download(app: Running, title: string) {
-  await startDownload(app, title)
-  act(() => app.downloads.finish(title))
-}
-
 /** Taps the episode in the show's list, as opposed to the mini player. */
 async function tap({ user }: Pick<Running, 'user'>, title: string) {
   await user.click(within(row(title)).getByRole('button', { name: title }))
@@ -87,7 +80,7 @@ describe('downloading an episode', () => {
   it('starts from the same control as on the web, and shows how much has arrived', async () => {
     const app = await renderShow()
 
-    await startDownload(app, first.title)
+    await startDownload(app, row(first.title))
 
     expect(app.downloads.started).toMatchObject([{ title: first.title, address: first.enclosureUrl }])
     expect(within(row(first.title)).getByRole('progressbar', { name: 'Download progress' })).toBeInTheDocument()
@@ -99,10 +92,10 @@ describe('downloading an episode', () => {
 
   it('shows it as downloading at once, whatever native code says before it has been asked', async () => {
     const app = await renderShow()
-    await download(app, second.title)
+    await download(app, second.title, row(second.title))
     const answer = app.downloads.holdStarting()
 
-    await startDownload(app, first.title)
+    await startDownload(app, row(first.title))
     expect(within(row(first.title)).getByRole('progressbar', { name: 'Download progress' })).toBeInTheDocument()
     act(() => app.downloads.arrive(second.title, 1000, 1000))
     expect(within(row(first.title)).getByRole('progressbar', { name: 'Download progress' })).toBeInTheDocument()
@@ -115,7 +108,7 @@ describe('downloading an episode', () => {
   it('asks for a file at an http address over https, and for its show’s artwork to be kept too', async () => {
     const app = await renderShow()
 
-    await startDownload(app, third.title)
+    await startDownload(app, row(third.title))
 
     expect(app.downloads.started).toEqual([
       { title: third.title, address: 'https://media.example.com/show/ep3.mp3', artworkUrl: show.artworkUrl },
@@ -124,7 +117,7 @@ describe('downloading an episode', () => {
 
   it('never asks the backend for a copy, whatever goes wrong', async () => {
     const app = await renderShow()
-    await startDownload(app, first.title)
+    await startDownload(app, row(first.title))
     expect(app.downloads.started).toHaveLength(1)
 
     act(() => app.downloads.fail(first.title, 'unavailable'))
@@ -140,7 +133,7 @@ describe('downloading an episode', () => {
     const app = await renderShow()
     app.downloads.refuseNext('start', 'NO_SPACE')
 
-    await startDownload(app, first.title)
+    await startDownload(app, row(first.title))
 
     expect(await within(row(first.title)).findByRole('alert')).toHaveTextContent('Not enough space on this device')
     expect(app.log.lines().join('\n')).toMatch(/download not started: NO_SPACE/)
@@ -155,7 +148,7 @@ describe('downloading an episode', () => {
 describe('playing a downloaded episode', () => {
   it('has the badge, and gives the player its stored copy', async () => {
     const app = await renderShow()
-    await download(app, first.title)
+    await download(app, first.title, row(first.title))
     expect(within(row(first.title)).getByText('Downloaded')).toBeInTheDocument()
 
     await tap(app, first.title)
@@ -172,7 +165,7 @@ describe('playing a downloaded episode', () => {
     await tap(app, first.title)
     act(() => app.audio.playTo(750, 2712))
     await app.user.click(within(miniPlayer()).getByRole('button', { name: 'Pause' }))
-    await download(app, first.title)
+    await download(app, first.title, row(first.title))
     expect(app.audio.localCopy).toBeNull()
 
     await app.user.click(within(miniPlayer()).getByRole('button', { name: 'Play' }))
@@ -187,7 +180,7 @@ describe('playing a downloaded episode', () => {
     await tap(app, second.title)
     act(() => app.audio.playTo(100, 3723))
     await waitFor(() => expect(app.audio.queue).toMatchObject([{ localCopy: null }]))
-    await download(app, first.title)
+    await download(app, first.title, row(first.title))
     await waitFor(() => expect(app.audio.queue).toMatchObject([{ localCopy: storedAt(first.title) }]))
 
     await act(async () => app.audio.playToEnd())
@@ -207,7 +200,7 @@ function relaunch(app: Running): FakeNativeBridge {
 describe('opening TinCan with a downloaded episode left ready', () => {
   async function leaveReady() {
     const app = await renderShow()
-    await download(app, first.title)
+    await download(app, first.title, row(first.title))
     await tap(app, first.title)
     act(() => app.audio.playTo(750, 2712))
     await app.user.click(within(miniPlayer()).getByRole('button', { name: 'Pause' }))
@@ -260,7 +253,7 @@ describe('opening TinCan with a downloaded episode left ready', () => {
 describe('what native code says', () => {
   it('is passed over if something later has been said already', async () => {
     const app = await renderShow()
-    await download(app, first.title)
+    await download(app, first.title, row(first.title))
 
     act(() => app.downloads.reportLate(first.title, { status: 'downloading', bytes: 400, url: undefined }))
 
@@ -271,8 +264,8 @@ describe('what native code says', () => {
 describe('a download while the app is in the background', () => {
   it('carries on, and shows how far it got, or that it finished, on return', async () => {
     const app = await renderShow()
-    await startDownload(app, first.title)
-    await startDownload(app, second.title)
+    await startDownload(app, row(first.title))
+    await startDownload(app, row(second.title))
 
     await setIphoneVisibility(app, 'hidden')
     app.downloads.finish(first.title)
@@ -287,7 +280,7 @@ describe('a download while the app is in the background', () => {
 
   it('that iOS gave up on is resumed on return, from what was kept', async () => {
     const app = await renderShow()
-    await startDownload(app, first.title)
+    await startDownload(app, row(first.title))
     act(() => app.downloads.arrive(first.title, 400, 1000))
 
     await setIphoneVisibility(app, 'hidden')
@@ -307,7 +300,7 @@ describe('a download while the app is in the background', () => {
 describe('a download that iOS gives up on while the app is open', () => {
   it('is resumed at once while it gets further each time, and then waits to be resumed', async () => {
     const app = await renderShow()
-    await startDownload(app, first.title)
+    await startDownload(app, row(first.title))
     await act(async () => app.downloads.arrive(first.title, 400, 1000))
 
     await act(async () => app.downloads.interrupt(first.title, 400))
@@ -328,7 +321,7 @@ describe('a download that iOS gives up on while the app is open', () => {
 
   it('is resumed when the network returns', async () => {
     const app = await renderShow()
-    await startDownload(app, first.title)
+    await startDownload(app, row(first.title))
     act(() => app.downloads.arrive(first.title, 400, 1000))
     act(() => app.device.goOffline())
 
@@ -343,7 +336,7 @@ describe('a download that iOS gives up on while the app is open', () => {
 
   it('is not started over by itself when iOS could keep none of it, until the app is next opened', async () => {
     const app = await renderShow()
-    await startDownload(app, first.title)
+    await startDownload(app, row(first.title))
     await act(async () => app.downloads.arrive(first.title, 400, 1000))
 
     await act(async () => app.downloads.interrupt(first.title, 0))
@@ -359,7 +352,7 @@ describe('a download that iOS gives up on while the app is open', () => {
 describe('a download still running', () => {
   it('is shown by a page that iOS has loaded again, and not started again', async () => {
     const app = await renderShow()
-    await startDownload(app, first.title)
+    await startDownload(app, row(first.title))
     app.native.endPage()
     app.unmount()
     app.downloads.arrive(first.title, 600, 1000)
@@ -374,8 +367,8 @@ describe('a download still running', () => {
 
   it('is shown after signing out and back in, as what is stored is', async () => {
     const app = await renderShow()
-    await download(app, second.title)
-    await startDownload(app, first.title)
+    await download(app, second.title, row(second.title))
+    await startDownload(app, row(first.title))
     await openLibrary(app.user)
     await chooseLibraryAction(app.user, 'Sign out')
     await screen.findByLabelText('Password')
@@ -399,7 +392,7 @@ describe('removing a download', () => {
 
   it('forgets it, and streams the episode from then on', async () => {
     const app = await renderShow()
-    await download(app, first.title)
+    await download(app, first.title, row(first.title))
     await openDownloads(app)
 
     await app.user.click(await screen.findByRole('button', { name: 'Delete download' }))
@@ -413,7 +406,7 @@ describe('removing a download', () => {
 
   it('keeps showing it, and its copy, if it could not be removed', async () => {
     const app = await renderShow()
-    await download(app, first.title)
+    await download(app, first.title, row(first.title))
     await openDownloads(app)
     app.downloads.refuseNext('remove')
 
@@ -430,7 +423,7 @@ describe('removing a download', () => {
 describe('downloads that can’t be read', () => {
   it('don’t keep an episode from playing, and are read again on return', async () => {
     const app = await renderShow()
-    await download(app, first.title)
+    await download(app, first.title, row(first.title))
     const native = relaunch(app)
     native.downloads.unreadable(true)
 

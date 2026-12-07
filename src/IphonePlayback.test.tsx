@@ -11,6 +11,7 @@ import {
   fakeIphoneServices,
   FakeNativeBridge,
 } from './test/fakes'
+import { failFile, playTo as playOnTo } from './test/nativePlayback'
 import { chooseAction, chooseLibraryAction, openLibrary, setIphoneVisibility } from './test/ui'
 
 // The iPhone app, over a fake of its native code.
@@ -90,7 +91,7 @@ describe('streaming an episode through native audio', () => {
 /** Taps the episode, which then plays on to this position with its file's length known. */
 async function playTo(app: Awaited<ReturnType<typeof renderShow>>, position: number, duration = 2712) {
   await tap(app.user, first.title)
-  await act(async () => app.audio.playTo(position, duration))
+  await playOnTo(app, position, duration)
 }
 
 async function openNowPlaying(user: User, title = first.title) {
@@ -240,7 +241,7 @@ describe('what the screens show', () => {
   it('is the message that the file can’t be played, until the episode is tapped again', async () => {
     const app = await renderShow()
     await playTo(app, 750)
-    await act(async () => app.audio.fail('NSURLErrorDomain -1100'))
+    await failFile(app, 'NSURLErrorDomain -1100')
 
     expect(within(miniPlayer()).getByRole('alert')).toHaveTextContent('Couldn’t load this episode from the publisher')
     expect(app.data.stateWrites()).toEqual([{ positionSeconds: 750 }])
@@ -254,7 +255,7 @@ describe('what the screens show', () => {
   it('is that message with nothing more saved for the episode, wherever it is moved to', async () => {
     const app = await renderShow()
     await playTo(app, 750)
-    await act(async () => app.audio.fail())
+    await failFile(app)
 
     await act(async () => app.player.seekTo(100))
     await setIphoneVisibility(app, 'hidden')
@@ -427,19 +428,6 @@ describe('the end of an episode', () => {
     await press(app.user, 'Play')
 
     expect(app.audio.loaded).toMatchObject({ status: 'waiting', position: 0 })
-  })
-
-  it('is skipped to the next one queued, keeping the place', async () => {
-    const app = await renderShow()
-    await playTo(app, 321)
-    const firstId = app.audio.loaded!.episode.id
-    await chooseAction(app.user, row(second.title), 'Add to queue')
-
-    // No screen has a button for it: on the web, only the OS media controls do.
-    await act(async () => app.player.skipToNext())
-
-    expect(app.audio.loaded).toMatchObject({ episode: { title: second.title }, status: 'waiting' })
-    expect(app.data.savedState(firstId)).toMatchObject({ played: false, positionSeconds: 321 })
   })
 })
 

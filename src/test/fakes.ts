@@ -185,7 +185,7 @@ export function fakeDataApi() {
   let heldCharts: (() => void)[] | null = null
   /** Configured preview responses by feed URL: a podcast preview, non-found outcome, or error to reject with. */
   const previews = new Map<string, PodcastPreview | 'invalidUrl' | 'unreachable' | 'notAFeed' | Error>()
-  /** Asks for podcast previews: counted per feed URL, and able to be held or failed. */
+  /** Asks for podcast previews: counted per feed URL, and able to be held. */
   const previewAsks = episodeFileAsks('Could not load podcast preview')
   const podcastListeners = new Set<Listener<Podcast[]>>()
   const categories: Category[] = []
@@ -615,8 +615,6 @@ export function fakeDataApi() {
     },
     holdPreviews: previewAsks.hold,
     releasePreviews: previewAsks.release,
-    failPreviews: previewAsks.fail,
-    repairPreviews: previewAsks.repair,
     /** How many times `previewPodcast` has been asked for this feed URL. */
     previewAskedFor: previewAsks.askedFor,
     /**

@@ -1,8 +1,9 @@
-import { act, render, screen, within } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from './App'
-import { FakeAudio, fakeAuth, fakeDataApi, FakeDevice, fakeWebServices } from './test/fakes'
+import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
+import { playback, playTo } from './test/nativePlayback'
 import { chooseAction, openLibrary, openShowNotes } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
@@ -34,11 +35,11 @@ async function launch(data: ReturnType<typeof fakeDataApi>) {
   const device = new FakeDevice()
   const auth = fakeAuth(owner, { device })
   await auth.signIn(owner.email, owner.password)
-  const audio = new FakeAudio()
-  render(<App services={fakeWebServices({ auth, data, audio, device })} />)
+  const native = new FakeNativeBridge()
+  render(<App services={fakeIphoneServices({ auth, data, native, device })} />)
   const user = userEvent.setup()
   await openLibrary(user)
-  return { user, audio }
+  return { user, native }
 }
 
 type User = ReturnType<typeof userEvent.setup>
@@ -85,13 +86,13 @@ describe('the library’s In Progress tab', () => {
 
   it('resumes an episode where it was left', async () => {
     const { data, monday } = backendWithListening()
-    const { user, audio } = await launch(data)
+    const { user, native } = await launch(data)
     await openInProgress(user)
 
     await user.click(within(rowInProgress('Monday')).getByRole('button', { name: 'Monday' }))
 
-    expect(audio.src).toBe(`https://media.example.com/${monday}.mp3`)
-    expect(audio.currentTime).toBe(1800)
+    expect(playback(native).address).toBe(`https://media.example.com/${monday}.mp3`)
+    expect(playback(native).position).toBe(1800)
   })
 
   it('lets an episode go as soon as it is marked played', async () => {
@@ -107,12 +108,12 @@ describe('the library’s In Progress tab', () => {
 
   it('takes in an episode once it is paused part way through', async () => {
     const { data } = backendWithListening()
-    const { user, audio } = await launch(data)
+    const { user, native } = await launch(data)
     await openInProgress(user)
     await user.click(podcastsTab())
     await user.click(await screen.findByRole('button', { name: /The Daily Brief/ }))
     await user.click(await screen.findByRole('button', { name: 'Wednesday' }))
-    act(() => audio.progressTo(900))
+    await playTo(native, 900)
     await user.click(within(screen.getByRole('region', { name: 'Mini player' })).getByRole('button', { name: 'Pause' }))
     await user.click(screen.getByRole('button', { name: 'Back to library' }))
 

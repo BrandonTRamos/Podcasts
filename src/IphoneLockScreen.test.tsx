@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { LONG_PRESS_MS } from './longPress'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
+import { playTo as playOnTo } from './test/nativePlayback'
 import { openLibrary, setIphoneVisibility } from './test/ui'
 
 // The iPhone app's lock screen, Control Center, and headphone and Bluetooth
@@ -49,7 +50,7 @@ async function openShow(user: User) {
 async function playTo(app: Running, position: number) {
   const list = screen.getByRole('list', { name: 'Episodes' })
   await app.user.click(within(list).getByRole('button', { name: first.title }))
-  await act(async () => app.audio.playTo(position, 2712))
+  await playOnTo(app, position, 2712)
   const miniPlayer = screen.getByRole('region', { name: 'Mini player' })
   await app.user.click(within(miniPlayer).getByRole('button', { name: new RegExp(first.title) }))
 }

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { App } from './App'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { storedAt } from './test/fakeNativeDownloads'
+import { download as downloadWhole, startDownload as startDownloadOf } from './test/nativePlayback'
 import { chooseAction, chooseLibraryAction, openActions, setIphoneVisibility } from './test/ui'
 
 // Managing downloads in the iPhone app, over a fake of its native code and of
@@ -90,15 +91,15 @@ function titlesIn(name: string) {
   return list ? within(list).getAllByRole('listitem').map((li) => within(li).getByRole('heading').textContent) : []
 }
 
-async function startDownload({ user }: Running, title: string, showTitle = show.title) {
-  await openShow(user, showTitle)
-  await chooseAction(user, row(title), 'Download')
+async function startDownload(app: Running, title: string, showTitle = show.title) {
+  await openShow(app.user, showTitle)
+  await startDownloadOf(app, row(title))
 }
 
 /** Downloads the whole episode, of this many bytes. */
 async function download(app: Running, title: string, bytes: number, showTitle = show.title) {
-  await startDownload(app, title, showTitle)
-  act(() => app.downloads.finish(title, bytes))
+  await openShow(app.user, showTitle)
+  await downloadWhole(app, title, row(title), bytes)
 }
 
 const pressIn = (title: string, name: string, user: User) =>
@@ -442,7 +443,8 @@ describe('opening TinCan after it was closed with a download under way', () => {
     const closed = await closedPartWay()
     closed.downloads.interrupt(first.title, 350)
     const app = await closed.open()
-    expect(app.downloads.started).toHaveLength(2)
+    // Once native code has said how things stood, which the launch doesn't wait for.
+    await waitFor(() => expect(app.downloads.started).toHaveLength(2))
 
     await act(async () => app.downloads.cannotGoOn(first.title))
     expect(app.downloads.started).toHaveLength(3)

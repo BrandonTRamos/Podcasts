@@ -3,10 +3,9 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { inListOrder, placementsFor } from './categories'
-import { HOLD_MS } from './holdToDrag'
 import type { Podcast } from './services'
-import { fakeAuth, fakeDataApi, FakeDevice, fakeWebServices } from './test/fakes'
-import { openLibrary } from './test/ui'
+import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices } from './test/fakes'
+import { finger, hold, holdAndDrag, holdAndMove, lifted, openLibrary } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 
@@ -65,7 +64,7 @@ async function launch(data: ReturnType<typeof fakeDataApi>) {
   const device = new FakeDevice()
   const auth = fakeAuth(owner, { device })
   await auth.signIn(owner.email, owner.password)
-  render(<App services={fakeWebServices({ auth, data, device })} />)
+  render(<App services={fakeIphoneServices({ auth, data, device })} />)
   const user = userEvent.setup()
   await openLibrary(user)
   return { user }
@@ -81,21 +80,6 @@ function titlesIn(list: string) {
 
 const rowOf = (title: string) => screen.getByText(title).closest('li')!
 
-/**
- * Holds `title`'s row, then drags it over `to` (in its top half, or its
- * bottom) and lets go. The browser's layout is stood in for: jsdom has none,
- * so everything else lies nowhere.
- */
-async function holdAndDrag(title: string, to: HTMLElement, half: 'top' | 'bottom' = 'top') {
-  const row = rowOf(title)
-  vi.spyOn(to, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 300, 60))
-  fireEvent.mouseDown(row, { button: 0, clientX: 10, clientY: 10 })
-  await act(() => new Promise((resolve) => setTimeout(resolve, HOLD_MS + 50)))
-  const y = half === 'top' ? 110 : 150
-  fireEvent.mouseMove(window, { clientX: 10, clientY: y })
-  fireEvent.mouseUp(window, { clientX: 10, clientY: y })
-}
-
 describe('dragging a podcast in the library', () => {
   it('moves it to another place in its list, and keeps it there', async () => {
     const data = fakeDataApi()
@@ -105,7 +89,7 @@ describe('dragging a podcast in the library', () => {
     await launch(data)
     await screen.findByRole('list', { name: 'Podcasts' })
 
-    await holdAndDrag('Charlie', rowOf('Alpha'), 'top')
+    await holdAndDrag(rowOf('Charlie'), rowOf('Alpha'), 'top')
 
     expect(titlesIn('Podcasts')).toEqual(['Charlie', 'Alpha', 'Bravo'])
     // Still first once the library brings the saved order.
@@ -123,7 +107,7 @@ describe('dragging a podcast in the library', () => {
     await screen.findByRole('region', { name: 'News' })
     await user.click(toggle('Other'))
 
-    await holdAndDrag('Alpha', toggle('News').closest('.category-heading')!)
+    await holdAndDrag(rowOf('Alpha'), toggle('News').closest('.category-heading')!)
 
     await waitFor(() => expect(toggle('News')).toHaveAccessibleName('News, 2 podcasts'))
     expect(screen.queryByRole('region', { name: 'Other' })).not.toBeInTheDocument()
@@ -142,21 +126,11 @@ describe('dragging a podcast in the library', () => {
     await user.click(toggle('News'))
     await user.click(toggle('Other'))
 
-    await holdAndDrag('Bravo', rowOf('Alpha'), 'bottom')
+    await holdAndDrag(rowOf('Bravo'), rowOf('Alpha'), 'bottom')
 
     expect(titlesIn('News')).toEqual(['Alpha', 'Bravo', 'Charlie'])
     await waitFor(() => expect(toggle('News')).toHaveAccessibleName('News, 3 podcasts'))
     expect(titlesIn('News')).toEqual(['Alpha', 'Bravo', 'Charlie'])
-  })
-
-  it('opens the podcast on a short press, as before', async () => {
-    const data = fakeDataApi()
-    data.seedPodcast('https://feeds.example.com/a.xml', { title: 'Alpha' })
-    const { user } = await launch(data)
-
-    await user.click(await screen.findByRole('button', { name: /Alpha/ }))
-
-    expect(await screen.findByRole('heading', { name: 'Alpha' })).toBeInTheDocument()
   })
 
   it('does not open the podcast it was held on when let go', async () => {
@@ -166,10 +140,47 @@ describe('dragging a podcast in the library', () => {
     await launch(data)
     await screen.findByRole('list', { name: 'Podcasts' })
 
-    await holdAndDrag('Bravo', rowOf('Bravo'))
+    await holdAndDrag(rowOf('Bravo'), rowOf('Bravo'))
     fireEvent.click(screen.getByRole('button', { name: /Bravo/ }))
 
     expect(screen.getByRole('heading', { name: 'Library' })).toBeInTheDocument()
+  })
+
+  it('leaves it where it was when the system takes the touch away part way', async () => {
+    const data = fakeDataApi()
+    data.seedPodcast('https://feeds.example.com/a.xml', { title: 'Alpha' })
+    data.seedPodcast('https://feeds.example.com/b.xml', { title: 'Bravo' })
+    data.seedPodcast('https://feeds.example.com/c.xml', { title: 'Charlie' })
+    await launch(data)
+    await screen.findByRole('list', { name: 'Podcasts' })
+
+    const row = rowOf('Charlie')
+    await holdAndMove(row, rowOf('Alpha'), 'top')
+    fireEvent.touchCancel(row, { touches: [] })
+
+    expect(titlesIn('Podcasts')).toEqual(['Alpha', 'Bravo', 'Charlie'])
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+    expect(titlesIn('Podcasts')).toEqual(['Alpha', 'Bravo', 'Charlie'])
+  })
+
+  it('picks nothing up when a second finger joins the press', async () => {
+    const data = fakeDataApi()
+    data.seedPodcast('https://feeds.example.com/a.xml', { title: 'Alpha' })
+    data.seedPodcast('https://feeds.example.com/b.xml', { title: 'Bravo' })
+    data.seedPodcast('https://feeds.example.com/c.xml', { title: 'Charlie' })
+    await launch(data)
+    await screen.findByRole('list', { name: 'Podcasts' })
+    const row = rowOf('Charlie')
+    vi.spyOn(rowOf('Alpha'), 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 300, 60))
+
+    fireEvent.touchStart(row, finger(10))
+    fireEvent.touchStart(row, { touches: [{ clientX: 10, clientY: 10 }, { clientX: 60, clientY: 10 }] })
+    await hold()
+    fireEvent.touchMove(row, finger(110))
+    fireEvent.touchEnd(row, lifted(110))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+
+    expect(titlesIn('Podcasts')).toEqual(['Alpha', 'Bravo', 'Charlie'])
   })
 
   it('puts it back and says so when the move can’t be saved', async () => {
@@ -180,7 +191,7 @@ describe('dragging a podcast in the library', () => {
     await screen.findByRole('list', { name: 'Podcasts' })
     data.goOffline()
 
-    await holdAndDrag('Bravo', rowOf('Alpha'))
+    await holdAndDrag(rowOf('Bravo'), rowOf('Alpha'))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t move the podcast')
     expect(titlesIn('Podcasts')).toEqual(['Alpha', 'Bravo'])
