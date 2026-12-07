@@ -4,7 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "vite --mode iphone",
     "build": "tsc -b && vite build",
     "build:iphone": "tsc -b && vite build --mode iphone",
     "sync:iphone": "npm run build:iphone && cap sync ios",

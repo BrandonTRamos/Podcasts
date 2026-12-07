@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, relative, sep } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { readBuild } from './buildClient.ts'
 
@@ -14,14 +14,21 @@ interface Built {
   page: string
   /** Everything the page can run, as one text. Too long to print: assert on `includes`, not `toContain`. */
   scripts: string
+  /** The source files the scripts were made from, from the repo's root. */
+  modules: string[]
 }
 
-function readClient(outDir: string): Built {
+function readClient(outDir: string, modules: string[]): Built {
   const files = readdirSync(outDir, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) => join(entry.parentPath, entry.name).slice(outDir.length + 1))
   const read = (name: string) => readFileSync(join(outDir, name), 'utf8')
-  return { files, page: read('index.html'), scripts: files.filter((name) => name.endsWith('.js')).map(read).join('\n') }
+  return {
+    files,
+    page: read('index.html'),
+    scripts: files.filter((name) => name.endsWith('.js')).map(read).join('\n'),
+    modules: modules.map((id) => relative(process.cwd(), id).split(sep).join('/')),
+  }
 }
 
 // Vitest sets NODE_ENV to "test", which would build the app in development mode.
@@ -53,6 +60,11 @@ describe('the iPhone app', () => {
 
   it('never looks for a new version', () => {
     expect(ASKS_FOR_DEPLOYED_PAGE.test(iphone.scripts)).toBe(false)
+  })
+
+  it('has none of `npm run dev`: neither its entry nor the stand-in native bridge', () => {
+    expect(iphone.modules).toContain('src/main.tsx')
+    expect(iphone.modules.filter((id) => id === 'src/lookAtTheScreens.ts' || id.startsWith('src/test/'))).toEqual([])
   })
 
   it('calls native code', () => {
