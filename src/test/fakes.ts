@@ -1446,8 +1446,6 @@ export class FakeDevice implements BrowserDevice {
   readonly fetch: Fetch = (url, init) => this.network.fetch(url, init)
   /** How many times the app asked for persistent storage. */
   persistRequests = 0
-  /** How many times the app reloaded itself. */
-  reloads = 0
   #holds = new Set<{ released: boolean }>()
   #online = true
   #connectivityListeners = new Set<() => void>()
@@ -1488,26 +1486,6 @@ export class FakeDevice implements BrowserDevice {
   async persistStorage() {
     this.persistRequests++
     return true
-  }
-
-  readonly reload = () => {
-    this.reloads++
-  }
-
-  #newVersionListeners = new Set<() => void>()
-  #newVersionDeployed = false
-
-  readonly watchForNewVersion = (listener: () => void) => {
-    this.#newVersionListeners.add(listener)
-    // The real watcher checks as it starts, so one that starts after a deploy still finds it.
-    if (this.#newVersionDeployed) listener()
-    return () => void this.#newVersionListeners.delete(listener)
-  }
-
-  /** A new version of the app is deployed, and the running app notices: now, or as soon as it starts watching. */
-  deployNewVersion() {
-    this.#newVersionDeployed = true
-    this.#newVersionListeners.forEach((listener) => listener())
   }
 
   /** Whether anything is keeping the screen on. */

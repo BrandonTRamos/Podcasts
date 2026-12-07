@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from './App'
@@ -19,23 +19,6 @@ async function signIn(user: ReturnType<typeof userEvent.setup>, email: string, p
   await user.type(screen.getByLabelText('Password'), password)
   await user.click(screen.getByRole('button', { name: 'Sign in' }))
 }
-
-describe('a new version', () => {
-  it('shows a banner at the foot of the screen once a new version is deployed, and reloads on Refresh', async () => {
-    const auth = fakeAuth(owner)
-    await auth.signIn(owner.email, owner.password)
-    const device = new FakeDevice()
-    render(<App services={fakeIphoneServices({ auth, data: fakeDataApi(), device })} />)
-    await screen.findByRole('main')
-    expect(screen.queryByText('A new version is available.')).not.toBeInTheDocument()
-
-    act(() => device.deployNewVersion())
-    expect(await screen.findByText('A new version is available.')).toBeInTheDocument()
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Refresh' }))
-
-    expect(device.reloads).toBe(1)
-  })
-})
 
 describe('getting around', () => {
   it('reaches every section from the tabs at the foot of the screen, and marks the one it is on', async () => {

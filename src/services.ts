@@ -898,7 +898,7 @@ export interface DownloadsService {
 
 /**
  * The device's own facilities, as the app sees them: its small records, its
- * log, the network, and loading the app afresh. `device.ts` implements them
+ * log and the network. `device.ts` implements them
  * with browser APIs; tests substitute fakes.
  */
 export interface Device {
@@ -908,17 +908,6 @@ export interface Device {
   isOnline(): boolean
   /** Calls the listener whenever the device goes online or offline. Returns a function that stops it. */
   watchConnectivity(listener: () => void): () => void
-  /**
-   * Loads the app afresh, as a browser's reload button does. The installed app
-   * has no such button, and a reload is what shows a newly deployed version.
-   */
-  reload(): void
-  /**
-   * Calls the listener when a version of the app newer than the one running
-   * has been deployed, so the app can offer a reload. Returns a function that
-   * stops watching.
-   */
-  watchForNewVersion(listener: () => void): () => void
 }
 
 /** A browser's facilities: the app's, and those only the web's downloads are built from. */

@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import indexHtml from '../index.html?raw'
-import iconSvg from '../public/icon.svg?raw'
+import iconSvg from './icon.svg?raw'
 import { App } from './App'
 import { SPLASH_MIN_MS } from './splash'
 import { fakeAuth, fakeDataApi, fakeIphoneServices } from './test/fakes'

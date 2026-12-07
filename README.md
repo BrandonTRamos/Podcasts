@@ -86,8 +86,6 @@ Two seams, one per deployable, and the builds themselves, run as three Vitest pr
 
 `amplify/alerts/alerts.test.ts` (backend project) synthesizes the alerts into a CloudFormation template with the CDK's `Template` assertions and checks the budget, the alarms and the email subscription; it deploys nothing. `amplify/runtime/runtime.test.ts` does the same for the backend's Node version rule, and checks it against `.nvmrc`.
 
-`src/installable.test.ts` (client project) checks what a desktop browser reads to install the app: the manifest, the `<head>` tags and the icon files in `public/`. `src/appShell.test.ts` (client project) drives the service worker's install, activate and fetch events, with a fake Cache Storage and network, rather than rendering `<App>`.
-
 ## Feeds
 
 Subscribing returns at once and finishes in the background; the client learns the outcome through data subscriptions.
@@ -117,7 +115,6 @@ Subscribing returns at once and finishes in the background; the client learns th
 
 ## Offline
 
-- **App shell** (`src/appShell.ts`, built to `/sw.js` from `src/serviceWorker.ts` by the plugin in `vite.config.ts`): a service worker, registered in the web app's production builds only (never in the iPhone app's), stores the page, every built script and style, and the files in `public/` when it installs. Pages come from the network while it answers in time and from the stored shell when it fails or keeps the page waiting two seconds (as on a phone just woken); the other shell files always come from the store. Each build's shell has its own version, and a new worker drops the old one's files.
 - **Local copy** (`src/localCopy.ts`): the data API as the UI sees it keeps the last podcasts, latest episodes, and each opened podcast's episodes and listening state, plus the queue, in device storage (`localStorage`, under `tincan.device.`). Each list shows the copy at once, then the backend's answer. With no network the copy stands, and the list starts observing again once the browser says it is online. Signing out clears it.
 - **Unsynced changes** (`src/listening.ts`): a position, played state or queue change that can't be saved waits on the device, through relaunches, and is sent again when the network comes back. An episode's changes go one at a time, oldest first, so a later one can't make an earlier one lose. Each save carries when the change was made (`changedAt` on `EpisodeState`); the update is conditional, so the backend keeps it only if it holds no change made later. The most recent change wins, by the devices' clocks, even when an older one made offline arrives after it (see `docs/adr/0001-most-recent-listening-change-wins.md`).
 - **Sign-in**: a session that has expired with no network to renew it opens the app on the local copy, with no sign-in prompt; downloaded episodes play. Once online it is renewed, or, if it can't be, the app asks to sign in again and syncs once signed in.
@@ -181,7 +178,7 @@ npm run build:iphone   # the web code for the shell, into dist-iphone/
 npm run sync:iphone    # the same, then copied into ios/ (works on Linux)
 ```
 
-- `build:iphone` is `vite build --mode iphone`. It leaves out the service worker, what a browser installs the web app from, and the new-version banner. `npm run build`, the web app's build, is unaffected.
+- `build:iphone` is `vite build --mode iphone`. Neither build has a service worker, a manifest or home-screen icons. The loading screen copies its drawing from `src/icon.svg`, the drawing of the app's icon.
 - Sync writes `ios/App/CapApp-SPM/Package.swift`, which is committed: run `npm run sync:iphone` and commit the result after changing a Capacitor package or the minimum iOS version. Pull requests fail if it is out of date. The rest of what sync writes is git-ignored.
 - After adding an npm package with `npm install <package>`, run `npm run postinstall`, then check `npm ci` works. Naming a package makes npm drop lockfile entries that `npm ci`, CI and the Amplify deploy need, after the repair on install has already run.
 
