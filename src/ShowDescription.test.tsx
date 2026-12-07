@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from './App'
-import { FakeAudio, fakeAuth, fakeDataApi, FakeDevice, fakeWebServices } from './test/fakes'
+import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices } from './test/fakes'
 import hostileShowNotes from './test/fixtures/hostile-show-notes.html?raw'
 import { openLibrary } from './test/ui'
 
@@ -18,14 +18,13 @@ async function openPodcastWithDescription(description: string | null) {
   })
   const auth = fakeAuth(owner)
   await auth.signIn(owner.email, owner.password)
-  const audio = new FakeAudio()
   const device = new FakeDevice()
-  render(<App services={fakeWebServices({ auth, data, audio, device })} />)
+  render(<App services={fakeIphoneServices({ auth, data, device })} />)
   const user = userEvent.setup()
   await openLibrary(user)
   await user.click(await screen.findByRole('button', { name: /The Example Show/ }))
   await screen.findByRole('heading', { level: 1, name: 'The Example Show' })
-  return { user, data, audio }
+  return { user, data }
 }
 
 describe('a podcast’s show description', () => {

@@ -2,7 +2,7 @@ import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from './App'
-import { fakeAuth, fakeDataApi, FakeDevice, fakeWebServices } from './test/fakes'
+import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { chooseLibraryAction, openLibrary } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
@@ -17,11 +17,11 @@ function backendWithShows() {
 }
 
 /** Opens TinCan with the owner signed in, on their library. */
-async function launch(data = fakeDataApi(), device = new FakeDevice()) {
+async function launch(data = fakeDataApi(), device = new FakeDevice(), native = new FakeNativeBridge()) {
   const auth = fakeAuth(owner, { device })
   await auth.signIn(owner.email, owner.password)
   const { unmount } = render(
-    <App services={fakeWebServices({ auth, data, device })} />,
+    <App services={fakeIphoneServices({ auth, data, native, device })} />,
   )
   const user = userEvent.setup()
   await openLibrary(user)
@@ -296,7 +296,8 @@ describe('opening TinCan with no network', () => {
     const { data, daily } = backendWithShows()
     await data.setPodcastCategory(daily, data.seedCategory('News'))
     const device = new FakeDevice()
-    const before = await launch(data, device)
+    const native = new FakeNativeBridge()
+    const before = await launch(data, device, native)
     await screen.findByRole('region', { name: 'News' })
     before.unmount()
 
@@ -304,7 +305,7 @@ describe('opening TinCan with no network', () => {
       data.goOffline()
       device.goOffline()
     })
-    const { user } = await launch(data, device)
+    const { user } = await launch(data, device, native.endApp())
 
     await screen.findByRole('region', { name: 'News' })
     await user.click(toggle('News'))

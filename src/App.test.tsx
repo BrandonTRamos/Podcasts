@@ -2,14 +2,14 @@ import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from './App'
-import { fakeAuth, fakeDataApi, FakeDevice, fakeWebServices } from './test/fakes'
+import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { chooseLibraryAction, openLibrary } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 
-function renderApp(auth = fakeAuth(owner), device = new FakeDevice()) {
+function renderApp(auth = fakeAuth(owner), device = new FakeDevice(), native = new FakeNativeBridge()) {
   const { unmount } = render(
-    <App services={fakeWebServices({ auth, data: fakeDataApi(), device })} />,
+    <App services={fakeIphoneServices({ auth, data: fakeDataApi(), native, device })} />,
   )
   return { unmount, user: userEvent.setup() }
 }
@@ -25,7 +25,7 @@ describe('a new version', () => {
     const auth = fakeAuth(owner)
     await auth.signIn(owner.email, owner.password)
     const device = new FakeDevice()
-    render(<App services={fakeWebServices({ auth, data: fakeDataApi(), device })} />)
+    render(<App services={fakeIphoneServices({ auth, data: fakeDataApi(), device })} />)
     await screen.findByRole('main')
     expect(screen.queryByText('A new version is available.')).not.toBeInTheDocument()
 
@@ -87,12 +87,13 @@ describe('access', () => {
 
   it('opens on Latest after reloading with the owner still signed in', async () => {
     const device = new FakeDevice()
-    const { unmount, user } = renderApp(fakeAuth(owner), device)
+    const native = new FakeNativeBridge()
+    const { unmount, user } = renderApp(fakeAuth(owner), device, native)
     await signIn(user, owner.email, owner.password)
     await openLibrary(user)
 
     unmount()
-    renderApp(fakeAuth(owner), device)
+    renderApp(fakeAuth(owner), device, native)
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Latest episodes' })).toBeInTheDocument()
     expect(screen.queryByLabelText('Password')).not.toBeInTheDocument()

@@ -2,8 +2,8 @@ import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
 import { App } from './App'
-import { fakeAuth, fakeDataApi, FakeDevice, fakeWebServices } from './test/fakes'
-import { pull } from './test/ui'
+import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
+import { pull, setIphoneVisibility } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 const rome = {
@@ -28,7 +28,7 @@ const cooking = {
 async function renderSignedIn(data = fakeDataApi(), device = new FakeDevice()) {
   const auth = fakeAuth(owner)
   await auth.signIn(owner.email, owner.password)
-  render(<App services={fakeWebServices({ auth, data, device })} />)
+  render(<App services={fakeIphoneServices({ auth, data, device })} />)
   await screen.findByRole('navigation', { name: 'Sections' })
   return { data, device, user: userEvent.setup() }
 }
@@ -61,11 +61,6 @@ function chartButton(name: string) {
 
 function searchTab() {
   return within(screen.getByRole('navigation', { name: 'Sections' })).getByRole('button', { name: 'Search' })
-}
-
-function setVisibility(state: 'hidden' | 'visible') {
-  Object.defineProperty(document, 'visibilityState', { configurable: true, value: state })
-  act(() => void document.dispatchEvent(new Event('visibilitychange')))
 }
 
 afterEach(() => {
@@ -605,9 +600,10 @@ describe('PullToRefresh and background view persistence on preview screens', () 
       ],
     })
     const device = new FakeDevice()
+    const native = new FakeNativeBridge()
     const auth = fakeAuth(owner)
     await auth.signIn(owner.email, owner.password)
-    const first = render(<App services={fakeWebServices({ auth, data, device })} />)
+    const first = render(<App services={fakeIphoneServices({ auth, data, native, device })} />)
     await screen.findByRole('navigation', { name: 'Sections' })
     const user = userEvent.setup()
 
@@ -616,7 +612,7 @@ describe('PullToRefresh and background view persistence on preview screens', () 
     await user.click(resultCard('The History of Rome'))
     await screen.findByText('Preview Ep 1')
 
-    setVisibility('hidden')
+    await setIphoneVisibility({ native }, 'hidden')
     const rawView = device.storage.get('view')
     expect(rawView).not.toBeNull()
     expect(JSON.parse(rawView!).screen).toEqual({ name: 'search' })
@@ -627,7 +623,7 @@ describe('PullToRefresh and background view persistence on preview screens', () 
     first.unmount()
     Reflect.deleteProperty(document, 'visibilityState')
 
-    render(<App services={fakeWebServices({ auth: fakeAuth(owner), data, device })} />)
+    render(<App services={fakeIphoneServices({ auth: fakeAuth(owner), data, native: native.endApp(), device })} />)
     expect(await screen.findByRole('heading', { level: 1, name: 'Search' })).toBeInTheDocument()
   })
 
@@ -646,9 +642,10 @@ describe('PullToRefresh and background view persistence on preview screens', () 
       ],
     })
     const device = new FakeDevice()
+    const native = new FakeNativeBridge()
     const auth = fakeAuth(owner)
     await auth.signIn(owner.email, owner.password)
-    const first = render(<App services={fakeWebServices({ auth, data, device })} />)
+    const first = render(<App services={fakeIphoneServices({ auth, data, native, device })} />)
     await screen.findByRole('navigation', { name: 'Sections' })
     const user = userEvent.setup()
 
@@ -659,7 +656,7 @@ describe('PullToRefresh and background view persistence on preview screens', () 
     await user.click(screen.getByRole('button', { name: 'Show notes for Preview Ep 1' }))
     await screen.findByRole('heading', { level: 1, name: 'Preview Ep 1' })
 
-    setVisibility('hidden')
+    await setIphoneVisibility({ native }, 'hidden')
     const rawView = device.storage.get('view')
     expect(rawView).not.toBeNull()
     expect(JSON.parse(rawView!).screen).toEqual({ name: 'search' })
@@ -670,7 +667,7 @@ describe('PullToRefresh and background view persistence on preview screens', () 
     first.unmount()
     Reflect.deleteProperty(document, 'visibilityState')
 
-    render(<App services={fakeWebServices({ auth: fakeAuth(owner), data, device })} />)
+    render(<App services={fakeIphoneServices({ auth: fakeAuth(owner), data, native: native.endApp(), device })} />)
     expect(await screen.findByRole('heading', { level: 1, name: 'Search' })).toBeInTheDocument()
   })
 })
