@@ -78,5 +78,5 @@ So branches conflict only in those shared lists. What the audio part must do is 
 ## The shell as a page
 - The page's origin is `capacitor://localhost`, not the web app's.
 - The S3 staging bucket's CORS allows only the live web app and localhost:5173 (`amplify/backend.ts`). So the web app's download fallback for blocked hosts will not work in the shell. The spec doesn't use it on the iPhone, and the backend must not change.
-- `import.meta.env.MODE === 'iphone'` is true only in the iPhone build, and the bundler removes the code the other client doesn't need. `IS_IPHONE_APP` (`src/client.ts`) holds that check, and `main.tsx` (service worker) and `device.ts` (new-version check) use it. **It isn't enough for a dynamic `import()`**, whose chunk would still go into the web build: see "The web build" in [native-audio.md](native-audio.md).
+- `import.meta.env.MODE === 'iphone'` is true only in the iPhone build, and the bundler removes the code the other client doesn't need. `IS_IPHONE_APP` (`src/client.ts`) holds that check. Nothing uses it since the service worker and the new-version check went. **It isn't enough for a dynamic `import()`**, whose chunk would still go into the web build: see "The web build" in [native-audio.md](native-audio.md).
 - Not measured on a phone: OPFS downloads and web storage in the shell.

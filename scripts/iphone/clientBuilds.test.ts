@@ -6,7 +6,7 @@ import { readBuild } from './buildClient.ts'
 // What each client's build leaves on disk, from the real Vite config: the web
 // app's is what Amplify Hosting serves, the iPhone app's is what its shell bundles.
 
-/** The web app's request for the deployed page, to see if it is newer (see newVersion.test.ts). */
+/** How the web app once asked for the deployed page, to see if it was newer. */
 const ASKS_FOR_DEPLOYED_PAGE = /fetch\([`"']\/[`"'],\{cache:[`"']no-store[`"']\}\)/
 
 interface Built {
@@ -66,15 +66,12 @@ describe('the web app', () => {
   let web: Built
   beforeAll(async () => void (web = await readBuild('production', readClient)), 60_000)
 
-  it('keeps its service worker, home-screen pieces and watch for a new version', () => {
-    expect(web.files).toEqual(
-      expect.arrayContaining(['sw.js', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png']),
-    )
-    expect(web.page).toContain('rel="manifest"')
-    expect(web.page).toContain('rel="apple-touch-icon"')
-    expect(web.page).toContain('name="mobile-web-app-capable"')
-    expect(web.scripts.includes('/sw.js')).toBe(true)
-    expect(ASKS_FOR_DEPLOYED_PAGE.test(web.scripts)).toBe(true)
+  it('has no service worker, none of what installs it to a home screen, and never looks for a new version', () => {
+    expect(web.files.filter((name) => /sw\.js|manifest|icon/.test(name))).toEqual([])
+    expect(web.scripts.includes('serviceWorker')).toBe(false)
+    expect(web.page).not.toMatch(/rel="(manifest|icon|apple-touch-icon)"/)
+    expect(web.page).not.toMatch(/name="(apple-)?mobile-web-app-/)
+    expect(ASKS_FOR_DEPLOYED_PAGE.test(web.scripts)).toBe(false)
   })
 
   it('has nothing that calls native code, or that only the iPhone app logs', () => {
