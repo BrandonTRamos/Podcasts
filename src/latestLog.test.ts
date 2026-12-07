@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { recordLatestFailures, recordLatestLoads } from './latestLog'
-import { createPlaybackLog, memoryText } from './playbackLog'
-import type { DataApi, Episode, Observer } from './services'
+import type { DataApi, Episode, Observer, PlaybackLog } from './services'
 
 // What the iPhone app's playback log says of the Latest list, whose failures
 // there can be looked into only through it.
 
-/** A log, and what its lines say without when, the episode or the audio session. */
+/** A log, and what was recorded in it, without when or the episode. */
 function newLog() {
-  const log = createPlaybackLog(memoryText())
-  return { log, said: () => log.lines().map((line) => line.slice(line.indexOf(' ') + 1, line.lastIndexOf(' ep='))) }
+  const recorded: string[] = []
+  const log: PlaybackLog = { record: (line) => void recorded.push(line), loaded() {}, lines: () => [...recorded] }
+  return { log, said: () => [...recorded] }
 }
 
 const named = (name: string, more: object = {}, message = '') => Object.assign(new Error(message), { name, ...more })

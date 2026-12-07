@@ -2,16 +2,7 @@ import { act, render, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
-import {
-  FakeAudio,
-  fakeAuth,
-  type FakeDataApi,
-  fakeDataApi,
-  FakeDevice,
-  fakeIphoneServices,
-  FakeNativeBridge,
-  fakeWebServices,
-} from './test/fakes'
+import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { download, playback, playTo } from './test/nativePlayback'
 import { chooseAction, openLibrary, saveOn, setIphoneVisibility } from './test/ui'
 
@@ -37,9 +28,6 @@ const third = {
   enclosureUrl: 'https://media.example.com/show/ep3.mp3',
 }
 
-/** Stand-in audio for the first episode: a file of distinct bytes. */
-const firstFile = Uint8Array.from({ length: 1000 }, (_, i) => i % 251)
-
 /** A backend holding one show with three episodes, the first of which can be downloaded, with the owner signed in. */
 async function backendWithShow() {
   const data = fakeDataApi()
@@ -50,21 +38,6 @@ async function backendWithShow() {
 }
 
 type Data = FakeDataApi | ReturnType<FakeDataApi['anotherDevice']>
-
-/**
- * Launches TinCan on a device, as opening it from the home screen does. Each
- * launch gets its own part of the page, so two devices can be open at once.
- */
-function launch(data: Data, device: FakeDevice) {
-  const audio = new FakeAudio()
-  const auth = fakeAuth(owner, { device })
-  const container = document.body.appendChild(document.createElement('div'))
-  const { unmount } = render(
-    <App services={fakeWebServices({ auth, data, audio, device })} />,
-    { container },
-  )
-  return { audio, auth, unmount, ...onScreen(container) }
-}
 
 /**
  * Launches TinCan on an iPhone, as opening it from the home screen does, over
@@ -121,17 +94,7 @@ function onScreen(container: HTMLElement) {
   return app
 }
 
-/** Uses TinCan online, as before a flight: opens the show, so this device keeps a copy of it, and downloads the first episode. */
-async function prepareForFlight(data: Data, device: FakeDevice) {
-  device.network.host(first.enclosureUrl, firstFile)
-  const app = launch(data, device)
-  await app.openShow()
-  await chooseAction(app.user, app.row(first.title), 'Download')
-  await within(app.row(first.title)).findByText('Downloaded')
-  return app
-}
-
-/** As `prepareForFlight`, on an iPhone: native code downloads the first episode. */
+/** Uses TinCan online on an iPhone, as before a flight: opens the show, so this device keeps a copy of it, and native code downloads the first episode. */
 async function prepareIphoneForFlight(data: Data, device: FakeDevice) {
   const app = launchIphone(data, device)
   await app.openShow()
@@ -352,59 +315,6 @@ describe('syncing what was played offline', () => {
     await waitFor(() => expect(data.savedState(firstId)).toMatchObject({ played: true, positionSeconds: 600 }))
     await act(async () => {})
     expect(within(app.row(first.title)).getByText('Played')).toBeInTheDocument()
-  })
-
-  describe('when one reported late, at launch, was made before another still waiting', () => {
-    const at = (time: string) => vi.setSystemTime(new Date(`2026-11-14T${time}:00.000Z`))
-
-    /** Closes the app, which is found at its next launch to have got to 5:00 in the first episode at 10:00. */
-    async function relaunchWithEarlierPlace(
-      app: ReturnType<typeof launch>,
-      { data, device, podcastId, firstId }: { data: FakeDataApi; device: FakeDevice; podcastId: string; firstId: string },
-    ) {
-      app.unmount()
-      const place = { episodeId: firstId, podcastId, positionSeconds: 300, at: '2026-11-14T10:00:00.000Z' }
-      device.storage.set('place', JSON.stringify(place))
-      at('10:10')
-      const relaunched = launch(data, device)
-      await relaunched.openShow()
-      return relaunched
-    }
-
-    it('keeps the later one, if both changed the same thing', async () => {
-      vi.useFakeTimers({ toFake: ['Date'] })
-      const backend = await backendWithShow()
-      const { data, firstId } = backend
-      const device = new FakeDevice()
-      const app = await prepareForFlight(data, device)
-      goOffline(data, device)
-      at('10:05')
-      await app.tap(first.title)
-      act(() => app.audio.progressTo(600))
-      await app.user.click(within(app.miniPlayer()).getByRole('button', { name: 'Pause' }))
-
-      const relaunched = await relaunchWithEarlierPlace(app, { ...backend, device })
-      expect(within(relaunched.row(first.title)).getByText('35 min left')).toBeInTheDocument()
-      goOnline(data, device)
-
-      await waitFor(() => expect(data.savedState(firstId)).toMatchObject({ positionSeconds: 600 }))
-    })
-
-    it('keeps both, if they changed different things', async () => {
-      vi.useFakeTimers({ toFake: ['Date'] })
-      const backend = await backendWithShow()
-      const { data, firstId } = backend
-      const device = new FakeDevice()
-      const app = await prepareForFlight(data, device)
-      goOffline(data, device)
-      at('10:05')
-      await chooseAction(app.user, app.row(first.title), 'Mark played')
-
-      await relaunchWithEarlierPlace(app, { ...backend, device })
-      goOnline(data, device)
-
-      await waitFor(() => expect(data.savedState(firstId)).toMatchObject({ positionSeconds: 300, played: true }))
-    })
   })
 
   it('shows changes made on other devices meanwhile once back online', async () => {

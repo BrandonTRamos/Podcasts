@@ -3,9 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { LONG_PRESS_MS } from './longPress'
-import { STUCK_MS } from './player'
 import { PLAY_ON_GRACE_MS } from './playerSettings'
-import { FakeAudio, fakeAuth, type FakeDataApi, fakeDataApi, fakeIphoneServices, FakeNativeBridge, fakeWebServices } from './test/fakes'
+import { fakeAuth, type FakeDataApi, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { failFile, loadLength, playback, playTo } from './test/nativePlayback'
 import { openLibrary } from './test/ui'
 
@@ -38,12 +37,6 @@ async function signedInLibrary() {
   return data
 }
 
-/** Signs the owner in to that library on the web's build of the app, and opens the show. */
-async function renderShow() {
-  const data = await signedInLibrary()
-  return { ...(await launch(data)), data }
-}
-
 /** Signs the owner in to that library on the iPhone app, and opens the show. */
 async function renderShowOnIphone() {
   const data = await signedInLibrary()
@@ -57,16 +50,6 @@ async function launchOnIphone(data: FakeDataApi) {
   const user = userEvent.setup()
   await openShow(user)
   return { native, user, unmount }
-}
-
-/** Launches the app and opens the show's page from the library. */
-async function launch(data: FakeDataApi) {
-  const audio = new FakeAudio()
-  const services = fakeWebServices({ auth: fakeAuth(owner), data, audio })
-  const { unmount } = render(<App services={services} />)
-  const user = userEvent.setup()
-  await openShow(user)
-  return { audio, user, unmount }
 }
 
 async function openShow(user: ReturnType<typeof userEvent.setup>) {
@@ -99,20 +82,6 @@ function episodeInList(title: string) {
 function miniPlayer() {
   return screen.getByRole('region', { name: 'Mini player' })
 }
-
-describe('streaming an episode', () => {
-  it('shows it paused when the browser refuses to start it, and plays on the next tap of Play', async () => {
-    const { audio, user } = await renderShow()
-    audio.refuseNextPlay()
-
-    await user.click(screen.getByRole('button', { name: first.title }))
-
-    expect(await within(miniPlayer()).findByRole('button', { name: 'Play' })).toBeInTheDocument()
-    await user.click(within(miniPlayer()).getByRole('button', { name: 'Play' }))
-    expect(audio.paused).toBe(false)
-    expect(within(miniPlayer()).getByRole('button', { name: 'Pause' })).toBeInTheDocument()
-  })
-})
 
 describe('controlling playback', () => {
   it('shows elapsed time and duration on the seek bar, and seeks with it', async () => {
@@ -463,29 +432,6 @@ describe('an episode not playing yet', () => {
     expect(within(miniPlayer()).getByRole('button', { name: 'Play' })).toBeInTheDocument()
   })
 
-  it('shows as loading again when the player loads the file afresh by itself, until it moves', async () => {
-    const { audio, user } = await renderShow()
-    await user.click(screen.getByRole('button', { name: first.title }))
-    act(() => audio.loadMetadata(2712))
-    act(() => audio.progressTo(600))
-    await user.click(within(miniPlayer()).getByRole('button', { name: 'Pause' }))
-    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'Date'] })
-    try {
-      await user.click(within(miniPlayer()).getByRole('button', { name: 'Play' }))
-
-      // Played on, it has not moved in all this time, so it is loaded afresh.
-      act(() => void vi.advanceTimersByTime(STUCK_MS))
-
-      expect(audio.loads).toBe(2)
-      expect(showsLoading(miniPlayer())).toBe(true)
-      act(() => audio.loadMetadata(2712))
-      act(() => audio.progressTo(600.25))
-      expect(showsLoading(miniPlayer())).toBe(false)
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
   it('shows nothing of loading when played on from a pause and moving at once, but does if it is slow to move', async () => {
     const { native, user } = await renderShowOnIphone()
     await user.click(screen.getByRole('button', { name: first.title }))
@@ -519,18 +465,6 @@ describe('an episode not playing yet', () => {
     expect(showsLoading(miniPlayer())).toBe(true)
     await playTo(native, 0.25)
     expect(showsLoading(miniPlayer())).toBe(false)
-  })
-
-  it('shows as loading while a file that failed as it played is tried again', async () => {
-    const { audio, user } = await renderShow()
-    await user.click(screen.getByRole('button', { name: first.title }))
-    act(() => audio.loadMetadata(2712))
-    act(() => audio.progressTo(600))
-
-    act(() => audio.failToLoad())
-
-    expect(showsLoading(miniPlayer())).toBe(true)
-    expect(within(miniPlayer()).getByRole('button', { name: 'Pause' })).toBeInTheDocument()
   })
 })
 
