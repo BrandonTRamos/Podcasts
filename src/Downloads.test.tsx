@@ -14,7 +14,7 @@ import {
   FakeNativeBridge,
   fakeWebServices,
 } from './test/fakes'
-import { download } from './test/nativePlayback'
+import { download, playback } from './test/nativePlayback'
 import { chooseAction, openActions, openLibrary, openShowNotes } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
@@ -559,14 +559,13 @@ describe('playing a downloaded episode', () => {
   })
 
   it('streams an episode whose download is unfinished', async () => {
-    const { audio, device, user } = await setUp()
-    device.network.throttle()
+    const { native, user } = await setUpIphone()
     await startDownload(user, first.title)
-    device.network.deliver(400)
+    act(() => native.downloads.arrive(first.title, 400, 1000))
     await within(row(first.title)).findByText('40%')
 
     await tap(user, first.title)
 
-    expect(audio.src).toBe(first.enclosureUrl)
+    expect(playback(native).address).toBe(first.enclosureUrl)
   })
 })
