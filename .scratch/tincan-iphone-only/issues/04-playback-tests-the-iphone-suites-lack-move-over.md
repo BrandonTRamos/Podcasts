@@ -25,3 +25,10 @@ The tests to move, by the audit of 2026-12-06. Titles are shortened: find each b
 - [x] No production code changes
 - [x] The pull request states the number of tests before and after, which are the same
 - [x] `npm run check` is green
+
+## Comments
+
+- Code review fixes (pull request "01–06, 14: Code review fixes"): one more move, and one moved test made to drive the iPhone as the others do.
+  - Moved: Playback "asks how far skip back moves when it is held, without skipping". The iPhone test named for it holds Skip forward only.
+  - Preview playback "never calls saveEpisodeState…" now goes to the background with `setIphoneVisibility` and relaunches over `native.endApp()`, not a raw `visibilitychange` and a fresh bridge.
+  - Tests 1177 before and after: moves in place.
