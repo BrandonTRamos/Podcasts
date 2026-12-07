@@ -2,12 +2,11 @@
  * The client's boundary with the outside world: the backend, the player, the
  * downloads and the device. The UI depends only on these interfaces.
  * `amplifyServices.ts` implements auth and data against Cognito and the data
- * API, `device.ts` the device with browser APIs, `player.ts` the web's player
- * on an `<audio>` element and the browser's media session, and `downloads.ts`
- * the web's downloads. `main.tsx` assembles them. `iphonePlayer.ts` and
- * `iphoneDownloads.ts` are the iPhone app's, on native code, and
- * `iphoneServices.ts` assembles those. Tests assemble the same players and
- * downloads over fakes, and substitute in-memory fakes for the rest.
+ * API, and `device.ts` the device with browser APIs. `iphonePlayer.ts` and
+ * `iphoneDownloads.ts` are the iPhone app's player and downloads, on native
+ * code, and `iphoneServices.ts` assembles them all. Tests assemble the same
+ * player and downloads over a stand-in native bridge, and substitute
+ * in-memory fakes for the rest.
  */
 
 export interface User {
@@ -296,22 +295,6 @@ export type KeepEpisodeOutcome =
   /** The feed couldn't be fetched. */
   | 'feedUnavailable'
 
-/**
- * How a temporary copy of an episode's file stands, prepared by the backend
- * for a publisher whose host doesn't let the app download it directly.
- */
-export type StagingState =
-  | { status: 'preparing' }
-  /** The copy is ready at `url`, a private link that stops working at `expiresAt` (ISO 8601). */
-  | { status: 'ready'; url: string; expiresAt: string }
-  /** The publisher's host didn't send the file. */
-  | { status: 'unavailable' }
-  /** The copy couldn't be made. */
-  | { status: 'failed' }
-
-/** How preparing a copy ended. */
-export type SettledStaging = Exclude<StagingState, { status: 'preparing' }>
-
 export const LATEST_EPISODES_LIMIT = 50
 
 export interface Observer<T> {
@@ -460,14 +443,6 @@ export interface DataApi {
    * moves on in one. Each delivery is the whole list, in no particular order.
    */
   observeInProgress(observer: Observer<InProgressEpisode[]>): () => void
-  /**
-   * Asks the backend to prepare a temporary copy of the episode's file, for
-   * when its host blocks direct download. Returns at once; the copy is made
-   * in the background, and the observer hears how it stands as that changes.
-   * The observer's `error` is called when the backend can't be reached.
-   * Returns a function that stops observing.
-   */
-  stageDownload(episodeId: string, observer: Observer<StagingState>): () => void
 }
 
 /** How many seconds each skip button moves by. */
@@ -514,8 +489,7 @@ export interface LoadedState {
   skip: SkipSeconds
   /**
    * The chapters held in the loaded file itself, once read: none until then,
-   * and none if it holds none. Only the iPhone app can read them, so the
-   * web's player reports none.
+   * and none if it holds none.
    */
   embeddedChapters: Chapter[]
 }
@@ -583,19 +557,14 @@ export interface PlayerApp {
 }
 
 /**
- * Plays one episode at a time, on whichever client this is: its stored copy
- * when it has one, and its stream from the publisher otherwise. It saves the
+ * Plays one episode at a time, through native code: its stored copy when it
+ * has one, and its stream from the publisher otherwise. It saves the
  * listener's place as it goes, moves on through the queue by itself, and
  * answers to the OS media controls (lock screen, headphone and Bluetooth
  * buttons). The speed and skips last chosen on this device are kept for the
  * next launch. There is one for the app's whole lifetime.
  */
 export interface Player {
-  /**
-   * Whether it keeps the listener's place on this device by itself as it
-   * plays, for the next launch if the app is closed. If not, the app does (`keepPlace`).
-   */
-  readonly keepsPlace: boolean
   /**
    * Serves the app from now on, through what it is given here; until then
    * nothing is to be asked of the player. Takes up whatever else the player
@@ -617,8 +586,8 @@ export interface Player {
   /**
    * Loads this episode's file, paused at `startAt` seconds, so that it starts
    * within a moment when played. `startAt` is where the app would open it now.
-   * A player that first has changes to give the app goes by `resumeFrom` once
-   * it has, and not by `startAt`. Played, it plays on as loaded, unless a
+   * The player first gives the app the changes it holds, then goes by
+   * `resumeFrom`, and not by `startAt`. Played, it plays on as loaded, unless a
    * stored copy has turned up since: that is loaded instead, at the same
    * place. Seeking moves where it will start. A file that fails before it is
    * played shows no failure and saves nothing: it is loaded again when played.
@@ -638,10 +607,9 @@ export interface Player {
    * episode ends, or on `skipToNext`, the player takes the first of what it
    * was last told, passing over the episode loaded, and asks the app for
    * nothing: the app may be hidden, or paused altogether. The OS media
-   * controls offer their next button while there is something to move on to.
-   * On the web, that is while this isn't empty. On the iPhone, the episode
-   * loaded doesn't count, and one has to be loaded. Disconnecting empties
-   * this.
+   * controls offer their next button while there is something to move on to:
+   * the episode loaded doesn't count, and one has to be loaded. Disconnecting
+   * empties this.
    */
   setUpcoming(upcoming: readonly UpcomingEpisode[]): void
   /** Plays this and every later episode at this speed (1 is normal), starting now, next launch included. Snapped to the slider's steps and range. */
@@ -649,12 +617,12 @@ export interface Player {
   /** Makes this skip move by this many seconds from now on, next launch included. Ignores anything that is not a whole, positive number. */
   setSkip(direction: SkipDirection, seconds: number): void
   /**
-   * A position for this episode was saved elsewhere (another device). If it is
-   * the episode loaded, it is paused, and the position differs from what this
-   * player last saved, moves there so that playing on carries on from it. A
-   * player that first has changes to give the app takes this only as a sign
-   * that the place may have changed: once it has given them, it goes by the
-   * episode then loaded and its `resumeFrom`.
+   * A position for this episode was saved elsewhere (another device). The
+   * player takes this only as a sign that the place may have changed: once it
+   * has given the app the changes it holds, it goes by the episode then loaded
+   * and its `resumeFrom`. If that episode is paused, and its place differs
+   * from what this player last saved, it moves there, so that playing on
+   * carries on from it.
    */
   adoptSavedPosition(episodeId: string, seconds: number): void
   /** Pauses, unloads the file and forgets the episode. */
@@ -667,118 +635,9 @@ export interface Player {
   forgetPodcast(podcastId: string): void
   /**
    * Forgets every listening change that the player still holds, as the
-   * listener signs out. A player that holds any first stops, so as to make no
-   * more. Disconnecting, which follows, stops the others.
+   * listener signs out. It first stops, so as to make no more.
    */
   forgetAll(): void
-}
-
-/**
- * The parts of a plain HTML audio element the web app's player uses. Playback
- * goes through an `<audio>` element, never the Web Audio API, which iOS
- * suspends in the background.
- */
-export interface AudioElement extends EventTarget {
-  src: string
-  currentTime: number
-  /** 1 is normal speed. A new load resets it to `defaultPlaybackRate`. */
-  playbackRate: number
-  defaultPlaybackRate: number
-  /** NaN until the file's metadata has loaded; Infinity for an endless stream. */
-  readonly duration: number
-  readonly paused: boolean
-  /** True once playback has reached the end, until it is played or sought again. */
-  readonly ended: boolean
-  /**
-   * How much of the file the element holds where it is: one of the `HAVE_`
-   * values below. It can fall back after loading, as when iOS lets go of a
-   * paused file.
-   */
-  readonly readyState: number
-  /**
-   * How much of the file the browser may fetch before it is played: 'metadata'
-   * asks for no more than its length and the like, 'auto' for as much as it sees fit.
-   */
-  preload: '' | 'none' | 'metadata' | 'auto'
-  play(): Promise<void>
-  pause(): void
-  /** With `removeAttribute('src')`, unloads the file and stops fetching it. */
-  load(): void
-  removeAttribute(name: 'src'): void
-}
-
-/** The audio element's `readyState`: it holds nothing of the file. */
-export const HAVE_NOTHING = 0
-/** It holds the file's metadata: its length and the like. */
-export const HAVE_METADATA = 1
-/** It holds the current moment, but not enough to play on from it. */
-export const HAVE_CURRENT_DATA = 2
-/** It holds enough to play on from where it is, a little. */
-export const HAVE_FUTURE_DATA = 3
-/** It holds enough to play on through, at the rate it is fetching. */
-export const HAVE_ENOUGH_DATA = 4
-
-/**
- * The OS media controls: lock screen, notification centre, and headphone and
- * Bluetooth buttons. A thin wrapper over `navigator.mediaSession`
- * (`browserMediaSession` in `mediaSession.ts`), with plain data for metadata.
- */
-export interface MediaSessionControls {
-  /** What is playing, or null for nothing. */
-  setMetadata(metadata: MediaMetadataInit | null): void
-  setPlaybackState(state: MediaSessionPlaybackState): void
-  /** Position, length and rate, from which the OS draws its progress bar; null clears it. */
-  setPositionState(state: MediaPositionState | null): void
-  /** A null handler removes the control. */
-  setActionHandler(action: MediaSessionAction, handler: ((details: MediaSessionActionDetails) => void) | null): void
-}
-
-/**
- * Files kept on this device, in one flat folder: the Origin Private File
- * System. Names are plain file names, with no slashes.
- */
-export interface DeviceFiles {
-  /** The name of every file stored. */
-  list(): Promise<string[]>
-  /** The file's size in bytes, or null when there is no such file. */
-  size(name: string): Promise<number | null>
-  /**
-   * Opens the file to write to its end, creating it if absent, or emptying it
-   * first when `fresh`. Each write is stored durably before it resolves, so
-   * the app being killed part way keeps every write that resolved.
-   */
-  openForAppend(name: string, options?: { fresh?: boolean }): Promise<FileAppender>
-  /** Renames the file, replacing any already called `to`. */
-  rename(from: string, to: string): Promise<void>
-  /**
-   * A URL the audio element can play the file from, seeking included, valid
-   * for as long as the app is open. Null when there is no such file.
-   */
-  playbackUrl(name: string): Promise<string | null>
-  /** Deletes the file, if there is one. */
-  remove(name: string): Promise<void>
-}
-
-export interface FileAppender {
-  /**
-   * Adds the bytes to the end of the file. It may take over the chunk's
-   * buffer rather than copy it, leaving the chunk empty. Rejects when the
-   * device is out of space (`QuotaExceededError`).
-   */
-  write(chunk: Uint8Array): Promise<void>
-  close(): Promise<void>
-}
-
-/** The parts of the browser's `fetch` that downloading uses. */
-export type Fetch = (
-  url: string,
-  init?: { headers?: Record<string, string>; mode?: 'cors' | 'no-cors'; signal?: AbortSignal },
-) => Promise<Response>
-
-/** A hold on the screen, keeping it from dimming and locking. The system drops it when the app is hidden. */
-export interface ScreenHold {
-  readonly released: boolean
-  release(): Promise<void>
 }
 
 /**
@@ -819,20 +678,14 @@ export type DownloadFailure =
   | 'unavailable'
   /** The device has no room left for it. */
   | 'noSpace'
-  /** The host blocks direct download, and the backend couldn't prepare a copy to download instead. */
-  | 'notPrepared'
   /** Anything else: storage misbehaved, or the host sent more than it said it would. */
   | 'other'
 
 /** An episode's download, as this device knows it. */
 export type DownloadState =
   | { status: 'none' }
-  /**
-   * `bytes` are stored so far, of `total` if the host said how many there are.
-   * `preparing` while the backend makes a copy to download from, as the host
-   * blocks direct download.
-   */
-  | { status: 'downloading'; bytes: number; total: number | null; preparing?: boolean }
+  /** `bytes` are stored so far, of `total` if the host said how many there are. */
+  | { status: 'downloading'; bytes: number; total: number | null }
   /** Stopped part way, with `bytes` stored, to resume from there. */
   | { status: 'interrupted'; bytes: number; total: number | null }
   /** The whole file, of `bytes`, is stored and its size checked. */
@@ -889,17 +742,16 @@ export interface DownloadsService {
   /**
    * Opens the downloads afresh, as the app does each time the listener is
    * signed in: they start from what is stored on this device, looked for from
-   * now on, and know nothing else of what came before. On the web, a
-   * download still running from an earlier opening carries on unseen by this
-   * one. On the iPhone, where iOS runs them, it is seen.
+   * now on, and know nothing else of what came before. A download still
+   * running from an earlier opening, which iOS runs, is seen.
    */
   open(): Downloads
 }
 
 /**
  * The device's own facilities, as the app sees them: its small records, its
- * log, the network, and loading the app afresh. `device.ts` implements them
- * with browser APIs; tests substitute fakes.
+ * log and the network. `device.ts` implements the records and the network with
+ * browser APIs, and `iphoneLog.ts` the log; tests substitute fakes.
  */
 export interface Device {
   storage: DeviceStorage
@@ -908,27 +760,6 @@ export interface Device {
   isOnline(): boolean
   /** Calls the listener whenever the device goes online or offline. Returns a function that stops it. */
   watchConnectivity(listener: () => void): () => void
-  /**
-   * Loads the app afresh, as a browser's reload button does. The installed app
-   * has no such button, and a reload is what shows a newly deployed version.
-   */
-  reload(): void
-  /**
-   * Calls the listener when a version of the app newer than the one running
-   * has been deployed, so the app can offer a reload. Returns a function that
-   * stops watching.
-   */
-  watchForNewVersion(listener: () => void): () => void
-}
-
-/** A browser's facilities: the app's, and those only the web's downloads are built from. */
-export interface BrowserDevice extends Device {
-  files: DeviceFiles
-  fetch: Fetch
-  /** Keeps the screen on until released. Rejects where the browser can't or won't. */
-  keepScreenOn(): Promise<ScreenHold>
-  /** Asks the browser not to clear stored files when space runs low. Resolves to whether it agreed. */
-  persistStorage(): Promise<boolean>
 }
 
 export interface Services {

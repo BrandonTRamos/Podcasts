@@ -10,7 +10,7 @@ The first half is what ticket 09 built, then comes what ticket 11 built, then wh
 
 **Why it waits for the backend.** The listening store's save to web storage can fail without a word (proven by a test). Even a save that works may not be on the disk yet: no guarantee was found that WebKit writes it before `setItem` returns. So offline, a change is kept in both places, and the next launch takes it again. Taken twice, it goes in by its own time, so it does no harm. JavaScript never takes the same change twice while its page stays open and connected.
 
-**Native code is the only source of positions on the iPhone.** Don't save one from JavaScript: as it starts again, what it knows can be an hour old, and with the time now, it would win. For the same reason, the app's own record of the place (`keepPlace`) is off there (`Player.keepsPlace`). An old one left by an earlier build is still taken once, with its own time.
+**Native code is the only source of positions on the iPhone.** Don't save one from JavaScript: as it starts again, what it knows can be an hour old, and with the time now, it would win. For the same reason, JavaScript keeps no record of the place of its own.
 
 **A place saved elsewhere** is compared only after what is stored has been taken, using what the app has then (`resumeFrom`). `knownPlace` is the app's place, and not where the episode was loaded: a chapter opened and paused at once must stay there. `adopt` stores nothing, as a new time on that place could win over a later change. The same goes for a newly loaded episode.
 

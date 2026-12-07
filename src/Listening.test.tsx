@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import type { DataApi } from './services'
-import { FakeAudio, fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge, fakeWebServices } from './test/fakes'
+import { fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { loadLength, playback, playTo } from './test/nativePlayback'
 import { chooseAction, openLibrary, saveOn, setIphoneVisibility } from './test/ui'
 
@@ -35,19 +35,6 @@ function backendWithShow() {
   const podcastId = data.seedPodcast(feedUrl, show)
   const [firstId, secondId] = data.ingest(podcastId, [first, second])
   return { data, podcastId, firstId, secondId }
-}
-
-/**
- * Opens TinCan signed in on a device, at the show's page. Each device gets its
- * own audio element and its own part of the page, so two can be open at once.
- */
-async function openShowOn(data: DataApi) {
-  const auth = fakeAuth(owner)
-  await auth.signIn(owner.email, owner.password)
-  const audio = new FakeAudio()
-  const container = document.body.appendChild(document.createElement('div'))
-  render(<App services={fakeWebServices({ auth, data, audio })} />, { container })
-  return { audio, ...(await atShow(container)) }
 }
 
 /** Opens TinCan signed in on an iPhone, at the show's page, over the stand-in native bridge. */
@@ -92,74 +79,9 @@ function setToday(iso: string) {
   vi.setSystemTime(Date.parse(iso))
 }
 
-function setVisibility(state: 'hidden' | 'visible') {
-  Object.defineProperty(document, 'visibilityState', { configurable: true, value: state })
-  act(() => void document.dispatchEvent(new Event('visibilitychange')))
-}
-
 afterEach(() => {
   Reflect.deleteProperty(document, 'visibilityState')
   vi.useRealTimers()
-})
-
-describe('saving the position', () => {
-  it('saves it when playback is paused', async () => {
-    const { data, firstId } = backendWithShow()
-    const device = await openShowOn(data)
-    await device.tap(first.title)
-    act(() => device.audio.progressTo(600))
-
-    await device.user.click(within(device.miniPlayer()).getByRole('button', { name: 'Pause' }))
-
-    expect(data.savedState(firstId)).toMatchObject({ positionSeconds: 600, played: false })
-  })
-
-  it('saves it when the app goes to the background, and carries on playing', async () => {
-    const { data, firstId } = backendWithShow()
-    const device = await openShowOn(data)
-    await device.tap(first.title)
-    act(() => device.audio.progressTo(754))
-
-    setVisibility('hidden')
-
-    expect(data.savedState(firstId)).toMatchObject({ positionSeconds: 754, played: false })
-    expect(device.audio.paused).toBe(false)
-  })
-
-  it('saves where the last episode got to when another is started', async () => {
-    const { data, firstId } = backendWithShow()
-    const device = await openShowOn(data)
-    await device.tap(first.title)
-    act(() => device.audio.progressTo(321))
-
-    await device.tap(second.title)
-
-    expect(data.savedState(firstId)).toMatchObject({ positionSeconds: 321, played: false })
-  })
-
-  it('saves at most once every 60 seconds during continuous playback', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    const start = Date.parse('2026-11-14T09:00:00.000Z')
-    vi.setSystemTime(start)
-    const { data, firstId } = backendWithShow()
-    const device = await openShowOn(data)
-    await device.tap(first.title)
-
-    // The element reports progress several times a second: here, ten times
-    // near each minute, as a save may be due, and twice in between. Each second
-    // the backend has answered any save, as it would long before the next is due.
-    for (let tenths = 1; tenths <= 1850; tenths++) {
-      const fromMinute = Math.abs(tenths - 600 * Math.round(tenths / 600))
-      if (fromMinute > 20 && tenths % 5 !== 0) continue
-      vi.setSystemTime(start + tenths * 100)
-      act(() => device.audio.progressTo(tenths / 10))
-      if (tenths % 10 === 0) await act(async () => {})
-    }
-
-    expect(data.stateWrites().map((write) => write.positionSeconds)).toEqual([60, 120, 180])
-    expect(data.savedState(firstId)).toMatchObject({ positionSeconds: 180, played: false })
-    // Hundreds of renders: well under 1s alone, but it can take several times that when every test file runs at once.
-  }, 15_000)
 })
 
 describe('resuming', () => {
@@ -178,34 +100,6 @@ describe('resuming', () => {
     expect(device.ui.getByText('10:00')).toBeInTheDocument()
   })
 
-  it('keeps the saved position on a browser that ignores a seek before the file has loaded', async () => {
-    const { data, podcastId, firstId } = backendWithShow()
-    data.seedEpisodeState({ episodeId: firstId, podcastId, positionSeconds: 600, played: false })
-    const device = await openShowOn(data)
-    device.audio.ignoreEarlySeeks()
-
-    await device.tap(first.title)
-    await device.user.click(within(device.miniPlayer()).getByRole('button', { name: 'Pause' }))
-
-    expect(data.savedState(firstId)).toMatchObject({ positionSeconds: 600 })
-    act(() => device.audio.loadMetadata(2712))
-    expect(device.audio.currentTime).toBe(600)
-  })
-
-  it('picks up where it was left after something else was played', async () => {
-    const { data } = backendWithShow()
-    const device = await openShowOn(data)
-    await device.tap(first.title)
-    act(() => device.audio.progressTo(600))
-    await device.tap(second.title)
-    act(() => device.audio.progressTo(30))
-
-    await device.tap(first.title)
-
-    expect(device.audio.src).toBe(first.enclosureUrl)
-    expect(device.audio.currentTime).toBe(600)
-  })
-
   it('starts a played episode from the beginning', async () => {
     const { data, podcastId, firstId } = backendWithShow()
     data.seedEpisodeState({ episodeId: firstId, podcastId, positionSeconds: 2700, played: true })
@@ -220,15 +114,15 @@ describe('resuming', () => {
 describe('following the listener between devices', () => {
   it('opens an episode on one device where another left it', async () => {
     const { data } = backendWithShow()
-    const phone = await openShowOn(data)
-    const desktop = await openShowOn(data.anotherDevice())
-    await desktop.tap(first.title)
-    act(() => desktop.audio.progressTo(1500))
-    await desktop.user.click(within(desktop.miniPlayer()).getByRole('button', { name: 'Pause' }))
+    const phone = await openShowOnIphone(data)
+    const otherPhone = await openShowOnIphone(data.anotherDevice())
+    await otherPhone.tap(first.title)
+    await playTo(otherPhone.native, 1500)
+    await otherPhone.user.click(within(otherPhone.miniPlayer()).getByRole('button', { name: 'Pause' }))
 
     await phone.tap(first.title)
 
-    expect(phone.audio.currentTime).toBe(1500)
+    expect(playback(phone.native).position).toBe(1500)
   })
 
   it('catches up with what another device saved while the app was in the background', async () => {
@@ -264,41 +158,28 @@ describe('following the listener between devices', () => {
 
   it('moves an episode left paused on to where another device got to', async () => {
     const { data } = backendWithShow()
-    const phone = await openShowOn(data)
+    const phone = await openShowOnIphone(data)
     await phone.tap(first.title)
-    act(() => phone.audio.progressTo(600))
+    await playTo(phone.native, 600)
     await phone.user.click(within(phone.miniPlayer()).getByRole('button', { name: 'Pause' }))
-    setVisibility('hidden')
+    await setIphoneVisibility(phone, 'hidden')
     data.sleep()
-    const desktop = await openShowOn(data.anotherDevice())
-    await desktop.tap(first.title)
-    expect(desktop.audio.currentTime).toBe(600)
-    act(() => desktop.audio.progressTo(1500))
-    await desktop.user.click(within(desktop.miniPlayer()).getByRole('button', { name: 'Pause' }))
+    const otherPhone = await openShowOnIphone(data.anotherDevice())
+    await otherPhone.tap(first.title)
+    expect(playback(otherPhone.native).position).toBe(600)
+    await playTo(otherPhone.native, 1500)
+    await otherPhone.user.click(within(otherPhone.miniPlayer()).getByRole('button', { name: 'Pause' }))
 
     data.wake()
-    setVisibility('visible')
+    await setIphoneVisibility(phone, 'visible')
     await within(phone.row(first.title)).findByText('20 min left')
     await phone.user.click(within(phone.miniPlayer()).getByRole('button', { name: 'Play' }))
 
-    expect(phone.audio.currentTime).toBe(1500)
-    expect(phone.audio.paused).toBe(false)
+    expect(playback(phone.native)).toMatchObject({ position: 1500, playing: true })
   })
 })
 
 describe('played state', () => {
-  it('marks an episode played when it plays to the end', async () => {
-    const { data, firstId } = backendWithShow()
-    const device = await openShowOn(data)
-    await device.tap(first.title)
-    act(() => device.audio.loadMetadata(2712))
-
-    act(() => device.audio.playToEnd())
-
-    expect(data.savedState(firstId)).toMatchObject({ positionSeconds: 2712, played: true })
-    expect(await within(device.row(first.title)).findByText('Played')).toBeInTheDocument()
-  })
-
   it('lets the listener mark an episode played, and unplayed again', async () => {
     setToday('2026-11-11T09:00:00.000Z')
     const { data, podcastId, secondId } = backendWithShow()

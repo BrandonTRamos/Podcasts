@@ -20,8 +20,8 @@ export function assembleIphoneServices({
   backend,
 }: {
   bridge: NativeBridge
-  /** Its own playback log isn't used. */
-  device: Device
+  /** The playback log is made here. */
+  device: Omit<Device, 'playbackLog'>
   /** Where the playback log is stored. */
   logText: TextStore
   /** Makes what asks for the tokens. Nothing may ask before this: the session's `storage` has to be in use first. */

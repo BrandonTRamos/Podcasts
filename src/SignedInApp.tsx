@@ -3,7 +3,6 @@ import { useDownloads } from './downloads'
 import { DownloadsScreen } from './DownloadsScreen'
 import type { EpisodeActions } from './EpisodeRow'
 import { EpisodeScreen } from './EpisodeScreen'
-import { forgetKeptPlace, keepPlace, takeKeptPlace } from './keptPlace'
 import { LatestScreen } from './LatestScreen'
 import { FAVORITES_SECTION, LibraryScreen, type LibraryView, type OpenSections } from './LibraryScreen'
 import { createListeningStore, resumePosition, useEpisodeStates } from './listening'
@@ -11,7 +10,6 @@ import { readJson, writeJson } from './localCopy'
 import { MiniPlayer, NowPlayingScreen } from './NowPlaying'
 import { useOnline } from './online'
 import { useOpmlImport } from './opmlImport'
-import { SCREENS_RESTORED } from './playbackLog'
 import { usePlayer } from './player'
 import { PodcastScreen, type PodcastView } from './PodcastScreen'
 import { usePodcastSearch } from './podcastSearch'
@@ -28,7 +26,6 @@ import { SearchScreen } from './SearchScreen'
 import { withSessionMemory } from './sessionMemory'
 import { SettingsPill, SettingsScreen } from './SettingsScreen'
 import { type Tab, TabBar } from './TabBar'
-import { UpdateBanner } from './UpdateBanner'
 import {
   isPreviewEpisode,
   isPreviewPodcast,
@@ -211,7 +208,8 @@ export function SignedInApp({
   useEffect(() => {
     if (toldLog.current) return
     toldLog.current = true
-    device.playbackLog.record(restored ? SCREENS_RESTORED : 'screens not restored')
+    // The screens only know that they were left hidden, whoever ended the app. Native code says what iOS tells of that.
+    device.playbackLog.record(restored ? 'screens restored as they were left' : 'screens not restored')
   }, [device.playbackLog, restored])
   const [screen, setScreen] = useState<Screen>(restored?.screen ?? tabScreens.latest)
   /** Now playing takes the place of the current screen; closing it goes back there. */
@@ -236,10 +234,8 @@ export function SignedInApp({
       if (isPreviewPodcast(episode.podcastId)) return
       const change = played ? { positionSeconds, played } : { positionSeconds }
       listening.update(episode.id, episode.podcastId, change, changedAt)
-      // Saved properly now, so the place kept meanwhile is behind it.
-      forgetKeptPlace(device.storage)
     },
-    [listening, device.storage],
+    [listening],
   )
   const toPlayable = useCallback(
     (episode: Episode): PlayableEpisode => {
@@ -278,17 +274,12 @@ export function SignedInApp({
   // where the listener left it, its file already loaded so it starts at once.
   const [lastEpisode] = useState(() => storedLastEpisode(device.storage))
   useEffect(() => {
-    // If the app was closed while playing, where it had got to was never
-    // saved: it is now, as the change made then that it was.
-    const place = takeKeptPlace(device.storage)
-    if (place) listening.update(place.episodeId, place.podcastId, { positionSeconds: place.positionSeconds }, place.at)
     if (lastEpisode) player.cue(lastEpisode, resumePosition(listening.get(lastEpisode.id)) ?? 0)
-  }, [player, listening, lastEpisode, device.storage])
+  }, [player, listening, lastEpisode])
   const trackedLoaded = trackedEpisode(loaded)
   useEffect(() => {
     if (trackedLoaded) writeJson(device.storage, LAST_EPISODE_KEY, trackedLoaded)
   }, [device.storage, trackedLoaded])
-  useEffect(() => (player.keepsPlace ? undefined : keepPlace(player, device.storage)), [player, device.storage])
 
   // The queue is kept current for as long as the app is open, so the player
   // is told of an episode queued on another device in time to move on to it.
@@ -312,10 +303,6 @@ export function SignedInApp({
       if (device.isOnline()) listening.sendUnsynced()
     })
   }, [listening, device])
-
-  // A deploy since the app opened doesn't reach it until it reloads, so say when one has.
-  const [newVersion, setNewVersion] = useState(false)
-  useEffect(() => device.watchForNewVersion(() => setNewVersion(true)), [device])
 
   // Live updates can be missed while the app is in the background (iOS
   // suspends it), so catch up on what other devices saved when it comes back.
@@ -380,7 +367,6 @@ export function SignedInApp({
   function stopPlayer() {
     player.stop()
     device.storage.remove(LAST_EPISODE_KEY)
-    forgetKeptPlace(device.storage)
   }
 
   /** What the open podcast's episodes are searched for. Here, so it is still there on coming back from one of its episodes. */
@@ -701,7 +687,6 @@ export function SignedInApp({
       )}
       {!showingNowPlaying && (
         <div className="bottom-bars">
-          {newVersion && <UpdateBanner onRefresh={device.reload} />}
           {playerState.episode && <MiniPlayer state={playerState} player={player} onOpen={() => setNowPlayingOpen(true)} />}
           <TabBar current={tab} onSelect={(name) => setScreen(tabScreens[name])} />
         </div>

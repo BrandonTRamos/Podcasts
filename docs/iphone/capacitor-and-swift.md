@@ -37,7 +37,7 @@ Docs: https://capacitorjs.com/docs/ios/custom-code and https://capacitorjs.com/d
 1. Swift: `@objc(AudioPlugin) public class AudioPlugin: CAPPlugin, CAPBridgedPlugin` with `identifier`, `jsName` and `pluginMethods`. Each method is `@objc func name(_ call: CAPPluginCall)`. Events: `notifyListeners`.
 2. Subclass `CAPBridgeViewController` and register it there: `override open func capacitorDidLoad() { bridge?.registerPluginInstance(AudioPlugin()) }`. Plugins in the app itself are not found automatically (`packageClassList` covers npm plugins only).
 3. **Use the subclass in `ios/App/App/SceneDelegate.swift`** (`window?.rootViewController = ...`). The docs say to set it in `Main.storyboard`, but there isn't one any more. The 8.5+ template makes two controllers on each launch, one from the storyboard and one from the SceneDelegate, so ticket 01 removed the storyboard and both Info.plist keys: https://github.com/ionic-team/capacitor/issues/8723
-4. JavaScript: `registerPlugin<T>('Audio')` from `@capacitor/core`. The name must equal `jsName`. The spec allows it only behind the native bridge seam. Import it so the web build doesn't change (check with sha256sum of `dist/`, as ticket 01 did).
+4. JavaScript: `registerPlugin<T>('Audio')` from `@capacitor/core`. The name must equal `jsName`. The spec allows it only behind the native bridge seam. Import it only from code that `src/iphoneServices.ts` reaches, never from the screens.
 5. A new Swift file must be in `project.pbxproj` or it isn't compiled. From Linux, at the repo root, with the file in `ios/App/App/` (tried on a copy; running it again changes nothing):
 
        node -e "console.log(require('./node_modules/@capacitor/cli/dist/util/xcode.js').addSwiftFileToAppTarget('ios/App/App.xcodeproj/project.pbxproj','App','AudioPlugin.swift'))"
@@ -77,6 +77,5 @@ So branches conflict only in those shared lists. What the audio part must do is 
 
 ## The shell as a page
 - The page's origin is `capacitor://localhost`, not the web app's.
-- The S3 staging bucket's CORS allows only the live web app and localhost:5173 (`amplify/backend.ts`). So the web app's download fallback for blocked hosts will not work in the shell. The spec doesn't use it on the iPhone, and the backend must not change.
-- `import.meta.env.MODE === 'iphone'` is true only in the iPhone build, and the bundler removes the code the other client doesn't need. `IS_IPHONE_APP` (`src/client.ts`) holds that check, and `main.tsx` (service worker) and `device.ts` (new-version check) use it. **It isn't enough for a dynamic `import()`**, whose chunk would still go into the web build: see "The web build" in [native-audio.md](native-audio.md).
-- Not measured on a phone: OPFS downloads and web storage in the shell.
+- There is one client build, the iPhone app's, since ticket 12 of "the iPhone app only". There is no build-time switch between clients any more.
+- Not measured on a phone: web storage in the shell.

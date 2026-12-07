@@ -2,16 +2,7 @@ import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from './App'
-import {
-  FakeAudio,
-  fakeAuth,
-  type FakeDataApi,
-  fakeDataApi,
-  FakeDevice,
-  fakeIphoneServices,
-  FakeNativeBridge,
-  fakeWebServices,
-} from './test/fakes'
+import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { storedAt } from './test/fakeNativeDownloads'
 import { download, loadLength, playback, playTo } from './test/nativePlayback'
 import hostileShowNotes from './test/fixtures/hostile-show-notes.html?raw'
@@ -28,17 +19,14 @@ const episode = {
 
 /**
  * Signs in to a library holding one show with one episode, given these show
- * notes and listened to this far, and opens the show. Given `webAudio`, it
- * builds the app the web's way, over that audio element: only the two tests
- * of a browser that ignores an early seek do, until the web's player goes.
+ * notes and listened to this far, and opens the show.
  */
 async function renderShow(
   showNotes: string | null,
-  { data = fakeDataApi(), positionSeconds, device = new FakeDevice(), webAudio }: {
+  { data = fakeDataApi(), positionSeconds, device = new FakeDevice() }: {
     data?: FakeDataApi
     positionSeconds?: number
     device?: FakeDevice
-    webAudio?: FakeAudio
   } = {},
 ) {
   const podcastId = data.seedPodcast('https://feeds.example.com/show.xml', show)
@@ -47,10 +35,7 @@ async function renderShow(
   const auth = fakeAuth(owner)
   await auth.signIn(owner.email, owner.password)
   const native = new FakeNativeBridge()
-  const services = webAudio
-    ? fakeWebServices({ auth, data, audio: webAudio, device })
-    : fakeIphoneServices({ auth, data, native, device })
-  render(<App services={services} />)
+  render(<App services={fakeIphoneServices({ auth, data, native, device })} />)
   const user = userEvent.setup()
   await openLibrary(user)
   await user.click(await screen.findByRole('button', { name: /The Example Show/ }))
@@ -287,37 +272,6 @@ describe('timestamps in show notes', () => {
     await user.keyboard('{Enter}')
 
     expect(playback(native)).toMatchObject({ position: 0, playing: false, loads: 1 })
-  })
-
-  it('applies the latest timestamp after metadata arrives if the browser ignores early seeks', async () => {
-    const audio = new FakeAudio()
-    const { user } = await renderShow('1:22 Intro\n35:55 Film\n0:00 Start', { webAudio: audio })
-    audio.ignoreEarlySeeks()
-    await openEpisode(user)
-    const notes = await showNotes()
-    await user.click(within(notes).getByRole('button', { name: 'Seek to 1:22' }))
-    await user.click(within(notes).getByRole('button', { name: 'Seek to 35:55' }))
-    expect(audio.currentTime).toBe(0)
-
-    act(() => audio.loadMetadata(3723))
-
-    expect(audio.currentTime).toBe(2155)
-    expect(audio.paused).toBe(false)
-    expect(audio.loads).toBe(1)
-  })
-
-  it('can return to the start while an earlier timestamp is still waiting for metadata', async () => {
-    const audio = new FakeAudio()
-    const { user } = await renderShow('1:22 Intro\n0:00 Start', { webAudio: audio })
-    audio.ignoreEarlySeeks()
-    await openEpisode(user)
-    const notes = await showNotes()
-    await user.click(within(notes).getByRole('button', { name: 'Seek to 1:22' }))
-    await user.click(within(notes).getByRole('button', { name: 'Seek to 0:00' }))
-
-    act(() => audio.loadMetadata(3723))
-
-    expect(audio.currentTime).toBe(0)
   })
 
   it('plays the notes’ episode when a different episode is loaded, saving the old position and leaving the queue', async () => {

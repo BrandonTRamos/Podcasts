@@ -115,14 +115,13 @@ describe('downloading an episode', () => {
     ])
   })
 
-  it('never asks the backend for a copy, whatever goes wrong', async () => {
+  it('says when the publisher’s host didn’t send the file, and tries again when asked', async () => {
     const app = await renderShow()
     await startDownload(app, row(first.title))
     expect(app.downloads.started).toHaveLength(1)
 
     act(() => app.downloads.fail(first.title, 'unavailable'))
     expect(within(row(first.title)).getByRole('alert')).toHaveTextContent('its publisher’s host didn’t send the file')
-    expect(app.data.stagingRequests()).toEqual([])
 
     await app.user.click(within(row(first.title)).getByRole('button', { name: 'Try again' }))
     expect(app.downloads.started).toHaveLength(2)

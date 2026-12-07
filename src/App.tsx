@@ -1,5 +1,4 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
-import { isDownloadRecord } from './downloads'
 import { forgetLibrary, withLocalCopy } from './localCopy'
 import type { Services, StoredSession } from './services'
 import { SignedInApp } from './SignedInApp'
@@ -95,11 +94,11 @@ export function App({ services }: { services: Services }) {
         } finally {
           // Signing out removes access from this device: what it keeps of the
           // library goes too, with changes not yet synced. Downloads stay, as
-          // their files do, and so do the records that name them, and the
-          // theme, which is the device's own.
+          // native code keeps them, and so does the theme, which is the
+          // device's own.
           if (signedOut) {
             player.forgetAll()
-            forgetLibrary(device.storage, (key) => isDownloadRecord(key) || key === THEME_KEY)
+            forgetLibrary(device.storage, (key) => key === THEME_KEY)
             setSession({ status: 'signedOut' })
           }
         }

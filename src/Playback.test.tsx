@@ -3,11 +3,10 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { LONG_PRESS_MS } from './longPress'
-import { STUCK_MS } from './player'
 import { PLAY_ON_GRACE_MS } from './playerSettings'
-import { FakeAudio, fakeAuth, type FakeDataApi, fakeDataApi, fakeIphoneServices, FakeNativeBridge, fakeWebServices } from './test/fakes'
+import { fakeAuth, type FakeDataApi, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { failFile, loadLength, playback, playTo } from './test/nativePlayback'
-import { chooseLibraryAction, openLibrary } from './test/ui'
+import { openLibrary } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 const show = {
@@ -38,30 +37,19 @@ async function signedInLibrary() {
   return data
 }
 
-/** Signs the owner in to that library on the web's build of the app, and opens the show. */
-async function renderShow() {
-  const data = await signedInLibrary()
-  return { ...(await launch(data)), data }
-}
-
 /** Signs the owner in to that library on the iPhone app, and opens the show. */
 async function renderShowOnIphone() {
   const data = await signedInLibrary()
-  const native = new FakeNativeBridge()
-  render(<App services={fakeIphoneServices({ auth: fakeAuth(owner), data, native })} />)
-  const user = userEvent.setup()
-  await openShow(user)
-  return { native, user, data }
+  return { ...(await launchOnIphone(data)), data }
 }
 
-/** Launches the app and opens the show's page from the library. */
-async function launch(data: FakeDataApi) {
-  const audio = new FakeAudio()
-  const services = fakeWebServices({ auth: fakeAuth(owner), data, audio })
-  const { unmount } = render(<App services={services} />)
+/** Launches the iPhone app and opens the show's page from the library. Native code starts from nothing, as after the app was closed. */
+async function launchOnIphone(data: FakeDataApi) {
+  const native = new FakeNativeBridge()
+  const { unmount } = render(<App services={fakeIphoneServices({ auth: fakeAuth(owner), data, native })} />)
   const user = userEvent.setup()
   await openShow(user)
-  return { audio, user, unmount }
+  return { native, user, unmount }
 }
 
 async function openShow(user: ReturnType<typeof userEvent.setup>) {
@@ -95,48 +83,9 @@ function miniPlayer() {
   return screen.getByRole('region', { name: 'Mini player' })
 }
 
-describe('streaming an episode', () => {
-  it('starts streaming from the publisher’s URL when the episode is tapped', async () => {
-    const { audio, user } = await renderShow()
-    expect(screen.queryByRole('region', { name: 'Mini player' })).not.toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: first.title }))
-
-    expect(audio.src).toBe(first.enclosureUrl)
-    expect(audio.paused).toBe(false)
-    expect(miniPlayer()).toHaveTextContent(first.title)
-    expect(miniPlayer().querySelector('img')).toHaveAttribute('src', show.artworkUrl)
-    expect(within(miniPlayer()).getByRole('button', { name: 'Pause' })).toBeInTheDocument()
-  })
-
-  it('shows it paused when the browser refuses to start it, and plays on the next tap of Play', async () => {
-    const { audio, user } = await renderShow()
-    audio.refuseNextPlay()
-
-    await user.click(screen.getByRole('button', { name: first.title }))
-
-    expect(await within(miniPlayer()).findByRole('button', { name: 'Play' })).toBeInTheDocument()
-    await user.click(within(miniPlayer()).getByRole('button', { name: 'Play' }))
-    expect(audio.paused).toBe(false)
-    expect(within(miniPlayer()).getByRole('button', { name: 'Pause' })).toBeInTheDocument()
-  })
-})
-
 describe('controlling playback', () => {
-  it('pauses and plays again', async () => {
-    const { audio, user } = await renderShow()
-    await user.click(screen.getByRole('button', { name: first.title }))
-
-    await user.click(within(miniPlayer()).getByRole('button', { name: 'Pause' }))
-    expect(audio.paused).toBe(true)
-
-    await user.click(within(miniPlayer()).getByRole('button', { name: 'Play' }))
-    expect(audio.paused).toBe(false)
-    expect(within(miniPlayer()).getByRole('button', { name: 'Pause' })).toBeInTheDocument()
-  })
-
   it('shows elapsed time and duration on the seek bar, and seeks with it', async () => {
-    const { audio, user } = await renderShow()
+    const { native, user } = await renderShowOnIphone()
     await user.click(screen.getByRole('button', { name: first.title }))
     await user.click(within(miniPlayer()).getByRole('button', { name: new RegExp(first.title) }))
 
@@ -144,8 +93,7 @@ describe('controlling playback', () => {
     expect(screen.getByText('0:00')).toBeInTheDocument()
     expect(screen.getByText('45:00')).toBeInTheDocument()
 
-    act(() => audio.loadMetadata(2712))
-    act(() => audio.progressTo(750))
+    await playTo(native, 750, 2712)
 
     expect(screen.getByText('12:30')).toBeInTheDocument()
     expect(screen.getByText('45:12')).toBeInTheDocument()
@@ -155,7 +103,7 @@ describe('controlling playback', () => {
 
     fireEvent.change(seekBar, { target: { value: '1800' } })
 
-    expect(audio.currentTime).toBe(1800)
+    expect(playback(native).position).toBe(1800)
     expect(screen.getByText('30:00')).toBeInTheDocument()
   })
 
@@ -168,32 +116,6 @@ describe('controlling playback', () => {
     await user.click(screen.getByRole('button', { name: 'Skip forward 30 seconds' }))
 
     expect(playback(native).position).toBe(2720)
-  })
-
-  it('skips back 15 seconds and forward 30, without passing either end', async () => {
-    const { audio, user } = await renderShow()
-    await user.click(screen.getByRole('button', { name: first.title }))
-    await user.click(within(miniPlayer()).getByRole('button', { name: new RegExp(first.title) }))
-    act(() => audio.loadMetadata(2712))
-    act(() => audio.progressTo(750))
-
-    await user.click(screen.getByRole('button', { name: 'Skip back 15 seconds' }))
-    expect(audio.currentTime).toBe(735)
-    expect(screen.getByText('12:15')).toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: 'Skip forward 30 seconds' }))
-    expect(audio.currentTime).toBe(765)
-    expect(screen.getByText('12:45')).toBeInTheDocument()
-
-    act(() => audio.progressTo(10))
-    await user.click(screen.getByRole('button', { name: 'Skip back 15 seconds' }))
-    expect(audio.currentTime).toBe(0)
-    expect(screen.getByRole('slider', { name: 'Seek' })).toHaveValue('0')
-
-    act(() => audio.progressTo(2700))
-    await user.click(screen.getByRole('button', { name: 'Skip forward 30 seconds' }))
-    expect(audio.currentTime).toBe(2712)
-    expect(screen.getAllByText('45:12')).toHaveLength(2)
   })
 })
 
@@ -254,7 +176,7 @@ describe('playback speed', () => {
   })
 
   it('keeps the speed for the next episode played', async () => {
-    const { audio, user } = await renderShow()
+    const { native, user } = await renderShowOnIphone()
     await user.click(screen.getByRole('button', { name: first.title }))
     await openNowPlaying(user, first.title)
     await openSpeed(user)
@@ -263,29 +185,12 @@ describe('playback speed', () => {
 
     await user.click(screen.getByRole('button', { name: second.title }))
 
-    expect(audio.src).toBe(second.enclosureUrl)
-    expect(audio.playbackRate).toBe(1.85)
+    expect(playback(native).address).toBe(second.enclosureUrl)
+    expect(native.audio.speed).toBe(1.85)
     await openNowPlaying(user, second.title)
     expect(screen.getByText('1.85×')).toBeInTheDocument()
     await openSpeed(user)
     expect(speedSlider()).toHaveValue('1.85')
-  })
-
-  it('remembers the speed after the app is closed and opened again', async () => {
-    const { data, user, unmount } = await renderShow()
-    await user.click(screen.getByRole('button', { name: first.title }))
-    await openNowPlaying(user, first.title)
-    await openSpeed(user)
-    slideSpeedTo('1.05')
-    unmount()
-
-    const relaunched = await launch(data)
-    await relaunched.user.click(screen.getByRole('button', { name: second.title }))
-
-    expect(relaunched.audio.playbackRate).toBe(1.05)
-    await openNowPlaying(relaunched.user, second.title)
-    await openSpeed(relaunched.user)
-    expect(speedSlider()).toHaveValue('1.05')
   })
 
   it('goes back to normal speed from the reset beside the slider', async () => {
@@ -319,21 +224,12 @@ describe('choosing how far the skips move', () => {
     vi.useRealTimers()
   }
 
-  async function playFirst() {
-    const { audio, user, data, unmount } = await renderShow()
-    await user.click(screen.getByRole('button', { name: first.title }))
-    await openNowPlaying(user, first.title)
-    act(() => audio.loadMetadata(2712))
-    act(() => audio.progressTo(750))
-    return { audio, user, data, unmount }
-  }
-
   async function playFirstOnIphone() {
-    const { native, user } = await renderShowOnIphone()
+    const { native, user, data, unmount } = await renderShowOnIphone()
     await user.click(screen.getByRole('button', { name: first.title }))
     await openNowPlaying(user, first.title)
     await playTo(native, 750, 2712)
-    return { native, user }
+    return { native, user, data, unmount }
   }
 
   it('asks how far skip back moves when it is held, without skipping', async () => {
@@ -378,26 +274,26 @@ describe('choosing how far the skips move', () => {
   })
 
   it('skips at once on a short press', async () => {
-    const { audio } = await playFirst()
+    const { native } = await playFirstOnIphone()
     const button = screen.getByRole('button', { name: 'Skip back 15 seconds' })
 
     fireEvent.pointerDown(button, { button: 0 })
     fireEvent.pointerUp(button)
     fireEvent.click(button)
 
-    expect(audio.currentTime).toBe(735)
+    expect(playback(native).position).toBe(735)
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
   it('remembers the chosen skips after the app is closed and opened again', async () => {
-    const { data, user, unmount } = await playFirst()
+    const { data, user, unmount } = await playFirstOnIphone()
     hold(screen.getByRole('button', { name: 'Skip back 15 seconds' }))
     await user.click(screen.getByRole('button', { name: '5 seconds' }))
     hold(screen.getByRole('button', { name: 'Skip forward 30 seconds' }))
     await user.click(screen.getByRole('button', { name: '90 seconds' }))
     unmount()
 
-    const relaunched = await launch(data)
+    const relaunched = await launchOnIphone(data)
     await relaunched.user.click(screen.getByRole('button', { name: second.title }))
     await openNowPlaying(relaunched.user, second.title)
 
@@ -483,33 +379,18 @@ describe('the episode playing, in its list', () => {
 
 describe('switching episodes', () => {
   it('replaces the current episode with the one started next', async () => {
-    const { audio, user } = await renderShow()
+    const { native, user } = await renderShowOnIphone()
     await user.click(screen.getByRole('button', { name: first.title }))
-    act(() => audio.progressTo(600))
+    await playTo(native, 600)
 
     await user.click(screen.getByRole('button', { name: second.title }))
 
-    expect(audio.src).toBe(second.enclosureUrl)
-    expect(audio.paused).toBe(false)
+    expect(playback(native)).toMatchObject({ address: second.enclosureUrl, playing: true })
     expect(miniPlayer()).toHaveTextContent(second.title)
     expect(miniPlayer()).not.toHaveTextContent(first.title)
     await user.click(within(miniPlayer()).getByRole('button', { name: new RegExp(second.title) }))
     expect(screen.getByText('0:00')).toBeInTheDocument()
     expect(screen.getByText('1:02:03')).toBeInTheDocument()
-  })
-})
-
-describe('tapping the episode that is already loaded', () => {
-  it('carries on from where it is, instead of starting over', async () => {
-    const { audio, user } = await renderShow()
-    await user.click(screen.getByRole('button', { name: first.title }))
-    act(() => audio.progressTo(600))
-    await user.click(within(miniPlayer()).getByRole('button', { name: 'Pause' }))
-
-    await user.click(episodeInList(first.title))
-
-    expect(audio.currentTime).toBe(600)
-    expect(audio.paused).toBe(false)
   })
 })
 
@@ -522,7 +403,7 @@ describe('an episode not playing yet', () => {
   }
 
   it('shows as loading from the tap until its position first moves, then as playing', async () => {
-    const { audio, user } = await renderShow()
+    const { native, user } = await renderShowOnIphone()
 
     await user.click(screen.getByRole('button', { name: first.title }))
 
@@ -530,10 +411,10 @@ describe('an episode not playing yet', () => {
     await openNowPlaying(user, first.title)
     const nowPlaying = screen.getByRole('main')
     expect(showsLoading(nowPlaying)).toBe(true)
-    act(() => audio.loadMetadata(2712))
+    await loadLength(native, 2712)
     expect(showsLoading(nowPlaying)).toBe(true)
 
-    act(() => audio.progressTo(0.25))
+    await playTo(native, 0.25)
 
     expect(showsLoading(nowPlaying)).toBe(false)
     expect(within(nowPlaying).getByRole('button', { name: 'Pause' })).toBeInTheDocument()
@@ -549,29 +430,6 @@ describe('an episode not playing yet', () => {
 
     expect(showsLoading(miniPlayer())).toBe(false)
     expect(within(miniPlayer()).getByRole('button', { name: 'Play' })).toBeInTheDocument()
-  })
-
-  it('shows as loading again when the player loads the file afresh by itself, until it moves', async () => {
-    const { audio, user } = await renderShow()
-    await user.click(screen.getByRole('button', { name: first.title }))
-    act(() => audio.loadMetadata(2712))
-    act(() => audio.progressTo(600))
-    await user.click(within(miniPlayer()).getByRole('button', { name: 'Pause' }))
-    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'Date'] })
-    try {
-      await user.click(within(miniPlayer()).getByRole('button', { name: 'Play' }))
-
-      // Played on, it has not moved in all this time, so it is loaded afresh.
-      act(() => void vi.advanceTimersByTime(STUCK_MS))
-
-      expect(audio.loads).toBe(2)
-      expect(showsLoading(miniPlayer())).toBe(true)
-      act(() => audio.loadMetadata(2712))
-      act(() => audio.progressTo(600.25))
-      expect(showsLoading(miniPlayer())).toBe(false)
-    } finally {
-      vi.useRealTimers()
-    }
   })
 
   it('shows nothing of loading when played on from a pause and moving at once, but does if it is slow to move', async () => {
@@ -608,34 +466,10 @@ describe('an episode not playing yet', () => {
     await playTo(native, 0.25)
     expect(showsLoading(miniPlayer())).toBe(false)
   })
-
-  it('shows as loading while a file that failed as it played is tried again', async () => {
-    const { audio, user } = await renderShow()
-    await user.click(screen.getByRole('button', { name: first.title }))
-    act(() => audio.loadMetadata(2712))
-    act(() => audio.progressTo(600))
-
-    act(() => audio.failToLoad())
-
-    expect(showsLoading(miniPlayer())).toBe(true)
-    expect(within(miniPlayer()).getByRole('button', { name: 'Pause' })).toBeInTheDocument()
-  })
 })
 
 describe('an episode that fails to load', () => {
   const message = 'Couldn’t load this episode from the publisher. Try again later, or play something else.'
-
-  it('tries the file again when the episode is tapped again', async () => {
-    const { audio, user } = await renderShow()
-    await user.click(screen.getByRole('button', { name: first.title }))
-    act(() => audio.failToLoad())
-
-    await user.click(episodeInList(first.title))
-
-    expect(audio.src).toBe(first.enclosureUrl)
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    expect(within(miniPlayer()).getByRole('button', { name: 'Pause' })).toBeInTheDocument()
-  })
 
   it('says so clearly, and leaves the app usable', async () => {
     const { native, user } = await renderShowOnIphone()
@@ -659,19 +493,5 @@ describe('an episode that fails to load', () => {
     expect(within(miniPlayer()).getByRole('button', { name: 'Pause' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Back to library' }))
     expect(await screen.findByRole('heading', { name: 'Library' })).toBeInTheDocument()
-  })
-})
-
-describe('signing out', () => {
-  it('stops playback and unloads the episode', async () => {
-    const { audio, user } = await renderShow()
-    await user.click(screen.getByRole('button', { name: first.title }))
-    await user.click(screen.getByRole('button', { name: 'Back to library' }))
-
-    await chooseLibraryAction(user, 'Sign out')
-
-    expect(await screen.findByRole('heading', { name: 'Sign in to TinCan' })).toBeInTheDocument()
-    expect(audio.paused).toBe(true)
-    expect(audio.src).toBe('')
   })
 })
