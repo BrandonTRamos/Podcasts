@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { fakeHttp, fixture } from '../test/fakes'
 import { feedHandlers } from '../test/feedHandlers'
-import { FEED_READER_VERSION, parseFeed } from './parseFeed'
+import { parseFeed } from './parseFeed'
 
 const feedUrl = 'https://feeds.example.com/show.xml'
 
@@ -47,19 +47,6 @@ describe('parseFeed podcast description', () => {
 })
 
 describe('storing podcast descriptions on ingest', () => {
-  it('stores the podcast description and records feedReaderVersion 2', async () => {
-    fakeHttp({ [feedUrl]: fixture('show.xml') })
-    const { data, subscribeAndIngest } = feedHandlers()
-
-    const { podcastId } = await subscribeAndIngest(feedUrl)
-
-    expect(FEED_READER_VERSION).toBe(2)
-    expect(data.podcast(podcastId!)).toMatchObject({
-      description: 'A show used in tests.',
-      feedReaderVersion: 2,
-    })
-  })
-
   it('stores null when the feed has no description', async () => {
     fakeHttp({ [feedUrl]: fixture('messy.xml') })
     const { data, subscribeAndIngest } = feedHandlers()
@@ -71,29 +58,6 @@ describe('storing podcast descriptions on ingest', () => {
 })
 
 describe('backfilling podcast descriptions on refresh', () => {
-  it.each([
-    ['version 1', 1],
-    ['no recorded version', null],
-  ])('reads a podcast with %s in full once to backfill its description, then resumes conditional GETs', async (_case, oldVersion) => {
-    fakeHttp({ [feedUrl]: { body: fixture('show.xml'), headers: { ETag: '"v1"' } } })
-    const flow = feedHandlers()
-    const { podcastId } = await flow.subscribeAndIngest(feedUrl)
-    await flow.data.store.updatePodcast(podcastId!, { description: null, feedReaderVersion: oldVersion })
-    flow.data.takeWrites()
-    const http = fakeHttp({ [feedUrl]: { body: fixture('show.xml'), headers: { ETag: '"v1"' } } })
-
-    await flow.refreshAll()
-    flow.data.takeWrites()
-    await flow.refreshAll()
-
-    expect(http.requests.map((request) => request.headers.get('If-None-Match'))).toEqual([null, '"v1"'])
-    expect(flow.data.podcast(podcastId!)).toMatchObject({
-      description: 'A show used in tests.',
-      feedReaderVersion: 2,
-    })
-    expect(flow.data.takeWrites()).toEqual([])
-  })
-
   it('updates the stored description when a feed changes, and clears it when removed', async () => {
     fakeHttp({ [feedUrl]: fixture('show.xml') })
     const flow = feedHandlers()

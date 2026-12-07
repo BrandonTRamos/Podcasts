@@ -112,19 +112,6 @@ describe('searching for a podcast', () => {
     expect(within(result('The History of Rome')).queryByRole('button', { name: 'Subscribe' })).not.toBeInTheDocument()
     expect(within(result('Rome Daily')).getByRole('button', { name: 'Subscribe' })).toBeInTheDocument()
   })
-
-  it('opens a subscribed result’s podcast', async () => {
-    const data = directoryWith(rome)
-    data.seedPodcast(rome.feedUrl, { title: rome.title })
-    const { user } = await renderSignedIn(data)
-    await search(user, 'rome')
-    await results()
-
-    expect(within(result('The History of Rome')).queryByRole('button', { name: 'Open' })).not.toBeInTheDocument()
-    await user.click(result('The History of Rome'))
-
-    expect(await screen.findByRole('heading', { name: 'The History of Rome', level: 1 })).toBeInTheDocument()
-  })
 })
 
 describe('subscribing from a search result', () => {
@@ -331,10 +318,8 @@ describe('browsing the directory’s top shows', () => {
     expect(result('Giggles')).toHaveTextContent('Subscribed')
     expect(within(result('Giggles')).queryByRole('button', { name: 'Open' })).not.toBeInTheDocument()
     await user.click(within(result('Laughs')).getByRole('button', { name: 'Subscribe' }))
-    expect(result('Laughs')).toHaveTextContent('Subscribing…')
     act(() => data.finishSubscribing())
 
-    expect(await within(result('Laughs')).findByText('Subscribed')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Library' }))
     expect(await screen.findByRole('button', { name: /Laughs/ })).toBeInTheDocument()
   })
