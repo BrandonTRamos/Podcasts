@@ -13,7 +13,7 @@ import {
   FakeNativeBridge,
   fakeWebServices,
 } from './test/fakes'
-import { loadLength, playback } from './test/nativePlayback'
+import { loadLength, playback, playTo } from './test/nativePlayback'
 import { chooseAction, chooseLibraryAction, openLibrary, saveOn, setIphoneVisibility } from './test/ui'
 
 // The queue: episodes lined up to play one after another, the same on every device.
@@ -161,7 +161,7 @@ describe('lining up episodes', () => {
 
   it('adds episodes to the end of the queue', async () => {
     const { data } = backendWithShow()
-    const device = await openShowOn(data)
+    const device = await openShowOnIphone(data)
 
     await device.addToQueue(second.title)
     await device.addToQueue(first.title)
@@ -197,7 +197,7 @@ describe('lining up episodes', () => {
 
   it('shows which episodes in the show are queued', async () => {
     const { data } = backendWithShow()
-    const device = await openShowOn(data)
+    const device = await openShowOnIphone(data)
 
     await device.addToQueue(first.title)
 
@@ -207,13 +207,10 @@ describe('lining up episodes', () => {
 })
 
 describe('editing the queue', () => {
-  const withThreeQueued = () => lineUpThree(openShowOn)
-  const withThreeQueuedOnIphone = () => lineUpThree(openShowOnIphone)
-
-  /** The show's three episodes queued in order, on a device opened by `open`, at the queue. */
-  async function lineUpThree<Device extends Awaited<ReturnType<typeof atShow>>>(open: (data: DataApi) => Promise<Device>) {
+  /** The show's three episodes queued in order, on an iPhone, at the queue. */
+  async function withThreeQueuedOnIphone() {
     const backend = backendWithShow()
-    const device = await open(backend.data)
+    const device = await openShowOnIphone(backend.data)
     await device.addToQueue(first.title)
     await device.addToQueue(second.title)
     await device.addToQueue(third.title)
@@ -263,7 +260,7 @@ describe('editing the queue', () => {
   })
 
   it('removes an episode', async () => {
-    const { data, secondId, device } = await withThreeQueued()
+    const { data, secondId, device } = await withThreeQueuedOnIphone()
 
     await device.user.click(within(device.queueEntry(second.title)).getByRole('button', { name: 'Remove' }))
 
@@ -282,7 +279,7 @@ describe('editing the queue', () => {
 
   it('takes an episode off the queue when it is played from the show', async () => {
     const { data } = backendWithShow()
-    const device = await openShowOn(data)
+    const device = await openShowOnIphone(data)
     await device.addToQueue(first.title)
     await device.addToQueue(second.title)
 
@@ -410,7 +407,7 @@ describe('carrying on to the next episode', () => {
 })
 
 describe('telling the player the upcoming queue', () => {
-  const titles = (upcoming: readonly UpcomingEpisode[] | undefined) => upcoming?.map(({ episode }) => episode.title)
+  const titles = (upcoming: readonly { episode: { title: string } }[] | undefined) => upcoming?.map(({ episode }) => episode.title)
 
   it('tells it as episodes are added, reordered and removed', async () => {
     const { data } = backendWithShow()
@@ -461,25 +458,26 @@ describe('telling the player the upcoming queue', () => {
 
   it('tells it when where an episode starts from changes, here or on another device', async () => {
     const { data } = backendWithShow()
-    const phone = await openShowOn(data)
+    const phone = await openShowOnIphone(data)
+    const told = () => phone.native.audio.queue
     await phone.tap(first.title)
     await phone.addToQueue(second.title)
     await phone.addToQueue(first.title)
-    expect(phone.told.at(-1)).toMatchObject([{ startAt: 0 }, { startAt: 0 }])
+    expect(told()).toMatchObject([{ position: 0 }, { position: 0 }])
 
-    act(() => phone.audio.progressTo(600))
+    await playTo(phone.native, 600)
     await phone.user.click(within(phone.miniPlayer()).getByRole('button', { name: 'Pause' }))
-    expect(phone.told.at(-1)).toMatchObject([{ startAt: 0 }, { startAt: 600 }])
+    expect(told()).toMatchObject([{ position: 0 }, { position: 600 }])
 
     // Played a little there, then moved to the end of the queue.
-    const desktop = await openShowOn(data.anotherDevice())
+    const desktop = await openShowOnIphone(data.anotherDevice())
     await desktop.user.click(within(desktop.row(second.title)).getByRole('button', { name: second.title }))
-    act(() => desktop.audio.progressTo(90))
+    await playTo(desktop.native, 90)
     await desktop.user.click(within(desktop.miniPlayer()).getByRole('button', { name: 'Pause' }))
     await desktop.addToQueue(second.title)
     await act(async () => {})
-    expect(titles(phone.told.at(-1))).toEqual([first.title, second.title])
-    expect(phone.told.at(-1)).toMatchObject([{ startAt: 600 }, { startAt: 90 }])
+    expect(titles(told())).toEqual([first.title, second.title])
+    expect(told()).toMatchObject([{ position: 600 }, { position: 90 }])
   })
 
   it('does not tell it again when something else changes', async () => {
@@ -542,9 +540,9 @@ describe('the same queue on every device', () => {
 
   it('shows changes made on another device while both are open', async () => {
     const { data } = backendWithShow()
-    const phone = await openShowOn(data)
+    const phone = await openShowOnIphone(data)
     await phone.openQueue()
-    const desktop = await openShowOn(data.anotherDevice())
+    const desktop = await openShowOnIphone(data.anotherDevice())
 
     await desktop.addToQueue(first.title)
     await desktop.addToQueue(second.title)
@@ -577,17 +575,17 @@ describe('the same queue on every device', () => {
 
   it('plays on into an episode queued on another device', async () => {
     const { data } = backendWithShow()
-    const phone = await openShowOn(data)
+    const phone = await openShowOnIphone(data)
     await phone.tap(first.title)
-    act(() => phone.audio.loadMetadata(2712))
-    const desktop = await openShowOn(data.anotherDevice())
+    await loadLength(phone.native, 2712)
+    const desktop = await openShowOnIphone(data.anotherDevice())
     await desktop.addToQueue(third.title)
     await act(async () => {})
 
-    act(() => phone.audio.playToEnd())
+    // Native code moves on through the queue it was last given.
+    await act(async () => phone.native.audio.playToEnd())
 
-    expect(phone.audio.src).toBe(third.enclosureUrl)
-    expect(phone.audio.paused).toBe(false)
+    expect(playback(phone.native)).toMatchObject({ address: third.enclosureUrl, playing: true })
   })
 })
 
