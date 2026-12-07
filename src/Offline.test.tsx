@@ -317,6 +317,65 @@ describe('syncing what was played offline', () => {
     expect(within(app.row(first.title)).getByText('Played')).toBeInTheDocument()
   })
 
+  describe('when one reported late, at launch, was made before another still waiting', () => {
+    const at = (time: string) => vi.setSystemTime(new Date(`2026-11-14T${time}:00.000Z`))
+
+    /**
+     * Closes the app. Native code is found at its next launch to have stored
+     * that the first episode got to 5:00 at 10:00, which this launch never took,
+     * as when iOS stopped JavaScript meanwhile.
+     */
+    async function relaunchWithEarlierPlace(
+      app: ReturnType<typeof launchIphone>,
+      { data, device, podcastId, firstId }: { data: FakeDataApi; device: FakeDevice; podcastId: string; firstId: string },
+    ) {
+      const native = app.native.endApp()
+      app.unmount()
+      native.changes.store({ kind: 'position', episodeId: firstId, podcastId, position: 300, at: Date.parse('2026-11-14T10:00:00.000Z') })
+      at('10:10')
+      const relaunched = launchIphone(data, device, native)
+      await relaunched.openShow()
+      return relaunched
+    }
+
+    // Native code makes every place, and gives the later one again at each launch until it is saved, so the later
+    // change here is one the app makes itself: marking the episode unplayed sets its place back to the start.
+    it('keeps the later one, if both changed the same thing', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      const backend = await backendWithShow()
+      const { data, podcastId, firstId } = backend
+      data.seedEpisodeState({ episodeId: firstId, podcastId, positionSeconds: 0, played: true })
+      const device = new FakeDevice()
+      const app = await prepareIphoneForFlight(data, device)
+      goOffline(data, device)
+      at('10:05')
+      await chooseAction(app.user, app.row(first.title), 'Mark unplayed')
+
+      const relaunched = await relaunchWithEarlierPlace(app, { ...backend, device })
+      expect(within(relaunched.row(first.title)).queryByText('40 min left')).not.toBeInTheDocument()
+      expect(within(relaunched.row(first.title)).queryByText('Played')).not.toBeInTheDocument()
+      goOnline(data, device)
+
+      await waitFor(() => expect(data.savedState(firstId)).toMatchObject({ positionSeconds: 0, played: false }))
+    })
+
+    it('keeps both, if they changed different things', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      const backend = await backendWithShow()
+      const { data, firstId } = backend
+      const device = new FakeDevice()
+      const app = await prepareIphoneForFlight(data, device)
+      goOffline(data, device)
+      at('10:05')
+      await chooseAction(app.user, app.row(first.title), 'Mark played')
+
+      await relaunchWithEarlierPlace(app, { ...backend, device })
+      goOnline(data, device)
+
+      await waitFor(() => expect(data.savedState(firstId)).toMatchObject({ positionSeconds: 300, played: true }))
+    })
+  })
+
   it('shows changes made on other devices meanwhile once back online', async () => {
     const { data, podcastId, secondId } = await backendWithShow()
     const device = new FakeDevice()

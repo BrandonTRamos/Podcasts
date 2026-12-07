@@ -10,7 +10,6 @@ import { readJson, writeJson } from './localCopy'
 import { MiniPlayer, NowPlayingScreen } from './NowPlaying'
 import { useOnline } from './online'
 import { useOpmlImport } from './opmlImport'
-import { SCREENS_RESTORED } from './playbackLog'
 import { usePlayer } from './player'
 import { PodcastScreen, type PodcastView } from './PodcastScreen'
 import { usePodcastSearch } from './podcastSearch'
@@ -209,7 +208,8 @@ export function SignedInApp({
   useEffect(() => {
     if (toldLog.current) return
     toldLog.current = true
-    device.playbackLog.record(restored ? SCREENS_RESTORED : 'screens not restored')
+    // The screens only know that they were left hidden, whoever ended the app. Native code says what iOS tells of that.
+    device.playbackLog.record(restored ? 'screens restored as they were left' : 'screens not restored')
   }, [device.playbackLog, restored])
   const [screen, setScreen] = useState<Screen>(restored?.screen ?? tabScreens.latest)
   /** Now playing takes the place of the current screen; closing it goes back there. */

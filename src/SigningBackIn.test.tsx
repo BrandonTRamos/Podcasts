@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
 import { App } from './App'
 import { fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
+import { download, startDownload } from './test/nativePlayback'
 import { chooseLibraryAction, openLibrary } from './test/ui'
 
 // Signing out and back in, with the app open throughout: the downloads and the
@@ -24,9 +25,18 @@ const second = {
 }
 type User = ReturnType<typeof userEvent.setup>
 
-/** The same show, and the app open at its page on an iPhone, over the stand-in native bridge. */
-async function setUpIphone() {
+/**
+ * The same show, and the app open at its page on an iPhone, over the stand-in
+ * native bridge. The backend unsubscribes from a podcast once
+ * `beforeUnsubscribing` is done.
+ */
+async function setUpIphone({ beforeUnsubscribing = async () => {} } = {}) {
   const data = fakeDataApi()
+  const { unsubscribe } = data
+  data.unsubscribe = async (podcastId) => {
+    await beforeUnsubscribing()
+    return unsubscribe(podcastId)
+  }
   data.ingest(data.seedPodcast('https://feeds.example.com/show.xml', show), [first, second])
   await fakeAuth(owner).signIn(owner.email, owner.password)
   const native = new FakeNativeBridge()
@@ -74,8 +84,48 @@ function row() {
   return item
 }
 
+/** Nothing is known of the first episode's download, and it can be downloaded. */
+async function expectNotDownloaded(user: User) {
+  expect(within(row()).queryByRole('alert')).not.toBeInTheDocument()
+  expect(within(row()).queryByRole('progressbar')).not.toBeInTheDocument()
+  expect(within(row()).queryByText(/Download/)).not.toBeInTheDocument()
+  await user.click(within(row()).getByRole('button', { name: 'More actions' }))
+  expect(within(row()).getByRole('button', { name: 'Download' })).toBeInTheDocument()
+  await user.click(within(row()).getByRole('button', { name: 'More actions' }))
+}
+
 afterEach(() => {
   Reflect.deleteProperty(document, 'visibilityState')
+})
+
+describe('a download, after signing out and back in', () => {
+  it('no longer says that it failed', async () => {
+    const { native, user } = await setUpIphone()
+    native.downloads.refuseNext('start')
+    await startDownload({ user }, row())
+    await within(row()).findByRole('alert')
+
+    await signOut(user)
+    await signInToShow(user)
+
+    await expectNotDownloaded(user)
+  })
+
+  it('has its files deleted if unsubscribing from its podcast only finishes once signed out', async () => {
+    let finish!: () => void
+    const finished = new Promise<void>((resolve) => (finish = resolve))
+    const { native, user } = await setUpIphone({ beforeUnsubscribing: () => finished })
+    await download({ native, user }, first.title, row())
+    await within(row()).findByText('Downloaded')
+    await user.click(screen.getByRole('button', { name: 'Unsubscribe' }))
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Unsubscribe' }))
+
+    await signOut(user)
+    expect(native.downloads.of(first.title)).toBeDefined()
+    finish()
+
+    await waitFor(() => expect(native.downloads.of(first.title)).toBeUndefined())
+  })
 })
 
 describe('playback, after signing out and back in', () => {

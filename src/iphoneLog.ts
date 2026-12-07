@@ -1,5 +1,5 @@
 import type { NativeLine, NativeLines, NativeLog } from './native/log'
-import { LOG_LINES, SCREENS_RESTORED, stamp, type TextStore } from './playbackLog'
+import { LOG_LINES, stamp, type TextStore } from './playbackLog'
 import type { PlaybackLog } from './services'
 
 interface Line {
@@ -16,13 +16,6 @@ interface Kept {
   /** The last of native code's lines taken, and which numbering that is from. */
   taken?: { log: string; number: number }
 }
-
-/**
- * What the screens say that they can't tell on the iPhone, and what they can.
- * They only know that they were left hidden, whoever ended the app. Native
- * code says what iOS tells of that.
- */
-const SAID_INSTEAD = new Map([[SCREENS_RESTORED, 'screens restored as they were left']])
 
 /**
  * The iPhone app's playback log: at most `LOG_LINES` lines, with native
@@ -72,7 +65,7 @@ export function createIphoneLog(native: NativeLog, store: TextStore): PlaybackLo
 
   return {
     record(line) {
-      add([{ at: Date.now(), text: `${SAID_INSTEAD.get(line) ?? line} ${about(episodeId)}` }])
+      add([{ at: Date.now(), text: `${line} ${about(episodeId)}` }])
       save()
     },
     loaded(id) {

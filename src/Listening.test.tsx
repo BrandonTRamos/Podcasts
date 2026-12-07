@@ -115,10 +115,10 @@ describe('following the listener between devices', () => {
   it('opens an episode on one device where another left it', async () => {
     const { data } = backendWithShow()
     const phone = await openShowOnIphone(data)
-    const desktop = await openShowOnIphone(data.anotherDevice())
-    await desktop.tap(first.title)
-    await playTo(desktop.native, 1500)
-    await desktop.user.click(within(desktop.miniPlayer()).getByRole('button', { name: 'Pause' }))
+    const otherPhone = await openShowOnIphone(data.anotherDevice())
+    await otherPhone.tap(first.title)
+    await playTo(otherPhone.native, 1500)
+    await otherPhone.user.click(within(otherPhone.miniPlayer()).getByRole('button', { name: 'Pause' }))
 
     await phone.tap(first.title)
 
@@ -164,11 +164,11 @@ describe('following the listener between devices', () => {
     await phone.user.click(within(phone.miniPlayer()).getByRole('button', { name: 'Pause' }))
     await setIphoneVisibility(phone, 'hidden')
     data.sleep()
-    const desktop = await openShowOnIphone(data.anotherDevice())
-    await desktop.tap(first.title)
-    expect(playback(desktop.native).position).toBe(600)
-    await playTo(desktop.native, 1500)
-    await desktop.user.click(within(desktop.miniPlayer()).getByRole('button', { name: 'Pause' }))
+    const otherPhone = await openShowOnIphone(data.anotherDevice())
+    await otherPhone.tap(first.title)
+    expect(playback(otherPhone.native).position).toBe(600)
+    await playTo(otherPhone.native, 1500)
+    await otherPhone.user.click(within(otherPhone.miniPlayer()).getByRole('button', { name: 'Pause' }))
 
     data.wake()
     await setIphoneVisibility(phone, 'visible')

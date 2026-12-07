@@ -5,7 +5,7 @@ import { App } from './App'
 import type { Services } from './services'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { playback, playTo } from './test/nativePlayback'
-import { openLibrary, setIphoneVisibility } from './test/ui'
+import { openLibrary, saveOn, setIphoneVisibility } from './test/ui'
 
 // What the app does while it is in the background (another app in front, or
 // the phone locked), and when the listener comes back to it. iOS may suspend
@@ -18,6 +18,12 @@ const first = {
   publishedAt: '2026-11-03T08:00:00.000Z',
   durationSeconds: 2700,
   enclosureUrl: 'https://media.example.com/show/ep1.mp3',
+}
+const second = {
+  title: 'Episode 2: The Sequel',
+  publishedAt: '2026-11-10T08:00:00.000Z',
+  durationSeconds: 3723,
+  enclosureUrl: 'https://media.example.com/show/ep2.mp3',
 }
 
 /** A backend holding one show with one episode, and a device signed in to it. */
@@ -143,5 +149,45 @@ describe('an app iOS closed while it was in the background', () => {
     const app = await launchOnIphone(data, device)
 
     expect(await app.ui.findByRole('heading', { level: 1, name: 'Latest episodes' })).toBeInTheDocument()
+  })
+})
+
+describe('while an episode plays with the app hidden', () => {
+  /**
+   * Another device queues a second episode, which this app hears of while
+   * hidden, and gives native code as its queue. Native code reports nothing to
+   * a page in the background, but answers what it is asked with how it is now.
+   */
+  async function queueElsewhereWhileHidden(data: FakeDataApi, podcastId: string, secondId: string) {
+    await saveOn(data.anotherDevice(), secondId, podcastId, { queueOrder: 1 })
+  }
+
+  it('draws nothing of the position moving on, and catches up when shown again', async () => {
+    const { data, device, podcastId } = await setUp()
+    const [secondId] = data.ingest(podcastId, [second])
+    const app = await launchAndPlayOnIphone(data, device)
+    await app.user.click(within(app.miniPlayer()).getByRole('button', { name: new RegExp(first.title) }))
+    const seekBar = () => app.ui.getByRole('slider', { name: 'Seek' })
+    expect(seekBar()).toHaveValue('600')
+
+    await setIphoneVisibility(app, 'hidden')
+    act(() => app.native.audio.playTo(900))
+    await queueElsewhereWhileHidden(data, podcastId, secondId)
+    expect(seekBar()).toHaveValue('600')
+
+    await setIphoneVisibility(app, 'visible')
+    expect(seekBar()).toHaveValue('900')
+  })
+
+  it('still draws it pausing', async () => {
+    const { data, device, podcastId } = await setUp()
+    const [secondId] = data.ingest(podcastId, [second])
+    const app = await launchAndPlayOnIphone(data, device)
+    await setIphoneVisibility(app, 'hidden')
+
+    act(() => app.native.audio.useControl('pause'))
+    await queueElsewhereWhileHidden(data, podcastId, secondId)
+
+    expect(within(app.miniPlayer()).getByRole('button', { name: 'Play' })).toBeInTheDocument()
   })
 })

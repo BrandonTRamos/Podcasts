@@ -557,8 +557,8 @@ export interface PlayerApp {
 }
 
 /**
- * Plays one episode at a time, on whichever client this is: its stored copy
- * when it has one, and its stream from the publisher otherwise. It saves the
+ * Plays one episode at a time, through native code: its stored copy when it
+ * has one, and its stream from the publisher otherwise. It saves the
  * listener's place as it goes, moves on through the queue by itself, and
  * answers to the OS media controls (lock screen, headphone and Bluetooth
  * buttons). The speed and skips last chosen on this device are kept for the
@@ -586,8 +586,8 @@ export interface Player {
   /**
    * Loads this episode's file, paused at `startAt` seconds, so that it starts
    * within a moment when played. `startAt` is where the app would open it now.
-   * A player that first has changes to give the app goes by `resumeFrom` once
-   * it has, and not by `startAt`. Played, it plays on as loaded, unless a
+   * The player first gives the app the changes it holds, then goes by
+   * `resumeFrom`, and not by `startAt`. Played, it plays on as loaded, unless a
    * stored copy has turned up since: that is loaded instead, at the same
    * place. Seeking moves where it will start. A file that fails before it is
    * played shows no failure and saves nothing: it is loaded again when played.
@@ -617,12 +617,12 @@ export interface Player {
   /** Makes this skip move by this many seconds from now on, next launch included. Ignores anything that is not a whole, positive number. */
   setSkip(direction: SkipDirection, seconds: number): void
   /**
-   * A position for this episode was saved elsewhere (another device). If it is
-   * the episode loaded, it is paused, and the position differs from what this
-   * player last saved, moves there so that playing on carries on from it. A
-   * player that first has changes to give the app takes this only as a sign
-   * that the place may have changed: once it has given them, it goes by the
-   * episode then loaded and its `resumeFrom`.
+   * A position for this episode was saved elsewhere (another device). The
+   * player takes this only as a sign that the place may have changed: once it
+   * has given the app the changes it holds, it goes by the episode then loaded
+   * and its `resumeFrom`. If that episode is paused, and its place differs
+   * from what this player last saved, it moves there, so that playing on
+   * carries on from it.
    */
   adoptSavedPosition(episodeId: string, seconds: number): void
   /** Pauses, unloads the file and forgets the episode. */
@@ -635,8 +635,7 @@ export interface Player {
   forgetPodcast(podcastId: string): void
   /**
    * Forgets every listening change that the player still holds, as the
-   * listener signs out. A player that holds any first stops, so as to make no
-   * more. Disconnecting, which follows, stops the others.
+   * listener signs out. It first stops, so as to make no more.
    */
   forgetAll(): void
 }
@@ -751,8 +750,8 @@ export interface DownloadsService {
 
 /**
  * The device's own facilities, as the app sees them: its small records, its
- * log and the network. `device.ts` implements them
- * with browser APIs; tests substitute fakes.
+ * log and the network. `device.ts` implements the records and the network with
+ * browser APIs, and `iphoneLog.ts` the log; tests substitute fakes.
  */
 export interface Device {
   storage: DeviceStorage

@@ -21,13 +21,6 @@ const second = {
   enclosureUrl: 'https://media.example.com/show/ep2.mp3',
 }
 
-/** Stand-in audio: a file of this many bytes, each different from its neighbours. */
-function audioFile(length: number) {
-  return Uint8Array.from({ length }, (_, i) => i % 251)
-}
-
-const firstFile = audioFile(1000)
-
 /** The same backend, with the owner signed in to the app on an iPhone at the show's page. Native code downloads. */
 async function setUpIphone() {
   const data = fakeDataApi()
@@ -107,7 +100,7 @@ describe('downloading an episode', () => {
     await user.click(screen.getByRole('button', { name: 'Download' }))
     // What the web app fetched and stored itself, iOS is asked for, and stores.
     expect(native.downloads.started).toMatchObject([{ title: first.title, address: first.enclosureUrl }])
-    act(() => native.downloads.finish(first.title, firstFile.length))
+    act(() => native.downloads.finish(first.title))
 
     expect(await screen.findByText('Downloaded')).toBeInTheDocument()
   })

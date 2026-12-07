@@ -9,11 +9,10 @@ import { localStorageText } from './playbackLog'
 import type { Services } from './services'
 
 /**
- * The iPhone app's services, on the native bridge. `main.tsx` alone imports
- * this, and only in the iPhone app's build: Capacitor's code must stay out of
- * the web app's. Amplify must already be configured, and not be again: that
- * sets where it keeps its tokens back to web storage. A test gives its own
- * bridge.
+ * The iPhone app's services, on the native bridge. `main.tsx` uses it, and
+ * `lookAtTheScreens.ts` for `npm run dev`. Amplify must already be configured,
+ * and not be again: that sets where it keeps its tokens back to web storage. A
+ * test, or `npm run dev`, gives its own bridge.
  */
 export function iphoneServices(bridge: NativeBridge = capacitorBridge()): Services {
   return assembleIphoneServices({
