@@ -98,7 +98,7 @@ describe('downloading an episode', () => {
     await screen.findByRole('heading', { level: 1, name: first.title })
 
     await user.click(screen.getByRole('button', { name: 'Download' }))
-    // What the web app fetched and stored itself, iOS is asked for, and stores.
+    // iOS is asked for it, and stores it.
     expect(native.downloads.started).toMatchObject([{ title: first.title, address: first.enclosureUrl }])
     act(() => native.downloads.finish(first.title))
 

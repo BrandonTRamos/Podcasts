@@ -9,8 +9,8 @@ Versions: `aws-amplify` 6.22.2, `@aws-amplify/auth` 6.21.2, `@aws-amplify/core` 
 - Read: by default, Cognito's refresh token [expires 30 days after sign-in](https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-using-the-refresh-token.html), and using the app doesn't extend that. Rotating the token doesn't either. It can be set from 60 minutes to 10 years.
 - `amplify/` sets no length. The app client's template, made offline with the installed `auth-construct` from this repo's `defineAuth` settings, has no `RefreshTokenValidity`, `TokenValidityUnits` or `RefreshTokenRotation`. The user pool has no `DeviceConfiguration`, so there should be no device keys. `backend.ts` changes none of these.
 - So 30 days is **expected**. **The deployed value hasn't been looked at**, and could have been changed by hand.
-- Once Cognito refuses to renew a session, Amplify deletes its tokens, and the next launch asks to sign in. **That is so offline too, where nobody can sign in, so downloads can't be reached.** A session that ran out but hasn't been refused opens the app offline. Both were tried in a test that wasn't kept. The web app uses the same code.
-- A longer session needs a backend change, which the spec rules out, so it is the owner's decision. The web app uses the same app client, so its sessions would be longer too.
+- Once Cognito refuses to renew a session, Amplify deletes its tokens, and the next launch asks to sign in. **That is so offline too, where nobody can sign in, so downloads can't be reached.** A session that ran out but hasn't been refused opens the app offline. Both were tried in a test that wasn't kept, on the web app, which used the same code.
+- A longer session needs a backend change, which the spec rules out, so it is the owner's decision.
 
 ## Amplify, and where it keeps tokens
 - Source: **each `Amplify.configure` sets its storage back to `localStorage`**. `main.tsx` calls it once, through `configureAmplify`, and `iphoneServices()` then sets ours (`setKeyValueStorage`), before anything asks for a token. Never call `configure` after that.
@@ -51,7 +51,7 @@ A failed copy left web storage as it was. The app went on from memory, and tried
 
 - If step 1 can't be confirmed, the app says so, stays signed in, and deletes nothing else. Nothing more is saved until the next sign-in, as that could put back what was removed. **If the app ended before step 1's write, it is as if it hadn't been asked.**
 - If the keychain can't be written to, but says that it has nothing, that is enough.
-- After that, Amplify can't store anything until the next sign-in. A renewal that began before signing out, and ends after signing in again, is undone by its refresh token (tested). **Known and left:** if Cognito instead *refuses* such a late renewal, Amplify would delete the new tokens. The web app has this too.
+- After that, Amplify can't store anything until the next sign-in. A renewal that began before signing out, and ends after signing in again, is undone by its refresh token (tested). **Known and left:** if Cognito instead *refuses* such a late renewal, Amplify would delete the new tokens.
 - **Research: keychain items usually outlast deleting the app, but Apple doesn't promise it.** So to remove access, **sign out before deleting the app**. Never clear the keychain on a "first launch": cleared storage looks the same.
 
 ## Keeping tokens private

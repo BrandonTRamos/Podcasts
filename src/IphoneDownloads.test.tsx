@@ -77,7 +77,7 @@ afterEach(() => {
 })
 
 describe('downloading an episode', () => {
-  it('starts from the same control as on the web, and shows how much has arrived', async () => {
+  it('starts from the episode’s download control, and shows how much has arrived', async () => {
     const app = await renderShow()
 
     await startDownload(app, row(first.title))

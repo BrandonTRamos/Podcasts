@@ -66,7 +66,7 @@ Keys come in any order. Blank lines are normal: each write starts a new line, wh
 
 **Don't change the time of an end in JavaScript to make it win.** If it were dated after another device marked the episode unplayed, it would undo that. In Swift, the difference is only as long as it takes to hear of the end, unless the clock was put back.
 
-**Playing it again on purpose** is as on the web. It stays played, its places are saved, and the next time it is opened it starts at 0:00. At launch, `cue` uses what the app says after everything stored has been taken, or 0:00, and never the place that the app gave earlier. In a test, a finished episode opened at that earlier place.
+**Playing it again on purpose** is as it was in the web app. It stays played, its places are saved, and the next time it is opened it starts at 0:00. At launch, `cue` uses what the app says after everything stored has been taken, or 0:00, and never the place that the app gave earlier. In a test, a finished episode opened at that earlier place.
 
 **The queue.** `setQueue` reads what is stored (`StoredChanges.taken`) and leaves out whatever a `taken` change that isn't in `known` names. So what an earlier run took is there before the first queue. JavaScript's `known` is every `taken` change that this page has given the app. It is never cut down while the page is open: an answer to an earlier read could otherwise make a queue look as if it didn't know of one. IDs that are no longer stored do no harm.
 
@@ -100,7 +100,7 @@ An episode that had been replaced by then (`Left`) is finished in the same cases
 **Known and left**
 - After a launch, the app opens with the last episode that JavaScript knew of (`lastEpisode`). If the app ended after moving on while locked, that is an earlier one, perhaps finished, and it opens at 0:00. The one that was playing is in In Progress, once the backend has its place. Opening that one instead would need its title and address, which must not be stored here. The queue's copy in web storage may still have them.
 - If the app ends after the backend has answered but before the change is removed, the next launch takes it again. With no network then, the app shows it over any later change until the backend answers. The backend is never wrong.
-- While an unsubscribe is under way, native code can still move on to a queued episode from that podcast, and store that. The web's player can do the same.
+- While an unsubscribe is under way, native code can still move on to a queued episode from that podcast, and store that. The web's player could do the same.
 
 ## The queue in native code (ticket 10)
 **This hasn't been tried on a phone, including with it locked.** `UpcomingQueue.swift` decides the order, and `Place.End` whether anything plays after an end. `QueuePlayer` does it, and has no unit tests.
@@ -110,8 +110,8 @@ An episode that had been replaced by then (`Left`) is finished in the same cases
 - **Only an end notification makes an episode finished**, and only once. A skip, a failure, a change of `currentItem` or a start past the end doesn't (see ticket 11's section). The end and a skip can come in either order (`Left`).
 - **The place of the one left is settled before the player's file changes.** `playerSeconds` isn't a number unless the player's current file is the loaded episode's, and `Place` then keeps what it had. So another episode's position is never taken for it, even if the player does something unexpected.
 - **If the player moves on by itself** after all, it is paused, and it counts as a failure of the loaded episode (`currentFileChanged`). Look for `player moved on by itself, so paused`.
-- **A queued episode that can't be played shows as failed, and nothing takes its place**, as on the web. It left the queue when its turn came, so next or play is up to the listener. If it fails while being fetched ahead, it stays next, and is loaded again when its turn comes. One difference from the web: if the network is at fault, an episode that followed an end is tried again (`isMovedOnTo`), as nobody may be looking.
-- **What stopped the last one leaves the next one paused** (`Place.End.isToPlayOn`), but for the player's own pause at the end. `interruptions.md` has the rest. A skip is the listener's own play, so it plays even from a pause, as on the web.
+- **A queued episode that can't be played shows as failed, and nothing takes its place**, as in the web app. It left the queue when its turn came, so next or play is up to the listener. If it fails while being fetched ahead, it stays next, and is loaded again when its turn comes. One difference from the web app: if the network is at fault, an episode that followed an end is tried again (`isMovedOnTo`), as nobody may be looking.
+- **What stopped the last one leaves the next one paused** (`Place.End.isToPlayOn`), but for the player's own pause at the end. `interruptions.md` has the rest. A skip is the listener's own play, so it plays even from a pause, as in the web app.
 
 **The next file is fetched ahead**, once 2 minutes of listening or less are left, or the length isn't known. Earlier, a redirected address could stop working before its turn. It is moved to its place before the player has it, with no completion handler. Once it is ready, it plays only if it says that it is within 0.5 s of its place. If not, it is moved first. A stored copy that has come or gone since means loading it afresh. Artwork isn't fetched ahead. While native code moves on (`isMovingOn`), nothing is fetched or dropped: the next one has already left the queue, so its file would look like one no longer wanted. Until the review, each skip while playing threw that file away.
 
@@ -125,7 +125,7 @@ An episode that had been replaced by then (`Left`) is finished in the same cases
 - **A command given before JavaScript hears that native code has moved on does nothing** (`ForEpisode`, in `capacitor-and-swift.md`), **except pause**, which pauses the next one where it starts: the listener wants silence. Before the review, one more skip forward as an episode ended moved the next one, and its place was saved there. Play could give it the stored copy of the one before. The tests hold back native code's reports (`holdReports`). **The cost is that any other press is lost**, and the listener presses again. If the next episode is from a podcast being unsubscribed from, `stop` leaves it playing: see "Known and left".
 - **A queue change made on another device while the phone is locked isn't seen until JavaScript next runs.** That is accepted (README). The queue doesn't outlast the app, as iOS won't start it again to play.
 
-**The next button** is on when there is an episode to move on to. One that is only the loaded episode doesn't count, as next would do nothing. (The web's button is on then too.) See `native-audio.md` for what iOS may draw.
+**The next button** is on when there is an episode to move on to. One that is only the loaded episode doesn't count, as next would do nothing. (The web app's was on then too.) See `native-audio.md` for what iOS may draw.
 
 ### Measured on a macOS runner, not a phone (2026-11-29)
 With Xcode 27's `AVQueuePlayer` and silent MP3s from a local server, one try each. **Nothing was locked or in the background, and places come from `currentTime()`, not from what was heard.** To run it again, use `.github/temporary-queue/` and its workflow. The first 17 cases are in commit `9406047`, and the rest are in `d8606c8`.

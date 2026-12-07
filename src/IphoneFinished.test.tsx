@@ -274,7 +274,7 @@ describe('an episode that finished', () => {
     expect(miniPlayer()).toHaveTextContent('Two')
   })
 
-  it('opens at the start if it was the last one loaded, and played again it stays played, as on the web', async () => {
+  it('opens at the start if it was the last one loaded, and played again it stays played', async () => {
     const before = await setUp()
     // Opened once already, so it has a copy of the library.
     ;(await launch(before)).unmount()

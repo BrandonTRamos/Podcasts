@@ -30,8 +30,8 @@ export interface IphoneDownloads extends DownloadsService {
  * report on them. Only an open app does any of this, as iOS puts off what is
  * started in the background.
  *
- * A file comes straight from its host, whichever that is: the rule that makes
- * some block the web app is the browser's alone.
+ * A file comes straight from its host, whichever that is: the cross-origin rule
+ * that some hosts fail binds only a page's own fetches.
  */
 export function createIphoneDownloads(
   native: NativeDownloads,

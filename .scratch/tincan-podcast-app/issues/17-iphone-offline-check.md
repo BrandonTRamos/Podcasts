@@ -4,7 +4,7 @@
 
 **Blocked by:** 02, 14, 15, 16
 
-**Status:** ready-for-human
+**Status:** wontfix
 
 - [x] A download completes with the app open in the foreground
 - [x] Locking the phone mid-download, then returning, resumes the download
@@ -30,3 +30,4 @@
   - Deleting a download frees the space: pass
 - The first foreground download attempt (about 12:26 UTC) failed with "This episode couldn't be downloaded." Written up as ticket 19 and fixed in PR 18 (merge `c647e06`, live 12:51 UTC). The retry at 13:01 UTC succeeded.
 - Left `ready-for-human` until the days-later check is done.
+- **2026-12-07: closed as `wontfix`** (ticket 15 of "the iPhone app only"). The installed web app and the web app are retired (`docs/adr/0003-the-iphone-app-is-the-only-client.md`), so the last check, downloads still present after several days, can't be made. The production address now shows only the retirement page. Downloads on the iPhone app are its own, and `docs/iphone/downloads.md` covers them.
