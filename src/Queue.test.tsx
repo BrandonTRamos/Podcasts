@@ -411,35 +411,35 @@ describe('telling the player the upcoming queue', () => {
 
   it('tells it as episodes are added, reordered and removed', async () => {
     const { data } = backendWithShow()
-    const device = await openShowOn(data)
-    expect(titles(device.told.at(-1))).toEqual([])
+    const device = await openShowOnIphone(data)
+    expect(titles(device.native.audio.queue)).toEqual([])
 
     await device.addToQueue(first.title)
-    expect(titles(device.told.at(-1))).toEqual([first.title])
+    expect(titles(device.native.audio.queue)).toEqual([first.title])
     await device.addToQueue(second.title)
-    expect(titles(device.told.at(-1))).toEqual([first.title, second.title])
+    expect(titles(device.native.audio.queue)).toEqual([first.title, second.title])
 
     await device.openQueue()
     await device.user.click(within(device.queueEntry(second.title)).getByRole('button', { name: 'Move up' }))
-    expect(titles(device.told.at(-1))).toEqual([second.title, first.title])
+    expect(titles(device.native.audio.queue)).toEqual([second.title, first.title])
     await device.user.click(within(device.queueEntry(second.title)).getByRole('button', { name: 'Remove' }))
-    expect(titles(device.told.at(-1))).toEqual([first.title])
+    expect(titles(device.native.audio.queue)).toEqual([first.title])
   })
 
   it('tells it of changes made on another device', async () => {
     const { data } = backendWithShow()
-    const phone = await openShowOn(data)
-    const desktop = await openShowOn(data.anotherDevice())
+    const phone = await openShowOnIphone(data)
+    const desktop = await openShowOnIphone(data.anotherDevice())
 
     await desktop.addToQueue(first.title)
     await desktop.playNext(second.title)
     await act(async () => {})
-    expect(titles(phone.told.at(-1))).toEqual([second.title, first.title])
+    expect(titles(phone.native.audio.queue)).toEqual([second.title, first.title])
 
     await desktop.openQueue()
     await desktop.user.click(within(desktop.queueEntry(second.title)).getByRole('button', { name: 'Remove' }))
     await act(async () => {})
-    expect(titles(phone.told.at(-1))).toEqual([first.title])
+    expect(titles(phone.native.audio.queue)).toEqual([first.title])
   })
 
   it('gives all it takes to play each episode', async () => {
@@ -447,12 +447,12 @@ describe('telling the player the upcoming queue', () => {
     data.seedEpisodeState({ episodeId: secondId, podcastId, positionSeconds: 1200, played: false, queueOrder: 1 })
     data.seedEpisodeState({ episodeId: firstId, podcastId, positionSeconds: 2700, played: true, queueOrder: 2 })
 
-    const device = await openShowOn(data)
+    const device = await openShowOnIphone(data)
 
     const details = { podcastId, podcastTitle: show.title, artworkUrl: show.artworkUrl }
-    expect(device.told.at(-1)).toEqual([
-      { episode: { id: secondId, ...details, ...playable(second) }, startAt: 1200, localCopy: null },
-      { episode: { id: firstId, ...details, ...playable(first) }, startAt: 0, localCopy: null },
+    expect(device.native.audio.queue).toEqual([
+      { episode: { id: secondId, ...details, ...playable(second) }, position: 1200, localCopy: null },
+      { episode: { id: firstId, ...details, ...playable(first) }, position: 0, localCopy: null },
     ])
   })
 
