@@ -8,7 +8,7 @@ What tickets 01, 02, 05 to 11 and 13 to 15 found out that the code doesn't show.
 - [interruptions.md](interruptions.md): **interruptions and lost output**, what Apple says and what is still a guess, how to read the log after a call or an alarm, and what happens **as one episode ends and the next starts**.
 - [listening-changes.md](listening-changes.md): **the changes stored on the phone**, how they reach the backend, their file's format and how to add to it, **which ends count** and how one could still be missed, starts past a file's end, and **the queue in native code**: how it moves on, why Apple's player doesn't by itself, when it waits to be given, and what `AVQueuePlayer` did on a Mac.
 - [downloads.md](downloads.md): **why we wrote our own**, what iOS does and doesn't promise, what is kept on the phone, **everything that deletes a file**, what earlier builds left (the owner's choice), damaged records, how the player picks a stored copy, and how to read a download in the log.
-- [sign-in.md](sign-in.md): **how long a session can last**, where the tokens are kept, why a keychain that can't be read isn't being signed out, how they were moved from web storage, signing out, and **keeping tokens out of logs**.
+- [sign-in.md](sign-in.md): **how long a session can last**, where the tokens are kept, why a keychain that can't be read isn't being signed out, how they were once moved from web storage, signing out, and **keeping tokens out of logs**.
 - [playback-log.md](playback-log.md): **how to write a line from Swift**, how to read the log, how the last run ended, and what iOS does and doesn't say of that.
 - [phone-checks.md](phone-checks.md): how to get a ticket's build onto the owner's iPhone, and how to run a check with them.
 
