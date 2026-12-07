@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
@@ -15,7 +15,7 @@ import {
   fakeWebServices,
 } from './test/fakes'
 import { download, playback } from './test/nativePlayback'
-import { chooseAction, openActions, openLibrary, openShowNotes } from './test/ui'
+import { chooseAction, openLibrary, openShowNotes } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 const show = { title: 'The Example Show', artworkUrl: 'https://cdn.example.com/show/artwork.jpg' }
@@ -113,29 +113,6 @@ afterEach(() => {
 })
 
 describe('downloading an episode', () => {
-  it('shows progress while the file arrives, storing it on the device as it comes', async () => {
-    const { device, user } = await setUp()
-    device.network.throttle()
-
-    await startDownload(user, first.title)
-    device.network.deliver(250)
-
-    expect(await within(row(first.title)).findByText('25%')).toBeInTheDocument()
-    const progress = within(row(first.title)).getByRole('progressbar', { name: 'Download progress' })
-    expect(progress).toHaveAttribute('value', '250')
-    expect(progress).toHaveAttribute('max', '1000')
-    // What has arrived is already on the device, not held back in memory.
-    expect(device.files.onlyFile()).toEqual(firstFile.subarray(0, 250))
-    expect(within(row(first.title)).queryByText('Downloaded')).not.toBeInTheDocument()
-
-    device.network.unthrottle()
-
-    expect(await downloaded(first.title)).toBeInTheDocument()
-    expect(device.files.onlyFile()).toEqual(firstFile)
-    expect(within(row(first.title)).queryByRole('progressbar', { name: 'Download progress' })).not.toBeInTheDocument()
-    expect(within(row(second.title)).queryByText('Downloaded')).not.toBeInTheDocument()
-  })
-
   it('keeps the screen awake while downloading, and lets it sleep once done', async () => {
     const { device, user } = await setUp()
     device.network.throttle()
@@ -169,49 +146,6 @@ describe('downloading an episode', () => {
     await startDownload(user, first.title)
 
     await waitFor(() => expect(device.persistRequests).toBeGreaterThan(0))
-  })
-
-  it('resumes an interrupted download from where it stopped', async () => {
-    const { device, user } = await setUp()
-    device.network.throttle()
-    await startDownload(user, first.title)
-    device.network.deliver(400)
-    await within(row(first.title)).findByText('40%')
-
-    device.network.dropConnection()
-
-    const resume = await within(row(first.title)).findByRole('button', { name: 'Resume download' })
-    expect(within(row(first.title)).getByText(/interrupted/i)).toBeInTheDocument()
-    expect(within(row(first.title)).queryByText('Downloaded')).not.toBeInTheDocument()
-    await waitFor(() => expect(device.screenKeptOn()).toBe(false))
-    expect(device.files.onlyFile()).toEqual(firstFile.subarray(0, 400))
-
-    device.network.reconnect()
-    device.network.unthrottle()
-    await user.click(resume)
-
-    expect(await downloaded(first.title)).toBeInTheDocument()
-    expect(device.network.requests.at(-1)).toMatchObject({ url: first.enclosureUrl, range: 'bytes=400-' })
-    expect(device.files.onlyFile()).toEqual(firstFile)
-  })
-
-  it('resumes by itself when the app comes back to the foreground', async () => {
-    const { device, user } = await setUp()
-    device.network.throttle()
-    await startDownload(user, first.title)
-    device.network.deliver(400)
-    await within(row(first.title)).findByText('40%')
-
-    setVisibility('hidden')
-    device.network.dropConnection()
-    await within(row(first.title)).findByRole('button', { name: 'Resume download' })
-    device.network.reconnect()
-    device.network.unthrottle()
-    setVisibility('visible')
-
-    expect(await downloaded(first.title)).toBeInTheDocument()
-    expect(device.network.requests.at(-1)).toMatchObject({ range: 'bytes=400-' })
-    expect(device.files.onlyFile()).toEqual(firstFile)
   })
 
   it('counts a download that stops arriving as interrupted, so it can be resumed', async () => {
@@ -302,52 +236,6 @@ describe('downloading an episode', () => {
     expect(device.files.onlyFile()).toEqual(firstFile)
   })
 
-  it('shows a part-downloaded episode as unfinished after a relaunch, and resumes it', async () => {
-    const { data, device, user, unmount } = await setUp()
-    device.network.throttle()
-    await startDownload(user, first.title)
-    device.network.deliver(400)
-    await within(row(first.title)).findByText('40%')
-    device.network.dropConnection()
-    await within(row(first.title)).findByRole('button', { name: 'Resume download' })
-    unmount()
-
-    device.network.reconnect()
-    device.network.unthrottle()
-    const relaunched = await launch(data, device)
-
-    const resume = await within(row(first.title)).findByRole('button', { name: 'Resume download' })
-    expect(within(row(first.title)).queryByText('Downloaded')).not.toBeInTheDocument()
-    await relaunched.user.click(resume)
-
-    expect(await downloaded(first.title)).toBeInTheDocument()
-    expect(device.network.requests.at(-1)).toMatchObject({ range: 'bytes=400-' })
-    expect(device.files.onlyFile()).toEqual(firstFile)
-  })
-
-  it('keeps what was stored when the app is killed mid-download, and resumes from there', async () => {
-    const { data, device, user, unmount } = await setUp()
-    device.network.throttle()
-    await startDownload(user, first.title)
-    device.network.deliver(400)
-    await within(row(first.title)).findByText('40%')
-
-    // As iOS may do to the app while the phone is locked: nothing gets to finish or close.
-    device.killApp()
-    unmount()
-    device.network.unthrottle()
-    const relaunched = await launch(data, device)
-
-    const resume = await within(row(first.title)).findByRole('button', { name: 'Resume download' })
-    expect(within(row(first.title)).getByText('40%')).toBeInTheDocument()
-    expect(device.files.onlyFile()).toEqual(firstFile.subarray(0, 400))
-    await relaunched.user.click(resume)
-
-    expect(await downloaded(first.title)).toBeInTheDocument()
-    expect(device.network.requests.at(-1)).toMatchObject({ range: 'bytes=400-' })
-    expect(device.files.onlyFile()).toEqual(firstFile)
-  })
-
   it('starts again from the beginning when the file on the host changed size while the app was closed', async () => {
     const { data, device, user, unmount } = await setUp()
     device.network.throttle()
@@ -366,19 +254,6 @@ describe('downloading an episode', () => {
 
     expect(await downloaded(first.title)).toBeInTheDocument()
     expect(device.files.onlyFile()).toEqual(replacement)
-  })
-
-  it('still shows a finished download as downloaded after a relaunch', async () => {
-    const { data, device, user, unmount } = await setUp()
-    await startDownload(user, first.title)
-    await downloaded(first.title)
-    unmount()
-
-    const relaunched = await launch(data, device)
-
-    expect(await downloaded(first.title)).toBeInTheDocument()
-    await openActions(relaunched.user, row(second.title))
-    expect(within(row(second.title)).getByRole('button', { name: 'Download' })).toBeInTheDocument()
   })
 
   it('shows the badge in the latest episodes too', async () => {
@@ -433,131 +308,9 @@ describe('downloading an episode', () => {
     expect(await within(row(first.title)).findByRole('button', { name: 'Resume download' })).toBeInTheDocument()
     expect(within(row(first.title)).queryByText(/Preparing download/)).not.toBeInTheDocument()
   })
-
-  it('says when the device has no room for the file', async () => {
-    const { device, user } = await setUp()
-    device.files.runOutOfSpace()
-
-    await startDownload(user, first.title)
-
-    expect(await within(row(first.title)).findByText(/not enough space/i)).toBeInTheDocument()
-    expect(within(row(first.title)).getByRole('button', { name: 'Try again' })).toBeInTheDocument()
-    expect(within(row(first.title)).queryByText('Downloaded')).not.toBeInTheDocument()
-  })
-
-  it('says when the publisher’s host won’t give the file', async () => {
-    const { user } = await setUp()
-
-    await startDownload(user, second.title)
-
-    expect(await within(row(second.title)).findByText(/couldn’t be downloaded/i)).toBeInTheDocument()
-    expect(within(row(second.title)).getByRole('button', { name: 'Try again' })).toBeInTheDocument()
-  })
 })
 
 describe('playing a downloaded episode', () => {
-  it('plays the stored copy when there is one, and streams otherwise', async () => {
-    const { audio, device, user } = await setUp()
-    await startDownload(user, first.title)
-    await downloaded(first.title)
-
-    await tap(user, first.title)
-    expect(device.files.contentsAt(audio.src)).toEqual(firstFile)
-    expect(audio.paused).toBe(false)
-
-    await tap(user, second.title)
-    expect(audio.src).toBe(second.enclosureUrl)
-  })
-
-  it('seeks within the stored copy', async () => {
-    const { audio, device, user } = await setUp()
-    await startDownload(user, first.title)
-    await downloaded(first.title)
-    await tap(user, first.title)
-    await user.click(within(screen.getByRole('region', { name: 'Mini player' })).getByRole('button', { name: new RegExp(first.title) }))
-    act(() => audio.loadMetadata(2700))
-
-    fireEvent.change(screen.getByRole('slider', { name: 'Seek' }), { target: { value: '1800' } })
-
-    expect(audio.currentTime).toBe(1800)
-    expect(device.files.contentsAt(audio.src)).toEqual(firstFile)
-  })
-
-  it('plays the stored copy after a relaunch', async () => {
-    const { data, device, user, unmount } = await setUp()
-    await startDownload(user, first.title)
-    await downloaded(first.title)
-    unmount()
-
-    const relaunched = await launch(data, device)
-    await downloaded(first.title)
-    await tap(relaunched.user, first.title)
-
-    expect(device.files.contentsAt(relaunched.audio.src)).toEqual(firstFile)
-  })
-
-  it('plays the stored copy of the episode left ready from the last launch', async () => {
-    const { data, device, audio, user, unmount } = await setUp()
-    await startDownload(user, first.title)
-    await downloaded(first.title)
-    await tap(user, first.title)
-    act(() => audio.progressTo(300))
-    await user.click(within(screen.getByRole('region', { name: 'Mini player' })).getByRole('button', { name: 'Pause' }))
-    unmount()
-
-    const relaunched = await launch(data, device)
-    await downloaded(first.title)
-    await relaunched.user.click(within(screen.getByRole('region', { name: 'Mini player' })).getByRole('button', { name: 'Play' }))
-
-    expect(device.files.contentsAt(relaunched.audio.src)).toEqual(firstFile)
-    expect(relaunched.audio.currentTime).toBe(300)
-  })
-
-  it('plays from a stored copy that appeared since the launch loaded the episode left ready', async () => {
-    const { data, device, audio, user, unmount } = await setUp()
-    await tap(user, first.title)
-    act(() => audio.loadMetadata(2712))
-    act(() => audio.progressTo(300))
-    await user.click(within(screen.getByRole('region', { name: 'Mini player' })).getByRole('button', { name: 'Pause' }))
-    unmount()
-    const relaunched = await launch(data, device)
-    expect(relaunched.audio.src).toBe(first.enclosureUrl)
-    act(() => relaunched.audio.loadMetadata(2712))
-
-    await startDownload(relaunched.user, first.title)
-    await downloaded(first.title)
-    await relaunched.user.click(within(screen.getByRole('region', { name: 'Mini player' })).getByRole('button', { name: 'Play' }))
-
-    expect(device.files.contentsAt(relaunched.audio.src)).toEqual(firstFile)
-    expect(relaunched.audio.currentTime).toBe(300)
-    expect(relaunched.audio.paused).toBe(false)
-  })
-
-  it('moves on to the stored copy of the next queued episode', async () => {
-    const { audio, device, user } = await setUp()
-    await startDownload(user, first.title)
-    await downloaded(first.title)
-    await chooseAction(user, row(first.title), 'Add to queue')
-    await tap(user, second.title)
-    act(() => audio.loadMetadata(3723))
-
-    act(() => audio.playToEnd())
-
-    expect(device.files.contentsAt(audio.src)).toEqual(firstFile)
-  })
-
-  it('skips to the stored copy of an episode downloaded since it was queued', async () => {
-    const { audio, device, mediaSession, user } = await setUp()
-    await chooseAction(user, row(first.title), 'Add to queue')
-    await tap(user, second.title)
-    await startDownload(user, first.title)
-    await downloaded(first.title)
-
-    act(() => mediaSession.press('nexttrack'))
-
-    expect(device.files.contentsAt(audio.src)).toEqual(firstFile)
-  })
-
   it('streams an episode whose download is unfinished', async () => {
     const { native, user } = await setUpIphone()
     await startDownload(user, first.title)

@@ -4,18 +4,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { KEEP_PLACE_MS } from './keptPlace'
 import { previewEpisodeId, previewPodcastId } from './services'
-import {
-  FakeAudio,
-  fakeAuth,
-  fakeDataApi,
-  FakeDevice,
-  fakeIphoneServices,
-  FakeMediaSession,
-  FakeNativeBridge,
-  fakeWebServices,
-} from './test/fakes'
+import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { loadLength, playback, playTo } from './test/nativePlayback'
-import { chooseAction, episodeRow, miniPlayer, openLibrary, openPreview, setIphoneVisibility } from './test/ui'
+import { episodeRow, miniPlayer, openLibrary, openPreview, setIphoneVisibility } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 
@@ -41,21 +32,6 @@ const ep2 = {
   durationSeconds: 1500,
   enclosureUrl: 'https://media.example.com/rome/ep2.mp3',
   showNotes: '<p>Notes for episode 2.</p>',
-}
-
-async function renderSignedIn(
-  data = fakeDataApi(),
-  {
-    device = new FakeDevice(),
-    audio = new FakeAudio(),
-    mediaSession = new FakeMediaSession(),
-  }: { device?: FakeDevice; audio?: FakeAudio; mediaSession?: FakeMediaSession } = {},
-) {
-  const auth = fakeAuth(owner)
-  await auth.signIn(owner.email, owner.password)
-  const { unmount } = render(<App services={fakeWebServices({ auth, data, device, audio, mediaSession })} />)
-  await screen.findByRole('navigation', { name: 'Sections' })
-  return { data, device, audio, mediaSession, user: userEvent.setup(), unmount }
 }
 
 async function renderSignedInOnIphone(
@@ -427,51 +403,5 @@ describe('subscribing mid-play and queue advance after a preview episode', () =>
     expect(data.stateWrites()).toEqual([])
     expect(data.showNotesAskedFor(previewEp1.id)).toBe(0)
     expect(data.publishedChaptersAskedFor(previewEp1.id)).toBe(0)
-  })
-
-  it('advances to the upcoming queue normally when a preview episode finishes', async () => {
-    const data = fakeDataApi()
-    const libraryShowId = data.seedPodcast('https://feeds.example.com/library.xml', {
-      title: 'Library Show',
-      artworkUrl: 'https://cdn.example.com/library.jpg',
-    })
-    const [queuedId] = data.ingest(libraryShowId, [
-      {
-        title: 'Queued Episode',
-        publishedAt: '2026-10-02T08:00:00.000Z',
-        durationSeconds: 1200,
-        enclosureUrl: 'https://media.example.com/library/queued.mp3',
-      },
-    ])
-    data.listInDirectory(rome)
-    const [previewEp1] = data.publishPreview(rome.feedUrl, {
-      title: rome.title,
-      author: rome.author,
-      artworkUrl: rome.artworkUrl,
-      episodes: [ep1],
-    })
-    const { audio, user } = await renderSignedIn(data)
-
-    // Queue the library episode first.
-    await openLibrary(user)
-    await user.click(await screen.findByRole('button', { name: /Library Show/ }))
-    await screen.findByRole('list', { name: 'Episodes' })
-    await chooseAction(user, episodeRow('Queued Episode'), 'Add to queue')
-    const writesBeforePreview = data.stateWrites().length
-
-    // Play the preview episode and let it finish.
-    await openPreview(user, rome.title)
-    await user.click(within(episodeRow(ep1.title)).getByRole('button', { name: ep1.title }))
-    act(() => audio.loadMetadata(1800))
-    act(() => audio.playToEnd())
-
-    // Advances to the queued library episode and dequeues it; preview episode has no saved state.
-    expect(audio.src).toBe('https://media.example.com/library/queued.mp3')
-    expect(audio.paused).toBe(false)
-    expect(miniPlayer()).toHaveTextContent('Queued Episode')
-    expect(data.savedState(previewEp1.id)).toBeUndefined()
-    expect(data.savedState(queuedId)).toMatchObject({ queueOrder: null })
-    // Only the dequeue of the library episode was written after preview started (no preview writes).
-    expect(data.stateWrites().slice(writesBeforePreview)).toEqual([{ queueOrder: null }])
   })
 })

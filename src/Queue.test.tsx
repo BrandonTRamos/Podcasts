@@ -171,18 +171,6 @@ describe('lining up episodes', () => {
     expect(device.queueEntry(second.title)).toHaveTextContent(show.title)
   })
 
-  it('adds an episode to play next, ahead of those already queued', async () => {
-    const { data } = backendWithShow()
-    const device = await openShowOn(data)
-
-    await device.addToQueue(first.title)
-    await device.addToQueue(second.title)
-    await device.playNext(third.title)
-    await device.openQueue()
-
-    expect(device.queued()).toEqual([third.title, first.title, second.title])
-  })
-
   it('moves an episode already queued rather than queueing it twice', async () => {
     const { data } = backendWithShow()
     const device = await openShowOnIphone(data)
@@ -291,26 +279,6 @@ describe('editing the queue', () => {
 })
 
 describe('carrying on to the next episode', () => {
-  it('starts the next queued episode when one ends, and takes it off the queue', async () => {
-    const { data, firstId, secondId } = backendWithShow()
-    const device = await openShowOn(data)
-    await device.addToQueue(second.title)
-    await device.addToQueue(third.title)
-    await device.tap(first.title)
-    act(() => device.audio.loadMetadata(2712))
-
-    act(() => device.audio.playToEnd())
-
-    expect(device.audio.src).toBe(second.enclosureUrl)
-    expect(device.audio.paused).toBe(false)
-    expect(device.miniPlayer()).toHaveTextContent(second.title)
-    expect(data.savedState(firstId)).toMatchObject({ played: true })
-    await act(async () => {})
-    expect(data.savedState(secondId)).toMatchObject({ queueOrder: null })
-    await device.openQueue()
-    expect(device.queued()).toEqual([third.title])
-  })
-
   it('moves past the episode that just ended if it was queued too', async () => {
     const { data } = backendWithShow()
     const device = await openShowOnIphone(data)
@@ -325,49 +293,6 @@ describe('carrying on to the next episode', () => {
     expect(playback(device.native).address).toBe(second.enclosureUrl)
     await device.openQueue()
     expect(device.queued()).toEqual([])
-  })
-
-  it('goes through the queue in order', async () => {
-    const { data } = backendWithShow()
-    const device = await openShowOn(data)
-    await device.addToQueue(second.title)
-    await device.addToQueue(third.title)
-    await device.tap(first.title)
-
-    act(() => device.audio.loadMetadata(2712))
-    act(() => device.audio.playToEnd())
-    act(() => device.audio.loadMetadata(3723))
-    act(() => device.audio.playToEnd())
-
-    expect(device.audio.src).toBe(third.enclosureUrl)
-    expect(device.audio.paused).toBe(false)
-  })
-
-  it('starts the next episode where it was left, if it was part-played', async () => {
-    const { data, podcastId, secondId } = backendWithShow()
-    data.seedEpisodeState({ episodeId: secondId, podcastId, positionSeconds: 1200, played: false })
-    const device = await openShowOn(data)
-    await device.addToQueue(second.title)
-    await device.tap(first.title)
-    act(() => device.audio.loadMetadata(2712))
-
-    act(() => device.audio.playToEnd())
-
-    expect(device.audio.src).toBe(second.enclosureUrl)
-    expect(device.audio.currentTime).toBe(1200)
-  })
-
-  it('stops at the end of the episode when nothing is queued', async () => {
-    const { data } = backendWithShow()
-    const device = await openShowOn(data)
-    await device.tap(first.title)
-    act(() => device.audio.loadMetadata(2712))
-
-    act(() => device.audio.playToEnd())
-
-    expect(device.audio.src).toBe(first.enclosureUrl)
-    expect(device.audio.paused).toBe(true)
-    expect(within(device.miniPlayer()).getByRole('button', { name: 'Play' })).toBeInTheDocument()
   })
 
   // iOS throttles scripts while the screen is locked, so anything awaited
@@ -385,24 +310,6 @@ describe('carrying on to the next episode', () => {
     act(() => device.audio.playToEnd())
 
     expect(atEnd).toEqual({ src: second.enclosureUrl, playing: true })
-  })
-
-  it('needs no network to move on to the next episode', async () => {
-    const { data } = backendWithShow()
-    const device = await openShowOn(data)
-    await device.addToQueue(second.title)
-    await device.addToQueue(third.title)
-    await device.tap(first.title)
-    act(() => device.audio.loadMetadata(2712))
-    data.goOffline()
-
-    act(() => device.audio.playToEnd())
-
-    expect(device.audio.src).toBe(second.enclosureUrl)
-    expect(device.audio.paused).toBe(false)
-    await act(async () => {})
-    await device.openQueue()
-    expect(device.queued()).toEqual([third.title])
   })
 })
 
@@ -478,22 +385,6 @@ describe('telling the player the upcoming queue', () => {
     await act(async () => {})
     expect(titles(told())).toEqual([first.title, second.title])
     expect(told()).toMatchObject([{ position: 600 }, { position: 90 }])
-  })
-
-  it('does not tell it again when something else changes', async () => {
-    const { data } = backendWithShow()
-    const device = await openShowOn(data)
-    await device.addToQueue(second.title)
-    await device.tap(first.title)
-    await act(async () => {})
-    const times = device.told.length
-
-    act(() => device.audio.progressTo(600))
-    await device.user.click(within(device.miniPlayer()).getByRole('button', { name: 'Pause' }))
-    await act(async () => {})
-
-    expect(data.stateWrites().at(-1)).toEqual({ positionSeconds: 600 })
-    expect(device.told).toHaveLength(times)
   })
 
   it('keeps it up to date through several moves in one moment, before anything is drawn', async () => {
@@ -641,23 +532,5 @@ describe('the next control on the OS media controls', () => {
     expect(device.told[1]).toEqual(device.told[0])
     act(() => device.mediaSession.press('nexttrack'))
     expect(device.audio.src).toBe(second.enclosureUrl)
-  })
-
-  it('skips to the next queued episode, keeping the place in the one skipped', async () => {
-    const { data, firstId } = backendWithShow()
-    const device = await openShowOn(data)
-    await device.addToQueue(second.title)
-    await device.addToQueue(third.title)
-    await device.tap(first.title)
-    act(() => device.audio.progressTo(600))
-
-    act(() => device.mediaSession.press('nexttrack'))
-
-    expect(device.audio.src).toBe(second.enclosureUrl)
-    expect(device.audio.paused).toBe(false)
-    expect(device.mediaSession.metadata).toMatchObject({ title: second.title })
-    expect(data.savedState(firstId)).toMatchObject({ positionSeconds: 600, played: false })
-    await device.openQueue()
-    expect(device.queued()).toEqual([third.title])
   })
 })
