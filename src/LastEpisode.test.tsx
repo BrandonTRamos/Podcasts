@@ -2,17 +2,7 @@ import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from './App'
-import {
-  FakeAudio,
-  fakeAuth,
-  type FakeDataApi,
-  fakeDataApi,
-  FakeDevice,
-  fakeIphoneServices,
-  FakeMediaSession,
-  FakeNativeBridge,
-  fakeWebServices,
-} from './test/fakes'
+import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { failFile, loadLength, playback, playTo } from './test/nativePlayback'
 import { chooseLibraryAction, openLibrary } from './test/ui'
 
@@ -34,16 +24,6 @@ async function setUp() {
   const [firstId] = data.ingest(podcastId, [first])
   await fakeAuth(owner).signIn(owner.email, owner.password)
   return { data, podcastId, firstId, device: new FakeDevice() }
-}
-
-/** Launches the app on the device and opens the library. */
-async function launch(data: FakeDataApi, device: FakeDevice, audio = new FakeAudio()) {
-  const mediaSession = new FakeMediaSession()
-  const { unmount } = render(<App services={fakeWebServices({ auth: fakeAuth(owner), data, audio, mediaSession, device })} />)
-  const user = userEvent.setup()
-  await openLibrary(user)
-  await act(async () => {})
-  return { audio, mediaSession, user, unmount }
 }
 
 /** Launches the iPhone app on the device and opens the library. Native code starts from nothing, as after the app was closed. */
@@ -70,18 +50,7 @@ function showsLoading(region: HTMLElement) {
     .some((status) => status.textContent === 'Loading')
 }
 
-/** Plays the episode, then pauses it 12:30 in, and closes the app. */
-async function playThenClose(data: FakeDataApi, device: FakeDevice) {
-  const { audio, user, unmount } = await launch(data, device)
-  await openShow(user)
-  await user.click(within(screen.getByRole('list', { name: 'Episodes' })).getByRole('button', { name: first.title }))
-  act(() => audio.loadMetadata(2712))
-  act(() => audio.progressTo(750))
-  await user.click(within(miniPlayer()).getByRole('button', { name: 'Pause' }))
-  unmount()
-}
-
-/** The same, on the iPhone app. */
+/** On the iPhone app, plays the episode, then pauses it 12:30 in, and closes the app. */
 async function playThenCloseOnIphone(data: FakeDataApi, device: FakeDevice) {
   const { native, user, unmount } = await launchOnIphone(data, device)
   await openShow(user)
@@ -146,20 +115,6 @@ describe('the episode last played', () => {
     await user.click(within(await screen.findByRole('region', { name: 'Mini player' })).getByRole('button', { name: new RegExp(first.title) }))
 
     expect(await screen.findByText('12:30')).toBeInTheDocument()
-  })
-
-  it('shows where it will start before its metadata has loaded, though the browser holds seeks until then', async () => {
-    const { data, device } = await setUp()
-    await playThenClose(data, device)
-    const audio = new FakeAudio()
-    audio.ignoreEarlySeeks()
-
-    const { user } = await launch(data, device, audio)
-    await user.click(within(miniPlayer()).getByRole('button', { name: new RegExp(first.title) }))
-
-    expect(await screen.findByText('12:30')).toBeInTheDocument()
-    act(() => audio.loadMetadata(2712))
-    expect(audio.currentTime).toBe(750)
   })
 
   it('starts where the listener sought to before playing it', async () => {

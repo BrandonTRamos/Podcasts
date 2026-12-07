@@ -66,8 +66,8 @@ const forNative = (episode: PlayableEpisode): PlayableEpisode => ({
  * Native code stores the listener's place on the phone as it moves, and that
  * is the only source of positions: one from here could be out of date. This
  * gives the app what is stored (`takeChanges`), each change with the time it
- * was made, when the web's player would save the position, and whenever
- * JavaScript may have been stopped.
+ * was made, every `SAVE_INTERVAL_MS`, and whenever JavaScript may have been
+ * stopped.
  *
  * Native code holds the queue too, and moves on through it by itself. It
  * stores each episode that ends or is taken from the queue in the same way.
@@ -435,8 +435,6 @@ export function createIphonePlayer(
   }
 
   return {
-    keepsPlace: true,
-
     connect(newApp) {
       app = newApp
       given = new Set()

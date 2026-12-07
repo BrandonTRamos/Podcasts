@@ -2,19 +2,10 @@ import { act, fireEvent, render, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
 import { App } from './App'
-import type { DataApi, Player, UpcomingEpisode } from './services'
-import {
-  FakeAudio,
-  fakeAuth,
-  fakeDataApi,
-  FakeDevice,
-  fakeIphoneServices,
-  FakeMediaSession,
-  FakeNativeBridge,
-  fakeWebServices,
-} from './test/fakes'
+import type { DataApi } from './services'
+import { fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { loadLength, playback, playTo } from './test/nativePlayback'
-import { chooseAction, chooseLibraryAction, openLibrary, saveOn, setIphoneVisibility } from './test/ui'
+import { chooseAction, openLibrary, saveOn, setIphoneVisibility } from './test/ui'
 
 // The queue: episodes lined up to play one after another, the same on every device.
 
@@ -50,33 +41,6 @@ function backendWithShow() {
 
 /** What the player needs of an episode in the feed to play and show it. */
 const playable = ({ title, enclosureUrl, durationSeconds }: typeof first) => ({ title, enclosureUrl, durationSeconds })
-
-/** Every upcoming queue the app tells the player from now on, oldest first. The player still gets each. */
-function recordUpcoming(player: Player) {
-  const told: (readonly UpcomingEpisode[])[] = []
-  const { setUpcoming } = player
-  player.setUpcoming = (upcoming) => {
-    told.push(upcoming)
-    setUpcoming(upcoming)
-  }
-  return told
-}
-
-/**
- * Opens TinCan signed in on a device, at the show's page. Each device gets its
- * own audio element, media controls and part of the page, so two can be open at once.
- */
-async function openShowOn(data: DataApi, { device: fakeDevice = new FakeDevice(), reactStrictMode = false } = {}) {
-  const auth = fakeAuth(owner)
-  await auth.signIn(owner.email, owner.password)
-  const audio = new FakeAudio()
-  const mediaSession = new FakeMediaSession()
-  const container = document.body.appendChild(document.createElement('div'))
-  const services = fakeWebServices({ auth, data, audio, mediaSession, device: fakeDevice })
-  const told = recordUpcoming(services.player)
-  const { unmount } = render(<App services={services} />, { container, reactStrictMode })
-  return { audio, mediaSession, told, unmount, ...(await atShow(container)) }
-}
 
 /**
  * Opens TinCan signed in on an iPhone, at the show's page, over the stand-in
@@ -294,23 +258,6 @@ describe('carrying on to the next episode', () => {
     await device.openQueue()
     expect(device.queued()).toEqual([])
   })
-
-  // iOS throttles scripts while the screen is locked, so anything awaited
-  // before the next file is set can stall the queue.
-  it('sets the next episode playing within the end of the last, with nothing awaited first', async () => {
-    const { data } = backendWithShow()
-    const device = await openShowOn(data)
-    await device.addToQueue(second.title)
-    await device.tap(first.title)
-    act(() => device.audio.loadMetadata(2712))
-    let atEnd: { src: string; playing: boolean } | undefined
-    // Added after the app's own listener, so it runs straight after it.
-    device.audio.addEventListener('ended', () => (atEnd = { src: device.audio.src, playing: !device.audio.paused }))
-
-    act(() => device.audio.playToEnd())
-
-    expect(atEnd).toEqual({ src: second.enclosureUrl, playing: true })
-  })
 })
 
 describe('telling the player the upcoming queue', () => {
@@ -386,33 +333,6 @@ describe('telling the player the upcoming queue', () => {
     expect(titles(told())).toEqual([first.title, second.title])
     expect(told()).toMatchObject([{ position: 600 }, { position: 90 }])
   })
-
-  it('keeps it up to date through several moves in one moment, before anything is drawn', async () => {
-    const { data } = backendWithShow()
-    const device = await openShowOn(data)
-    await device.addToQueue(second.title)
-    await device.addToQueue(third.title)
-    await device.tap(first.title)
-    act(() => device.audio.loadMetadata(2712))
-
-    const sources: string[] = []
-    // The app draws nothing until all of this is over.
-    act(() => {
-      device.audio.playToEnd()
-      sources.push(device.audio.src)
-      device.mediaSession.press('nexttrack')
-      sources.push(device.audio.src)
-      expect(device.mediaSession.actions()).not.toContain('nexttrack')
-      device.audio.loadMetadata(7200)
-      device.audio.playToEnd()
-      sources.push(device.audio.src)
-    })
-
-    expect(sources).toEqual([second.enclosureUrl, third.enclosureUrl, third.enclosureUrl])
-    expect(device.audio.paused).toBe(true)
-    await device.openQueue()
-    expect(device.queued()).toEqual([])
-  })
 })
 
 describe('the same queue on every device', () => {
@@ -477,60 +397,5 @@ describe('the same queue on every device', () => {
     await act(async () => phone.native.audio.playToEnd())
 
     expect(playback(phone.native)).toMatchObject({ address: third.enclosureUrl, playing: true })
-  })
-})
-
-describe('the next control on the OS media controls', () => {
-  it('is offered only while something is queued', async () => {
-    const { data } = backendWithShow()
-    const device = await openShowOn(data)
-    await device.tap(first.title)
-
-    // Without a queue, the OS keeps its skip-forward button in that place.
-    expect(device.mediaSession.actions()).not.toContain('nexttrack')
-
-    await device.addToQueue(second.title)
-    expect(device.mediaSession.actions()).toContain('nexttrack')
-
-    act(() => device.mediaSession.press('nexttrack'))
-    expect(device.mediaSession.actions()).not.toContain('nexttrack')
-  })
-
-  it('goes on signing out, and comes back, with the queue, on signing in again', async () => {
-    const { data } = backendWithShow()
-    const device = await openShowOn(data)
-    await device.addToQueue(second.title)
-    await device.user.click(device.ui.getByRole('button', { name: 'Back to library' }))
-
-    await chooseLibraryAction(device.user, 'Sign out')
-    await device.ui.findByRole('heading', { name: 'Sign in to TinCan' })
-    expect(device.mediaSession.actions()).toEqual([])
-
-    await device.user.type(device.ui.getByLabelText('Email'), owner.email)
-    await device.user.type(device.ui.getByLabelText('Password'), owner.password)
-    await device.user.click(device.ui.getByRole('button', { name: 'Sign in' }))
-    await openLibrary(device.user, device.ui)
-    await act(async () => {})
-    act(() => device.mediaSession.press('nexttrack'))
-    expect(device.audio.src).toBe(second.enclosureUrl)
-  })
-
-  // As `main.tsx` renders the app: while developing, React then runs every effect twice.
-  it('is offered, with the queue, though React connects the app to the player twice', async () => {
-    const { data } = backendWithShow()
-    const phone = new FakeDevice()
-    const before = await openShowOn(data, { device: phone })
-    data.goOffline()
-    await before.addToQueue(second.title)
-    before.unmount()
-
-    // Not yet saved, the queue is there from the start.
-    const device = await openShowOn(data, { device: phone, reactStrictMode: true })
-
-    // Told the same each time it was connected, before the podcast's details arrived and changed it.
-    expect(device.told[0]).toMatchObject([{ episode: { title: second.title, podcastTitle: null } }])
-    expect(device.told[1]).toEqual(device.told[0])
-    act(() => device.mediaSession.press('nexttrack'))
-    expect(device.audio.src).toBe(second.enclosureUrl)
   })
 })

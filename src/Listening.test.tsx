@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import type { DataApi } from './services'
-import { FakeAudio, fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge, fakeWebServices } from './test/fakes'
+import { fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { loadLength, playback, playTo } from './test/nativePlayback'
 import { chooseAction, openLibrary, saveOn, setIphoneVisibility } from './test/ui'
 
@@ -35,19 +35,6 @@ function backendWithShow() {
   const podcastId = data.seedPodcast(feedUrl, show)
   const [firstId, secondId] = data.ingest(podcastId, [first, second])
   return { data, podcastId, firstId, secondId }
-}
-
-/**
- * Opens TinCan signed in on a device, at the show's page. Each device gets its
- * own audio element and its own part of the page, so two can be open at once.
- */
-async function openShowOn(data: DataApi) {
-  const auth = fakeAuth(owner)
-  await auth.signIn(owner.email, owner.password)
-  const audio = new FakeAudio()
-  const container = document.body.appendChild(document.createElement('div'))
-  render(<App services={fakeWebServices({ auth, data, audio })} />, { container })
-  return { audio, ...(await atShow(container)) }
 }
 
 /** Opens TinCan signed in on an iPhone, at the show's page, over the stand-in native bridge. */
@@ -111,20 +98,6 @@ describe('resuming', () => {
     await device.user.click(within(device.miniPlayer()).getByRole('button', { name: new RegExp(first.title) }))
     expect(device.ui.getByRole('slider', { name: 'Seek' })).toHaveValue('600')
     expect(device.ui.getByText('10:00')).toBeInTheDocument()
-  })
-
-  it('keeps the saved position on a browser that ignores a seek before the file has loaded', async () => {
-    const { data, podcastId, firstId } = backendWithShow()
-    data.seedEpisodeState({ episodeId: firstId, podcastId, positionSeconds: 600, played: false })
-    const device = await openShowOn(data)
-    device.audio.ignoreEarlySeeks()
-
-    await device.tap(first.title)
-    await device.user.click(within(device.miniPlayer()).getByRole('button', { name: 'Pause' }))
-
-    expect(data.savedState(firstId)).toMatchObject({ positionSeconds: 600 })
-    act(() => device.audio.loadMetadata(2712))
-    expect(device.audio.currentTime).toBe(600)
   })
 
   it('starts a played episode from the beginning', async () => {

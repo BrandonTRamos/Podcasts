@@ -25,10 +25,9 @@ interface Kept {
 const SAID_INSTEAD = new Map([[SCREENS_RESTORED, 'screens restored as they were left']])
 
 /**
- * The iPhone app's playback log: at most `LOG_LINES` lines, as the web app's
- * (`createPlaybackLog`), with native code's lines among JavaScript's own.
- * Those say `native`, and were stamped, and their episode named, as they
- * happened.
+ * The iPhone app's playback log: at most `LOG_LINES` lines, with native
+ * code's lines among JavaScript's own. Those say `native`, and were stamped,
+ * and their episode named, as they happened.
  *
  * Native code keeps each of its lines until it is told that the line is
  * stored here. If the page ends before it can say so, it is given the line
@@ -139,9 +138,9 @@ function withoutPrivate(text: string): string {
 }
 
 /**
- * A line from before the log had native code's, when each was one text
- * (`createPlaybackLog`). What those builds put in one was not always checked
- * for addresses, so it is now. A stamp has no year: it is the latest that
+ * A line from before the log had native code's, when the web app's log was
+ * used and each line was one text. What those builds put in one was not
+ * always checked for addresses, so it is now. A stamp has no year: it is the latest that
  * hasn't yet to come.
  */
 function fromBefore(line: unknown): Line[] {

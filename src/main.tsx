@@ -1,13 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { amplifyServices } from './amplifyServices'
 import { App } from './App'
 import { configureAmplify, type Outputs } from './configureAmplify'
-import { browserDevice } from './device'
-import { createWebDownloads } from './downloads'
-import { browserMediaSession, claimPlaybackAudioSession } from './mediaSession'
-import { recordLastRun, recordPlayback } from './playbackLog'
-import { createWebPlayer } from './player'
 import { dismissSplash } from './splash'
 import './index.css'
 
@@ -21,8 +15,7 @@ const outputs = Object.values(
 
 const root = createRoot(document.getElementById('root')!)
 
-// The mode is checked here and not with IS_IPHONE_APP, which would leave native code's half in the web app's build.
-if (import.meta.env.MODE === 'iphone' && outputs) {
+if (outputs) {
   configureAmplify(outputs)
   // `npm run dev` is a look at the screens, over the stand-in native bridge (see lookAtTheScreens.ts).
   const services = import.meta.env.DEV
@@ -34,27 +27,6 @@ if (import.meta.env.MODE === 'iphone' && outputs) {
         <App services={services} />
       </StrictMode>,
     ),
-  )
-} else if (outputs) {
-  configureAmplify(outputs)
-  claimPlaybackAudioSession()
-  const audio = new Audio()
-  const device = browserDevice()
-  // Before this launch logs anything, as it reads the last line the run before left.
-  recordLastRun(device.playbackLog, device.storage)
-  recordPlayback(device.playbackLog, audio)
-  const backend = amplifyServices()
-  root.render(
-    <StrictMode>
-      <App
-        services={{
-          ...backend,
-          player: createWebPlayer(audio, browserMediaSession(device.playbackLog), device.playbackLog),
-          device,
-          downloads: createWebDownloads(device, backend.data),
-        }}
-      />
-    </StrictMode>,
   )
 } else {
   dismissSplash()

@@ -1,6 +1,6 @@
 import type { SkipSeconds } from './services'
 
-// What both clients' players go by: how soon they save and show things, and
+// What the player goes by: how soon it saves and shows things, and
 // the speed and skips, as chosen on this device.
 
 /** While playing, the position is saved no more often than this. Each save is a write to the backend. */

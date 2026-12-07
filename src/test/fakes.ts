@@ -1,10 +1,7 @@
 import {
-  type AudioElement,
   type AuthService,
-  type BrowserDevice,
   type DataApi,
   type Device,
-  type DeviceFiles,
   type DeviceStorage,
   type Category,
   type Chapter,
@@ -16,10 +13,7 @@ import {
   type EpisodeState,
   type EpisodeStateChange,
   type FeedError,
-  type Fetch,
-  type FileAppender,
   type InProgressEpisode,
-  type MediaSessionControls,
   type Observer,
   type Podcast,
   type PodcastPreview,
@@ -29,7 +23,6 @@ import {
   type QueuedEpisode,
   type QueueSnapshot,
   type SavedEpisodeState,
-  type ScreenHold,
   type Services,
   type SettledStaging,
   type SignInResult,
@@ -38,19 +31,13 @@ import {
   type SubscribeRequestState,
   type SubscribeStart,
   type User,
-  HAVE_ENOUGH_DATA,
-  HAVE_FUTURE_DATA,
-  HAVE_METADATA,
-  HAVE_NOTHING,
   LATEST_EPISODES_LIMIT,
   previewEpisodeId,
   previewPodcastId,
 } from '../services'
-import { createWebDownloads } from '../downloads'
 import { isInProgress, newestFirst } from '../episodes'
 import { assembleIphoneServices } from '../iphoneAssembly'
-import { createPlaybackLog, memoryText } from '../playbackLog'
-import { createWebPlayer } from '../player'
+import { memoryText } from '../playbackLog'
 import { wordMatcher } from '../../amplify/feeds/matchWords'
 import { FakeNativeBridge } from './fakeNativeBridge'
 
@@ -922,490 +909,6 @@ interface Listener<T> {
 
 export type FakeDataApi = ReturnType<typeof fakeDataApi>
 
-/**
- * Stands in for a plain `<audio>` element. Like the real one, setting `src`
- * starts a fresh load (back at `defaultPlaybackRate`), `play()` and
- * `pause()` fire `play` and `pause`, a failed load fires `error` without
- * pausing, and reaching the end fires `pause` then `ended`. Tests drive what the network, decoder and browser
- * would: `loadMetadata`, `progressTo`, `playToEnd`, `failToLoad`,
- * `refuseNextPlay`, `letGoOfData`. `readyState` follows them: nothing on a
- * fresh load, the metadata once it arrives, and enough to play on once
- * playback has moved.
- */
-export class FakeAudio extends EventTarget implements AudioElement {
-  #src = ''
-  #currentTime = 0
-  duration = NaN
-  playbackRate = 1
-  defaultPlaybackRate = 1
-  paused = true
-  ended = false
-  readyState = HAVE_NOTHING
-  preload: AudioElement['preload'] = 'auto'
-  #refuseNextPlay = false
-  #ignoresEarlySeeks = false
-  /** How many times a file has been loaded: each starts from nothing. */
-  loads = 0
-
-  get src() {
-    return this.#src
-  }
-
-  set src(url: string) {
-    this.#src = url
-    if (url) this.loads++
-    // As in a real element, a new load returns to the default rate.
-    this.playbackRate = this.defaultPlaybackRate
-    this.paused = true
-    this.ended = false
-    this.#currentTime = 0
-    this.duration = NaN
-    this.readyState = HAVE_NOTHING
-    this.dispatchEvent(new Event('emptied'))
-    this.dispatchEvent(new Event('durationchange'))
-    this.dispatchEvent(new Event('timeupdate'))
-  }
-
-  get currentTime() {
-    return this.#currentTime
-  }
-
-  set currentTime(seconds: number) {
-    this.ended = false
-    if (this.#ignoresEarlySeeks && !Number.isFinite(this.duration)) return
-    this.#currentTime = Number.isFinite(this.duration) ? Math.min(Math.max(seconds, 0), this.duration) : Math.max(seconds, 0)
-    this.dispatchEvent(new Event('timeupdate'))
-  }
-
-  play() {
-    if (this.#refuseNextPlay) {
-      this.#refuseNextPlay = false
-      return Promise.reject(new DOMException('Not allowed', 'NotAllowedError'))
-    }
-    if (!this.#src) return Promise.reject(new DOMException('No source', 'NotSupportedError'))
-    if (this.ended) {
-      // Playing an ended file starts it again from the beginning.
-      this.currentTime = 0
-    }
-    if (this.paused) {
-      this.paused = false
-      this.dispatchEvent(new Event('play'))
-    }
-    return Promise.resolve()
-  }
-
-  pause() {
-    if (this.paused) return
-    this.paused = true
-    this.dispatchEvent(new Event('pause'))
-  }
-
-  removeAttribute(name: string) {
-    if (name === 'src') this.#src = ''
-  }
-
-  /** Restarts loading: with no `src`, this unloads and stops any download. */
-  load() {
-    this.src = this.#src
-  }
-
-  /** Like some browsers, ignores a seek made before the file's metadata has loaded. */
-  ignoreEarlySeeks() {
-    this.#ignoresEarlySeeks = true
-  }
-
-  /** The browser refuses the next `play()`, as iOS does outside a user gesture. */
-  refuseNextPlay() {
-    this.#refuseNextPlay = true
-  }
-
-  /** Enough of the file has loaded to play on from where it is. */
-  canPlay() {
-    this.readyState = Math.max(this.readyState, HAVE_FUTURE_DATA)
-    this.dispatchEvent(new Event('canplay'))
-  }
-
-  /** The file's metadata arrives: its real length is now known. */
-  loadMetadata(durationSeconds: number) {
-    this.duration = durationSeconds
-    this.readyState = Math.max(this.readyState, HAVE_METADATA)
-    this.dispatchEvent(new Event('durationchange'))
-    this.dispatchEvent(new Event('loadedmetadata'))
-  }
-
-  /** Playback has reached this point, so the element holds enough of the file to play on. */
-  progressTo(seconds: number) {
-    this.#currentTime = seconds
-    this.readyState = HAVE_ENOUGH_DATA
-    this.dispatchEvent(new Event('timeupdate'))
-  }
-
-  /**
-   * The element lets go of the file's data, keeping only its metadata, as
-   * iOS does with a file left paused in the background.
-   */
-  letGoOfData() {
-    this.readyState = Math.min(this.readyState, HAVE_METADATA)
-  }
-
-  /** Playback reaches the end of the file, whose metadata must have loaded. */
-  playToEnd() {
-    this.#currentTime = this.duration
-    this.dispatchEvent(new Event('timeupdate'))
-    this.paused = true
-    this.ended = true
-    this.dispatchEvent(new Event('pause'))
-    this.dispatchEvent(new Event('ended'))
-  }
-
-  /** The publisher's file can't be fetched or decoded. */
-  failToLoad() {
-    this.dispatchEvent(new Event('error'))
-  }
-}
-
-type ActionHandler = (details: MediaSessionActionDetails) => void
-
-/**
- * Stands in for the OS media controls behind `navigator.mediaSession`: the
- * lock screen, notification centre, headphone and Bluetooth buttons. Shows
- * what the app last told it; `press` and `scrubTo` act as the listener would.
- */
-export class FakeMediaSession implements MediaSessionControls {
-  metadata: MediaMetadataInit | null = null
-  playbackState: MediaSessionPlaybackState = 'none'
-  positionState: MediaPositionState | null = null
-  /** How many times the OS has been told the position. */
-  positionUpdates = 0
-  #handlers = new Map<MediaSessionAction, ActionHandler>()
-
-  setMetadata(metadata: MediaMetadataInit | null) {
-    this.metadata = metadata
-  }
-
-  setPlaybackState(state: MediaSessionPlaybackState) {
-    this.playbackState = state
-  }
-
-  setPositionState(state: MediaPositionState | null) {
-    this.positionUpdates++
-    if (state) {
-      // The real API throws on a position past the end, or a rate of zero.
-      const { duration = NaN, position = 0, playbackRate = 1 } = state
-      if (!(duration >= 0) || position < 0 || position > duration || playbackRate === 0) {
-        throw new TypeError(`Invalid position state ${JSON.stringify(state)}`)
-      }
-    }
-    this.positionState = state
-  }
-
-  setActionHandler(action: MediaSessionAction, handler: ActionHandler | null) {
-    if (handler) this.#handlers.set(action, handler)
-    else this.#handlers.delete(action)
-  }
-
-  /** The controls the OS offers: those the app handles. */
-  actions(): MediaSessionAction[] {
-    return [...this.#handlers.keys()]
-  }
-
-  /** The listener presses a control: on the lock screen, or a headphone or Bluetooth button. */
-  press(action: 'play' | 'pause' | 'seekbackward' | 'seekforward' | 'nexttrack') {
-    this.#call({ action })
-  }
-
-  /** The listener drags the lock screen's scrubber here. */
-  scrubTo(seconds: number) {
-    this.#call({ action: 'seekto', seekTime: seconds })
-  }
-
-  #call(details: MediaSessionActionDetails) {
-    const handler = this.#handlers.get(details.action)
-    if (!handler) throw new Error(`No handler for media session action "${details.action}"`)
-    handler(details)
-  }
-}
-
-/**
- * Stands in for the Origin Private File System: files held in memory, which
- * outlive any one launch of the app as long as the same instance is passed
- * in. Writes land at once and durably, so a file being downloaded shows what
- * has arrived, and `killApp` keeps it. Like the real one, a write takes over
- * the chunk's buffer, leaving the chunk empty.
- */
-export class FakeDeviceFiles implements DeviceFiles {
-  #files = new Map<string, Uint8Array>()
-  #urls = new Map<string, string>()
-  #nextUrl = 1
-  #outOfSpace = false
-  #failNextRename = false
-  /** Deletions waiting to happen, while `holdRemovals` holds them; null when they happen at once. */
-  #heldRemovals: (() => void)[] | null = null
-  /** Bumped when the app is killed: files it had open can no longer be written by it. */
-  #launch = 0
-
-  async list() {
-    return [...this.#files.keys()]
-  }
-
-  async size(name: string) {
-    return this.#files.get(name)?.length ?? null
-  }
-
-  async openForAppend(name: string, { fresh = false }: { fresh?: boolean } = {}): Promise<FileAppender> {
-    if (fresh || !this.#files.has(name)) this.#files.set(name, new Uint8Array())
-    let open = true
-    let broken = false
-    const launch = this.#launch
-    return {
-      write: async (chunk) => {
-        if (!open || broken || launch !== this.#launch) throw new TypeError('The file is closed')
-        if (this.#outOfSpace) {
-          broken = true
-          throw new DOMException('No space left', 'QuotaExceededError')
-        }
-        const before = this.#files.get(name) ?? new Uint8Array()
-        const after = new Uint8Array(before.length + chunk.length)
-        after.set(before)
-        after.set(chunk, before.length)
-        this.#files.set(name, after)
-        if (chunk.byteOffset === 0 && chunk.byteLength === chunk.buffer.byteLength) {
-          structuredClone(chunk.buffer, { transfer: [chunk.buffer as ArrayBuffer] })
-        }
-      },
-      // As with a real writable stream, one that failed a write fails to close too.
-      close: async () => {
-        open = false
-        if (broken) throw new TypeError('The file failed to write')
-      },
-    }
-  }
-
-  async rename(from: string, to: string) {
-    if (this.#failNextRename) {
-      this.#failNextRename = false
-      // As Safari's `move` did when given a name alone.
-      throw new DOMException("Argument 1 ('destination') to FileSystemHandle.move must be an instance of FileSystemHandle", 'TypeError')
-    }
-    const bytes = this.#files.get(from)
-    if (!bytes) throw new DOMException(`No file ${from}`, 'NotFoundError')
-    this.#files.delete(from)
-    this.#files.set(to, bytes)
-  }
-
-  async playbackUrl(name: string) {
-    if (!this.#files.has(name)) return null
-    const url = `blob:https://tincan.example/${this.#nextUrl++}`
-    this.#urls.set(url, name)
-    return url
-  }
-
-  async remove(name: string) {
-    if (this.#heldRemovals) await new Promise<void>((resolve) => this.#heldRemovals!.push(resolve))
-    this.#files.delete(name)
-  }
-
-  /** Deletions wait, as on a slow disk, until `releaseRemovals`. */
-  holdRemovals() {
-    this.#heldRemovals ??= []
-  }
-
-  /** Lets held deletions go ahead, and later ones happen at once. */
-  releaseRemovals() {
-    const held = this.#heldRemovals ?? []
-    this.#heldRemovals = null
-    held.forEach((resolve) => resolve())
-  }
-
-  /** The bytes a playback URL plays, or undefined if it is not one or its file has gone. */
-  contentsAt(url: string): Uint8Array | undefined {
-    const name = this.#urls.get(url)
-    return name === undefined ? undefined : this.#files.get(name)
-  }
-
-  /** The bytes of the one file stored, complete or not; undefined when there is none. Throws if there are several. */
-  onlyFile(): Uint8Array | undefined {
-    if (this.#files.size > 1) throw new Error(`${this.#files.size} files are stored, not one`)
-    return [...this.#files.values()][0]
-  }
-
-  /** How many files are stored, complete or not. */
-  count() {
-    return this.#files.size
-  }
-
-  /** The OS clears every stored file to free space, as iOS may while the app is closed. */
-  evictAll() {
-    this.#files.clear()
-  }
-
-  /** The app is killed: what it stored stays, and files it had open take no more from it. */
-  killApp() {
-    this.#launch++
-  }
-
-  /** The next rename fails, leaving the file under its old name. */
-  failNextRename() {
-    this.#failNextRename = true
-  }
-
-  /** Every later write fails as the device has no room left. */
-  runOutOfSpace() {
-    this.#outOfSpace = true
-  }
-}
-
-interface HostedFile {
-  bytes: Uint8Array
-  /** The host sends CORS headers, so a web page may read the file. */
-  cors: boolean
-  /** The host answers range requests with part of the file. */
-  ranges: boolean
-  /** The host stops sending, cleanly, after this many bytes of the file, though it said it would send all. */
-  endsAt: number | null
-}
-
-/**
- * Stands in for the network and the publishers' hosts on it, as `fetch` sees
- * them. Hosts answer like real ones: a 206 with the rest of the file for a
- * range request, a 200 for the whole of it, and, when the host sends no CORS
- * headers, a network error for any read the page could see (an opaque
- * `no-cors` answer still arrives). A cross-origin page can't read
- * `Content-Range`, so none is sent; `Content-Length` it can.
- *
- * Files arrive in `chunkSize` pieces, as fast as they are read, unless
- * `throttle` holds them back to be let through by `deliver`.
- */
-export class FakeNetwork {
-  chunkSize = 100
-  #files = new Map<string, HostedFile>()
-  #refused = new Set<string>()
-  #offline = false
-  #throttled = false
-  /** Bytes that may yet be sent while throttled. */
-  #allowance = 0
-  #waiting = new Set<() => void>()
-  #open = new Set<ReadableStreamDefaultController<Uint8Array>>()
-  /** Responses to an app that has been killed: nothing more arrives for them, and nothing tells them. */
-  #frozen = new WeakSet<ReadableStreamDefaultController<Uint8Array>>()
-  /** Every request made, oldest first, with its Range header if it had one. */
-  readonly requests: { url: string; range: string | null; mode: 'cors' | 'no-cors' }[] = []
-
-  /** Puts an audio file on a host. */
-  host(url: string, bytes: Uint8Array, { cors = true, ranges = true }: { cors?: boolean; ranges?: boolean } = {}) {
-    this.#files.set(url, { bytes, cors, ranges, endsAt: null })
-  }
-
-  /** The host refuses every later request for the file, as S3 does once a link has stopped working. */
-  refuse(url: string) {
-    this.#refused.add(url)
-  }
-
-  /** The host stops part way through the file the next time it sends it, closing the response as if it had all been sent. */
-  endEarly(url: string, atByte: number) {
-    this.#files.get(url)!.endsAt = atByte
-  }
-
-  /** Files stop arriving until `deliver` lets bytes through. */
-  throttle() {
-    this.#throttled = true
-  }
-
-  /** Lets this many more bytes arrive, across every response. */
-  deliver(bytes: number) {
-    this.#allowance += bytes
-    this.#wake()
-  }
-
-  /** Files arrive as fast as they are read again. */
-  unthrottle() {
-    this.#throttled = false
-    this.#wake()
-  }
-
-  /** The connection drops: responses still arriving fail, and so does every request until `reconnect`. */
-  dropConnection() {
-    this.#offline = true
-    for (const controller of this.#open) controller.error(new TypeError('network error'))
-    this.#open.clear()
-    this.#wake()
-  }
-
-  reconnect() {
-    this.#offline = false
-  }
-
-  /** The app is killed: responses still arriving for it stop dead. */
-  forgetOpenResponses() {
-    for (const controller of this.#open) this.#frozen.add(controller)
-    this.#open.clear()
-  }
-
-  readonly fetch: Fetch = async (url, init = {}) => {
-    const range = init.headers?.Range ?? null
-    const mode = init.mode ?? 'cors'
-    this.requests.push({ url, range, mode })
-    if (this.#offline) throw new TypeError('Failed to fetch')
-    const file = this.#files.get(url)
-    if (mode === 'no-cors') return new Response(null)
-    if (!file) return new Response(null, { status: 404 })
-    if (!file.cors) throw new TypeError('Failed to fetch')
-    if (this.#refused.has(url)) return new Response(null, { status: 403 })
-    const from = range && file.ranges ? Number(/^bytes=(\d+)-$/.exec(range)![1]) : 0
-    if (from >= file.bytes.length && from > 0) return new Response(null, { status: 416 })
-    const end = file.endsAt ?? file.bytes.length
-    file.endsAt = null
-    const body = this.#stream(file.bytes.subarray(from, Math.max(end, from)), init.signal)
-    return new Response(body, {
-      status: from > 0 ? 206 : 200,
-      headers: { 'Content-Length': String(file.bytes.length - from), 'Content-Type': 'audio/mpeg' },
-    })
-  }
-
-  #stream(bytes: Uint8Array, signal: AbortSignal | undefined) {
-    let sent = 0
-    let controller: ReadableStreamDefaultController<Uint8Array>
-    return new ReadableStream<Uint8Array>({
-      start: (c) => {
-        controller = c
-        this.#open.add(c)
-        signal?.addEventListener('abort', () => {
-          this.#open.delete(c)
-          c.error(new DOMException('Aborted', 'AbortError'))
-        })
-      },
-      pull: async (c) => {
-        while (this.#throttled && this.#allowance === 0 && this.#open.has(c)) {
-          await new Promise<void>((resolve) => this.#waiting.add(resolve))
-        }
-        if (this.#frozen.has(c)) return new Promise<void>(() => {})
-        if (!this.#open.has(c)) return
-        if (sent >= bytes.length) {
-          this.#open.delete(c)
-          c.close()
-          return
-        }
-        let size = Math.min(this.chunkSize, bytes.length - sent)
-        if (this.#throttled) {
-          size = Math.min(size, this.#allowance)
-          this.#allowance -= size
-        }
-        c.enqueue(bytes.slice(sent, sent + size))
-        sent += size
-      },
-      cancel: () => {
-        this.#open.delete(controller)
-      },
-    })
-  }
-
-  #wake() {
-    const waiting = [...this.#waiting]
-    this.#waiting.clear()
-    waiting.forEach((resolve) => resolve())
-  }
-}
-
 /** Stands in for the browser's `localStorage`, one per device: records held in memory. */
 export class FakeDeviceStorage implements DeviceStorage {
   /** There is no room for anything more. */
@@ -1431,22 +934,15 @@ export class FakeDeviceStorage implements DeviceStorage {
 }
 
 /**
- * Stands in for the device: its file storage and small records, the network,
- * the screen's wake lock and the browser's storage persistence. Rendering a
- * fresh `<App>` with new services over the same instance is a relaunch on the
- * same device: files and records stay.
+ * Stands in for the device: its small records, the network as the browser
+ * judges it, and where the playback log is kept. Rendering a fresh `<App>`
+ * with new services over the same instance is a relaunch on the same device:
+ * records stay.
  */
-export class FakeDevice implements BrowserDevice {
-  readonly files = new FakeDeviceFiles()
+export class FakeDevice implements Omit<Device, 'playbackLog'> {
   readonly storage = new FakeDeviceStorage()
-  /** What the playback log keeps between launches, whichever client's it is. */
+  /** What the playback log keeps between launches. */
   readonly logText = memoryText()
-  readonly playbackLog = createPlaybackLog(this.logText)
-  readonly network = new FakeNetwork()
-  readonly fetch: Fetch = (url, init) => this.network.fetch(url, init)
-  /** How many times the app asked for persistent storage. */
-  persistRequests = 0
-  #holds = new Set<{ released: boolean }>()
   #online = true
   #connectivityListeners = new Set<() => void>()
 
@@ -1457,86 +953,16 @@ export class FakeDevice implements BrowserDevice {
     return () => void this.#connectivityListeners.delete(listener)
   }
 
-  /** The device loses its network, as in airplane mode: the browser says so, and its fetches fail. */
+  /** The device loses its network, as in airplane mode: the browser says so. */
   goOffline() {
     this.#online = false
-    this.network.dropConnection()
     this.#connectivityListeners.forEach((listener) => listener())
   }
 
   /** The network comes back. */
   goOnline() {
     this.#online = true
-    this.network.reconnect()
     this.#connectivityListeners.forEach((listener) => listener())
-  }
-
-  async keepScreenOn(): Promise<ScreenHold> {
-    const hold = {
-      released: false,
-      release: async () => {
-        hold.released = true
-        this.#holds.delete(hold)
-      },
-    }
-    this.#holds.add(hold)
-    return hold
-  }
-
-  async persistStorage() {
-    this.persistRequests++
-    return true
-  }
-
-  /** Whether anything is keeping the screen on. */
-  screenKeptOn() {
-    return this.#holds.size > 0
-  }
-
-  /**
-   * The OS kills the app, as iOS may while the phone is locked: its
-   * downloads stop dead, with no chance to finish writing or close anything.
-   * Unmount it and launch again with this device to come back.
-   */
-  killApp() {
-    this.network.forgetOpenResponses()
-    this.files.killApp()
-    this.dropScreenHolds()
-  }
-
-  /** The system drops every hold on the screen, as it does when the app is hidden. */
-  dropScreenHolds() {
-    for (const hold of this.#holds) hold.released = true
-    this.#holds.clear()
-  }
-}
-
-/**
- * The web app's services, assembled over fakes as `main.tsx` does over the
- * real ones: its own player, on a fake audio element and fake OS media
- * controls, and its own downloads, on a fake device. Pass in whichever fakes
- * the test drives or looks at; it gets new ones of the rest. The services
- * last one launch: build them again for a relaunch.
- */
-export function fakeWebServices({
-  auth,
-  data,
-  audio = new FakeAudio(),
-  mediaSession = new FakeMediaSession(),
-  device = new FakeDevice(),
-}: {
-  auth: AuthService
-  data: DataApi
-  audio?: AudioElement
-  mediaSession?: MediaSessionControls
-  device?: BrowserDevice
-}): Services {
-  return {
-    auth,
-    data,
-    player: createWebPlayer(audio, mediaSession, device.playbackLog),
-    device,
-    downloads: createWebDownloads(device, data),
   }
 }
 
