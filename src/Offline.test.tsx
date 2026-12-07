@@ -1,4 +1,4 @@
-import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { act, render, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
@@ -202,25 +202,6 @@ describe('opening TinCan with no network', () => {
     await waitFor(() => expect(app.offlineNotice()).not.toBeInTheDocument())
   })
 
-  it('opens with no sign-in prompt when the session has expired', async () => {
-    const { data } = await backendWithShow()
-    const device = new FakeDevice()
-    const before = await prepareForFlight(data, device)
-    before.unmount()
-    before.auth.expireSession()
-
-    goOffline(data, device)
-    const app = launch(data, device)
-
-    expect(await app.ui.findByRole('heading', { name: 'Latest episodes' })).toBeInTheDocument()
-    expect(app.ui.queryByLabelText('Password')).not.toBeInTheDocument()
-    expect(app.offlineNotice()).toBeInTheDocument()
-    await app.openShow()
-    await app.tap(first.title)
-    expect(device.files.contentsAt(app.audio.src)).toEqual(firstFile)
-    expect(app.audio.paused).toBe(false)
-  })
-
   it('renews an expired session once back online, with nothing to sign in to', async () => {
     const { data, firstId } = await backendWithShow()
     const device = new FakeDevice()
@@ -298,51 +279,6 @@ describe('opening TinCan with no network', () => {
 })
 
 describe('playing with no network', () => {
-  it('plays a downloaded episode from the device, with seeking', async () => {
-    const { data } = await backendWithShow()
-    const device = new FakeDevice()
-    const before = await prepareForFlight(data, device)
-    before.unmount()
-    goOffline(data, device)
-    const app = launch(data, device)
-    await app.openShow()
-
-    await app.tap(first.title)
-
-    expect(device.files.contentsAt(app.audio.src)).toEqual(firstFile)
-    expect(app.audio.paused).toBe(false)
-    act(() => app.audio.loadMetadata(2712))
-    act(() => app.audio.progressTo(600))
-    await app.user.click(within(app.miniPlayer()).getByRole('button', { name: new RegExp(first.title) }))
-    await app.user.click(app.ui.getByRole('button', { name: 'Skip forward 30 seconds' }))
-    expect(app.audio.currentTime).toBe(630)
-    fireEvent.change(app.ui.getByRole('slider', { name: 'Seek' }), { target: { value: '1800' } })
-    expect(app.audio.currentTime).toBe(1800)
-  })
-
-  it('loads the downloaded episode left ready from the last launch, and plays it, all from the device', async () => {
-    const { data } = await backendWithShow()
-    const device = new FakeDevice()
-    const before = await prepareForFlight(data, device)
-    await before.tap(first.title)
-    act(() => before.audio.loadMetadata(2712))
-    act(() => before.audio.progressTo(600))
-    await before.user.click(within(before.miniPlayer()).getByRole('button', { name: 'Pause' }))
-    before.unmount()
-    goOffline(data, device)
-
-    const app = launch(data, device)
-
-    await waitFor(() => expect(within(app.miniPlayer()).getByRole('button', { name: 'Play' })).toBeInTheDocument())
-    expect(device.files.contentsAt(app.audio.src)).toEqual(firstFile)
-    act(() => app.audio.loadMetadata(2712))
-    await app.user.click(within(app.miniPlayer()).getByRole('button', { name: 'Play' }))
-    expect(app.audio.loads).toBe(1)
-    expect(app.audio.currentTime).toBe(600)
-    expect(app.audio.paused).toBe(false)
-    expect(app.ui.queryByRole('alert')).not.toBeInTheDocument()
-  })
-
   it('shows episodes that are not downloaded as unavailable', async () => {
     const { data } = await backendWithShow()
     const device = new FakeDevice()

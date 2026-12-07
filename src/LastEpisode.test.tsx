@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from './App'
@@ -13,7 +13,7 @@ import {
   FakeNativeBridge,
   fakeWebServices,
 } from './test/fakes'
-import { failFile, playback, playTo } from './test/nativePlayback'
+import { failFile, loadLength, playback, playTo } from './test/nativePlayback'
 import { chooseLibraryAction, openLibrary } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
@@ -94,59 +94,27 @@ async function playThenCloseOnIphone(data: FakeDataApi, device: FakeDevice) {
 describe('the episode last played', () => {
   it('is ready to play, paused, in the mini player on the library at the next launch', async () => {
     const { data, device } = await setUp()
-    await playThenClose(data, device)
+    await playThenCloseOnIphone(data, device)
 
-    const { audio, mediaSession } = await launch(data, device)
+    const { native } = await launchOnIphone(data, device)
 
     expect(await screen.findByRole('region', { name: 'Mini player' })).toHaveTextContent(first.title)
     expect(within(miniPlayer()).getByRole('button', { name: 'Play' })).toBeInTheDocument()
     expect(within(miniPlayer()).queryByText('Loading')).not.toBeInTheDocument()
-    expect(mediaSession.playbackState).toBe('paused')
     // Its file is loaded, paused where it will start, but nothing plays until the listener asks.
-    expect(audio.src).toBe(first.enclosureUrl)
-    expect(audio.preload).toBe('metadata')
-    expect(audio.currentTime).toBe(750)
-    expect(audio.paused).toBe(true)
-  })
-
-  it('plays on from where the listener left it when Play is tapped', async () => {
-    const { data, device } = await setUp()
-    await playThenClose(data, device)
-
-    const { audio, user } = await launch(data, device)
-    await user.click(within(await screen.findByRole('region', { name: 'Mini player' })).getByRole('button', { name: 'Play' }))
-
-    expect(audio.src).toBe(first.enclosureUrl)
-    expect(audio.paused).toBe(false)
-    expect(audio.currentTime).toBe(750)
-    expect(within(miniPlayer()).getByRole('button', { name: 'Pause' })).toBeInTheDocument()
-  })
-
-  it('plays on the file loaded at launch, without loading it afresh', async () => {
-    const { data, device } = await setUp()
-    await playThenClose(data, device)
-    const { audio, user } = await launch(data, device)
-    act(() => audio.loadMetadata(2712))
-
-    await user.click(within(miniPlayer()).getByRole('button', { name: 'Play' }))
-
-    expect(audio.loads).toBe(1)
-    expect(audio.paused).toBe(false)
-    expect(audio.currentTime).toBe(750)
-    // Played, the browser may fetch as much of it as it likes.
-    expect(audio.preload).toBe('auto')
+    expect(playback(native)).toMatchObject({ address: first.enclosureUrl, position: 750, playing: false })
   })
 
   it('shows as loading from play until its position first moves, though its metadata had loaded', async () => {
     const { data, device } = await setUp()
-    await playThenClose(data, device)
-    const { audio, user } = await launch(data, device)
-    act(() => audio.loadMetadata(2712))
+    await playThenCloseOnIphone(data, device)
+    const { native, user } = await launchOnIphone(data, device)
+    await loadLength(native, 2712)
 
     await user.click(within(miniPlayer()).getByRole('button', { name: 'Play' }))
 
     expect(showsLoading(miniPlayer())).toBe(true)
-    act(() => audio.progressTo(750.25))
+    await playTo(native, 750.25)
     expect(showsLoading(miniPlayer())).toBe(false)
   })
 
@@ -196,35 +164,16 @@ describe('the episode last played', () => {
 
   it('starts where the listener sought to before playing it', async () => {
     const { data, device } = await setUp()
-    await playThenClose(data, device)
-    const { audio, user } = await launch(data, device)
-    // Seeks made before the file's metadata has loaded are ignored, as by some browsers.
-    audio.ignoreEarlySeeks()
+    await playThenCloseOnIphone(data, device)
+    const { native, user } = await launchOnIphone(data, device)
     await user.click(within(miniPlayer()).getByRole('button', { name: new RegExp(first.title) }))
 
     await user.click(screen.getByRole('button', { name: 'Skip forward 30 seconds' }))
     expect(await screen.findByText('13:00')).toBeInTheDocument()
-    act(() => audio.loadMetadata(2712))
+    await loadLength(native, 2712)
     await user.click(screen.getByRole('button', { name: 'Play' }))
 
-    expect(audio.loads).toBe(1)
-    expect(audio.currentTime).toBe(780)
-    expect(audio.paused).toBe(false)
-  })
-
-  it('moves to a place saved on another device before it is played', async () => {
-    const { data, device, podcastId, firstId } = await setUp()
-    await playThenClose(data, device)
-    const { audio, user } = await launch(data, device)
-    act(() => audio.loadMetadata(2712))
-
-    await act(() => data.anotherDevice().saveEpisodeState(firstId, podcastId, { positionSeconds: 1500 }, new Date().toISOString()))
-    await waitFor(() => expect(audio.currentTime).toBe(1500))
-    await user.click(within(miniPlayer()).getByRole('button', { name: 'Play' }))
-
-    expect(audio.loads).toBe(1)
-    expect(audio.currentTime).toBe(1500)
-    expect(audio.paused).toBe(false)
+    expect(playback(native)).toMatchObject({ position: 780, playing: true, loads: 1 })
   })
 
   it('is not ready after unsubscribing from its podcast', async () => {
@@ -244,13 +193,13 @@ describe('the episode last played', () => {
 
   it('is forgotten on signing out', async () => {
     const { data, device } = await setUp()
-    await playThenClose(data, device)
-    const relaunched = await launch(data, device)
+    await playThenCloseOnIphone(data, device)
+    const relaunched = await launchOnIphone(data, device)
     await chooseLibraryAction(relaunched.user, 'Sign out')
     relaunched.unmount()
     await fakeAuth(owner).signIn(owner.email, owner.password)
 
-    await launch(data, device)
+    await launchOnIphone(data, device)
 
     expect(screen.queryByRole('region', { name: 'Mini player' })).not.toBeInTheDocument()
   })

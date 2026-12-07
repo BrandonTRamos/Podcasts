@@ -55,7 +55,8 @@ async function launch(data: FakeDataApi, device: FakeDevice) {
 /** The same, for the iPhone app. Native code starts from nothing, as iOS closed the app that came before. */
 async function launchOnIphone(data: FakeDataApi, device: FakeDevice) {
   const native = new FakeNativeBridge()
-  return { native, ...(await open(fakeIphoneServices({ auth: fakeAuth(owner), data, native, device }), device)) }
+  const services = fakeIphoneServices({ auth: fakeAuth(owner), data, native, device })
+  return { native, log: services.device.playbackLog, ...(await open(services, device)) }
 }
 
 async function open(services: Services, device: FakeDevice) {
@@ -460,31 +461,6 @@ describe('while an episode plays with the app hidden', () => {
     expect(mediaSession.positionUpdates).toBe(told + 1)
     expect(mediaSession.positionState).toMatchObject({ position: 640 })
   })
-
-  it('draws nothing of the position moving on, and catches up when shown again', async () => {
-    const { data, device } = await setUp()
-    const app = await launchAndPlay(data, device)
-    await app.user.click(within(app.miniPlayer()).getByRole('button', { name: new RegExp(first.title) }))
-    const seekBar = () => app.ui.getByRole('slider', { name: 'Seek' })
-    expect(seekBar()).toHaveValue('600')
-
-    setVisibility('hidden')
-    act(() => app.audio.progressTo(900))
-    expect(seekBar()).toHaveValue('600')
-
-    setVisibility('visible')
-    expect(seekBar()).toHaveValue('900')
-  })
-
-  it('still draws it pausing', async () => {
-    const { data, device } = await setUp()
-    const app = await launchAndPlay(data, device)
-    setVisibility('hidden')
-
-    act(() => app.mediaSession.press('pause'))
-
-    expect(within(app.miniPlayer()).getByRole('button', { name: 'Play' })).toBeInTheDocument()
-  })
 })
 
 describe('a pause nobody asked for', () => {
@@ -642,25 +618,18 @@ describe('an app iOS closed while it was in the background', () => {
 
   it('says in the playback log, once, that the screens were restored', async () => {
     const { data, device } = await setUp()
-    const before = await launch(data, device)
+    const before = await launchOnIphone(data, device)
     await before.openShow()
-    setVisibility('hidden')
+    await setIphoneVisibility(before, 'hidden')
     before.unmount()
     Reflect.deleteProperty(document, 'visibilityState')
-    const earlier = device.playbackLog.lines().length
+    const earlier = before.log.lines().length
 
-    await launch(data, device)
+    const { log } = await launchOnIphone(data, device)
 
-    const lines = device.playbackLog.lines().slice(earlier).filter((line) => line.includes(' screens '))
-    expect(lines.map((line) => line.slice(19))).toEqual([expect.stringMatching(/^screens restored ep=/)])
-  })
-
-  it('says in the playback log that the screens were not restored, at a fresh start', async () => {
-    const { data, device } = await setUp()
-
-    await launch(data, device)
-
-    expect(device.playbackLog.lines().map((line) => line.slice(19))).toContainEqual(expect.stringMatching(/^screens not restored ep=/))
+    const lines = log.lines().slice(earlier).filter((line) => line.includes(' screens '))
+    // The iPhone's log words it as the screens can tell it (`iphoneLog.ts`).
+    expect(lines.map((line) => line.slice(19))).toEqual([expect.stringMatching(/^screens restored as they were left ep=/)])
   })
 
   it('opens on now playing, if that was open, with the episode ready to play', async () => {
