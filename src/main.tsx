@@ -35,10 +35,14 @@ if (import.meta.env.PROD && !IS_IPHONE_APP && 'serviceWorker' in navigator) {
 // The mode is checked here and not with IS_IPHONE_APP, which would leave native code's half in the web app's build.
 if (import.meta.env.MODE === 'iphone' && outputs) {
   configureAmplify(outputs)
-  void import('./iphoneServices').then(({ iphoneServices }) =>
+  // `npm run dev` is a look at the screens, over the stand-in native bridge (see lookAtTheScreens.ts).
+  const services = import.meta.env.DEV
+    ? import('./lookAtTheScreens').then(({ lookAtTheScreens }) => lookAtTheScreens())
+    : import('./iphoneServices').then(({ iphoneServices }) => iphoneServices())
+  void services.then((services) =>
     root.render(
       <StrictMode>
-        <App services={iphoneServices()} />
+        <App services={services} />
       </StrictMode>,
     ),
   )

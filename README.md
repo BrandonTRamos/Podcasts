@@ -48,13 +48,22 @@ The password needs at least 8 characters with upper case, lower case, a number a
 
 ## Run the app locally
 
-With the sandbox deployed:
+A look at the iPhone app's screens in a desktop browser, so a change to a screen or a style can be seen without a build on the phone. With the sandbox deployed:
 
 ```sh
 npm run dev
 ```
 
-Open the printed URL and sign in.
+Open the printed URL and sign in with an account in the sandbox's user pool ("Create the owner's account", above). Every signed-in account sees the same library.
+
+The page is the iPhone app's (`vite --mode iphone`), put together as the iPhone app is, with the real sign-in and data against the sandbox, but over the stand-in native bridge that the tests use (`src/lookAtTheScreens.ts`, over `src/test/fakeNativeBridge.ts`). So what it can't do:
+
+- **Play**: pressing play shows the player's screens, and nothing is heard. Now playing stays loading, at 0:00.
+- **Download**: nothing is fetched or kept. A download asked for stays in progress until it is cancelled.
+- **Stay signed in through a reload**: the stand-in keychain is in memory. Sign in again.
+- **Anything else native code does**: the lock screen, interruptions, the playback log's native lines.
+
+None of it is in a build: `scripts/iphone/clientBuilds.test.ts` fails if the dev entry or a stand-in is in the iPhone app's.
 
 ## Checks
 
