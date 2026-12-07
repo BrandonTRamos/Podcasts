@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
  */
 const MARKER = 'deployed-commit.txt'
 /** Production's configuration, as the backend deploy wrote it. Public: it names no secret. */
-const OUTPUTS = 'amplify_outputs.json'
+export const OUTPUTS = 'amplify_outputs.json'
 
 /**
  * Everything in this repo that a deploy makes the backend from: its own code,

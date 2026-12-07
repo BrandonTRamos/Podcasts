@@ -11,10 +11,9 @@
 // deployed.ts). It needs a checkout with its history.
 import { existsSync, writeFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { outputsOfThisCommit, productionOutputs, requireHistory } from './deployed.ts'
+import { OUTPUTS, outputsOfThisCommit, productionOutputs, requireHistory } from './deployed.ts'
 
 const SITE = 'https://main.d1s9jkcv1hp6j9.amplifyapp.com'
-const OUTPUTS = 'amplify_outputs.json'
 /** A deploy runs the checks, then the backend, then publishes. */
 const WAIT_MS = 40 * 60_000
 const RETRY_MS = 30_000

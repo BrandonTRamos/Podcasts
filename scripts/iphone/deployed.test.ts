@@ -1,10 +1,10 @@
-import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { build } from 'esbuild'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { publish } from '../amplifyFrontend.ts'
+import { runFrontendPhase } from '../amplifyFrontend.ts'
+import { git } from '../testGit.ts'
 import { BACKEND_INPUTS, outputsOfThisCommit, productionOutputs } from './deployed.ts'
 
 // Whether what the live site publishes shows that production is this commit,
@@ -15,16 +15,12 @@ import { BACKEND_INPUTS, outputsOfThisCommit, productionOutputs } from './deploy
 let repo: string
 beforeEach(() => {
   repo = mkdtempSync(join(tmpdir(), 'tincan-deployed-'))
-  git('init', '-q')
+  git(repo, 'init', '-q')
   mkdirSync(join(repo, 'site'))
   copyFileSync('site/index.html', join(repo, 'site/index.html'))
 })
 afterEach(() => rmSync(repo, { recursive: true, force: true }))
 
-function git(...args: string[]): string {
-  const settings = ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false']
-  return execFileSync('git', [...settings, ...args], { cwd: repo, encoding: 'utf8', stdio: 'pipe' }).trim()
-}
 
 function write(path: string, text: string) {
   mkdirSync(dirname(join(repo, path)), { recursive: true })
@@ -34,9 +30,9 @@ function write(path: string, text: string) {
 /** Commits these files, and gives back the commit. */
 function commit(files: Record<string, string>): string {
   for (const [path, text] of Object.entries(files)) write(path, text)
-  git('add', '-A')
-  git('commit', '-qm', Object.keys(files).join(' '))
-  return git('rev-parse', 'HEAD')
+  git(repo, 'add', '-A')
+  git(repo, 'commit', '-qm', Object.keys(files).join(' '))
+  return git(repo, 'rev-parse', 'HEAD')
 }
 
 /** amplify_outputs.json for a backend at this address, as a backend deploy writes it. */
@@ -46,7 +42,7 @@ const outputsFor = (url: string) =>
 /** Deploys what is checked out, as Amplify Hosting does: its backend, then what it publishes. */
 function deploy(url: string): Record<string, string> {
   write('amplify_outputs.json', outputsFor(url))
-  const published = publish(repo)
+  const published = runFrontendPhase(repo)
   rmSync(join(repo, 'amplify_outputs.json'))
   rmSync(join(repo, 'published'), { recursive: true })
   return Object.fromEntries(Object.entries(published).map(([path, text]) => [`/${path}`, text]))
@@ -86,16 +82,16 @@ describe('production is this commit', () => {
 
   it('when a branch from before its backend, which changes only documents, has been merged', async () => {
     commit({ 'amplify/backend.ts': '1' })
-    const main = git('rev-parse', '--abbrev-ref', 'HEAD')
-    git('checkout', '-qb', 'docs')
+    const main = git(repo, 'rev-parse', '--abbrev-ref', 'HEAD')
+    git(repo, 'checkout', '-qb', 'docs')
     commit({ 'README.md': '1' })
-    git('checkout', '-q', main)
+    git(repo, 'checkout', '-q', main)
     commit({ 'amplify/backend.ts': '2' })
     const live = deploy(before)
-    git('checkout', '-q', 'docs')
-    git('merge', '-q', '--no-edit', main)
-    git('checkout', '-q', main)
-    git('merge', '-q', '--no-ff', '--no-edit', 'docs')
+    git(repo, 'checkout', '-q', 'docs')
+    git(repo, 'merge', '-q', '--no-edit', main)
+    git(repo, 'checkout', '-q', main)
+    git(repo, 'merge', '-q', '--no-ff', '--no-edit', 'docs')
 
     expect(await check(live)).toBe(outputsFor(before))
   })
@@ -125,16 +121,16 @@ describe('production is not shown to be this commit', () => {
 
   it('when a merge has undone its backend change', async () => {
     commit({ 'amplify/backend.ts': '1' })
-    const main = git('rev-parse', '--abbrev-ref', 'HEAD')
-    git('checkout', '-qb', 'other')
+    const main = git(repo, 'rev-parse', '--abbrev-ref', 'HEAD')
+    git(repo, 'checkout', '-qb', 'other')
     commit({ 'README.md': '1' })
-    git('checkout', '-q', main)
+    git(repo, 'checkout', '-q', main)
     commit({ 'amplify/backend.ts': '2' })
     const live = deploy(before)
-    git('merge', '-q', '--no-commit', '--no-ff', 'other')
+    git(repo, 'merge', '-q', '--no-commit', '--no-ff', 'other')
     write('amplify/backend.ts', '1')
-    git('add', '-A')
-    git('commit', '-qm', 'merge')
+    git(repo, 'add', '-A')
+    git(repo, 'commit', '-qm', 'merge')
 
     await expect(check(live)).rejects.toThrow(/backend/)
   })
@@ -143,7 +139,7 @@ describe('production is not shown to be this commit', () => {
     const here = commit({ 'amplify/backend.ts': '1' })
     commit({ 'amplify/backend.ts': '2' })
     const live = deploy(before)
-    git('checkout', '-q', here)
+    git(repo, 'checkout', '-q', here)
 
     await expect(check(live)).rejects.toThrow(/backend/)
   })
@@ -152,7 +148,7 @@ describe('production is not shown to be this commit', () => {
     const start = commit({ 'amplify/backend.ts': '1' })
     commit({ 'README.md': '1' })
     const live = deploy(before)
-    git('checkout', '-q', start)
+    git(repo, 'checkout', '-q', start)
     commit({ 'README.md': '2' })
 
     await expect(check(live)).rejects.toThrow(/neither before nor after/)
@@ -191,7 +187,7 @@ describe('production is not shown to be this commit', () => {
     const { '/deployed-commit.txt': marker, ...unmarked } = deploy(before)
 
     await expect(check(unmarked)).rejects.toThrow(/404/)
-    for (const wrong of [unmarked['/'], '', 'HEAD', marker.slice(0, 40), marker.replace(/^\w+/, ''), `${marker}${marker}`]) {
+    for (const wrong of [unmarked['/index.html'], '', 'HEAD', marker.slice(0, 40), marker.replace(/^\w+/, ''), `${marker}${marker}`]) {
       await expect(check({ ...unmarked, '/deployed-commit.txt': wrong })).rejects.toThrow(/deployed-commit\.txt/)
     }
   })
@@ -204,7 +200,7 @@ describe('a marker the deploy could not complete', () => {
     // Not a git repository.
     rmSync(join(repo, '.git'), { recursive: true })
     write('amplify_outputs.json', outputsFor(before))
-    const { 'deployed-commit.txt': marker } = publish(repo, { ...process.env, GIT_CEILING_DIRECTORIES: tmpdir() })
+    const { 'deployed-commit.txt': marker } = runFrontendPhase(repo, { ...process.env, GIT_CEILING_DIRECTORIES: tmpdir() })
 
     await expect(check({ ...live, '/deployed-commit.txt': marker })).rejects.toThrow(/deployed-commit\.txt/)
   })
@@ -224,7 +220,7 @@ describe("production's configuration, for a build that does not wait for its own
     const live = deploy(before)
 
     await expect(productionOutputs(site({}))).rejects.toThrow(/404/)
-    await expect(productionOutputs(site({ '/amplify_outputs.json': live['/'] }))).rejects.toThrow(/not a backend configuration/)
+    await expect(productionOutputs(site({ '/amplify_outputs.json': live['/index.html'] }))).rejects.toThrow(/not a backend configuration/)
     await expect(productionOutputs(site({ '/amplify_outputs.json': '{"auth":{}}' }))).rejects.toThrow(/not a backend configuration/)
   })
 })
