@@ -443,7 +443,8 @@ describe('opening TinCan after it was closed with a download under way', () => {
     const closed = await closedPartWay()
     closed.downloads.interrupt(first.title, 350)
     const app = await closed.open()
-    expect(app.downloads.started).toHaveLength(2)
+    // Once native code has said how things stood, which the launch doesn't wait for.
+    await waitFor(() => expect(app.downloads.started).toHaveLength(2))
 
     await act(async () => app.downloads.cannotGoOn(first.title))
     expect(app.downloads.started).toHaveLength(3)
