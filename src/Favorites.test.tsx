@@ -1,10 +1,10 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from './App'
 import { categoryNameProblem } from './categories'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices } from './test/fakes'
-import { holdAndDrag, openLibrary } from './test/ui'
+import { holdAndDrag, holdAndMove, lifted, openLibrary } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 
@@ -50,6 +50,9 @@ async function openPodcast(user: User, title: string) {
   await user.click(screen.getAllByRole('button', { name: new RegExp(title) })[0])
   await screen.findByRole('heading', { name: title })
 }
+
+/** The title of the podcast shown lifted under the finger, if one is. */
+const held = () => document.querySelector('.dragged-podcast .podcast-title')?.textContent ?? null
 
 const star = () => screen.getByRole('button', { name: 'Favorite' })
 const backToLibrary = (user: User) => user.click(screen.getByRole('button', { name: 'Back to library' }))
@@ -157,8 +160,15 @@ describe('reordering favorites', () => {
     await screen.findByRole('region', { name: 'Favorites' })
     await user.click(toggle('News'))
 
-    await holdAndDrag(rowIn('Favorites', 'Garden Hour'), toggle('Other').closest('.category-heading')!)
-    await holdAndDrag(rowIn('News', 'The Daily Brief'), rowIn('Favorites', 'Garden Hour'))
+    // Each is picked up and held over where it may not go, then let go there.
+    const favorite = rowIn('Favorites', 'Garden Hour')
+    let y = await holdAndMove(favorite, toggle('Other').closest('.category-heading')!)
+    expect(held()).toBe('Garden Hour')
+    fireEvent.touchEnd(favorite, lifted(y))
+    const inCategory = rowIn('News', 'The Daily Brief')
+    y = await holdAndMove(inCategory, rowIn('Favorites', 'Garden Hour'))
+    expect(held()).toBe('The Daily Brief')
+    fireEvent.touchEnd(inCategory, lifted(y))
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
 
     expect(titlesIn('Favorites')).toEqual(['Garden Hour'])
