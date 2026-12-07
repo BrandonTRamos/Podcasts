@@ -7,7 +7,7 @@ A podcast player for one person, the owner, whose subscriptions, queue and place
 ### Clients
 
 **Web app**:
-TinCan running in a desktop browser. The owner's client for listening at a computer.
+TinCan running in a desktop browser. Retired: its address now shows only a page saying that TinCan is the **iPhone app**, which is the only client (ADR 3).
 _Avoid_: Site, desktop app, PWA
 
 **iPhone app**:

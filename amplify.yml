@@ -22,19 +22,24 @@ frontend:
   phases:
     preBuild:
       commands:
-        - nvm use
-        # Written by pipeline-deploy above; without it the app ships unconfigured.
+        # Written by pipeline-deploy above; without it there is no configuration to publish.
         - test -f amplify_outputs.json
     build:
       commands:
-        - npm run build
-        # Says which commit's backend is live, and which page went out with it,
-        # for signed iPhone builds (scripts/iphone/deployed.ts). Never stops the
-        # deploy: without it, only they fail. AWS_COMMIT_ID won't do: it is
-        # "HEAD" when a deploy is run again.
-        - (echo "$(git rev-parse HEAD) $(sha256sum < dist/index.html | cut -c 1-64)" > dist/deployed-commit.txt) || true
+        # The web app is retired (ADR 3), and no client is built to publish.
+        # Published: the retirement page (site/index.html), production's
+        # configuration as pipeline-deploy wrote it, and the marker.
+        - rm -rf published
+        - mkdir published
+        - cp site/index.html amplify_outputs.json published/
+        # Says which commit's backend is live, and the SHA-256 of the
+        # configuration published with it, for signed iPhone builds
+        # (scripts/iphone/deployed.ts). Never stops the deploy: without it,
+        # only they fail. AWS_COMMIT_ID won't do: it is "HEAD" when a deploy
+        # is run again.
+        - (echo "$(git rev-parse HEAD) $(sha256sum < published/amplify_outputs.json | cut -c 1-64)" > published/deployed-commit.txt) || true
   artifacts:
-    baseDirectory: dist
+    baseDirectory: published
     files:
       - '**/*'
   cache:

@@ -1,12 +1,13 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { type Outputs, outputsIn } from './productionOutputs.ts'
 
 /**
- * What a deploy writes once its backend is live (amplify.yml), and publishes
- * beside its page: its commit, and the SHA-256 of that page.
+ * What a deploy publishes once its backend is live (amplify.yml): its commit,
+ * and the SHA-256 of the configuration published with it.
  */
 const MARKER = 'deployed-commit.txt'
+/** Production's configuration, as the backend deploy wrote it. Public: it names no secret. */
+const OUTPUTS = 'amplify_outputs.json'
 
 /**
  * Everything in this repo that a deploy makes the backend from: its own code,
@@ -25,65 +26,60 @@ export const BACKEND_INPUTS = [
   'scripts/repair-lockfile.cjs',
 ]
 
-export interface LivePage {
-  page: string
-  outputs: Outputs
-}
-
-/** Gets a path the live web app serves. Throws if it serves nothing there. */
+/** Gets a path the live site serves. Throws if it serves nothing there. */
 type Get = (path: string) => Promise<string>
 
-/** The live page, and the backend's configuration as its script holds it. */
-export async function livePage(get: Get): Promise<LivePage> {
-  const page = await get('/')
-  const script = /<script type="module"[^>]* src="(\/assets\/[^"]+\.js)"/.exec(page)?.[1]
-  if (!script) throw new Error('The live page loads no script')
-  return { page, outputs: outputsIn(await get(script)) }
+/**
+ * Production's configuration, as the deploy published it, whichever commit
+ * that was. Throws if what is published there is not a configuration.
+ */
+export async function productionOutputs(get: Get): Promise<string> {
+  const text = await get(`/${OUTPUTS}`)
+  requireOutputs(text)
+  return text
 }
 
 /**
- * The configuration of production's backend, once it is shown that production
- * is the commit checked out in `repo`, or a commit that differs from it in
- * nothing deployed. Throws, saying why, when that can't be shown.
+ * Production's configuration, once it is shown that production is the commit
+ * checked out in `repo`, or a commit that differs from it in nothing deployed.
+ * Throws, saying why, when that can't be shown.
  *
  * - The marker gives the commit deployed, and the backend is the same there,
  *   here and at every commit between. It is not enough that the two have the
  *   same one: a deploy between them may have changed the backend and not yet
- *   published its page, or failed before it could.
- * - The page is the one that went out with the marker. Its script is named by
- *   its contents, so the configuration in it is that deploy's too. A cache
- *   serving files from different deploys can't pass.
- * - Building the web app from this commit, with that configuration, gives
- *   exactly that page. So the configuration was read back whole, and the
- *   client is this commit's.
+ *   published, or failed before it could.
+ * - The configuration is the one published with the marker: its SHA-256 is
+ *   the marker's. A cache serving files from different deploys can't pass.
  */
-export async function outputsOfThisCommit({
-  repo,
-  get,
-  pageBuiltWith,
-}: {
-  repo: string
-  get: Get
-  /** Builds the web app from this commit with this configuration, and gives its page. */
-  pageBuiltWith: (outputs: Outputs) => Promise<string>
-}): Promise<Outputs> {
+export async function outputsOfThisCommit({ repo, get }: { repo: string; get: Get }): Promise<string> {
   const marker = readMarker(await get(`/${MARKER}`))
   requireSameBackend(marker.commit, repo)
-  const { page, outputs } = await livePage(get)
-  if (createHash('sha256').update(page).digest('hex') !== marker.pageHash) {
-    throw new Error(`The live page is not the one deployed with ${marker.commit}`)
+  const text = await get(`/${OUTPUTS}`)
+  if (createHash('sha256').update(text).digest('hex') !== marker.outputsHash) {
+    throw new Error(`The live ${OUTPUTS} is not the one deployed with ${marker.commit}`)
   }
-  if (page !== (await pageBuiltWith(outputs))) {
-    throw new Error(`The live page, deployed from ${marker.commit}, is not the one built from this commit`)
-  }
-  return outputs
+  requireOutputs(text)
+  return text
 }
 
-/** Reads the marker strictly: where there is none, the web app's page may be served in its place. */
+/** Throws unless this is a backend configuration: which user pool and which data API, with its models. */
+function requireOutputs(text: string) {
+  let outputs: { auth?: { user_pool_id?: unknown }; data?: { url?: unknown; model_introspection?: unknown } }
+  try {
+    outputs = JSON.parse(text) ?? {}
+  } catch {
+    outputs = {}
+  }
+  if (!outputs.auth?.user_pool_id || !outputs.data?.url || !outputs.data.model_introspection) {
+    throw new Error(`The live ${OUTPUTS} is not a backend configuration`)
+  }
+}
+
+/** Reads the marker strictly: where there is none, the retirement page may be served in its place. */
 function readMarker(text: string) {
-  const [, commit, pageHash] = /^([0-9a-f]{40}) ([0-9a-f]{64})\n$/.exec(text) ?? []
-  if (!commit) throw new Error(`The live web app's ${MARKER} does not say which commit is deployed`)
-  return { commit, pageHash }
+  const [, commit, outputsHash] = /^([0-9a-f]{40}) ([0-9a-f]{64})\n$/.exec(text) ?? []
+  if (!commit) throw new Error(`The live site's ${MARKER} does not say which commit is deployed`)
+  return { commit, outputsHash }
 }
 
 /**

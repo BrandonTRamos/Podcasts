@@ -49,3 +49,4 @@ amplifyconfiguration*
 *.dSYM
 *.dSYM.zip
 ExportOptions.plist
+published

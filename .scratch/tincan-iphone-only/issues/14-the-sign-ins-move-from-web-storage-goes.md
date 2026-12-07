@@ -20,3 +20,7 @@
 - [x] `docs/iphone/sign-in.md` describes the sign-in as it now is. What it says was learned about the move is kept as history, marked as no longer in the code
 - [x] The pull request says what the owner should see: still signed in after the build installs. If not, signing in once puts it right, and that is a finding to report
 - [x] `npm run check` is green
+
+## Comments
+
+**2026-12-07, phone check.** The owner installed the signed build of `ea7dffb` (#120, which merged tickets 01 to 06 and this one) and was still signed in after the update. Recorded with ticket 07's pull request.

@@ -1,0 +1,91 @@
+<!doctype html>
+<!--
+  What the web app's address serves now that the web app is retired (ADR 3).
+  Amplify Hosting publishes it as it is (amplify.yml). It loads nothing from
+  anywhere else. The web app's service worker asks the network first for a
+  page, so a browser that still has the web app stored opens this whenever it
+  is online, and this clears what the web app left there.
+-->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex" />
+    <title>TinCan is now the iPhone app</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 1.5rem;
+        box-sizing: border-box;
+        background: #1f3a5f;
+        color: #f4e9cd;
+        font-family: system-ui, -apple-system, sans-serif;
+        line-height: 1.5;
+      }
+      main {
+        max-width: 32rem;
+      }
+      h1 {
+        font-size: 1.75rem;
+        margin: 0 0 1rem;
+      }
+      p {
+        margin: 0 0 0.75rem;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>TinCan is now the iPhone app</h1>
+      <p>The web app has been retired. TinCan is listened to on the iPhone app only.</p>
+      <p id="status" role="status">Clearing what the web app left in this browser…</p>
+    </main>
+    <script>
+      // Clears what the web app left in this browser: its service worker and
+      // stored shell, its downloads, and its local records with the sign-in.
+      // Each is cleared on its own, so one that is missing or refused stops
+      // none of the others, and nothing here fails.
+      (async () => {
+        const clear = async (what) => {
+          try {
+            await what()
+          } catch {
+            // Missing, or not allowed here: there is nothing more to do about it.
+          }
+        }
+        await Promise.all([
+          clear(async () => {
+            const registrations = await navigator.serviceWorker.getRegistrations()
+            await Promise.all(registrations.map((registration) => clear(() => registration.unregister())))
+          }),
+          clear(async () => {
+            const names = await caches.keys()
+            await Promise.all(names.map((name) => clear(() => caches.delete(name))))
+          }),
+          clear(async () => {
+            const downloads = await navigator.storage.getDirectory()
+            const names = []
+            for await (const name of downloads.keys()) names.push(name)
+            await Promise.all(names.map((name) => clear(() => downloads.removeEntry(name, { recursive: true }))))
+          }),
+          clear(() => localStorage.clear()),
+          clear(() => sessionStorage.clear()),
+          clear(async () => {
+            const databases = await indexedDB.databases()
+            for (const { name } of databases) if (name) indexedDB.deleteDatabase(name)
+          }),
+        ])
+        await clear(() => {
+          document.getElementById('status').textContent = 'What the web app left in this browser has been cleared.'
+        })
+      })()
+    </script>
+  </body>
+</html>
