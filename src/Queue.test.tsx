@@ -2,11 +2,10 @@ import { act, fireEvent, render, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
 import { App } from './App'
-import type { DataApi, EpisodeStateChange, Player, UpcomingEpisode } from './services'
+import type { DataApi, Player, UpcomingEpisode } from './services'
 import {
   FakeAudio,
   fakeAuth,
-  type FakeDataApi,
   fakeDataApi,
   FakeDevice,
   fakeIphoneServices,
@@ -15,7 +14,7 @@ import {
   fakeWebServices,
 } from './test/fakes'
 import { loadLength, playback } from './test/nativePlayback'
-import { chooseAction, chooseLibraryAction, openLibrary, setIphoneVisibility } from './test/ui'
+import { chooseAction, chooseLibraryAction, openLibrary, saveOn, setIphoneVisibility } from './test/ui'
 
 // The queue: episodes lined up to play one after another, the same on every device.
 
@@ -143,11 +142,6 @@ async function atShow(container: HTMLElement) {
     miniPlayer: () => ui.getByRole('region', { name: 'Mini player' }),
   }
   return device
-}
-
-/** A change to an episode's state, made on another device and saved there now. */
-async function saveElsewhere(data: FakeDataApi, episodeId: string, podcastId: string, change: EpisodeStateChange) {
-  await act(async () => void (await data.anotherDevice().saveEpisodeState(episodeId, podcastId, change, new Date().toISOString())))
 }
 
 afterEach(() => {
@@ -571,8 +565,8 @@ describe('the same queue on every device', () => {
     await phone.openQueue()
     await setIphoneVisibility(phone, 'hidden')
     data.sleep()
-    await saveElsewhere(data, firstId, podcastId, { queueOrder: null })
-    await saveElsewhere(data, thirdId, podcastId, { queueOrder: data.savedState(secondId)!.queueOrder! + 1 })
+    await saveOn(data.anotherDevice(), firstId, podcastId, { queueOrder: null })
+    await saveOn(data.anotherDevice(), thirdId, podcastId, { queueOrder: data.savedState(secondId)!.queueOrder! + 1 })
 
     data.wake()
     await setIphoneVisibility(phone, 'visible')

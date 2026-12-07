@@ -5,7 +5,7 @@ import { App } from './App'
 import type { DataApi } from './services'
 import { FakeAudio, fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge, fakeWebServices } from './test/fakes'
 import { playback } from './test/nativePlayback'
-import { chooseAction, openLibrary, setIphoneVisibility } from './test/ui'
+import { chooseAction, openLibrary, saveOn, setIphoneVisibility } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 const feedUrl = 'https://feeds.example.com/show.xml'
@@ -240,7 +240,7 @@ describe('following the listener between devices', () => {
     await setIphoneVisibility(phone, 'hidden')
     data.sleep()
     // Played there to 25:00, and paused.
-    await act(async () => void (await data.anotherDevice().saveEpisodeState(firstId, podcastId, { positionSeconds: 1500 }, new Date().toISOString())))
+    await saveOn(data.anotherDevice(), firstId, podcastId, { positionSeconds: 1500 })
 
     data.wake()
     await setIphoneVisibility(phone, 'visible')

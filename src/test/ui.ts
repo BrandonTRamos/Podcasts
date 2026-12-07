@@ -2,6 +2,7 @@ import { act, fireEvent, screen, within } from '@testing-library/react'
 import type userEvent from '@testing-library/user-event'
 import { type MockInstance, vi } from 'vitest'
 import { HOLD_MS } from '../holdToDrag'
+import type { DataApi, EpisodeStateChange } from '../services'
 import type { FakeNativeBridge } from './fakeNativeBridge'
 
 type User = ReturnType<typeof userEvent.setup>
@@ -43,6 +44,14 @@ export async function setIphoneVisibility({ native }: { native: FakeNativeBridge
   native.background(state === 'hidden')
   Object.defineProperty(document, 'visibilityState', { configurable: true, value: state })
   await act(async () => void document.dispatchEvent(new Event('visibilitychange')))
+}
+
+/**
+ * A change to an episode, saved now on another device, whose view of the fake
+ * backend is `device`. The app under test hears of it as it would.
+ */
+export async function saveOn(device: Pick<DataApi, 'saveEpisodeState'>, episodeId: string, podcastId: string, change: EpisodeStateChange) {
+  await act(async () => void (await device.saveEpisodeState(episodeId, podcastId, change, new Date().toISOString())))
 }
 
 /** Drags a finger down the page from near its top by `distance`, then lets go. */
