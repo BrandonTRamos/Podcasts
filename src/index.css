@@ -1491,16 +1491,6 @@ button.show-notes-button {
   color: var(--on-accent);
 }
 
-/* With a mouse there is nothing to swipe, so the row wraps instead. */
-@media (hover: hover) and (pointer: fine) {
-  .genres {
-    flex-wrap: wrap;
-    margin-inline: 0;
-    padding-inline: 0;
-    overflow-x: visible;
-  }
-}
-
 .search-results li {
   position: relative;
   display: grid;

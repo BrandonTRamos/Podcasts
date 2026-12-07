@@ -10,7 +10,7 @@ export interface DragHandlers {
   /** The hold was long enough: the drag starts on the element held. */
   start(id: string, element: HTMLElement, point: Point): void
   move(point: Point): void
-  /** The finger (or mouse button) lifted, or the system took the touch away (`dropped` false). */
+  /** The finger lifted, or the system took the touch away (`dropped` false). */
   end(dropped: boolean): void
 }
 
@@ -37,8 +37,6 @@ export function useHoldToDrag(handlers: DragHandlers) {
   const latest = useRef(handlers)
   const dragging = useRef(false)
   const cancelPending = useRef<(() => void) | null>(null)
-  /** When a touch last began: the mouse events a browser makes up from a tap follow it, and are not a press of their own. */
-  const lastTouch = useRef(-Infinity)
 
   useEffect(() => {
     latest.current = handlers
@@ -57,26 +55,23 @@ export function useHoldToDrag(handlers: DragHandlers) {
     }
   }, [])
 
-  function press(id: string, element: HTMLElement, from: Point, kind: 'touch' | 'mouse') {
+  function press(id: string, element: HTMLElement, from: Point) {
     cancelPending.current?.()
     let at = from
-    const moveEvent = kind === 'touch' ? 'touchmove' : 'mousemove'
-    const endEvent = kind === 'touch' ? 'touchend' : 'mouseup'
 
-    const pointOf = (event: TouchEvent | MouseEvent): Point | null => {
-      if (!('touches' in event)) return { x: event.clientX, y: event.clientY }
+    const pointOf = (event: TouchEvent): Point | null => {
       const touch = event.touches[0] ?? event.changedTouches[0]
       return touch ? { x: touch.clientX, y: touch.clientY } : null
     }
 
-    const onMove = (event: TouchEvent | MouseEvent) => {
+    const onMove = (event: TouchEvent) => {
       const point = pointOf(event)
       if (!point) return
       at = point
       if (dragging.current) latest.current.move(point)
       else if (Math.hypot(point.x - from.x, point.y - from.y) > SLOP_PX) stop()
     }
-    const onEnd = (event: TouchEvent | MouseEvent) => {
+    const onEnd = (event: TouchEvent) => {
       if (dragging.current) {
         // A touch let go here would otherwise click what it was held on.
         if (event.cancelable) event.preventDefault()
@@ -96,8 +91,8 @@ export function useHoldToDrag(handlers: DragHandlers) {
 
     function stop() {
       window.clearTimeout(timer)
-      window.removeEventListener(moveEvent, onMove)
-      window.removeEventListener(endEvent, onEnd)
+      window.removeEventListener('touchmove', onMove)
+      window.removeEventListener('touchend', onEnd)
       window.removeEventListener('touchcancel', onCancel)
       window.removeEventListener('blur', onCancel)
       window.removeEventListener('scroll', stop, true)
@@ -110,8 +105,8 @@ export function useHoldToDrag(handlers: DragHandlers) {
       latest.current.end(dropped)
     }
 
-    window.addEventListener(moveEvent, onMove, { passive: kind === 'mouse' })
-    window.addEventListener(endEvent, onEnd)
+    window.addEventListener('touchmove', onMove, { passive: false })
+    window.addEventListener('touchend', onEnd)
     window.addEventListener('touchcancel', onCancel)
     window.addEventListener('blur', onCancel)
     // The page scrolling while held means the press was a scroll.
@@ -122,13 +117,8 @@ export function useHoldToDrag(handlers: DragHandlers) {
   return (id: string) => ({
     onTouchStart(event: ReactTouchEvent<HTMLElement>) {
       if (event.touches.length !== 1) return cancelPending.current?.()
-      lastTouch.current = event.timeStamp
       const touch = event.touches[0]
-      press(id, event.currentTarget, { x: touch.clientX, y: touch.clientY }, 'touch')
-    },
-    onMouseDown(event: ReactMouseEvent<HTMLElement>) {
-      if (event.button !== 0 || event.timeStamp - lastTouch.current < 1000) return
-      press(id, event.currentTarget, { x: event.clientX, y: event.clientY }, 'mouse')
+      press(id, event.currentTarget, { x: touch.clientX, y: touch.clientY })
     },
     // A long press would otherwise open the browser's menu for the link or image.
     onContextMenu(event: ReactMouseEvent<HTMLElement>) {
@@ -138,8 +128,8 @@ export function useHoldToDrag(handlers: DragHandlers) {
 }
 
 /**
- * Swallows the click a mouse button let go on what it was held on sends, which
- * follows the release at once. (A touch's is stopped by stopping its end.)
+ * Swallows a click that still follows letting go of a drop, should stopping
+ * the touch's end not have stopped it.
  */
 function swallowNextClick() {
   const swallow = (event: MouseEvent) => {
