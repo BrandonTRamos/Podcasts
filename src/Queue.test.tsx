@@ -2,9 +2,20 @@ import { act, fireEvent, render, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
 import { App } from './App'
-import type { DataApi, Player, UpcomingEpisode } from './services'
-import { FakeAudio, fakeAuth, fakeDataApi, FakeDevice, FakeMediaSession, fakeWebServices } from './test/fakes'
-import { chooseAction, chooseLibraryAction, openLibrary } from './test/ui'
+import type { DataApi, EpisodeStateChange, Player, UpcomingEpisode } from './services'
+import {
+  FakeAudio,
+  fakeAuth,
+  type FakeDataApi,
+  fakeDataApi,
+  FakeDevice,
+  fakeIphoneServices,
+  FakeMediaSession,
+  FakeNativeBridge,
+  fakeWebServices,
+} from './test/fakes'
+import { loadLength, playback } from './test/nativePlayback'
+import { chooseAction, chooseLibraryAction, openLibrary, setIphoneVisibility } from './test/ui'
 
 // The queue: episodes lined up to play one after another, the same on every device.
 
@@ -65,6 +76,25 @@ async function openShowOn(data: DataApi, { device: fakeDevice = new FakeDevice()
   const services = fakeWebServices({ auth, data, audio, mediaSession, device: fakeDevice })
   const told = recordUpcoming(services.player)
   const { unmount } = render(<App services={services} />, { container, reactStrictMode })
+  return { audio, mediaSession, told, unmount, ...(await atShow(container)) }
+}
+
+/**
+ * Opens TinCan signed in on an iPhone, at the show's page, over the stand-in
+ * native bridge. Each gets its own part of the page, so another device can be
+ * open beside it.
+ */
+async function openShowOnIphone(data: DataApi) {
+  const auth = fakeAuth(owner)
+  await auth.signIn(owner.email, owner.password)
+  const native = new FakeNativeBridge()
+  const container = document.body.appendChild(document.createElement('div'))
+  const { unmount } = render(<App services={fakeIphoneServices({ auth, data, native })} />, { container })
+  return { native, unmount, ...(await atShow(container)) }
+}
+
+/** Opens the show's page from the library, in the app open in `container`, and gives what is on screen there. */
+async function atShow(container: HTMLElement) {
   const ui = within(container)
   const user = userEvent.setup()
   await openLibrary(user, ui)
@@ -72,12 +102,8 @@ async function openShowOn(data: DataApi, { device: fakeDevice = new FakeDevice()
   await ui.findByRole('list', { name: 'Episodes' })
 
   const device = {
-    audio,
-    mediaSession,
-    told,
     user,
     ui,
-    unmount,
     /** The episode's entry in the show's list. */
     row(title: string) {
       const items = within(ui.getByRole('list', { name: 'Episodes' })).getAllByRole('listitem')
@@ -119,9 +145,9 @@ async function openShowOn(data: DataApi, { device: fakeDevice = new FakeDevice()
   return device
 }
 
-function setVisibility(state: 'hidden' | 'visible') {
-  Object.defineProperty(document, 'visibilityState', { configurable: true, value: state })
-  act(() => void document.dispatchEvent(new Event('visibilitychange')))
+/** A change to an episode's state, made on another device and saved there now. */
+async function saveElsewhere(data: FakeDataApi, episodeId: string, podcastId: string, change: EpisodeStateChange) {
+  await act(async () => void (await data.anotherDevice().saveEpisodeState(episodeId, podcastId, change, new Date().toISOString())))
 }
 
 afterEach(() => {
@@ -131,7 +157,7 @@ afterEach(() => {
 describe('lining up episodes', () => {
   it('starts with nothing queued', async () => {
     const { data } = backendWithShow()
-    const device = await openShowOn(data)
+    const device = await openShowOnIphone(data)
 
     await device.openQueue()
 
@@ -165,7 +191,7 @@ describe('lining up episodes', () => {
 
   it('moves an episode already queued rather than queueing it twice', async () => {
     const { data } = backendWithShow()
-    const device = await openShowOn(data)
+    const device = await openShowOnIphone(data)
 
     await device.addToQueue(first.title)
     await device.addToQueue(second.title)
@@ -187,9 +213,13 @@ describe('lining up episodes', () => {
 })
 
 describe('editing the queue', () => {
-  async function withThreeQueued() {
+  const withThreeQueued = () => lineUpThree(openShowOn)
+  const withThreeQueuedOnIphone = () => lineUpThree(openShowOnIphone)
+
+  /** The show's three episodes queued in order, on a device opened by `open`, at the queue. */
+  async function lineUpThree<Device extends Awaited<ReturnType<typeof atShow>>>(open: (data: DataApi) => Promise<Device>) {
     const backend = backendWithShow()
-    const device = await openShowOn(backend.data)
+    const device = await open(backend.data)
     await device.addToQueue(first.title)
     await device.addToQueue(second.title)
     await device.addToQueue(third.title)
@@ -198,7 +228,7 @@ describe('editing the queue', () => {
   }
 
   it('moves an episode up and down', async () => {
-    const { device } = await withThreeQueued()
+    const { device } = await withThreeQueuedOnIphone()
 
     await device.user.click(within(device.queueEntry(third.title)).getByRole('button', { name: 'Move up' }))
     expect(device.queued()).toEqual([first.title, third.title, second.title])
@@ -208,14 +238,14 @@ describe('editing the queue', () => {
   })
 
   it('cannot move the first episode up or the last one down', async () => {
-    const { device } = await withThreeQueued()
+    const { device } = await withThreeQueuedOnIphone()
 
     expect(within(device.queueEntry(first.title)).getByRole('button', { name: 'Move up' })).toBeDisabled()
     expect(within(device.queueEntry(third.title)).getByRole('button', { name: 'Move down' })).toBeDisabled()
   })
 
   it('keeps the order through many moves into the same gap', async () => {
-    const { data, device } = await withThreeQueued()
+    const { data, device } = await withThreeQueuedOnIphone()
     const moveUp = () => within(device.queueEntries().at(-1)!).getByRole('button', { name: 'Move up' })
     const moveLastUp = () => device.user.click(moveUp())
 
@@ -233,7 +263,7 @@ describe('editing the queue', () => {
     await moveLastUp()
     expect(device.queued()).toEqual([first.title, third.title, second.title])
 
-    const other = await openShowOn(data.anotherDevice())
+    const other = await openShowOnIphone(data.anotherDevice())
     await other.openQueue()
     expect(other.queued()).toEqual([first.title, third.title, second.title])
   })
@@ -248,12 +278,11 @@ describe('editing the queue', () => {
   })
 
   it('plays a queued episode when it is tapped, and takes it off the queue', async () => {
-    const { device } = await withThreeQueued()
+    const { device } = await withThreeQueuedOnIphone()
 
     await device.user.click(within(device.queueEntry(second.title)).getByRole('button', { name: second.title }))
 
-    expect(device.audio.src).toBe(second.enclosureUrl)
-    expect(device.audio.paused).toBe(false)
+    expect(playback(device.native)).toMatchObject({ address: second.enclosureUrl, playing: true })
     expect(device.queued()).toEqual([first.title, third.title])
   })
 
@@ -293,15 +322,16 @@ describe('carrying on to the next episode', () => {
 
   it('moves past the episode that just ended if it was queued too', async () => {
     const { data } = backendWithShow()
-    const device = await openShowOn(data)
+    const device = await openShowOnIphone(data)
     await device.tap(first.title)
     await device.addToQueue(first.title)
     await device.addToQueue(second.title)
-    act(() => device.audio.loadMetadata(2712))
+    await loadLength(device.native, 2712)
 
-    act(() => device.audio.playToEnd())
+    // Native code moves on through the queue it was last given.
+    await act(async () => device.native.audio.playToEnd())
 
-    expect(device.audio.src).toBe(second.enclosureUrl)
+    expect(playback(device.native).address).toBe(second.enclosureUrl)
     await device.openQueue()
     expect(device.queued()).toEqual([])
   })
@@ -505,12 +535,12 @@ describe('telling the player the upcoming queue', () => {
 describe('the same queue on every device', () => {
   it('shows the queue on a second device as it was left on the first', async () => {
     const { data } = backendWithShow()
-    const phone = await openShowOn(data)
+    const phone = await openShowOnIphone(data)
     await phone.addToQueue(first.title)
     await phone.addToQueue(second.title)
     await phone.playNext(third.title)
 
-    const desktop = await openShowOn(data.anotherDevice())
+    const desktop = await openShowOnIphone(data.anotherDevice())
     await desktop.openQueue()
 
     expect(desktop.queued()).toEqual([third.title, first.title, second.title])
@@ -534,23 +564,18 @@ describe('the same queue on every device', () => {
   })
 
   it('catches up with changes made elsewhere while the app was in the background', async () => {
-    const { data } = backendWithShow()
-    const phone = await openShowOn(data)
+    const { data, podcastId, firstId, secondId, thirdId } = backendWithShow()
+    const phone = await openShowOnIphone(data)
     await phone.addToQueue(first.title)
     await phone.addToQueue(second.title)
     await phone.openQueue()
-    setVisibility('hidden')
+    await setIphoneVisibility(phone, 'hidden')
     data.sleep()
-    const desktop = await openShowOn(data.anotherDevice())
-    await desktop.openQueue()
-    await desktop.user.click(within(desktop.queueEntry(first.title)).getByRole('button', { name: 'Remove' }))
-    await desktop.user.click(desktop.ui.getByRole('button', { name: 'Library' }))
-    await desktop.user.click(await desktop.ui.findByRole('button', { name: /The Example Show/ }))
-    await desktop.ui.findByRole('list', { name: 'Episodes' })
-    await desktop.addToQueue(third.title)
+    await saveElsewhere(data, firstId, podcastId, { queueOrder: null })
+    await saveElsewhere(data, thirdId, podcastId, { queueOrder: data.savedState(secondId)!.queueOrder! + 1 })
 
     data.wake()
-    setVisibility('visible')
+    await setIphoneVisibility(phone, 'visible')
     await act(async () => {})
 
     expect(phone.queued()).toEqual([second.title, third.title])

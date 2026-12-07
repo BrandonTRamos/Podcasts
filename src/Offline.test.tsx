@@ -2,8 +2,18 @@ import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
-import { FakeAudio, fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeWebServices } from './test/fakes'
-import { chooseAction, openLibrary } from './test/ui'
+import {
+  FakeAudio,
+  fakeAuth,
+  type FakeDataApi,
+  fakeDataApi,
+  FakeDevice,
+  fakeIphoneServices,
+  FakeNativeBridge,
+  fakeWebServices,
+} from './test/fakes'
+import { download, playTo } from './test/nativePlayback'
+import { chooseAction, openLibrary, setIphoneVisibility } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 const feedUrl = 'https://feeds.example.com/show.xml'
@@ -53,14 +63,39 @@ function launch(data: Data, device: FakeDevice) {
     <App services={fakeWebServices({ auth, data, audio, device })} />,
     { container },
   )
+  return { audio, auth, unmount, ...onScreen(container) }
+}
+
+/**
+ * Launches TinCan on an iPhone, as opening it from the home screen does, over
+ * native code as the last launch left it, if given. Each launch gets its own
+ * part of the page, so two devices can be open at once.
+ */
+function launchIphone(data: Data, device: FakeDevice, native = new FakeNativeBridge()) {
+  const auth = fakeAuth(owner, { device })
+  const container = document.body.appendChild(document.createElement('div'))
+  const { unmount } = render(<App services={fakeIphoneServices({ auth, data, native, device })} />, { container })
+  return {
+    native,
+    auth,
+    unmount,
+    /** Closes the app, and launches it again with what native code keeps on the phone. */
+    relaunch() {
+      const next = native.endApp()
+      unmount()
+      return launchIphone(data, device, next)
+    },
+    ...onScreen(container),
+  }
+}
+
+/** What there is to see and do in the app open in `container`. */
+function onScreen(container: HTMLElement) {
   const ui = within(container)
   const user = userEvent.setup()
   const app = {
-    audio,
-    auth,
     ui,
     user,
-    unmount,
     async openShow() {
       await openLibrary(user, ui)
       await user.click(within(await ui.findByRole('list', { name: 'Podcasts' })).getByRole('button', { name: /The Example Show/ }))
@@ -96,6 +131,15 @@ async function prepareForFlight(data: Data, device: FakeDevice) {
   return app
 }
 
+/** As `prepareForFlight`, on an iPhone: native code downloads the first episode. */
+async function prepareIphoneForFlight(data: Data, device: FakeDevice) {
+  const app = launchIphone(data, device)
+  await app.openShow()
+  await download(app, first.title, app.row(first.title))
+  await within(app.row(first.title)).findByText('Downloaded')
+  return app
+}
+
 /** The device loses its network, as in airplane mode, and the backend can't be reached from it. */
 function goOffline(data: Data, device: FakeDevice) {
   act(() => {
@@ -123,11 +167,10 @@ describe('opening TinCan with no network', () => {
     data.seedEpisodeState({ episodeId: secondId, podcastId, positionSeconds: 0, played: true })
     data.seedEpisodeState({ episodeId: thirdId, podcastId, positionSeconds: 1800, played: false, queueOrder: 1 })
     const device = new FakeDevice()
-    const before = await prepareForFlight(data, device)
-    before.unmount()
+    const before = await prepareIphoneForFlight(data, device)
 
     goOffline(data, device)
-    const app = launch(data, device)
+    const app = before.relaunch()
 
     expect(await app.ui.findByRole('heading', { name: 'Latest episodes' })).toBeInTheDocument()
     await app.openShow()
@@ -141,7 +184,7 @@ describe('opening TinCan with no network', () => {
   it('shows that it is offline, and when it is back online', async () => {
     const { data } = await backendWithShow()
     const device = new FakeDevice()
-    const app = launch(data, device)
+    const app = launchIphone(data, device)
     await openLibrary(app.user, app.ui)
     await app.ui.findByRole('button', { name: /The Example Show/ })
     expect(app.offlineNotice()).not.toBeInTheDocument()
@@ -180,11 +223,12 @@ describe('opening TinCan with no network', () => {
   it('renews an expired session once back online, with nothing to sign in to', async () => {
     const { data, firstId } = await backendWithShow()
     const device = new FakeDevice()
-    const before = await prepareForFlight(data, device)
+    const before = await prepareIphoneForFlight(data, device)
+    const closed = before.native.endApp()
     before.unmount()
     before.auth.expireSession()
     goOffline(data, device)
-    const app = launch(data, device)
+    const app = launchIphone(data, device, closed)
     await app.openShow()
     await chooseAction(app.user, app.row(first.title), 'Mark played')
 
@@ -197,11 +241,12 @@ describe('opening TinCan with no network', () => {
   it('asks to sign in again once back online if the session can’t be renewed, and syncs once signed in', async () => {
     const { data, firstId } = await backendWithShow()
     const device = new FakeDevice()
-    const before = await prepareForFlight(data, device)
+    const before = await prepareIphoneForFlight(data, device)
+    const closed = before.native.endApp()
     before.unmount()
     before.auth.expireSession({ renewable: false })
     goOffline(data, device)
-    const app = launch(data, device)
+    const app = launchIphone(data, device, closed)
     await app.openShow()
     await chooseAction(app.user, app.row(first.title), 'Mark played')
 
@@ -299,7 +344,7 @@ describe('playing with no network', () => {
   it('shows episodes that are not downloaded as unavailable', async () => {
     const { data } = await backendWithShow()
     const device = new FakeDevice()
-    const app = await prepareForFlight(data, device)
+    const app = await prepareIphoneForFlight(data, device)
 
     goOffline(data, device)
 
@@ -319,19 +364,18 @@ describe('syncing what was played offline', () => {
   it('keeps position, played state and queue changes made offline, through a relaunch, and syncs them when back online', async () => {
     const { data, firstId, secondId, thirdId } = await backendWithShow()
     const device = new FakeDevice()
-    const app = await prepareForFlight(data, device)
+    const app = await prepareIphoneForFlight(data, device)
     goOffline(data, device)
 
     await app.tap(first.title)
-    act(() => app.audio.progressTo(600))
+    await playTo(app.native, 600)
     await app.user.click(within(app.miniPlayer()).getByRole('button', { name: 'Pause' }))
     await chooseAction(app.user, app.row(second.title), 'Mark played')
     await chooseAction(app.user, app.row(third.title), 'Add to queue')
     await act(async () => {})
     expect(data.savedState(firstId)).toBeUndefined()
 
-    app.unmount()
-    const relaunched = launch(data, device)
+    const relaunched = app.relaunch()
     await relaunched.openShow()
     expect(within(relaunched.row(first.title)).getByText('35 min left')).toBeInTheDocument()
     expect(within(relaunched.row(second.title)).getByText('Played')).toBeInTheDocument()
@@ -352,13 +396,13 @@ describe('syncing what was played offline', () => {
     const at = (time: string) => vi.setSystemTime(new Date(`2026-11-14T${time}:00.000Z`))
     const { data, firstId } = await backendWithShow()
     const device = new FakeDevice()
-    const app = await prepareForFlight(data, device)
+    const app = await prepareIphoneForFlight(data, device)
     goOffline(data, device)
     at('10:00')
     await chooseAction(app.user, app.row(first.title), 'Mark played')
     at('10:05')
     await app.tap(first.title)
-    act(() => app.audio.progressTo(600))
+    await playTo(app.native, 600)
     await app.user.click(within(app.miniPlayer()).getByRole('button', { name: 'Pause' }))
     data.holdSaves()
 
@@ -428,7 +472,7 @@ describe('syncing what was played offline', () => {
   it('shows changes made on other devices meanwhile once back online', async () => {
     const { data, podcastId, secondId } = await backendWithShow()
     const device = new FakeDevice()
-    const app = await prepareForFlight(data, device)
+    const app = await prepareIphoneForFlight(data, device)
     goOffline(data, device)
     // Made while this device was offline: its live update never reached it.
     data.seedEpisodeState({ episodeId: secondId, podcastId, positionSeconds: 0, played: true })
@@ -443,7 +487,7 @@ describe('a network that seems up but reaches nothing', () => {
   it('catches up on returning to the foreground, though the browser thought it online throughout', async () => {
     const { data } = await backendWithShow()
     const device = new FakeDevice()
-    const app = launch(data, device)
+    const app = launchIphone(data, device)
     await openLibrary(app.user, app.ui)
     await app.ui.findByRole('button', { name: /The Example Show/ })
     // A captive network: the backend can't be reached, though the device says it is online.
@@ -451,8 +495,7 @@ describe('a network that seems up but reaches nothing', () => {
     data.seedPodcast('https://feeds.example.com/other.xml', { title: 'Another Show' })
     act(() => data.goOnline())
 
-    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
-    act(() => void document.dispatchEvent(new Event('visibilitychange')))
+    await setIphoneVisibility(app, 'visible')
 
     expect(await app.ui.findByRole('button', { name: /Another Show/ })).toBeInTheDocument()
     Reflect.deleteProperty(document, 'visibilityState')
@@ -462,22 +505,25 @@ describe('a network that seems up but reaches nothing', () => {
 describe('the same episode changed on two devices', () => {
   const at = (time: string) => vi.setSystemTime(new Date(`2026-11-14T${time}:00.000Z`))
 
+  /**
+   * The other device, the backend's own view here, as the phone's is its
+   * `anotherDevice`: the episode is played there to `position`, and paused, now.
+   */
+  const playedElsewhere = (data: FakeDataApi, podcastId: string, episodeId: string, position: number) =>
+    act(async () => void (await data.saveEpisodeState(episodeId, podcastId, { positionSeconds: position }, new Date().toISOString())))
+
   it('keeps the later change, though the earlier one reached the backend last', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
-    const { data, firstId } = await backendWithShow()
+    const { data, podcastId, firstId } = await backendWithShow()
     const phoneData = data.anotherDevice()
     const phoneDevice = new FakeDevice()
-    const phone = await prepareForFlight(phoneData, phoneDevice)
+    const phone = await prepareIphoneForFlight(phoneData, phoneDevice)
     goOffline(phoneData, phoneDevice)
     at('10:00')
     await chooseAction(phone.user, phone.row(first.title), 'Mark played')
 
     at('12:00')
-    const desktop = launch(data, new FakeDevice())
-    await desktop.openShow()
-    await desktop.tap(first.title)
-    act(() => desktop.audio.progressTo(900))
-    await desktop.user.click(within(desktop.miniPlayer()).getByRole('button', { name: 'Pause' }))
+    await playedElsewhere(data, podcastId, firstId, 900)
 
     at('14:00')
     goOnline(phoneData, phoneDevice)
@@ -489,16 +535,12 @@ describe('the same episode changed on two devices', () => {
 
   it('keeps a change made offline when it is the later one', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
-    const { data, firstId } = await backendWithShow()
+    const { data, podcastId, firstId } = await backendWithShow()
     const phoneData = data.anotherDevice()
     const phoneDevice = new FakeDevice()
-    const phone = await prepareForFlight(phoneData, phoneDevice)
+    const phone = await prepareIphoneForFlight(phoneData, phoneDevice)
     at('10:00')
-    const desktop = launch(data, new FakeDevice())
-    await desktop.openShow()
-    await desktop.tap(first.title)
-    act(() => desktop.audio.progressTo(900))
-    await desktop.user.click(within(desktop.miniPlayer()).getByRole('button', { name: 'Pause' }))
+    await playedElsewhere(data, podcastId, firstId, 900)
 
     goOffline(phoneData, phoneDevice)
     at('12:00')

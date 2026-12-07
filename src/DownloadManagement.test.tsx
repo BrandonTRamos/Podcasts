@@ -2,7 +2,18 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from './App'
-import { FakeAudio, fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, FakeMediaSession, fakeWebServices } from './test/fakes'
+import {
+  FakeAudio,
+  fakeAuth,
+  type FakeDataApi,
+  fakeDataApi,
+  FakeDevice,
+  fakeIphoneServices,
+  FakeMediaSession,
+  FakeNativeBridge,
+  fakeWebServices,
+} from './test/fakes'
+import { download as downloadWhole } from './test/nativePlayback'
 import { chooseAction, chooseLibraryAction, openActions, openShowNotes } from './test/ui'
 
 // Managing downloads: what is stored on this device, how much room it takes,
@@ -64,6 +75,20 @@ async function launch(data: FakeDataApi, device: FakeDevice) {
   return { audio, mediaSession, user: userEvent.setup(), unmount }
 }
 
+/** The same two shows, and the app open on an iPhone, already signed in, at the library. Native code downloads. */
+async function setUpIphone() {
+  const data = fakeDataApi()
+  const podcastId = data.seedPodcast('https://feeds.example.com/show.xml', show)
+  const otherId = data.seedPodcast('https://feeds.example.com/other.xml', other)
+  data.ingest(podcastId, [first, second])
+  data.ingest(otherId, [elsewhere])
+  await fakeAuth(owner).signIn(owner.email, owner.password)
+  const native = new FakeNativeBridge()
+  render(<App services={fakeIphoneServices({ auth: fakeAuth(owner), data, native })} />)
+  await screen.findByRole('navigation', { name: 'Sections' })
+  return { data, native, user: userEvent.setup() }
+}
+
 type User = ReturnType<typeof userEvent.setup>
 
 /** Opens the show's page, from wherever the listener is. */
@@ -90,6 +115,13 @@ function row(title: string) {
 function titlesIn(name: string) {
   const list = screen.queryByRole('list', { name })
   return list ? within(list).getAllByRole('listitem').map((li) => within(li).getByRole('heading').textContent) : []
+}
+
+/** As `download`, on an iPhone: native code stores the whole file. */
+async function downloadOnIphone(app: Awaited<ReturnType<typeof setUpIphone>>, showTitle: string, title: string) {
+  await openShow(app.user, showTitle)
+  await downloadWhole(app, title, row(title))
+  await within(row(title)).findByText('Downloaded')
 }
 
 /** Downloads the episode from its show's page, and waits for it to finish. */
@@ -123,8 +155,9 @@ describe('the downloads screen', () => {
   })
 
   it('opens a downloaded episode’s show notes, and comes back from them', async () => {
-    const { user } = await setUp()
-    await download(user, show.title, first.title)
+    const app = await setUpIphone()
+    const { user } = app
+    await downloadOnIphone(app, show.title, first.title)
     await openDownloads(user)
 
     await openShowNotes(user, row(first.title))
