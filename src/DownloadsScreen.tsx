@@ -1,4 +1,4 @@
-import { DownloadPreparing, DownloadProgress } from './DownloadControl'
+import { DownloadProgress } from './DownloadControl'
 import { storedBytes } from './downloads'
 import { ShowNotesButton } from './EpisodeRow'
 import { formatSize } from './format'
@@ -55,11 +55,7 @@ export function DownloadsScreen({
                 <li key={episodeId}>
                   <DownloadHeading episode={episode} podcastTitleOf={podcastTitleOf} onOpen={onOpen} />
                   <div className="episode-download">
-                    {state.status === 'downloading' && state.preparing ? (
-                      <DownloadPreparing />
-                    ) : (
-                      <DownloadProgress bytes={state.bytes} total={state.total} />
-                    )}
+                    <DownloadProgress bytes={state.bytes} total={state.total} />
                     {state.status === 'interrupted' && (
                       <>
                         <span>Download interrupted</span>

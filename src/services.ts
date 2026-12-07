@@ -295,22 +295,6 @@ export type KeepEpisodeOutcome =
   /** The feed couldn't be fetched. */
   | 'feedUnavailable'
 
-/**
- * How a temporary copy of an episode's file stands, prepared by the backend
- * for a publisher whose host doesn't let the app download it directly.
- */
-export type StagingState =
-  | { status: 'preparing' }
-  /** The copy is ready at `url`, a private link that stops working at `expiresAt` (ISO 8601). */
-  | { status: 'ready'; url: string; expiresAt: string }
-  /** The publisher's host didn't send the file. */
-  | { status: 'unavailable' }
-  /** The copy couldn't be made. */
-  | { status: 'failed' }
-
-/** How preparing a copy ended. */
-export type SettledStaging = Exclude<StagingState, { status: 'preparing' }>
-
 export const LATEST_EPISODES_LIMIT = 50
 
 export interface Observer<T> {
@@ -459,14 +443,6 @@ export interface DataApi {
    * moves on in one. Each delivery is the whole list, in no particular order.
    */
   observeInProgress(observer: Observer<InProgressEpisode[]>): () => void
-  /**
-   * Asks the backend to prepare a temporary copy of the episode's file, for
-   * when its host blocks direct download. Returns at once; the copy is made
-   * in the background, and the observer hears how it stands as that changes.
-   * The observer's `error` is called when the backend can't be reached.
-   * Returns a function that stops observing.
-   */
-  stageDownload(episodeId: string, observer: Observer<StagingState>): () => void
 }
 
 /** How many seconds each skip button moves by. */
@@ -703,20 +679,14 @@ export type DownloadFailure =
   | 'unavailable'
   /** The device has no room left for it. */
   | 'noSpace'
-  /** The host blocks direct download, and the backend couldn't prepare a copy to download instead. */
-  | 'notPrepared'
   /** Anything else: storage misbehaved, or the host sent more than it said it would. */
   | 'other'
 
 /** An episode's download, as this device knows it. */
 export type DownloadState =
   | { status: 'none' }
-  /**
-   * `bytes` are stored so far, of `total` if the host said how many there are.
-   * `preparing` while the backend makes a copy to download from, as the host
-   * blocks direct download.
-   */
-  | { status: 'downloading'; bytes: number; total: number | null; preparing?: boolean }
+  /** `bytes` are stored so far, of `total` if the host said how many there are. */
+  | { status: 'downloading'; bytes: number; total: number | null }
   /** Stopped part way, with `bytes` stored, to resume from there. */
   | { status: 'interrupted'; bytes: number; total: number | null }
   /** The whole file, of `bytes`, is stored and its size checked. */

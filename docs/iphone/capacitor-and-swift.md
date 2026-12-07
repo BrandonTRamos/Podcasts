@@ -77,6 +77,5 @@ So branches conflict only in those shared lists. What the audio part must do is 
 
 ## The shell as a page
 - The page's origin is `capacitor://localhost`, not the web app's.
-- The S3 staging bucket's CORS allows only the live web app and localhost:5173 (`amplify/backend.ts`). So the web app's download fallback for blocked hosts will not work in the shell. The spec doesn't use it on the iPhone, and the backend must not change.
 - There is one client build, the iPhone app's, since ticket 12 of "the iPhone app only". There is no build-time switch between clients any more.
 - Not measured on a phone: web storage in the shell.
