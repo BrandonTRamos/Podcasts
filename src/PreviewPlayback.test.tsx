@@ -15,7 +15,7 @@ import {
   fakeWebServices,
 } from './test/fakes'
 import { loadLength, playback, playTo } from './test/nativePlayback'
-import { chooseAction, episodeRow, miniPlayer, openLibrary, openPreview } from './test/ui'
+import { chooseAction, episodeRow, miniPlayer, openLibrary, openPreview, setIphoneVisibility } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 
@@ -58,10 +58,12 @@ async function renderSignedIn(
   return { data, device, audio, mediaSession, user: userEvent.setup(), unmount }
 }
 
-async function renderSignedInOnIphone(data = fakeDataApi(), { device = new FakeDevice() }: { device?: FakeDevice } = {}) {
+async function renderSignedInOnIphone(
+  data = fakeDataApi(),
+  { device = new FakeDevice(), native = new FakeNativeBridge() }: { device?: FakeDevice; native?: FakeNativeBridge } = {},
+) {
   const auth = fakeAuth(owner)
   await auth.signIn(owner.email, owner.password)
-  const native = new FakeNativeBridge()
   const { unmount } = render(<App services={fakeIphoneServices({ auth, data, native, device })} />)
   await screen.findByRole('navigation', { name: 'Sections' })
   return { data, device, native, user: userEvent.setup(), unmount }
@@ -299,17 +301,17 @@ describe('ephemeral guarantees (no persistence, no listening state, no relaunch 
     await openPreview(user, rome.title)
     await user.click(within(episodeRow(ep1.title)).getByRole('button', { name: ep1.title }))
     await user.click(within(miniPlayer()).getByRole('button', { name: new RegExp(ep1.title) }))
-    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
-    act(() => void document.dispatchEvent(new Event('visibilitychange')))
+    await setIphoneVisibility({ native }, 'hidden')
     const storedView = JSON.parse(device.storage.get('view')!)
     expect(storedView.nowPlayingOpen).toBe(false)
     expect(storedView.screen).toEqual({ name: 'search' })
     expect(device.storage.get('lastEpisode')).toBeNull()
 
     // Relaunching restores no preview episode in MiniPlayer.
+    const relaunched = native.endApp()
     unmount()
     Reflect.deleteProperty(document, 'visibilityState')
-    await renderSignedInOnIphone(data, { device })
+    await renderSignedInOnIphone(data, { device, native: relaunched })
     expect(screen.queryByRole('region', { name: 'Mini player' })).not.toBeInTheDocument()
   })
 
