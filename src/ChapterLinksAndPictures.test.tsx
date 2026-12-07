@@ -3,7 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from './App'
 import type { Chapter } from './services'
-import { FakeAudio, fakeAuth, fakeDataApi, FakeDevice, FakeMediaSession, fakeWebServices } from './test/fakes'
+import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
+import { loadLength, playTo } from './test/nativePlayback'
 import { openLibrary } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
@@ -36,17 +37,16 @@ async function play(publishedChapters: Chapter[], { device = new FakeDevice() }:
   data.ingest(podcastId, [{ ...episode, publishedChapters }])
   const auth = fakeAuth(owner)
   await auth.signIn(owner.email, owner.password)
-  const audio = new FakeAudio()
-  const mediaSession = new FakeMediaSession()
-  render(<App services={fakeWebServices({ auth, data, audio, device, mediaSession })} />)
+  const native = new FakeNativeBridge()
+  render(<App services={fakeIphoneServices({ auth, data, native, device })} />)
   const user = userEvent.setup()
   await openLibrary(user)
   await user.click(await screen.findByRole('button', { name: /The Example Show/ }))
   await user.click(await screen.findByRole('button', { name: episode.title }))
   await user.click(within(miniPlayer()).getByRole('button', { name: new RegExp(episode.title) }))
-  act(() => audio.loadMetadata(3600))
+  await loadLength(native, 3600)
   await screen.findByRole('button', { name: /^Chapter 1 of/ })
-  return { audio, device, mediaSession, user }
+  return { native, device, user }
 }
 
 function miniPlayer() {
@@ -152,12 +152,12 @@ describe('now playing’s artwork, with chapter pictures', () => {
   })
 
   it('is the podcast’s for a chapter without one, the picture before not carrying over, and the next chapter’s after', async () => {
-    const { audio } = await play(chapters)
+    const { native } = await play(chapters)
 
-    act(() => audio.progressTo(100))
+    await playTo(native, 100)
     expect(cover()).toHaveAttribute('src', show.artworkUrl)
 
-    act(() => audio.progressTo(1600))
+    await playTo(native, 1600)
     expect(cover()).toHaveAttribute('src', interview)
   })
 
@@ -188,11 +188,12 @@ describe('now playing’s artwork, with chapter pictures', () => {
     expect(cover()).toHaveAttribute('src', show.artworkUrl)
   })
 
-  it('leaves the mini player and the OS media controls with the podcast’s', async () => {
-    const { mediaSession, user } = await play(chapters)
+  it('leaves the mini player and the lock screen with the podcast’s', async () => {
+    const { native, user } = await play(chapters)
     expect(cover()).toHaveAttribute('src', coldOpen)
 
-    expect(mediaSession.metadata?.artwork).toEqual([{ src: show.artworkUrl }])
+    // The lock screen shows the artwork that native code was given with the episode.
+    expect(native.audio.loaded?.episode.artworkUrl).toBe(show.artworkUrl)
     await user.click(screen.getByRole('button', { name: 'Close now playing' }))
     expect(miniPlayer().querySelector('img')).toHaveAttribute('src', show.artworkUrl)
   })

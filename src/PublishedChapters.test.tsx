@@ -3,7 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from './App'
 import type { Chapter } from './services'
-import { FakeAudio, fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeWebServices } from './test/fakes'
+import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
+import { loadLength, playback } from './test/nativePlayback'
 import { withSessionMemory } from './sessionMemory'
 import { chooseLibraryAction, openLibrary } from './test/ui'
 
@@ -44,8 +45,8 @@ async function play({
   const [episodeId] = data.ingest(podcastId, [{ ...episode, showNotes, publishedChapters }])
   const auth = fakeAuth(owner)
   await auth.signIn(owner.email, owner.password)
-  const audio = new FakeAudio()
-  render(<App services={fakeWebServices({ auth, data, audio, device })} />)
+  const native = new FakeNativeBridge()
+  render(<App services={fakeIphoneServices({ auth, data, native, device })} />)
   const user = userEvent.setup()
   await openLibrary(user)
   await user.click(await screen.findByRole('button', { name: /The Example Show/ }))
@@ -53,8 +54,8 @@ async function play({
   const miniPlayer = screen.getByRole('region', { name: 'Mini player' })
   if (offline) data.goOffline()
   await user.click(within(miniPlayer).getByRole('button', { name: new RegExp(episode.title) }))
-  act(() => audio.loadMetadata(3600))
-  return { audio, data, episodeId, user }
+  await loadLength(native, 3600)
+  return { native, data, episodeId, user }
 }
 
 /** The seek bar's chapter marks: each one's place along it, as a fraction of the file. */
@@ -65,13 +66,13 @@ function marks() {
 
 describe('published chapters in now playing', () => {
   it('show in the chapter’s title, the steps and the seek bar’s marks', async () => {
-    const { audio, user } = await play({ publishedChapters: published })
+    const { native, user } = await play({ publishedChapters: published })
 
     expect(await screen.findByRole('button', { name: 'Chapter 1 of 3: Cold open. Show all chapters' })).toBeInTheDocument()
     expect(marks()).toEqual([90 / 3600, 1500 / 3600])
 
     await user.click(screen.getByRole('button', { name: 'Next chapter' }))
-    expect(audio.currentTime).toBe(90)
+    expect(playback(native).position).toBe(90)
     expect(screen.getByRole('button', { name: 'Chapter 2 of 3: The news. Show all chapters' })).toBeInTheDocument()
   })
 })

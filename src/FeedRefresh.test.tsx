@@ -2,7 +2,8 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
-import { FakeAudio, fakeAuth, fakeDataApi, fakeWebServices } from './test/fakes'
+import { fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
+import { playback } from './test/nativePlayback'
 import { chooseAction, openLibrary } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
@@ -15,11 +16,11 @@ const other = { title: 'The Other Show' }
 async function renderSignedIn(data: ReturnType<typeof fakeDataApi>, userOptions?: Parameters<typeof userEvent.setup>[0]) {
   const auth = fakeAuth(owner)
   await auth.signIn(owner.email, owner.password)
-  const audio = new FakeAudio()
-  render(<App services={fakeWebServices({ auth, data, audio })} />)
+  const native = new FakeNativeBridge()
+  render(<App services={fakeIphoneServices({ auth, data, native })} />)
   const user = userEvent.setup(userOptions)
   await openLibrary(user)
-  return { audio, user }
+  return { native, user }
 }
 
 async function openShow(user: ReturnType<typeof userEvent.setup>, title = show.title) {
@@ -251,7 +252,7 @@ describe('the latest episodes', () => {
     const { data, showId, showOld, showNew } = backendWithTwoShows()
     data.seedEpisodeState({ episodeId: showOld, podcastId: showId, positionSeconds: 0, played: true })
     data.seedEpisodeState({ episodeId: showNew, podcastId: showId, positionSeconds: 600, played: false })
-    const { audio, user } = await renderSignedIn(data)
+    const { native, user } = await renderSignedIn(data)
     await openLatest(user)
 
     const [newest, , oldest] = await latestItems()
@@ -260,8 +261,8 @@ describe('the latest episodes', () => {
 
     await user.click(within(newest).getByRole('button', { name: 'Show: newest' }))
 
-    expect(audio.currentTime).toBe(600)
-    expect(audio.paused).toBe(false)
+    expect(playback(native).position).toBe(600)
+    expect(playback(native).playing).toBe(true)
   })
 
   it('queues an episode from the list', async () => {

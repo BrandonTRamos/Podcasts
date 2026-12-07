@@ -2,8 +2,9 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
-import { fakeAuth, fakeDataApi, FakeDevice, fakeWebServices } from './test/fakes'
-import { chooseAction, openLibrary, openShowNotes } from './test/ui'
+import { fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
+import { download } from './test/nativePlayback'
+import { openLibrary, openShowNotes } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 const show = { title: 'The Example Show' }
@@ -30,16 +31,15 @@ async function renderShow({ data = fakeDataApi(), sequelPlayed = false } = {}) {
   const [sequelId, cafeId, guestId] = data.ingest(podcastId, [sequel, cafe, guest])
   if (sequelPlayed) data.seedEpisodeState({ episodeId: sequelId, podcastId, positionSeconds: 3600, played: true })
   data.publishOlderEpisodes(podcastId, [fall])
-  const device = new FakeDevice()
-  device.network.host(cafe.enclosureUrl, Uint8Array.from({ length: 1000 }, (_, i) => i % 251))
+  const native = new FakeNativeBridge()
   const auth = fakeAuth(owner)
   await auth.signIn(owner.email, owner.password)
-  render(<App services={fakeWebServices({ auth, data, device })} />)
+  render(<App services={fakeIphoneServices({ auth, data, native })} />)
   const user = userEvent.setup()
   await openLibrary(user)
   await user.click(await screen.findByRole('button', { name: /The Example Show/ }))
   await screen.findByRole('list', { name: 'Episodes' })
-  return { data, user, podcastId, sequelId, cafeId, guestId }
+  return { data, native, user, podcastId, sequelId, cafeId, guestId }
 }
 
 afterEach(() => vi.useRealTimers())
@@ -108,10 +108,11 @@ describe('a podcast’s Recently Added', () => {
   })
 
   it('has the episodes downloaded to this device', async () => {
-    const { user } = await renderShow()
+    const app = await renderShow()
+    const { user } = app
 
-    await chooseAction(user, rowIn(episodes(), cafe.title), 'Download')
-    await within(rowIn(episodes(), cafe.title)).findByText('Downloaded', {}, { timeout: 3000 })
+    await download(app, cafe.title, rowIn(episodes(), cafe.title))
+    await within(rowIn(episodes(), cafe.title)).findByText('Downloaded')
     await user.click(tab('Recently Added'))
 
     expect(titlesIn(recent())).toEqual([sequel.title, cafe.title])

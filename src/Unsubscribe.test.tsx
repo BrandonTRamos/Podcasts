@@ -1,8 +1,9 @@
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from './App'
-import { FakeAudio, fakeAuth, fakeDataApi, fakeWebServices } from './test/fakes'
+import { fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
+import { loadLength, playback, playTo } from './test/nativePlayback'
 import { chooseAction, openLibrary } from './test/ui'
 
 // Unsubscribing: a show leaves the library, with its episodes and the listener's place in them.
@@ -34,11 +35,11 @@ function backendWithTwoShows() {
 async function renderSignedIn(data: ReturnType<typeof fakeDataApi>) {
   const auth = fakeAuth(owner)
   await auth.signIn(owner.email, owner.password)
-  const audio = new FakeAudio()
-  render(<App services={fakeWebServices({ auth, data, audio })} />)
+  const native = new FakeNativeBridge()
+  render(<App services={fakeIphoneServices({ auth, data, native })} />)
   const user = userEvent.setup()
   await openLibrary(user)
-  return { audio, user }
+  return { native, user }
 }
 
 async function openShow(user: ReturnType<typeof userEvent.setup>, title: string) {
@@ -114,25 +115,24 @@ describe('unsubscribing from a podcast', () => {
 
   it('stops an episode of it that is playing, without saving its place again', async () => {
     const { data, firstId } = backendWithTwoShows()
-    const { audio, user } = await renderSignedIn(data)
+    const { native, user } = await renderSignedIn(data)
     await openShow(user, show.title)
     await play(user, first.title)
-    audio.loadMetadata(2700)
-    audio.progressTo(900)
-    expect(audio.paused).toBe(false)
+    await playTo(native, 900, 2700)
+    expect(playback(native).playing).toBe(true)
 
     await unsubscribe(user)
 
     await screen.findByRole('heading', { name: 'Library' })
-    expect(audio.paused).toBe(true)
-    expect(audio.src).toBe('')
+    expect(playback(native).playing).toBe(false)
+    expect(playback(native).address).toBeNull()
     expect(screen.queryByRole('region', { name: 'Mini player' })).not.toBeInTheDocument()
     expect(data.savedState(firstId)).toBeUndefined()
   })
 
   it('does not move on to a queued episode of it when the playing one ends', async () => {
     const { data } = backendWithTwoShows()
-    const { audio, user } = await renderSignedIn(data)
+    const { native, user } = await renderSignedIn(data)
     await openShow(user, other.title)
     await play(user, elsewhere.title)
     await user.click(screen.getByRole('button', { name: 'Back to library' }))
@@ -147,16 +147,17 @@ describe('unsubscribing from a podcast', () => {
 
     await unsubscribe(user)
     await screen.findByRole('heading', { name: 'Library' })
-    audio.loadMetadata(1800)
-    audio.playToEnd()
+    await loadLength(native, 1800)
+    // Native code moves on through the queue it was last given.
+    await act(async () => native.audio.playToEnd())
 
-    expect(audio.src).toBe(elsewhere.enclosureUrl)
+    expect(playback(native).address).toBe(elsewhere.enclosureUrl)
     expect(screen.getByRole('region', { name: 'Mini player' })).toHaveTextContent(elsewhere.title)
   })
 
   it('leaves an episode of another podcast playing', async () => {
     const { data } = backendWithTwoShows()
-    const { audio, user } = await renderSignedIn(data)
+    const { native, user } = await renderSignedIn(data)
     await openShow(user, other.title)
     await play(user, elsewhere.title)
     await user.click(screen.getByRole('button', { name: 'Back to library' }))
@@ -165,7 +166,7 @@ describe('unsubscribing from a podcast', () => {
     await unsubscribe(user)
 
     await screen.findByRole('heading', { name: 'Library' })
-    expect(audio.paused).toBe(false)
+    expect(playback(native).playing).toBe(true)
     expect(screen.getByRole('region', { name: 'Mini player' })).toHaveTextContent(elsewhere.title)
   })
 

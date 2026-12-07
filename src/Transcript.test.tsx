@@ -4,8 +4,10 @@ import { describe, expect, it } from 'vitest'
 import { App } from './App'
 import type { Cue } from './services'
 import { withSessionMemory } from './sessionMemory'
-import { FakeAudio, fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeWebServices } from './test/fakes'
-import { chooseAction, chooseLibraryAction, openLibrary, openShowNotes } from './test/ui'
+import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
+import { storedAt } from './test/fakeNativeDownloads'
+import { download, playback } from './test/nativePlayback'
+import { chooseLibraryAction, openLibrary, openShowNotes } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 const show = { title: 'The Example Show', author: 'Example Media' }
@@ -52,13 +54,13 @@ async function openEpisode({
   const [episodeId] = data.ingest(podcastId, [{ ...episode, showNotes, transcript }])
   const auth = fakeAuth(owner)
   await auth.signIn(owner.email, owner.password)
-  const audio = new FakeAudio()
-  render(<App services={fakeWebServices({ auth, data, audio, device })} />)
+  const native = new FakeNativeBridge()
+  render(<App services={fakeIphoneServices({ auth, data, native, device })} />)
   const user = userEvent.setup()
   await openLibrary(user)
   await user.click(await screen.findByRole('button', { name: /The Example Show/ }))
   await reopenEpisode(user)
-  return { audio, data, device, episodeId, user }
+  return { native, data, device, episodeId, user }
 }
 
 /** Opens the episode's screen from the show's list. */
@@ -221,21 +223,19 @@ describe('an episode’s transcript', () => {
 
 describe('a transcript’s times', () => {
   it('play the episode from that time, as a show-notes timestamp does', async () => {
-    const { audio, user } = await openEpisode({ transcript: cues })
+    const { native, user } = await openEpisode({ transcript: cues })
     await chooseTranscript(user)
 
     await user.click(await within(transcriptCard()).findByRole('button', { name: 'Play from 1:05' }))
 
-    expect(audio.src).toBe(episode.enclosureUrl)
-    expect(audio.currentTime).toBe(65)
-    expect(audio.paused).toBe(false)
+    expect(playback(native)).toMatchObject({ address: episode.enclosureUrl, position: 65, playing: true })
     await user.click(within(transcriptCard()).getByRole('button', { name: 'Play from 1:02:05' }))
-    expect(audio.currentTime).toBe(3725)
-    expect(audio.loads).toBe(1)
+    expect(playback(native).position).toBe(3725)
+    expect(playback(native).loads).toBe(1)
   })
 
   it('are disabled offline when the episode has no download', async () => {
-    const { audio, device, user } = await openEpisode({ transcript: cues })
+    const { native, device, user } = await openEpisode({ transcript: cues })
     await chooseTranscript(user)
     const time = await within(transcriptCard()).findByRole('button', { name: 'Play from 1:05' })
 
@@ -243,17 +243,17 @@ describe('a transcript’s times', () => {
 
     expect(time).toBeDisabled()
     await user.click(time)
-    expect(audio.src).toBe('')
+    expect(playback(native).address).toBeNull()
   })
 
   it('play the downloaded copy while offline', async () => {
     const device = new FakeDevice()
-    device.network.host(episode.enclosureUrl, new Uint8Array(1000))
-    const { audio, user } = await openEpisode({ device, transcript: cues })
+    const app = await openEpisode({ device, transcript: cues })
+    const { native, user } = app
     await chooseTranscript(user)
     await within(transcriptCard()).findByText('Welcome to the show.')
     await user.click(screen.getByRole('button', { name: `Back to ${show.title}` }))
-    await chooseAction(user, screen.getByRole('list', { name: 'Episodes' }), 'Download')
+    await download(app, episode.title, screen.getByRole('list', { name: 'Episodes' }))
     await screen.findByText('Downloaded')
     await reopenEpisode(user)
     act(() => device.goOffline())
@@ -261,8 +261,8 @@ describe('a transcript’s times', () => {
     await chooseTranscript(user)
     await user.click(await within(transcriptCard()).findByRole('button', { name: 'Play from 1:05' }))
 
-    expect(audio.src).toMatch(/^blob:/)
-    expect(audio.currentTime).toBe(65)
+    expect(playback(native).address).toBe(storedAt(episode.title))
+    expect(playback(native).position).toBe(65)
   })
 })
 
@@ -451,14 +451,14 @@ describe('searching a transcript', () => {
   })
 
   it('leaves the results’ times playing from there, and disabled offline without a download', async () => {
-    const { audio, device, user } = await openEpisode({ transcript: searchable })
+    const { native, device, user } = await openEpisode({ transcript: searchable })
     await chooseTranscript(user)
     await within(transcriptCard()).findByText('Welcome to the show.')
     await user.type(searchField()!, 'glad')
 
     await user.click(within(transcriptCard()).getByRole('button', { name: 'Play from 1:00' }))
-    expect(audio.src).toBe(episode.enclosureUrl)
-    expect(audio.currentTime).toBe(60)
+    expect(playback(native).address).toBe(episode.enclosureUrl)
+    expect(playback(native).position).toBe(60)
 
     act(() => device.goOffline())
     expect(within(transcriptCard()).getByRole('button', { name: 'Play from 1:00' })).toBeDisabled()

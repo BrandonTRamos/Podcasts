@@ -121,6 +121,11 @@ export class FakeNativeAudio {
     this.#report({ status: 'playing', position, duration })
   }
 
+  /** The loaded file is ready, and its length known, though no sound has come out yet. */
+  learnLength(duration: number) {
+    this.#report({ duration })
+  }
+
   /**
    * Native code has read these chapters from the loaded file, as it does off
    * the main queue some time after the file is ready.
