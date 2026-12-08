@@ -10,6 +10,7 @@ What tickets 01, 02, 05 to 11 and 13 to 15 found out that the code doesn't show.
 - [downloads.md](downloads.md): **why we wrote our own**, what iOS does and doesn't promise, what is kept on the phone, **everything that deletes a file**, what earlier builds left (the owner's choice), damaged records, how the player picks a stored copy, and how to read a download in the log.
 - [sign-in.md](sign-in.md): **how long a session can last**, where the tokens are kept, why a keychain that can't be read isn't being signed out, how they were once moved from web storage, signing out, and **keeping tokens out of logs**.
 - [playback-log.md](playback-log.md): **how to write a line from Swift**, how to read the log, how the last run ended, and what iOS does and doesn't say of that.
+- [simulator.md](simulator.md): **the app in a simulator** on every pull request: what runs, **how to add a flow**, how to read a failure, and what a simulator was found to do.
 - [phone-checks.md](phone-checks.md): how to get a ticket's build onto the owner's iPhone, and how to run a check with them.
 
 "Proven" and "measured" mean run here, on GitHub's runners or, where it says so, on the owner's iPhone. Everything else comes from the linked sources, as of 2026-11-28. Check versions and links again before relying on them. When a ticket proves something here wrong, correct it in that ticket's pull request. Nothing that identifies the Apple account, and no signing file, belongs here: the repo is public.

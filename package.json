@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "sync:iphone": "npm run build && cap sync ios",
+    "sync:simulator": "tsc -b && vite build --mode simulator && cap sync ios",
     "sandbox": "ampx sandbox",
     "lint": "oxlint --deny-warnings",
     "typecheck": "tsc -b && tsc -p amplify --noEmit",

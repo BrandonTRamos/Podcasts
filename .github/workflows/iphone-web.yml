@@ -1,7 +1,8 @@
 # The web half of an iPhone build, on Linux: builds the web code, syncs it into
 # the native project, and hands that to the job that compiles it. Runs npm and
 # the bundler, so it never sees a secret. Called by iphone.yml (pull requests)
-# and iphone-release.yml (signed builds).
+# and iphone-release.yml (signed builds). For pull requests it also hands over
+# the simulator's web code, for the UI tests (docs/iphone/simulator.md).
 name: iPhone web code
 
 on:
@@ -13,6 +14,10 @@ on:
         default: false
       this-commit:
         description: With production, also wait until production is this commit, its backend included
+        type: boolean
+        default: false
+      simulator:
+        description: Also hand over the simulator's web code, as iphone-simulator-web. Never for a signed build
         type: boolean
         default: false
 
@@ -55,6 +60,23 @@ jobs:
         with:
           name: iphone-web
           # What sync generates, which git ignores. Paths in it start at ios/App/App.
+          path: |
+            ios/App/App/public
+            ios/App/App/capacitor.config.json
+            ios/App/App/config.xml
+          if-no-files-found: error
+          retention-days: 1
+      # The same page, with its own entry: the real native bridge and a stand-in backend.
+      - name: Build the simulator's web code and sync it into the native project
+        if: inputs.simulator
+        run: npm run sync:simulator
+      - name: Committed native project is still what sync makes
+        if: inputs.simulator
+        run: git diff --exit-code -- ios
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.simulator
+        with:
+          name: iphone-simulator-web
           path: |
             ios/App/App/public
             ios/App/App/capacitor.config.json

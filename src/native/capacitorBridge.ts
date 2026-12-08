@@ -7,7 +7,8 @@ import { capacitorTokens } from './capacitorTokens'
 
 /**
  * The native bridge over the Swift plugins. Only this and the files it is made
- * from import `@capacitor/core`, and only `iphoneServices.ts` imports this.
+ * from import `@capacitor/core`, and only `iphoneServices.ts` and the
+ * simulator's entry (`simulator/main.tsx`) import this.
  */
 export function capacitorBridge(): NativeBridge {
   return {

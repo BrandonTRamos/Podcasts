@@ -63,7 +63,7 @@ The page is the iPhone app's, put together as the iPhone app is, with the real s
 - **Stay signed in through a reload**: the stand-in keychain is in memory. Sign in again.
 - **Anything else native code does**: the lock screen, interruptions, the playback log's native lines.
 
-None of it is in a build: `scripts/iphone/clientBuilds.test.ts` fails if the dev entry or a stand-in is in the iPhone app's.
+None of it is in a build: `scripts/iphone/clientBuilds.test.ts` fails if the dev entry, the simulator's entry or a stand-in is in the iPhone app's.
 
 ## Checks
 
@@ -83,6 +83,7 @@ Two seams, one per deployable, and the builds themselves, run as three Vitest pr
 - **backend** (`amplify/**/*.test.ts`, node): invokes function handlers with an event. Real network access is refused by `amplify/test/setup.ts`. Tests fake outbound HTTP with `fakeHttp` and the data store with `fakeFeedStore` (both in `amplify/test/fakes.ts`; the fake store also plays the request table's stream), and use fixture feeds from `amplify/test/fixtures/`. The fake HTTP answers conditional requests with 304 as a real server would. Handlers are built by factories in `amplify/feeds/`, `amplify/directory/` and `amplify/episodeFiles/` that take the store; `amplify/functions/*/handler.ts` wires in the real one (`amplifyFeedStore.ts`, the AppSync data API).
 - **builds** (`scripts/**/*.test.ts`, node): runs the client's one real Vite build and checks what it leaves on disk, built with a made-up configuration when there is none. One checks what the deploy publishes, and the retirement page. Others make a git history and run `amplify.yml`'s marker command in it, to check what counts as production being this commit. No test deploys anything or uses the network.
 - **Swift** (`ios/App/AppTests/`): tests what can be told apart from Apple's audio and app classes. `npm run check` doesn't run them. `iphone.yml` does, on macOS, for every pull request. More is in "Native code" below, and [`docs/iphone/capacitor-and-swift.md`](docs/iphone/capacitor-and-swift.md) has how to add one.
+- **Simulator** (`ios/App/AppUITests/`): UI tests that run the real app in an iOS simulator, over a stand-in backend, and use it through its screen. Only `iphone.yml` runs them, for every pull request. [`docs/iphone/simulator.md`](docs/iphone/simulator.md) has how to add a flow.
 
 `amplify/alerts/alerts.test.ts` (backend project) synthesizes the alerts into a CloudFormation template with the CDK's `Template` assertions and checks the budget, the alarms and the email subscription; it deploys nothing. `amplify/runtime/runtime.test.ts` does the same for the backend's Node version rule, and checks it against `.nvmrc`.
 
@@ -162,6 +163,7 @@ The iPhone app is TinCan's web code inside a native shell ([Capacitor](https://c
 ```sh
 npm run build          # the web code for the shell, into dist-iphone/
 npm run sync:iphone    # the same, then copied into ios/ (works on Linux)
+npm run sync:simulator # the simulator's build, for the UI tests, copied into ios/ in its place
 ```
 
 - `build` is the client's one build, `vite build`, into the folder that `capacitor.config.json` names. It has no service worker, manifest or home-screen icons, and none of `npm run dev`. The loading screen copies its drawing from `src/icon.svg`, the drawing of the app's icon.
@@ -202,9 +204,9 @@ Notes for agents, with what the owner's iPhone did and how to run a check on it,
 
 | Workflow | Runs on | Does |
 | --- | --- | --- |
-| `iphone.yml` | every pull request | Compiles the app unsigned, and checks its name, bundle ID, device, minimum iOS, icon, background audio and contents. Also runs the Swift unit tests. Uses no secrets and no environment. |
+| `iphone.yml` | every pull request | Compiles the app unsigned, and checks its name, bundle ID, device, minimum iOS, icon, background audio and contents. Also runs the Swift unit tests, and the job "Simulator tests", which runs the app in an iOS 27 simulator over a stand-in backend and uses it through its screen with the UI tests (`ios/App/AppUITests/`, [`docs/iphone/simulator.md`](docs/iphone/simulator.md)). Uses no secrets and no environment. |
 | `iphone-release.yml` | push to `main`; the 1st and 15th of each month; by hand, from `main` or a `ticket/*` branch | Signs the app and uploads it to TestFlight. |
-| `iphone-web.yml` | called by both | Builds and syncs the web code on Linux, and hands the result over. |
+| `iphone-web.yml` | called by both | Builds and syncs the web code on Linux, and hands the result over. For `iphone.yml` alone, it also hands over the simulator's build of it. |
 
 - **Runner**: `xcode-27`. The images named after macOS (`macos-26` and older) stop at Xcode 26, which can't build for iOS 27. It uses the image's default Xcode, so a scheduled build doesn't fail when an older one is removed.
 - **Secrets** are in the `iphone-release` environment, which only `main` and `ticket/*` can use. Only the signing job names it. That job runs no npm, and each step is given only the secrets it uses. Logs are public, so what names the Apple account is masked in them. Never add a `pull_request` trigger to `iphone-release.yml`, or name the environment or a secret in the other two.

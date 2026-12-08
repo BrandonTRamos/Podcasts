@@ -1,4 +1,5 @@
-# Compiles the iPhone app, unsigned, and runs the Swift unit tests, on every pull request. Code from anyone's
+# Compiles the iPhone app, unsigned, runs the Swift unit tests, and runs the app
+# in a simulator with the UI tests, on every pull request. Code from anyone's
 # fork runs here, so nothing here or in what it calls may name a secret or an
 # environment. Signed builds are iphone-release.yml, which pull requests can't start.
 name: iPhone
@@ -17,6 +18,8 @@ jobs:
   web:
     name: Web code
     uses: ./.github/workflows/iphone-web.yml
+    with:
+      simulator: true
 
   compile:
     name: Compile (unsigned)
@@ -63,3 +66,32 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/tests" | tee "$RUNNER_TEMP/tests.log"
           # xcodebuild also passes when it finds no tests to run.
           grep -Eq 'Executed [1-9][0-9]* tests?, with 0 failures' "$RUNNER_TEMP/tests.log"
+
+  # The real app in a simulator, used through its screen by the UI tests, over a
+  # stand-in backend (docs/iphone/simulator.md). Unsigned, so it needs no secret.
+  simulator:
+    name: Simulator tests
+    needs: web
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: iphone-simulator-web
+          path: ios/App/App
+      - name: Test in a simulator
+        run: |
+          xcodebuild -version
+          time scripts/iphone/simulator-tests.sh "$RUNNER_TEMP/simulator"
+      # The screenshots are in the result bundle: open it in Xcode, or read it with xcresulttool.
+      - name: Keep what the failure left
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: simulator-results
+          path: ${{ runner.temp }}/simulator/results
+          if-no-files-found: ignore
+          retention-days: 14
