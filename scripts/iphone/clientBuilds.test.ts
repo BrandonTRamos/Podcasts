@@ -82,6 +82,10 @@ describe('the client', () => {
     expect(client.modules.filter((id) => id === 'src/lookAtTheScreens.ts' || id.startsWith('src/test/'))).toEqual([])
   })
 
+  it('has none of the simulator’s build: neither its entry nor its stand-in backend', () => {
+    expect(client.modules.filter((id) => id.startsWith('src/simulator/') || id.startsWith('src/test/'))).toEqual([])
+  })
+
   it('is built with the configuration', () => {
     expect(client.scripts.includes(configuration.auth.user_pool_id)).toBe(true)
     expect(client.scripts.includes(configuration.data.url)).toBe(true)
@@ -98,5 +102,26 @@ describe('the client', () => {
     expect(client.scripts.includes('Capacitor')).toBe(true)
     expect(client.scripts.includes('player joined native audio')).toBe(true)
     expect(client.scripts.includes('screens restored as they were left')).toBe(true)
+  })
+})
+
+// The simulator's build: the app that the UI tests run in a simulator, on every pull request (docs/iphone/simulator.md).
+describe('the simulator’s build', () => {
+  let simulator: Built
+  beforeAll(async () => {
+    simulator = await readBuild(readClient, { mode: 'simulator' })
+  }, 60_000)
+
+  it('opens on its own entry, and not the app’s', () => {
+    expect(simulator.modules).toContain('src/simulator/main.tsx')
+    expect(simulator.modules).not.toContain('src/main.tsx')
+    expect(simulator.page).toMatch(/<script type="module"[^>]* src="\/assets\/index-[^"]+\.js">/)
+  })
+
+  it('puts the services together over the real native bridge and a stand-in backend', () => {
+    expect(simulator.modules).toContain('src/iphoneAssembly.ts')
+    expect(simulator.modules).toContain('src/native/capacitorBridge.ts')
+    expect(simulator.modules).toContain('src/test/fakes.ts')
+    expect(simulator.modules).not.toContain('src/lookAtTheScreens.ts')
   })
 })
