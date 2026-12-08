@@ -82,8 +82,15 @@ describe('the client', () => {
     expect(client.modules.filter((id) => id === 'src/lookAtTheScreens.ts' || id.startsWith('src/test/'))).toEqual([])
   })
 
-  it('has none of the simulator’s build: neither its entry nor its stand-in backend', () => {
-    expect(client.modules.filter((id) => id.startsWith('src/simulator/') || id.startsWith('src/test/'))).toEqual([])
+  it('has none of the simulator’s own entry', () => {
+    expect(client.modules.filter((id) => id.startsWith('src/simulator/'))).toEqual([])
+  })
+
+  it('has none of the stand-in backend that the simulator’s build runs on: neither its data service nor its Cognito', () => {
+    for (const standIn of ['src/test/standInBackend.ts', 'src/test/fakes.ts', 'src/test/fakeCognito.ts']) {
+      expect(client.modules, standIn).not.toContain(standIn)
+    }
+    expect(client.scripts.includes('There is no library named'), 'the stand-in libraries').toBe(false)
   })
 
   it('is built with the configuration', () => {

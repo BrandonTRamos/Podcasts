@@ -1,5 +1,5 @@
 import { generateClient } from 'aws-amplify/data'
-import { getCurrentUser, signIn, signOut } from 'aws-amplify/auth'
+import { amplifyAuth } from './amplifyAuth'
 import { LATEST_LISTING } from '../amplify/data/latestEpisodes'
 import { isInProgress, newestFirst } from './episodes'
 import type { Schema } from '../amplify/data/resource'
@@ -14,8 +14,6 @@ import {
   type Observer,
   type SavedEpisodeState,
   type Services,
-  type SignInResult,
-  type StoredSession,
   type SubscribeStart,
   previewEpisodeId,
   previewPodcastId,
@@ -89,44 +87,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
   }
 
   return {
-    auth: {
-      async storedSession(): Promise<StoredSession> {
-        try {
-          const user = await getCurrentUser()
-          return { status: 'signedIn', user: { email: user.signInDetails?.loginId ?? user.username } }
-        } catch (error) {
-          // No tokens stored, or Cognito refused to renew them for good (Amplify then clears them).
-          const name = error instanceof Error ? error.name : ''
-          if (name === 'UserUnAuthenticatedException' || SESSION_ENDED.some((ended) => name.startsWith(ended))) {
-            return { status: 'signedOut' }
-          }
-          // The tokens have expired and renewing them failed for now, as it does with no network.
-          return { status: 'unconfirmed' }
-        }
-      },
-
-      async signIn(email, password): Promise<SignInResult> {
-        try {
-          const result = await signInClearingStaleSession(email, password)
-          if (result.isSignedIn) return { ok: true, user: { email } }
-          return {
-            ok: false,
-            message: `This account needs a step TinCan does not support (${result.nextStep.signInStep}). See the README.`,
-          }
-        } catch (error) {
-          const name = error instanceof Error ? error.name : ''
-          if (name === 'NotAuthorizedException' || name === 'UserNotFoundException') {
-            return { ok: false, message: 'Incorrect email or password.' }
-          }
-          return { ok: false, message: 'Sign-in failed. Check your connection and try again.' }
-        }
-      },
-
-      async signOut() {
-        await signOut()
-        return { ok: true }
-      },
-    },
+    auth: amplifyAuth(),
 
     data: {
       observePodcasts(observer) {
@@ -536,16 +497,6 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
   }
 }
 
-/** Errors renewing a session that mean it is over: Amplify clears its tokens on these. */
-const SESSION_ENDED = [
-  'NotAuthorizedException',
-  'TokenRevokedException',
-  'UserNotFoundException',
-  'PasswordResetRequiredException',
-  'UserNotConfirmedException',
-  'RefreshTokenReuseException',
-]
-
 const UPDATE_EPISODE_STATE = /* GraphQL */ `
   mutation UpdateEpisodeState($input: UpdateEpisodeStateInput!, $condition: ModelEpisodeStateConditionInput) {
     updateEpisodeState(input: $input, condition: $condition) {
@@ -684,15 +635,4 @@ function throwIfErrors(errors: readonly { message: string }[] | undefined) {
 /** The data API refused a write because the record did, or did not, exist. */
 function failedCondition(errors: readonly { errorType?: string }[] | undefined): boolean {
   return errors?.some((error) => error.errorType?.includes('ConditionalCheckFailed')) ?? false
-}
-
-/** Signs in; if leftover tokens make Cognito think a session exists, drops them and retries once. */
-async function signInClearingStaleSession(email: string, password: string) {
-  try {
-    return await signIn({ username: email, password })
-  } catch (error) {
-    if (!(error instanceof Error && error.name === 'UserAlreadyAuthenticatedException')) throw error
-    await signOut()
-    return signIn({ username: email, password })
-  }
 }
