@@ -4,14 +4,14 @@ Every pull request runs the real iPhone app in an iOS simulator, and UI tests us
 
 ## What runs
 
-- **The app**: the same shell, Swift and native bridge as a signed build, in the Release configuration, built for a simulator and not signed. Its web code is the simulator's build (below), so nothing outside the runner is asked anything.
+- **The app**: the same shell, Swift and native bridge as a signed build, in the Release configuration, built for a simulator and signed ad hoc, with no team, profile or secret. Its web code is the simulator's build (below), so nothing outside the runner is asked anything.
 - **The simulator's web code**: `npm run sync:simulator`, which is `vite build --mode simulator` and a sync. It is the same page, opened by `src/simulator/main.tsx` in place of `src/main.tsx` (`vite.config.ts` swaps the script in `index.html`). That entry gives `assembleIphoneServices` the real native bridge and a stand-in backend. For now the backend is `fakeAuth` and an empty `fakeDataApi` from `src/test/fakes.ts`: it opens signed out, with nothing in the library, and refuses every sign-in.
 - **None of it is in a signed build.** `iphone-web.yml` builds it only when `iphone.yml` asks (`simulator: true`), after the app's own build has been handed over, and hands it over as a second artifact, `iphone-simulator-web`. `iphone-release.yml` never asks. `scripts/iphone/clientBuilds.test.ts` fails if `src/simulator/` or `src/test/` is in the app's build.
 - **The UI tests**: the `AppUITests` target, an iOS UI testing bundle, and its own shared scheme, `AppUITests`, which only tests. The `App` scheme doesn't build it, and the `AppTests` scheme is as it was.
 - **The job**: "Simulator tests" in `iphone.yml`, beside the compile and the Swift unit tests, with no secret and no environment. It runs `scripts/iphone/simulator-tests.sh`, which:
   - picks an iPhone with iOS 27 that isn't the iPhone Duo (the only one on 27.1 on this image), and starts it while the app builds;
   - starts a small server on the runner, at `127.0.0.1:8765`, and tells the tests where it is (`TEST_RUNNER_TINCAN_SERVER`; xcodebuild passes on any `TEST_RUNNER_` variable without the prefix);
-  - builds for testing, unsigned (`CODE_SIGNING_ALLOWED=NO`), then runs the tests, each failed one once more (`-retry-tests-on-failure -test-iterations 2`);
+  - builds for testing, signed ad hoc (`CODE_SIGN_IDENTITY=-`, with no team or profile: unsigned, the keychain refuses the app), then runs the tests, each failed one once more (`-retry-tests-on-failure -test-iterations 2`);
   - reads the result bundle, writes what ran to the job's summary, with any test that failed and then passed named as **flaky**, and fails if no test ran, as `xcodebuild` passes when it finds none.
 - It stops at 30 minutes.
 
@@ -27,7 +27,8 @@ Every pull request runs the real iPhone app in an iOS simulator, and UI tests us
 ## Reading a failure
 
 - The job's log has the test's failure, and, from `Screen.fail`, the whole tree that UI tests could read when it failed. Most failures can be read there.
-- On failure the job keeps `simulator-results` for 14 days: `tests.xcresult`, the result bundle, with a screenshot at each failure; `app-data`, the app's data folder from the simulator, where the native log's file and the app's other records are (`Library/Application Support`); and `server.log`, the server's own log.
+- On failure the job keeps `simulator-results` for 14 days: `tests.xcresult`, the result bundle, with a screenshot at each failure; `app-data`, the app's data folder from the simulator; and `server.log`, the server's own log. Get it with `gh run download <run> -n simulator-results`.
+- **The playback log** is in two places in `app-data`, as on a phone (`playback-log.md`). Native lines not yet taken by JavaScript are in `Library/Application Support/playback-log.jsonl`. The rest, native lines included, is in the web view's storage, `Library/WebKit/com.brandontramos.tincan/WebsiteData/Default/*/*/LocalStorage/localstorage.sqlite3`, as UTF-16: `strings -e l localstorage.sqlite3 | grep native` reads it. The run history is `Library/Application Support/playback-runs.json`.
 - The screenshots are attachments in the result bundle. With no Mac to open it in Xcode, a step on the runner can take them out: `xcrun xcresulttool export attachments --path tests.xcresult --output-path out`.
 
 ## Found by ticket 01

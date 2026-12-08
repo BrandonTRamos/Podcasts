@@ -41,7 +41,9 @@ trap 'kill "$server"' EXIT
 echo '=== Build for testing'
 # Ad hoc ("Sign to Run Locally"), with no team or profile. Unsigned, the app has
 # no entitlements, and the keychain refuses it (-34018, errSecMissingEntitlement).
-time xcodebuild build-for-testing -quiet "${project[@]}" -destination "id=$device" \
+# For any simulator, and for this Mac's processor only, as the Release
+# configuration would also build for Intel.
+time xcodebuild build-for-testing -quiet "${project[@]}" -destination 'generic/platform=iOS Simulator' ARCHS=arm64 \
   CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER=
 
 echo '=== The simulator'
