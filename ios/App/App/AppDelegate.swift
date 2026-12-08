@@ -6,6 +6,10 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        #if targetEnvironment(simulator)
+        // Before anything reads what the app stores: a UI test may have asked for it all to go.
+        SimulatorLaunch.startFreshIfAsked()
+        #endif
         PlaybackLog.shared.start()
         crashReports.start()
         Downloader.shared.start()

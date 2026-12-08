@@ -13,6 +13,59 @@ struct Screen {
 
     let app: XCUIApplication
 
+    /// Starts the app with nothing stored, as if just installed, and its stand-in backend's library as the one named
+    /// `library` (`src/test/standInBackend.ts`). Every flow begins here, so that none finds what another left.
+    static func launch(library: String) -> Screen {
+        let app = XCUIApplication()
+        // The launch settings, which only a simulator's build reads (`ios/App/App/SimulatorLaunch.swift`).
+        app.launchEnvironment["TINCAN_LIBRARY"] = library
+        app.launchEnvironment["TINCAN_FRESH_START"] = "yes"
+        if let server = ProcessInfo.processInfo.environment["TINCAN_SERVER"] {
+            app.launchEnvironment["TINCAN_AUDIO_SERVER"] = server
+        }
+        app.launch()
+        return Screen(app: app)
+    }
+
+    /// Ends the app, as the listener does from the app switcher, and opens it again, finding everything as it was.
+    func quitAndReopen() {
+        app.terminate()
+        app.launchEnvironment["TINCAN_FRESH_START"] = "no"
+        app.launch()
+    }
+
+    /// Signs in from the sign-in screen, and waits until the app has opened. The stand-in backend takes any password.
+    func signIn() {
+        find(.heading, "Sign in to TinCan")
+        let email = find(.textbox, "Email")
+        email.tap()
+        email.typeText("listener@example.com")
+        let password = find(.password, "Password")
+        password.tap()
+        password.typeText("any password at all")
+        find(.button, "Sign in").tap()
+        waitUntilSignedIn()
+    }
+
+    /// Waits until the app is open, signed in: the tabs at its foot show only then.
+    func waitUntilSignedIn(file: StaticString = #filePath, line: UInt = #line) {
+        find(.button, "Library", file: file, line: line)
+    }
+
+    /// Opens the Library tab, and waits until it shows.
+    func openLibrary(file: StaticString = #filePath, line: UInt = #line) {
+        find(.button, "Library", file: file, line: line).tap()
+        // Only the library has it.
+        find(.button, "Add podcast", file: file, line: line)
+    }
+
+    /// Chooses one of the library's own actions (New category, Import OPML file, Sign out) from its "More actions".
+    func chooseLibraryAction(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
+        openLibrary(file: file, line: line)
+        find(.button, "More actions", file: file, line: line).tap()
+        find(.button, name, file: file, line: line).tap()
+    }
+
     /// What a thing is, as the client tests name it. Each is what WebKit gives
     /// UI tests for that kind of element in the page.
     enum Role {
@@ -39,15 +92,29 @@ struct Screen {
     }
 
     /// The thing with this role and name, once it shows. Fails the flow if it doesn't within the limit.
+    ///
+    /// Names are matched exactly. `startingWith` matches the start of one instead, for a thing named by all the text
+    /// in it, as a podcast in the library is by its title, its author and how many episodes are new.
     @discardableResult
-    func find(_ role: Role, _ name: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
-        let types = role.types.map { NSNumber(value: $0.rawValue) }
-        let found = app.webViews.firstMatch.descendants(matching: .any)
-            .matching(NSPredicate(format: "label == %@ AND elementType IN %@", name, types)).firstMatch
+    func find(_ role: Role, _ name: String, startingWith: Bool = false,
+              file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let found = query(role, name, startingWith: startingWith)
         if !found.waitForExistence(timeout: Self.limit) {
-            fail("Not within \(Int(Self.limit)) s: \(role) “\(name)”", file: file, line: line)
+            fail("Not within \(Int(Self.limit)) s: \(role) “\(name)\(startingWith ? "…" : "")”", file: file, line: line)
         }
         return found
+    }
+
+    /// Whether the thing with this role and name shows now. It doesn't wait: ask once something else has shown.
+    func shows(_ role: Role, _ name: String) -> Bool {
+        query(role, name, startingWith: false).exists
+    }
+
+    private func query(_ role: Role, _ name: String, startingWith: Bool) -> XCUIElement {
+        let types = role.types.map { NSNumber(value: $0.rawValue) }
+        let label = startingWith ? "label BEGINSWITH %@" : "label == %@"
+        return app.webViews.firstMatch.descendants(matching: .any)
+            .matching(NSPredicate(format: "\(label) AND elementType IN %@", name, types)).firstMatch
     }
 
     /// Waits until `holds` is true, up to the limit, asking again every fifth of

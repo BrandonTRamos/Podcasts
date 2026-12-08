@@ -128,7 +128,12 @@ describe('the simulator’s build', () => {
   it('puts the services together over the real native bridge and a stand-in backend', () => {
     expect(simulator.modules).toContain('src/iphoneAssembly.ts')
     expect(simulator.modules).toContain('src/native/capacitorBridge.ts')
-    expect(simulator.modules).toContain('src/test/fakes.ts')
+    expect(simulator.modules).toContain('src/test/standInBackend.ts')
+    expect(simulator.modules).toContain('src/test/fakeCognito.ts')
     expect(simulator.modules).not.toContain('src/lookAtTheScreens.ts')
+  })
+
+  it('starts as the launch settings say, which native code hands it before it loads', () => {
+    expect(simulator.modules).toContain('src/simulator/launchSettings.ts')
   })
 })
