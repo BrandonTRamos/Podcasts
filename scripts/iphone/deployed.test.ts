@@ -109,7 +109,7 @@ describe('production is not shown to be this commit', () => {
     })
   }
 
-  // The deploy between may have changed the backend and not yet, or never, published its web app.
+  // The deploy between may have changed the backend and not yet, or never, published its configuration.
   it('when the backend has changed and changed back since', async () => {
     commit({ 'amplify/backend.ts': '1' })
     const live = deploy(before)

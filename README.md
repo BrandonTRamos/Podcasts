@@ -126,7 +126,7 @@ There is one environment: `main` is production. Development uses the sandbox abo
 
 - **CI** (GitHub Actions, `.github/workflows/ci.yml`): on every pull request and every push to `main`, runs `npm ci`, fails if that rewrote `package-lock.json`, then runs `npm run check` (lint, typecheck, tests) and `npm run build`. Any failure marks the check red.
 - **CD** (AWS Amplify Hosting, `amplify.yml`): Amplify Hosting is connected to this repo's `main` branch. Every push to `main` (a merged pull request) starts a build that:
-  1. runs the same lockfile check, `npm run check` and a trial `npm run build`. If either fails, the build stops and **nothing is deployed**, backend or frontend;
+  1. runs the same lockfile check, `npm run check` and a trial `npm run build`. If any fails, the build stops and **nothing is deployed**, backend or published site;
   2. deploys the backend (`npx ampx pipeline-deploy`, CloudFormation), which writes `amplify_outputs.json` for this build;
   3. publishes three files, and builds no client to publish: the retirement page (`site/index.html`), production's configuration (`amplify_outputs.json`, as the backend deploy wrote it), and `deployed-commit.txt` (the commit deployed, and the SHA-256 of that configuration; for signed iPhone builds). Failing to write the marker never stops the deploy.
 
@@ -142,7 +142,7 @@ No secrets or personal details live in the repo; the alert address is an Amplify
 
 TinCan runs on Node 24, said in two places:
 
-- **`.nvmrc`**, for everything that runs Node outside Lambda: your machine (`nvm use`), CI, the production build and the iPhone app's web build.
+- **`.nvmrc`**, for everything that runs Node outside Lambda: your machine (`nvm use`), CI, the deploy's checks and the iPhone app's build of its web code.
 - **`BACKEND_NODE_VERSION`** in `amplify/runtime/runtime.ts`, for every Lambda function in the backend. `amplify/backend.ts` applies it once, as a rule over the whole backend: at synthesis, any function on an older Node is raised to it, Amplify's own included (its branch linker is fixed at Node 22 inside Amplify), and any function added later. No function definition names a runtime, so don't add one.
 
 `amplify/runtime/runtime.test.ts` fails if the two differ.
@@ -157,7 +157,7 @@ aws lambda list-functions --region us-east-1 --function-version ALL --output tex
 
 ## iPhone app
 
-The iPhone app is the same web code inside a native shell ([Capacitor](https://capacitorjs.com)), in `ios/`. Its web code is bundled, not loaded from the live web app. GitHub's macOS runners build it, and TestFlight delivers it, so no Mac is needed. Spec: `.scratch/tincan-iphone-app/spec.md`.
+The iPhone app is TinCan's web code inside a native shell ([Capacitor](https://capacitorjs.com)), in `ios/`. It is bundled in the app, not loaded from a server. GitHub's macOS runners build it, and TestFlight delivers it, so no Mac is needed. Spec: `.scratch/tincan-iphone-app/spec.md`.
 
 ```sh
 npm run build          # the web code for the shell, into dist-iphone/
@@ -291,7 +291,7 @@ Then run the `read`/`aws cognito-idp` commands from "Create the owner's account"
 
 ## Roll back to a previous commit
 
-**Lasting rollback (preferred):** revert the bad commit(s) through a pull request. Merging it redeploys backend and frontend through the normal, checked pipeline.
+**Lasting rollback (preferred):** revert the bad commit(s) through a pull request. Merging it redeploys the backend and the published site through the normal, checked pipeline.
 
 ```sh
 git switch -c revert-<sha> origin/main
@@ -299,7 +299,7 @@ git revert <sha>              # a merged PR: git revert -m 1 <merge-sha>
 git push -u origin HEAD && gh pr create --fill
 ```
 
-**Immediate rollback:** redeploy a known-good commit while the revert is reviewed. It runs the same checks, then deploys that commit's backend and frontend. The next push to `main` deploys `main` again, so follow up with the revert above.
+**Immediate rollback:** redeploy a known-good commit while the revert is reviewed. It runs the same checks, then deploys that commit's backend and publishes its site. The next push to `main` deploys `main` again, so follow up with the revert above.
 
 ```sh
 APP_ID=d1s9jkcv1hp6j9

@@ -4,7 +4,7 @@
 
 - An Apple Distribution certificate has critical extensions that OpenSSL doesn't know, so `openssl verify` needs `-ignore_critical` (`scripts/iphone/setup.sh`).
 - If no browser is open, `setup.sh` can stop after opening a link, until the browser it started is closed. Open the browser first.
-- A build waits only if the backend's inputs differ (before ticket 07 of "the iPhone app only", also the web build or the live page). One after a push that changes none of them goes ahead at once. A build that has to wait has not been seen yet, and nor has a scheduled one (ticket 01).
+- A build waits only if the backend's inputs differ (before ticket 07 of "the iPhone app only", also the web build or the live page). One after a push that changes none of them goes ahead at once. A build that had to wait was first seen on 2026-12-07: build 25.1, of `80a07f1`, which changed the backend, waited 6 minutes for the deploy, then took the configuration and was uploaded. A scheduled one has been seen too: run 16, on 2026-12-02, succeeded.
 
 ## macOS runners
 - Use **`xcode-27`**: arm64, macOS 27, generally available since 2026-10-15. It is a standard runner. https://github.blog/changelog/2026-10-15-xcode-27-runner-image-generally-available
@@ -34,11 +34,11 @@
 - A pull-request run checks out the branch **merged with its base**, not the branch itself.
 
 ## Production's configuration
-**Since ticket 07 of "the iPhone app only" (2026-12-07)**, the web app is retired (ADR 3), and the deploy publishes the configuration itself. A signed build fetches `amplify_outputs.json` from the live site, and on `main` takes it only once `deployed-commit.txt` shows that production's backend is its commit's and the file's SHA-256 is the marker's (`scripts/iphone/deployed.ts`). Tested against temporary git repositories and a stand-in for the site, with the files made by `amplify.yml`'s own commands. Not yet seen in a real deploy when this was written: ticket 08 checks it.
+**Since ticket 07 of "the iPhone app only" (2026-12-07)**, the web app is retired (ADR 3), and the deploy publishes the configuration itself. A signed build fetches `amplify_outputs.json` from the live site, and on `main` takes it only once `deployed-commit.txt` shows that production's backend is its commit's and the file's SHA-256 is the marker's (`scripts/iphone/deployed.ts`). Tested against temporary git repositories and a stand-in for the site, with the files made by `amplify.yml`'s own commands. Seen in production by ticket 08 of that work: the signed build that ticket 07's merge started took its configuration from the published file and reached the phone.
 
 - Publishing the file from `amplify.yml` was rejected at first only because it changed what the web app deployed. With no web app, that reason is gone, and it needs no AWS access in the workflow.
 - The marker is still needed: after a backend-only push, the old configuration is still published until the new backend is deployed, and after too, unless the configuration changed.
-- The CDN ignores the query string (measured 2026-11-28), so adding one doesn't get a fresh copy. Missing files answered 404 with the web app's page as the body. They should now answer with the retirement page.
+- The CDN ignores the query string (measured 2026-11-28), so adding one doesn't get a fresh copy. Missing files answered 404 with the web app's page as the body. Since ticket 07, they answer 404 with the retirement page as the body (seen by tickets 08 and 15).
 
 What was true before, kept as history and no longer in the code:
 - The live bundle held all of `amplify_outputs.json`, and a script read it back out without running it.

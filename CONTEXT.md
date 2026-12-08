@@ -11,11 +11,11 @@ TinCan running in a desktop browser. Retired: its address now shows only a page 
 _Avoid_: Site, desktop app, PWA
 
 **iPhone app**:
-TinCan as an app built for iOS and installed on the owner's own iPhone, not offered to anyone else. The owner's client for listening on the phone.
+TinCan as an app built for iOS and installed on the owner's own iPhone, not offered to anyone else. The only client (ADR 3).
 _Avoid_: Native app, mobile app, iOS app
 
 **Installed web app**:
-The **Web app** added to the iPhone's home screen. Retired on the iPhone in favour of the **iPhone app**.
+The **Web app** added to the iPhone's home screen. Retired, as the **Web app** is (ADR 3).
 _Avoid_: PWA, home-screen app
 
 ### Listening
@@ -42,7 +42,7 @@ The **Chapters** in a file that the episode's feed points to. Used before **Show
 _Avoid_: JSON chapters, Podcasting 2.0 chapters, cloud chapters
 
 **Embedded chapters**:
-The **Chapters** held in the episode's audio file itself, which only the **iPhone app** can read. Used after **Published chapters** and before **Show-notes chapters**.
+The **Chapters** held in the episode's audio file itself, which the **iPhone app** reads with native code. Used after **Published chapters** and before **Show-notes chapters**.
 _Avoid_: ID3 chapters, MP4 chapters
 
 **Show-notes chapters**:

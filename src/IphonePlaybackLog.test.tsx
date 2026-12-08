@@ -161,7 +161,7 @@ describe('a line that native code has written', () => {
 })
 
 describe('the log', () => {
-  it('keeps as many lines as the web app’s, whoever wrote them, and lets go of the oldest', async () => {
+  it('keeps its limit of lines, whoever wrote them, and lets go of the oldest', async () => {
     clock('2026-11-29T08:00:00.000Z')
     const { native, log, user } = await signedIn()
     log.record('the first of its own')

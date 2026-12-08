@@ -27,8 +27,8 @@ export function webAddress(raw: string | null | undefined): string | null {
 
 /**
  * A picture's address, to be fetched with no referrer: an http one is asked
- * for over https, as the web app, served over https, can't show it
- * otherwise. Null for anything but http or https.
+ * for over https, as iOS refuses plain http. Null for anything but http or
+ * https.
  */
 export function pictureAddress(raw: string | null | undefined): string | null {
   const href = webAddress(raw)
