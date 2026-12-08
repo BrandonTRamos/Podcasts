@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the UI tests (ios/App/AppUITests) in an iOS 27 simulator, on macOS, with
-# the simulator's web code already synced into ios/. Needs no signing and no
-# secret. A test that fails is run once more; one that then passes passes, and
+# the simulator's web code already synced into ios/. Signed ad hoc, which
+# needs no secret: unsigned, the app can't use the simulator's keychain. A test that fails is run once more; one that then passes passes, and
 # is named as flaky. See docs/iphone/simulator.md.
 #
 #   scripts/iphone/simulator-tests.sh WORK
@@ -39,7 +39,10 @@ server=$!
 trap 'kill "$server"' EXIT
 
 echo '=== Build for testing'
-time xcodebuild build-for-testing -quiet "${project[@]}" -destination "id=$device" CODE_SIGNING_ALLOWED=NO
+# Ad hoc ("Sign to Run Locally"), with no team or profile. Unsigned, the app has
+# no entitlements, and the keychain refuses it (-34018, errSecMissingEntitlement).
+time xcodebuild build-for-testing -quiet "${project[@]}" -destination "id=$device" \
+  CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER=
 
 echo '=== The simulator'
 time xcrun simctl bootstatus "$device" -b >/dev/null

@@ -49,7 +49,7 @@ Docs: https://capacitorjs.com/docs/ios/custom-code and https://capacitorjs.com/d
 ## Swift unit tests (ticket 05)
 - **The `AppTests` target is for macOS, not iOS.** It compiles the Swift files it tests itself, so it needs no simulator, host app, signing, web code or secret. The "Swift tests" job in `iphone.yml` runs it on every pull request, beside the compile.
 - So **a file it tests may import only what macOS has too**, such as Foundation: no UIKit, Capacitor or `AVAudioSession`. Put the logic in a file of its own and have the class that uses Apple's audio call it, as `Place.swift` and `Recovery.swift` do.
-- There are two shared schemes, in `App.xcodeproj/xcshareddata/xcschemes/`. `App` builds and archives the app, and doesn't build the tests. `AppTests` only tests. Both had to be added, as Xcode may stop making schemes by itself once there is one.
+- There are three shared schemes, in `App.xcodeproj/xcshareddata/xcschemes/`. `App` builds and archives the app, and doesn't build the tests. `AppTests` only tests. `App` and `AppTests` had to be added, as Xcode may stop making schemes by itself once there is one. The third, `AppUITests`, only runs the UI tests in a simulator: see `simulator.md`.
 - **To add a test**: put `XTests.swift` in `ios/App/AppTests/`, and list it in `project.pbxproj` in four places, as `PlaceTests.swift` is: a build file, a file reference, the `AppTests` group, and the `AppTests` target's Sources. **The file it tests needs a second build file**, in that Sources list too, as `Place.swift` has. No `import` of the app is needed.
 - When branches merge, conflicts in `project.pbxproj` are mostly lines that both added in the same place: keep both. Then check that it still parses and that both targets are there:
 
@@ -77,5 +77,5 @@ So branches conflict only in those shared lists. What the audio part must do is 
 
 ## The shell as a page
 - The page's origin is `capacitor://localhost`, not the web app's.
-- There is one client build, the iPhone app's, since ticket 12 of "the iPhone app only". There is no build-time switch between clients any more.
+- There is one client build, the iPhone app's, since ticket 12 of "the iPhone app only". There is no build-time switch between clients any more. The simulator's build, for the UI tests, is the same page with another entry, and is in no signed build (`simulator.md`).
 - Not measured on a phone: web storage in the shell.
