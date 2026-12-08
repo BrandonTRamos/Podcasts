@@ -10,7 +10,9 @@ Every pull request runs the real iPhone app in an iOS simulator, and UI tests us
 - **The UI tests**: the `AppUITests` target, an iOS UI testing bundle, and its own shared scheme, `AppUITests`, which only tests. The `App` scheme doesn't build it, and the `AppTests` scheme is as it was.
 - **The job**: "Simulator tests" in `iphone.yml`, beside the compile and the Swift unit tests, with no secret and no environment. It runs `scripts/iphone/simulator-tests.sh`, which:
   - picks an iPhone with iOS 27 that isn't the iPhone Duo (the only one on 27.1 on this image), and starts it while the app builds;
-  - starts a small server on the runner, at `127.0.0.1:8765`, and tells the tests where it is (`TEST_RUNNER_TINCAN_SERVER`; xcodebuild passes on any `TEST_RUNNER_` variable without the prefix);
+  - makes the audio: tones, made on the runner with Python and `afconvert`, so no third party's audio (below);
+  - starts the audio server on them (`scripts/iphone/audioServer.ts`, ticket 03, with the job's Node), at `127.0.0.1` on a free port, and tells the tests where it is (`TEST_RUNNER_TINCAN_SERVER`; xcodebuild passes on any `TEST_RUNNER_` variable without the prefix);
+  - allows plain http to `127.0.0.1` in its own checkout's `Info.plist` alone (below);
   - builds for testing, signed ad hoc (`CODE_SIGN_IDENTITY=-`, with no team or profile: unsigned, the keychain refuses the app), then runs the tests, each failed one once more (`-retry-tests-on-failure -test-iterations 2`);
   - reads the result bundle, writes what ran to the job's summary, with any test that failed and then passed named as **flaky**, and fails if no test ran, as `xcodebuild` passes when it finds none.
 - It stops at 30 minutes.
@@ -21,8 +23,8 @@ A flow starts the app with `Screen.launch(library:)`, which puts the launch sett
 
 | Setting | What it is |
 | --- | --- |
-| `TINCAN_LIBRARY` | The stand-in library to start from, by name: `empty` or `one show` (`libraries` in `src/test/standInBackend.ts`) |
-| `TINCAN_AUDIO_SERVER` | Where the runner's audio server is: the job's `TEST_RUNNER_TINCAN_SERVER`. Handed on, not yet used (ticket 05) |
+| `TINCAN_LIBRARY` | The stand-in library to start from, by name: `empty`, `one show` or `tones` (`libraries` in `src/test/standInBackend.ts`) |
+| `TINCAN_AUDIO_SERVER` | Where the runner's audio server is: the job's `TEST_RUNNER_TINCAN_SERVER`. A library's episodes can be there, as `tones`' are |
 | `TINCAN_FRESH_START` | `yes` to delete everything the app stores before the window opens. `Screen.quitAndReopen()` sets it to `no` |
 
 - **`ios/App/App/SimulatorLaunch.swift` reads them**, and nothing else does. All of it is inside `#if targetEnvironment(simulator)`, as are the two lines that call it (`AppDelegate`, `TinCanViewController`). **A build for a phone has none of it**: `check-app.sh` fails if the phone's build holds the text `TINCAN_FRESH_START`, and `simulator-tests.sh` fails if the simulator's build doesn't, so that check can't pass by mistake.
@@ -36,22 +38,30 @@ A flow starts the app with `Screen.launch(library:)`, which puts the launch sett
 
   If anything can't be deleted, the app stops, so that a flow never runs on what another left.
 - **Anything new that the app stores must be deleted there too**, and added to this list. A download that iOS is still fetching for an ended app is not stopped (ticket 07's flows start none they don't finish).
-- **To add a library**, add a function to `libraries` in `src/test/standInBackend.ts` that fills an empty data service, with artwork inlined, and give its name to `Screen.launch`.
+- **To add a library**, add a function to `libraries` in `src/test/standInBackend.ts` that fills an empty data service, with artwork inlined, and give its name to `Screen.launch`. It is given the audio server's address, for episodes that play.
+
+## The audio
+
+- **The tones**: `simulator-tests.sh` makes each as a sine wave in a WAV file, with Python, and makes that AAC in an `.m4a` with `afconvert`, as many podcasts are. They are `tone-60s.m4a`, `tone-10s.m4a` and `tone-5s.m4a`, 60, 10 and 5 seconds long, each at its own pitch, so that an episode can end inside a flow.
+- **The library `tones`** is one show, The Tone Show, whose episodes are those files on the audio server, each as long as its tone: "A minute of tone", "Ten seconds of tone" and "Five seconds of tone" (`TONES` in `standInBackend.ts`). A new tone is made in the job and named there, both.
+- **The audio server** serves them by byte range, and takes orders and says what was asked of it under `/.audio-server/` (see its script): `Runner.ask("/.audio-server/record")` reads it from a flow.
+- **Plain http, in the simulator's build alone.** The app asks for an episode at an `http` address over `https` (`overHttps`, `src/native/calls.ts`), except at an address on the phone itself, as browsers do: `127.0.0.1`, `localhost` or `::1`. App Transport Security still refuses plain http, to any address, as iOS 17 stopped allowing IP addresses by default. So the job adds `NSAllowsLocalNetworking` and an exception for `127.0.0.1` to `ios/App/App/Info.plist` in its own checkout, before it builds. **The committed `Info.plist` never has it**: `check-app.sh` fails if a build for a phone has any `NSAppTransportSecurity`, and `simulator-tests.sh` fails if the simulator's build doesn't have it, so that check can't pass by mistake.
 - Each flow starts fresh, so flows pass in any order. Xcode runs them by name, and `SignInTests` runs the one that leaves the app signed in first, so the next proves that the fresh start signs it out.
 
 ## Adding a flow
 
 - Put `XTests.swift` in `ios/App/AppUITests/`. Nothing else: the target takes every file in that folder (a "synchronized folder", which needs the project format of Xcode 16 or later, `objectVersion = 77`). Don't list it in `project.pbxproj`.
-- A flow is a `@MainActor` test method, as in `SignInTests.swift`. It starts with `Screen.launch(library:)`, and uses the app only through `Screen` (`Screen.swift`): `find(role, name)`, `shows`, `waitUntil`, and what flows share: `signIn()`, `openLibrary()`, `chooseLibraryAction(_:)` and `quitAndReopen()`. Add what later flows share to `Screen`, as the client tests add to `src/test/ui.ts`. Flows don't query the app themselves.
+- A flow is a `@MainActor` test method, as in `SignInTests.swift`. It starts with `Screen.launch(library:)`, and uses the app only through `Screen` (`Screen.swift`): `find(role, name)`, `shows`, `waitUntil`, and what flows share: `signIn()`, `openLibrary()`, `chooseLibraryAction(_:)`, `quitAndReopen()`, and for playing (`PlaybackTests.swift`), `openShow(_:)`, `play(_:)` (taps the episode's title in the list shown), `openNowPlaying(_:)` (from the mini player), `position()` (from now playing's seek bar), `waitUntilPosition(atLeast:)` and `(near:)`, `playFastest()` and `openEpisodeActions(_:)`. Add what later flows share to `Screen`, as the client tests add to `src/test/ui.ts`. Flows don't query the app themselves.
 - **Find by role and name**, as the client tests do. A field's name is its label, a button's is its text, and text's is what it says. Names are matched exactly, unless `startingWith`: a button is named by all its text, so a podcast in the library is found by the start of its name, its title.
 - **Never wait a fixed time.** `find` waits until the thing shows, and `waitUntil` until something holds, each up to `Screen.limit` (30 s). Both fail the flow when the limit passes, with a picture of the screen and what UI tests could read of it.
-- **`Runner.ask(path)`** fetches from the job's server. The server is the runner, at its own address, so the tests need no exception for plain http.
+- **`Runner.ask(path)`** fetches from the audio server. It is the runner, at its own address, and the tests needed no exception for plain http to reach it (ticket 01).
+- **Positions and speeds are checked within wide limits**, as real audio is not exact and UI tests take a moment to read the screen: a position within 2 s of where it should be, 1 s for one that holds, and a speed measured from before one read to after the other, so never more than the true one, above 1.5 when 2× or more was asked for.
 - Every cloud run is a try. The owner has no Mac, so a flow is written by reading, and the pull request says how many runs it took.
 
 ## Reading a failure
 
 - The job's log has the test's failure, and, from `Screen.fail`, the whole tree that UI tests could read when it failed. Most failures can be read there.
-- On failure the job keeps `simulator-results` for 14 days: `tests.xcresult`, the result bundle, with a screenshot at each failure; `app-data`, the app's data folder from the simulator; and `server.log`, the server's own log. Get it with `gh run download <run> -n simulator-results`.
+- On failure the job keeps `simulator-results` for 14 days: `tests.xcresult`, the result bundle, with a screenshot at each failure; `app-data`, the app's data folder from the simulator; `audio-server-record.json`, the audio server's record of each ask, which it writes when ended; and `audio-server.log`, its own log. Get it with `gh run download <run> -n simulator-results`.
 - **The playback log** is in two places in `app-data`, as on a phone (`playback-log.md`). Native lines not yet taken by JavaScript are in `Library/Application Support/playback-log.jsonl`. The rest, native lines included, is in the web view's storage, `Library/WebKit/com.brandontramos.tincan/WebsiteData/Default/*/*/LocalStorage/localstorage.sqlite3`, as UTF-16: `strings -e l localstorage.sqlite3 | grep native` reads it. The run history is `Library/Application Support/playback-runs.json`.
 - The screenshots are attachments in the result bundle. With no Mac to open it in Xcode, a step on the runner can take them out: `xcrun xcresulttool export attachments --path tests.xcresult --output-path out`.
 

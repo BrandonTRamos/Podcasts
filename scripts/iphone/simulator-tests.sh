@@ -6,14 +6,16 @@
 #
 #   scripts/iphone/simulator-tests.sh WORK
 #
-# Leaves what a failure needs in WORK/results: the result bundle, with its
-# screenshots, the app's data folder from the simulator, which holds the native
-# log's file, and the log of the server on the runner.
+# Makes tones, and serves them from the runner's audio server
+# (scripts/iphone/audioServer.ts), which needs Node. Leaves what a failure needs
+# in WORK/results: the result bundle, with its screenshots, the app's data folder
+# from the simulator, which holds the native log's file, and the audio server's
+# record of what was asked of it, and its log.
 set -euo pipefail
 
 work=$1
 results=$work/results
-mkdir -p "$results" "$work/server"
+mkdir -p "$results" "$work/audio"
 project=(-project ios/App/App.xcodeproj -scheme AppUITests -configuration Release -derivedDataPath "$work/build")
 app_id=com.brandontramos.tincan
 TIMEFORMAT='took %0R s'
@@ -31,13 +33,45 @@ echo "Simulator: $name ($device)"
 # It starts while the app builds.
 xcrun simctl boot "$device"
 
-# Any small server, which the flows hand to the app as the audio server's address,
-# until ticket 05 starts the audio server. The simulator shares the runner's
-# network, so 127.0.0.1 is the runner, in the tests and the app.
-echo 'hello from the runner' >"$work/server/hello.txt"
-python3 -m http.server 8765 --bind 127.0.0.1 --directory "$work/server" >"$results/server.log" 2>&1 &
+echo '=== The audio'
+# Tones, made here, so no third party's audio: a sine wave, in AAC, as many
+# podcasts are. The library "tones" (src/test/standInBackend.ts) names each file,
+# and how long it is.
+for tone in 60:330 10:440 5:550; do
+  seconds=${tone%:*} pitch=${tone#*:}
+  python3 - "$work/tone.wav" "$seconds" "$pitch" <<'PY'
+import array, math, sys, wave
+path, seconds, pitch = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+rate = 22050
+samples = array.array('h', (int(9000 * math.sin(2 * math.pi * pitch * i / rate)) for i in range(rate * seconds)))
+with wave.open(path, 'wb') as out:
+    out.setnchannels(1); out.setsampwidth(2); out.setframerate(rate); out.writeframes(samples.tobytes())
+PY
+  afconvert -f m4af -d aac "$work/tone.wav" "$work/audio/tone-${seconds}s.m4a"
+done
+ls -l "$work/audio"
+
+# The audio server, on the runner. The simulator shares the runner's network, so
+# 127.0.0.1 is the runner, in the tests and the app. Ended, it writes its record.
+node scripts/iphone/audioServer.ts "$work/audio" "$results/audio-server-record.json" >"$results/audio-server.log" 2>&1 &
 server=$!
-trap 'kill "$server"' EXIT
+trap 'kill -TERM "$server" && wait "$server"' EXIT
+address=
+for _ in $(seq 50); do
+  address=$(sed -n 's/^audio server listening on //p' "$results/audio-server.log")
+  [[ -n $address ]] && break
+  sleep 0.2
+done
+[[ -n $address ]] || { echo "::error::The audio server didn't start"; cat "$results/audio-server.log"; exit 1; }
+curl -fsS -o /dev/null -r 0-99 "$address/tone-60s.m4a"
+echo "Audio server: $address"
+
+# The app may ask for it over plain http, in this checkout's build alone: it is
+# on the runner's own address (docs/iphone/simulator.md). check-app.sh checks that
+# no other build allows plain http.
+plutil -insert NSAppTransportSecurity -json \
+  '{"NSAllowsLocalNetworking":true,"NSExceptionDomains":{"127.0.0.1":{"NSExceptionAllowsInsecureHTTPLoads":true}}}' \
+  ios/App/App/Info.plist
 
 echo '=== Build for testing'
 # Ad hoc ("Sign to Run Locally"), with no team or profile. Unsigned, the app has
@@ -47,15 +81,19 @@ time xcodebuild build-for-testing -quiet "${project[@]}" -destination "id=$devic
 
 # The phone's build must not have the Swift that wipes the app (check-app.sh), so
 # that check is only worth anything if a simulator's build does.
-grep -qaF TINCAN_FRESH_START "$work/build/Build/Products/Release-iphonesimulator/App.app/App" ||
+built=$work/build/Build/Products/Release-iphonesimulator/App.app
+grep -qaF TINCAN_FRESH_START "$built/App" ||
   { echo "::error::The simulator's build has no SimulatorLaunch.swift"; exit 1; }
+# Nor is check-app.sh's check that no build allows plain http worth anything, unless this one does.
+[[ $(plutil -extract NSAppTransportSecurity.NSAllowsLocalNetworking raw -o - "$built/Info.plist") == true ]] ||
+  { echo "::error::The simulator's build doesn't allow plain http to the audio server"; exit 1; }
 
 echo '=== The simulator'
 time xcrun simctl bootstatus "$device" -b >/dev/null
 
 echo '=== Test'
 status=0
-time TEST_RUNNER_TINCAN_SERVER=http://127.0.0.1:8765 xcodebuild test-without-building "${project[@]}" \
+time TEST_RUNNER_TINCAN_SERVER=$address xcodebuild test-without-building "${project[@]}" \
   -destination "id=$device" -parallel-testing-enabled NO \
   -retry-tests-on-failure -test-iterations 2 \
   -resultBundlePath "$results/tests.xcresult" || status=$?

@@ -20,17 +20,18 @@ import '../index.css'
  *
  * Sign-in is Amplify's own, over the stand-in Cognito, which takes any
  * password, so its tokens go to the simulator's keychain. The data service
- * starts from the library that the flow named in its launch settings, and
- * keeps what is saved to it in web storage, which a fresh start empties.
+ * starts from the library that the flow named in its launch settings, whose
+ * episodes may be on the runner's audio server that they also name, and keeps
+ * what is saved to it in web storage, which a fresh start empties.
  */
 const root = createRoot(document.getElementById('root')!)
 try {
-  const { library } = launchSettings(window as { tincanLaunch?: unknown })
+  const { library, audioServer } = launchSettings(window as { tincanLaunch?: unknown })
   const services = assembleIphoneServices({
     bridge: capacitorBridge(),
     device: browserDevice(),
     logText: localStorageText('tincan.playbackLog'),
-    backend: standInBackend({ library, keptIn: localStorageText('tincan.standIn') }),
+    backend: standInBackend({ library, audioServer, keptIn: localStorageText('tincan.standIn') }),
   })
   root.render(
     <StrictMode>

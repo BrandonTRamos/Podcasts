@@ -568,4 +568,21 @@ describe('an episode at an http address', () => {
     expect(audio.loaded?.episode.enclosureUrl).toBe('https://media.example.com/show/ep3.mp3')
     expect(miniPlayer()).toHaveTextContent(third.title)
   })
+
+  it('is asked for as it is if it is on the phone itself, as browsers do: it never leaves the phone', async () => {
+    const data = fakeDataApi()
+    const onThePhone = [
+      { ...third, title: 'On 127.0.0.1', enclosureUrl: 'http://127.0.0.1:8765/tone.m4a' },
+      { ...third, title: 'On localhost', enclosureUrl: 'http://localhost:8765/tone.m4a' },
+      { ...third, title: 'On ::1', enclosureUrl: 'http://[::1]:8765/tone.m4a' },
+    ]
+    data.ingest(data.seedPodcast('https://feeds.example.com/show.xml', show), onThePhone)
+    await fakeAuth(owner).signIn(owner.email, owner.password)
+    const { audio, user } = await launch(data)
+
+    for (const { title, enclosureUrl } of onThePhone) {
+      await tap(user, title)
+      expect(audio.loaded?.episode.enclosureUrl).toBe(enclosureUrl)
+    }
+  })
 })

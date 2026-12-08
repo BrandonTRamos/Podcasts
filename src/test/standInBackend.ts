@@ -10,10 +10,22 @@ import { type FakeDataApi, fakeDataApi } from './fakes'
 const ARTWORK = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR42mPQztmAFTEMLQkA0FlRwRk0+foAAAAASUVORK5CYII='
 
 /**
- * What the stand-in data service can start from, by name. Each fills an
- * empty one. Artwork is inlined (`ARTWORK`). Add one for a flow that needs it.
+ * The tones that the simulator tests' job makes on the runner, and its audio
+ * server serves (`scripts/iphone/simulator-tests.sh`): each file's name, and
+ * how many seconds long it is.
  */
-const libraries: Record<string, (data: FakeDataApi) => void> = {
+const TONES = [
+  { title: 'A minute of tone', file: 'tone-60s.m4a', seconds: 60, publishedAt: '2026-11-17T08:00:00.000Z' },
+  { title: 'Ten seconds of tone', file: 'tone-10s.m4a', seconds: 10, publishedAt: '2026-11-10T08:00:00.000Z' },
+  { title: 'Five seconds of tone', file: 'tone-5s.m4a', seconds: 5, publishedAt: '2026-11-03T08:00:00.000Z' },
+]
+
+/**
+ * What the stand-in data service can start from, by name. Each fills an
+ * empty one, and is given where the runner's audio server is, if the flow
+ * named it. Artwork is inlined (`ARTWORK`). Add one for a flow that needs it.
+ */
+const libraries: Record<string, (data: FakeDataApi, audioServer: string | null) => void> = {
   empty() {},
   'one show'(data) {
     const showId = data.seedPodcast('https://feeds.example.com/show.xml', {
@@ -28,18 +40,46 @@ const libraries: Record<string, (data: FakeDataApi) => void> = {
       { title: 'Episode 3: The Finale', publishedAt: '2026-11-12T08:00:00.000Z', durationSeconds: 60 },
     ])
   },
+  /** One show whose episodes play: the tones on the runner's audio server, as long as each is. */
+  tones(data, audioServer) {
+    if (!audioServer) throw new Error('The library "tones" needs the audio server, which the launch settings didn\'t name')
+    const showId = data.seedPodcast('https://feeds.example.com/tones.xml', {
+      title: 'The Tone Show',
+      author: 'The runner',
+      artworkUrl: ARTWORK,
+      description: 'Tones made on the runner, served by its audio server.',
+    })
+    data.ingest(
+      showId,
+      TONES.map(({ title, file, seconds, publishedAt }) => ({
+        title,
+        publishedAt,
+        durationSeconds: seconds,
+        enclosureUrl: new URL(file, `${audioServer}/`).href,
+      })),
+    )
+  },
 }
 
 /**
  * The stand-in data service, keeping its records in `keptIn`. If nothing is
- * kept there yet, it starts from the `library` of that name. If something is,
- * it starts from that, and the library isn't filled in again over it.
+ * kept there yet, it starts from the `library` of that name, whose episodes
+ * may be on the `audioServer`. If something is, it starts from that, and the
+ * library isn't filled in again over it.
  */
-export function standInData({ library, keptIn }: { library: string; keptIn: TextStore }): FakeDataApi {
+export function standInData({
+  library,
+  keptIn,
+  audioServer = null,
+}: {
+  library: string
+  keptIn: TextStore
+  audioServer?: string | null
+}): FakeDataApi {
   const fill = Object.hasOwn(libraries, library) ? libraries[library] : undefined
   if (!fill) throw new Error(`There is no library named "${library}"`)
   const data = fakeDataApi({ keptIn })
-  if (!data.restored) fill(data)
+  if (!data.restored) fill(data, audioServer)
   return data
 }
 
@@ -58,14 +98,17 @@ export function standInData({ library, keptIn }: { library: string; keptIn: Text
 export function standInBackend({
   library,
   keptIn,
+  audioServer = null,
   page = globalThis,
 }: {
   library: string
   keptIn: TextStore
+  /** Where the runner's audio server is, for a library whose episodes are on it. */
+  audioServer?: string | null
   /** Whose requests to Cognito are answered. */
   page?: Pick<typeof globalThis, 'fetch'>
 }): Backend {
-  const data = standInData({ library, keptIn })
+  const data = standInData({ library, keptIn, audioServer })
   return (session) => {
     Amplify.configure(fakeOutputs)
     cognitoUserPoolsTokenProvider.setKeyValueStorage(session.storage)

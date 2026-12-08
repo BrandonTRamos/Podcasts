@@ -101,6 +101,24 @@ describe('the stand-in data service, started from a library chosen by name', () 
     expect(await firstOf(again.observePodcasts)).toEqual([])
   })
 
+  it('can start with a show whose episodes are the tones on the runner’s audio server, as long as they are', async () => {
+    const data = standInData({ library: 'tones', keptIn: memoryText(), audioServer: 'http://127.0.0.1:49152' })
+    const [show] = await firstOf(data.observePodcasts)
+    expect(show).toMatchObject({ title: 'The Tone Show', artworkUrl: expect.stringMatching(/^data:image\//) })
+    const episodes = await firstOf<Episode[]>((observer) => data.observeEpisodes(show.id, observer))
+    expect(episodes.map(({ title, enclosureUrl, durationSeconds }) => ({ title, enclosureUrl, durationSeconds }))).toEqual(
+      expect.arrayContaining([
+        { title: 'A minute of tone', enclosureUrl: 'http://127.0.0.1:49152/tone-60s.m4a', durationSeconds: 60 },
+        { title: 'Ten seconds of tone', enclosureUrl: 'http://127.0.0.1:49152/tone-10s.m4a', durationSeconds: 10 },
+        { title: 'Five seconds of tone', enclosureUrl: 'http://127.0.0.1:49152/tone-5s.m4a', durationSeconds: 5 },
+      ]),
+    )
+  })
+
+  it('refuses the tones if it was told of no audio server', () => {
+    expect(() => standInData({ library: 'tones', keptIn: memoryText(), audioServer: null })).toThrow(/audio server/)
+  })
+
   it('refuses a library that it has no such name for', () => {
     expect(() => standInData({ library: 'no such library', keptIn: memoryText() })).toThrow(/no such library/)
   })

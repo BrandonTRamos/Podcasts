@@ -66,6 +66,104 @@ struct Screen {
         find(.button, name, file: file, line: line).tap()
     }
 
+    /// Opens the podcast with this title from the library, and waits until its screen shows.
+    func openShow(_ title: String, file: StaticString = #filePath, line: UInt = #line) {
+        openLibrary(file: file, line: line)
+        find(.button, title, startingWith: true, file: file, line: line).tap()
+        find(.button, "Back to library", file: file, line: line)
+    }
+
+    /// Plays the episode with this title, from its row in the list shown, as the listener taps its title. Waits until
+    /// the mini player has it, with its Pause.
+    func play(_ episode: String, file: StaticString = #filePath, line: UInt = #line) {
+        find(.button, episode, file: file, line: line).tap()
+        find(.button, "Pause", file: file, line: line)
+    }
+
+    /// Opens now playing from the mini player, which has this episode. Its button is named by all its text: the
+    /// episode's title, then its podcast's.
+    func openNowPlaying(_ episode: String, file: StaticString = #filePath, line: UInt = #line) {
+        let miniPlayer = app.webViews.firstMatch.buttons
+            .matching(NSPredicate(format: "label BEGINSWITH %@ AND label != %@", episode, episode)).firstMatch
+        if !miniPlayer.waitForExistence(timeout: Self.limit) {
+            fail("Not within \(Int(Self.limit)) s: the mini player, with “\(episode)”", file: file, line: line)
+        }
+        miniPlayer.tap()
+        find(.slider, "Seek", file: file, line: line)
+    }
+
+    /// Opens the "More actions" of the episode with this title in the list shown (Mark played, Play next, Add to
+    /// queue, Download). Every row has one by that name, so it is the one level with the episode's own "Show notes
+    /// for …", as each row has them side by side.
+    func openEpisodeActions(_ episode: String, file: StaticString = #filePath, line: UInt = #line) {
+        let showNotes = find(.button, "Show notes for \(episode)", file: file, line: line)
+        let level = showNotes.frame.midY
+        let buttons = app.webViews.firstMatch.buttons.matching(NSPredicate(format: "label == %@", "More actions"))
+            .allElementsBoundByIndex
+        guard let actions = buttons.min(by: { abs($0.frame.midY - level) < abs($1.frame.midY - level) }) else {
+            return fail("No “More actions” beside “\(episode)”", file: file, line: line)
+        }
+        actions.tap()
+    }
+
+    /// How far through the episode now playing is, in seconds, as now playing shows it: to the second.
+    func position(file: StaticString = #filePath, line: UInt = #line) -> Double {
+        // The seek bar says it, as “0:12 of 1:00”. If WebKit gives UI tests its number instead, that is it too.
+        let seek = find(.slider, "Seek", file: file, line: line)
+        let said = seek.value as? String ?? ""
+        if let seconds = Self.seconds(said) ?? Double(said) { return seconds }
+        // Failing that, the time below it, the first of the two there.
+        let shown = app.webViews.firstMatch.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "^[0-9]+(:[0-9]{2}){1,2}$"))
+            .firstMatch
+        if shown.exists, let seconds = Self.seconds(shown.label) { return seconds }
+        fail("The position can't be read: the seek bar says “\(said)”", file: file, line: line)
+        return 0
+    }
+
+    /// Waits until the position is at least `seconds`, as it plays.
+    func waitUntilPosition(atLeast seconds: Double, file: StaticString = #filePath, line: UInt = #line) {
+        waitUntil("the position at \(Int(seconds)) s or more", file: file, line: line) { position(file: file, line: line) >= seconds }
+    }
+
+    /// Waits until the position is `seconds`, give or take `within`.
+    func waitUntilPosition(near seconds: Double, within: Double = 2, file: StaticString = #filePath, line: UInt = #line) {
+        waitUntil("the position at \(Int(seconds)) s, give or take \(Int(within))", file: file, line: line) {
+            abs(position(file: file, line: line) - seconds) <= within
+        }
+    }
+
+    /// Sets the speed as high as it goes, by dragging its slider from where it is to its end, and gives the speed that
+    /// now playing then shows. Now playing is open.
+    @discardableResult
+    func playFastest(file: StaticString = #filePath, line: UInt = #line) -> Double {
+        find(.button, "Speed ", startingWith: true, file: file, line: line).tap()
+        let slider = find(.slider, "Playback speed", file: file, line: line)
+        // The thumb is where the speed is, between 0.5x and 3x (src/playerSettings.ts).
+        let at = (shownSpeed(file: file, line: line) - 0.5) / 2.5
+        slider.coordinate(withNormalizedOffset: CGVector(dx: at, dy: 0.5))
+            .press(forDuration: 0.3, thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: 1.1, dy: 0.5)))
+        waitUntil("a speed above 1×", file: file, line: line) { shownSpeed(file: file, line: line) > 1 }
+        return shownSpeed(file: file, line: line)
+    }
+
+    /// The speed that now playing shows, from its button, named “Speed 1.00×. Change speed”.
+    private func shownSpeed(file: StaticString, line: UInt) -> Double {
+        let label = find(.button, "Speed ", startingWith: true, file: file, line: line).label
+        let number = label.dropFirst("Speed ".count).prefix { $0.isNumber || $0 == "." }
+        guard let speed = Double(number) else {
+            fail("The speed can't be read from “\(label)”", file: file, line: line)
+            return 0
+        }
+        return speed
+    }
+
+    /// Seconds from a time as the app shows it: “1:05”, or “1:02:05”.
+    static func seconds(_ clock: some StringProtocol) -> Double? {
+        let parts = clock.split(separator: " ").first?.split(separator: ":").map { Int($0) } ?? []
+        guard (2...3).contains(parts.count), !parts.contains(nil) else { return nil }
+        return Double(parts.reduce(0) { $0 * 60 + $1! })
+    }
+
     /// What a thing is, as the client tests name it. Each is what WebKit gives
     /// UI tests for that kind of element in the page.
     enum Role {
@@ -78,6 +176,8 @@ struct Screen {
         case password
         /// Text: a paragraph, or an alert's message. Its name is what it says.
         case text
+        /// A range, such as the seek bar: its name is its label, and its `value` what it says of where it is.
+        case slider
 
         fileprivate var types: [XCUIElement.ElementType] {
             switch self {
@@ -87,6 +187,7 @@ struct Screen {
             case .textbox: [.textField]
             case .password: [.secureTextField]
             case .text: [.staticText]
+            case .slider: [.slider]
             }
         }
     }
