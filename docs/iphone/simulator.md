@@ -5,7 +5,7 @@ Every pull request runs the real iPhone app in an iOS simulator, and UI tests us
 ## What runs
 
 - **The app**: the same shell, Swift and native bridge as a signed build, in the Release configuration, built for a simulator and signed ad hoc, with no team, profile or secret. Its web code is the simulator's build (below), so nothing outside the runner is asked anything.
-- **The simulator's web code**: `npm run sync:simulator`, which is `vite build --mode simulator` and a sync. It is the same page, opened by `src/simulator/main.tsx` in place of `src/main.tsx` (`vite.config.ts` swaps the script in `index.html`). That entry gives `assembleIphoneServices` the real native bridge and a stand-in backend. For now the backend is `fakeAuth` and an empty `fakeDataApi` from `src/test/fakes.ts`: it opens signed out, with nothing in the library, and refuses every sign-in.
+- **The simulator's web code**: `npm run sync:simulator`, which is `vite build --mode simulator` and a sync. It is the same page, opened by `src/simulator/main.tsx` in place of `src/main.tsx` (`vite.config.ts` swaps the script in `index.html`). That entry gives `assembleIphoneServices` the real native bridge and ticket 02's stand-in backend (`standInBackend`, `src/test/standInBackend.ts`): Amplify's own sign-in over the stand-in Cognito, which takes any email and password, and the stand-in data service, started from the library that the launch settings name and kept in web storage (`tincan.standIn`). So the tokens go through the real tokens plugin into the simulator's keychain. With no launch settings, the page says so and shows nothing else.
 - **None of it is in a signed build.** `iphone-web.yml` builds it only when `iphone.yml` asks (`simulator: true`), after the app's own build has been handed over, and hands it over as a second artifact, `iphone-simulator-web`. `iphone-release.yml` never asks. `scripts/iphone/clientBuilds.test.ts` fails if `src/simulator/` or `src/test/` is in the app's build.
 - **The UI tests**: the `AppUITests` target, an iOS UI testing bundle, and its own shared scheme, `AppUITests`, which only tests. The `App` scheme doesn't build it, and the `AppTests` scheme is as it was.
 - **The job**: "Simulator tests" in `iphone.yml`, beside the compile and the Swift unit tests, with no secret and no environment. It runs `scripts/iphone/simulator-tests.sh`, which:
@@ -15,11 +15,35 @@ Every pull request runs the real iPhone app in an iOS simulator, and UI tests us
   - reads the result bundle, writes what ran to the job's summary, with any test that failed and then passed named as **flaky**, and fails if no test ran, as `xcodebuild` passes when it finds none.
 - It stops at 30 minutes.
 
+## Launch settings, and the fresh start
+
+A flow starts the app with `Screen.launch(library:)`, which puts the launch settings in the app's environment:
+
+| Setting | What it is |
+| --- | --- |
+| `TINCAN_LIBRARY` | The stand-in library to start from, by name: `empty` or `one show` (`libraries` in `src/test/standInBackend.ts`) |
+| `TINCAN_AUDIO_SERVER` | Where the runner's audio server is: the job's `TEST_RUNNER_TINCAN_SERVER`. Handed on, not yet used (ticket 05) |
+| `TINCAN_FRESH_START` | `yes` to delete everything the app stores before the window opens. `Screen.quitAndReopen()` sets it to `no` |
+
+- **`ios/App/App/SimulatorLaunch.swift` reads them**, and nothing else does. All of it is inside `#if targetEnvironment(simulator)`, as are the two lines that call it (`AppDelegate`, `TinCanViewController`). **A build for a phone has none of it**: `check-app.sh` fails if the phone's build holds the text `TINCAN_FRESH_START`, and `simulator-tests.sh` fails if the simulator's build doesn't, so that check can't pass by mistake.
+- It hands the library and the audio server to the page before it loads, as `window.tincanLaunch`, by a script that runs at the start of every page. `src/simulator/launchSettings.ts` reads it.
+- **The fresh start** comes first as the app finishes launching, before the playback log, the downloader or any window starts. It deletes:
+  - every keychain password the app has, so the sign-in's item (`TokenItem.swift`);
+  - everything in `Application Support`: the downloads and their records (`Downloads/`), the stored listening changes (`listening-changes.jsonl`), the playback log (`playback-log.jsonl`) and the run history (`playback-runs.json`);
+  - `Caches`, which has the artwork;
+  - the web view's storage, on disk (`Library/WebKit`, `Cookies`, `HTTPStorages`), so local storage: the stand-in backend's records, the device's records and the playback log's lines. No web view is open yet, so nothing holds it;
+  - `tmp`.
+
+  If anything can't be deleted, the app stops, so that a flow never runs on what another left.
+- **Anything new that the app stores must be deleted there too**, and added to this list. A download that iOS is still fetching for an ended app is not stopped (ticket 07's flows start none they don't finish).
+- **To add a library**, add a function to `libraries` in `src/test/standInBackend.ts` that fills an empty data service, with artwork inlined, and give its name to `Screen.launch`.
+- Each flow starts fresh, so flows pass in any order. Xcode runs them by name, and `SignInTests` runs the one that leaves the app signed in first, so the next proves that the fresh start signs it out.
+
 ## Adding a flow
 
 - Put `XTests.swift` in `ios/App/AppUITests/`. Nothing else: the target takes every file in that folder (a "synchronized folder", which needs the project format of Xcode 16 or later, `objectVersion = 77`). Don't list it in `project.pbxproj`.
-- A flow is a `@MainActor` test method, as in `OpeningTests.swift`. It launches the app with `XCUIApplication()` and uses it only through `Screen` (`Screen.swift`): `find(role, name)` and `waitUntil`. Add what later flows share to `Screen`, as the client tests add to `src/test/ui.ts`. Flows don't query the app themselves.
-- **Find by role and name**, as the client tests do. A field's name is its label, a button's is its text, and text's is what it says. Names are matched exactly.
+- A flow is a `@MainActor` test method, as in `SignInTests.swift`. It starts with `Screen.launch(library:)`, and uses the app only through `Screen` (`Screen.swift`): `find(role, name)`, `shows`, `waitUntil`, and what flows share: `signIn()`, `openLibrary()`, `chooseLibraryAction(_:)` and `quitAndReopen()`. Add what later flows share to `Screen`, as the client tests add to `src/test/ui.ts`. Flows don't query the app themselves.
+- **Find by role and name**, as the client tests do. A field's name is its label, a button's is its text, and text's is what it says. Names are matched exactly, unless `startingWith`: a button is named by all its text, so a podcast in the library is found by the start of its name, its title.
 - **Never wait a fixed time.** `find` waits until the thing shows, and `waitUntil` until something holds, each up to `Screen.limit` (30 s). Both fail the flow when the limit passes, with a picture of the screen and what UI tests could read of it.
 - **`Runner.ask(path)`** fetches from the job's server. The server is the runner, at its own address, so the tests need no exception for plain http.
 - Every cloud run is a try. The owner has no Mac, so a flow is written by reading, and the pull request says how many runs it took.
@@ -41,3 +65,12 @@ The spec's "Not yet proven", on the `xcode-27` runner (Xcode 27.1, its default),
 - **The keychain**: see above. Only read, and found empty, so far. Writing and reading back a sign-in is ticket 04's.
 - **A folder of test files: it works.** The target takes `ios/App/AppUITests/` as a synchronized folder. That needed the project's format raised from `objectVersion = 60` to `77` (`preferredProjectObjectVersion = 77`, in place of `compatibilityVersion`). The compile, the `App` scheme and the Swift unit tests were unaffected, and a sync leaves the project as it is. The `xcode` npm package in `capacitor-and-swift.md` still parses it.
 - **How long the job took**: about 15 minutes when the test passes (14 min 54 s), 18½ when it fails and is run again. **Building for testing takes most of it**: 11 minutes, though the compile job builds the same app for a phone in about 1, and it printed nothing for its first 7. Building for any simulator on arm64 alone (`generic/platform=iOS Simulator ARCHS=arm64`) was tried and took 12½, so it wasn't kept. Untried: starting the simulator after the build and not during it, in case the two slow each other. The simulator was ready 10 to 15 s after the build. The test step takes 3 minutes for a test of 1 to 1¼, most of the rest being the test runner starting.
+
+## Found by ticket 04 (2026-12-08)
+
+In an iPhone 17 simulator with iOS 27.0, on the first cloud run (PR #145).
+
+- **The keychain, written and read back**: signed in through Amplify's own code, over the stand-in Cognito, the sign-in outlasted a quit, and signing out emptied it, so the next launch asked to sign in. See [sign-in.md](sign-in.md).
+- **The fresh start works**: the flow that leaves the app signed in runs first, and the next one opened on the sign-in screen.
+- **The launch settings reach the page**: the page started from the library the flow named.
+- **Each flow takes 1½ to 2 minutes**: 91 s for flow 1, 117 s for flow 2. Most of it is UI tests' own work: about 20 s to launch the app, and a few seconds each time they read the screen. Starting the tests took 4½ minutes before the first ran. The job took 19 minutes, over the spec's aim of 15. Nine flows at this rate would add about 10 more.
