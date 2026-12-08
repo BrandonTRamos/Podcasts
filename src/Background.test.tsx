@@ -194,7 +194,7 @@ describe('while an episode plays with the app hidden', () => {
      * again. Native code plays on, but what it says names an earlier command,
      * so the app waits for the answer.
      */
-    async function showWithQueueOnItsWay(refused: boolean) {
+    async function showWithQueueOnItsWay() {
       const { data, device, podcastId } = await setUp()
       const [secondId, thirdId] = data.ingest(podcastId, [second, third])
       const app = await launchAndPlayOnIphone(data, device)
@@ -206,15 +206,15 @@ describe('while an episode plays with the app hidden', () => {
       expect(seekBar()).toHaveValue('600')
 
       app.native.audio.holdCommands()
-      if (refused) app.native.audio.refuseNext('setQueue')
       await saveOn(data.anotherDevice(), thirdId, podcastId, { queueOrder: 2 })
       await setIphoneVisibility(app, 'visible')
       await playTo(app.native, 950)
+      expect(seekBar()).not.toHaveValue('950')
       return { app, seekBar }
     }
 
     it('catches up once native code answers it', async () => {
-      const { app, seekBar } = await showWithQueueOnItsWay(false)
+      const { app, seekBar } = await showWithQueueOnItsWay()
 
       await act(async () => app.native.audio.releaseCommands())
 
@@ -222,8 +222,9 @@ describe('while an episode plays with the app hidden', () => {
     })
 
     it('catches up if native code refuses it', async () => {
-      const { app, seekBar } = await showWithQueueOnItsWay(true)
+      const { app, seekBar } = await showWithQueueOnItsWay()
 
+      app.native.audio.refuseNext('setQueue')
       await act(async () => app.native.audio.releaseCommands())
 
       await waitFor(() => expect(seekBar()).toHaveValue('950'))

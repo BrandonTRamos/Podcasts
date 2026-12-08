@@ -43,8 +43,8 @@ export class FakeNativeAudio {
   /** The native audio as one page sees it, until that page is no longer open. */
   forPage(page: { open: boolean }): NativeAudio {
     const gone = () => new Promise<NativeAudioState>(() => {})
-    /** `episodeId` is which episode it is for, if it is for just one. */
-    const command = async (name: string, id: string, act: () => void, episodeId = this.loaded?.episode.id) => {
+    /** `episodeId` is which episode it is for, if it is for just one: checked when the command arrives, as native code does. */
+    const command = async (name: string, id: string, act: () => void, episodeId?: string) => {
       const heldCommands = this.#heldCommands
       if (heldCommands) await new Promise<void>((resolve) => heldCommands.push(resolve))
       if (!page.open) return gone()
@@ -55,7 +55,7 @@ export class FakeNativeAudio {
         throw Object.assign(new Error('Not done: https://media.example.com/ep1.mp3'), { code: 'UNAVAILABLE' })
       }
       this.#command = id
-      if (episodeId === this.loaded?.episode.id) act()
+      if (episodeId === undefined || episodeId === this.loaded?.episode.id) act()
       return this.#state()
     }
     return {
