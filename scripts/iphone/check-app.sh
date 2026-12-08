@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks a built App.app, on macOS: that it is TinCan, for iPhone only, from
-# iOS 27, with the icon, background audio and the web code, and no service worker.
+# iOS 27, with the icon, background audio and the web code, and no service worker
+# or simulator-only Swift.
 #
 #   scripts/iphone/check-app.sh path/to/App.app
 set -euo pipefail
@@ -19,6 +20,8 @@ same() {
 }
 info() { plutil -extract "$1" raw -o - "$app/Info.plist" 2>/dev/null || echo none; }
 has() { [[ -e "$app/$1" ]] && echo present || echo absent; }
+# Whether the app's code holds the text $1.
+holds() { grep -qaF "$1" "$app/$(info CFBundleExecutable)" && echo present || echo absent; }
 
 same 'the name' TinCan "$(info CFBundleDisplayName)"
 same 'the bundle ID' com.brandontramos.tincan "$(info CFBundleIdentifier)"
@@ -32,4 +35,7 @@ same 'the shell configuration' present "$(has capacitor.config.json)"
 same 'the service worker' absent "$(has public/sw.js)"
 same 'the web app manifest' absent "$(has public/manifest.webmanifest)"
 same 'the first background mode' audio "$(info UIBackgroundModes.0)"
+# SimulatorLaunch.swift, which can wipe the app, is compiled only for a simulator.
+# This is its launch setting's name. simulator-tests.sh checks that a simulator's build holds it.
+same 'the simulator-only Swift' absent "$(holds TINCAN_FRESH_START)"
 exit "$failed"

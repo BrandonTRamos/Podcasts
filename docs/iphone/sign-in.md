@@ -4,6 +4,15 @@
 
 Versions: `aws-amplify` 6.22.2, `@aws-amplify/auth` 6.21.2, `@aws-amplify/core` 6.19.3, `@aws-amplify/auth-construct` 1.12.0. **Check the Amplify parts again when they are updated.**
 
+## What a simulator has shown (ticket 04, 2026-12-08)
+**A simulator's result, not a phone's.** In an iPhone 17 simulator with iOS 27.0, in the simulator's build of the app (signed ad hoc, over the stand-in Cognito, `docs/iphone/simulator.md`), on every pull request:
+- With nothing stored, the keychain answered that it held nothing, and the app opened on the sign-in screen.
+- Signed in through Amplify's own code, the tokens were written to the keychain through the tokens plugin, and read back after a quit: the app opened signed in, with its library.
+- Signed out, the keychain's item was emptied: after a quit, the app opened on the sign-in screen.
+- Unsigned, the app can't use the keychain at all (`-34018`), and opens on its library, as it should when the keychain can't be read (ticket 01).
+
+Not shown: anything locked, before the first unlock, or after a phone restarts; renewing tokens; a slow keychain.
+
 ## How long a session can last
 **The keychain doesn't make a session longer.**
 - Read: by default, Cognito's refresh token [expires 30 days after sign-in](https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-using-the-refresh-token.html), and using the app doesn't extend that. Rotating the token doesn't either. It can be set from 60 minutes to 10 years.

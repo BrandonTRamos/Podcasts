@@ -210,4 +210,21 @@ describe('the app on the stand-in backend', () => {
 
     expect(await screen.findByLabelText('Password')).toBeInTheDocument()
   })
+
+  it('signs out once opened again signed in, and then opens on the sign-in screen', async () => {
+    const phone = newPhone()
+    const app = launch(phone)
+    await signIn(app)
+    await appOpen()
+
+    const again = relaunch(phone, app)
+    await appOpen()
+    await openLibrary(again.app.user)
+    await chooseLibraryAction(again.app.user, 'Sign out')
+    expect(await screen.findByLabelText('Password')).toBeInTheDocument()
+
+    relaunch(again.phone, again.app)
+
+    expect(await screen.findByLabelText('Password')).toBeInTheDocument()
+  })
 })

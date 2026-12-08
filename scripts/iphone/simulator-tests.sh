@@ -31,8 +31,9 @@ echo "Simulator: $name ($device)"
 # It starts while the app builds.
 xcrun simctl boot "$device"
 
-# Any small server, for a test to show it can reach the runner. The simulator
-# shares the runner's network, so 127.0.0.1 is the runner, in the tests and the app.
+# Any small server, which the flows hand to the app as the audio server's address,
+# until ticket 05 starts the audio server. The simulator shares the runner's
+# network, so 127.0.0.1 is the runner, in the tests and the app.
 echo 'hello from the runner' >"$work/server/hello.txt"
 python3 -m http.server 8765 --bind 127.0.0.1 --directory "$work/server" >"$results/server.log" 2>&1 &
 server=$!
@@ -43,6 +44,11 @@ echo '=== Build for testing'
 # no entitlements, and the keychain refuses it (-34018, errSecMissingEntitlement).
 time xcodebuild build-for-testing -quiet "${project[@]}" -destination "id=$device" \
   CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER=
+
+# The phone's build must not have the Swift that wipes the app (check-app.sh), so
+# that check is only worth anything if a simulator's build does.
+grep -qaF TINCAN_FRESH_START "$work/build/Build/Products/Release-iphonesimulator/App.app/App" ||
+  { echo "::error::The simulator's build has no SimulatorLaunch.swift"; exit 1; }
 
 echo '=== The simulator'
 time xcrun simctl bootstatus "$device" -b >/dev/null
