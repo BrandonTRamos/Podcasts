@@ -35,7 +35,7 @@ import {
 } from '../services'
 import { isInProgress, newestFirst } from '../episodes'
 import { assembleIphoneServices } from '../iphoneAssembly'
-import { memoryText } from '../playbackLog'
+import { memoryText, type TextStore } from '../playbackLog'
 import { wordMatcher } from '../../amplify/feeds/matchWords'
 import { FakeNativeBridge } from './fakeNativeBridge'
 
@@ -126,8 +126,15 @@ interface Connection {
  *
  * Of two saves to an episode's listening state, the one whose change was made
  * later wins, whichever arrives last.
+ *
+ * Given somewhere to `keptIn`, it keeps its records there after every change,
+ * and starts from those it finds there: the library, its episodes and what is
+ * known of them, the categories, and the listening states with when each
+ * change was made. So building it again over the same place is the backend as
+ * it was left. What is only set up for a test (feeds, the directory, holds and
+ * failures) and pending subscribes are not kept.
  */
-export function fakeDataApi() {
+export function fakeDataApi({ keptIn }: { keptIn?: TextStore } = {}) {
   const podcasts: (Podcast & { feedUrl: string })[] = []
   const episodes: Episode[] = []
   /** Each episode's show notes, by ID, kept apart as the client fetches them apart. */
@@ -191,6 +198,44 @@ export function fakeDataApi() {
   /** The backend's clock, for each state's updated time: a second on with every write. */
   let tick = 0
   const timeAt = (seconds: number) => new Date(Date.UTC(2026, 0, 1) + seconds * 1000).toISOString()
+
+  /** Writes every record to where they are kept, if anywhere. */
+  function keep() {
+    keptIn?.write(
+      JSON.stringify({
+        version: 1,
+        podcasts,
+        categories,
+        episodes,
+        olderEpisodes,
+        showNotes: [...showNotes],
+        publishedChapters: [...publishedChapters],
+        transcripts: [...transcripts],
+        states: [...states],
+        changeTimes: [...changeTimes],
+        nextId,
+        tick,
+      } satisfies KeptRecords),
+    )
+  }
+
+  const kept = keptIn?.read()
+  /** It started from records kept before. */
+  const restored = Boolean(kept)
+  if (kept) {
+    const records = JSON.parse(kept) as KeptRecords
+    podcasts.push(...records.podcasts)
+    categories.push(...records.categories)
+    episodes.push(...records.episodes)
+    olderEpisodes.push(...records.olderEpisodes)
+    records.showNotes.forEach(([id, notes]) => showNotes.set(id, notes))
+    records.publishedChapters.forEach(([id, chapters]) => publishedChapters.set(id, chapters))
+    records.transcripts.forEach(([id, cues]) => transcripts.set(id, cues))
+    records.states.forEach(([id, state]) => states.set(id, state))
+    records.changeTimes.forEach(([id, at]) => changeTimes.set(id, at))
+    nextId = records.nextId
+    tick = records.tick
+  }
 
   const publicPodcasts = () => podcasts.map(({ feedUrl: _feedUrl, ...podcast }) => podcast)
   const episodesOf = (podcastId: string) => episodes.filter((episode) => episode.podcastId === podcastId)
@@ -267,6 +312,7 @@ export function fakeDataApi() {
   function addPodcast(feedUrl: string, feed: Omit<Podcast, 'id'>) {
     const podcast = { id: `podcast-${nextId++}`, feedUrl, ...feed }
     podcasts.push(podcast)
+    keep()
     notifyPodcasts()
     return podcast.id
   }
@@ -295,6 +341,7 @@ export function fakeDataApi() {
     }
     states.set(episodeId, saved)
     changeTimes.set(episodeId, changedAt ?? saved.updatedAt)
+    keep()
     return saved
   }
 
@@ -310,6 +357,7 @@ export function fakeDataApi() {
         reach(connection)
         const category = { id: `category-${nextId++}`, name }
         categories.push(category)
+        keep()
         queueMicrotask(notifyCategories)
         return { ...category }
       },
@@ -318,11 +366,13 @@ export function fakeDataApi() {
         const category = categories.find((c) => c.id === categoryId)
         if (!category) throw new Error('No such category')
         category.name = name
+        keep()
         queueMicrotask(notifyCategories)
       },
       async deleteCategory(categoryId) {
         reach(connection)
         removeWhere(categories, (category) => category.id === categoryId)
+        keep()
         queueMicrotask(notifyCategories)
       },
       async setPodcastCategory(podcastId, categoryId) {
@@ -331,6 +381,7 @@ export function fakeDataApi() {
         if (!podcast) throw new Error('No such podcast')
         podcast.categoryId = categoryId
         podcast.libraryOrder = null
+        keep()
         queueMicrotask(notifyPodcasts)
       },
       async placePodcast(podcastId, categoryId, libraryOrder) {
@@ -339,6 +390,7 @@ export function fakeDataApi() {
         if (!podcast) throw new Error('No such podcast')
         podcast.categoryId = categoryId
         podcast.libraryOrder = libraryOrder
+        keep()
         queueMicrotask(notifyPodcasts)
       },
       async placeFavorite(podcastId, favoriteOrder) {
@@ -346,6 +398,7 @@ export function fakeDataApi() {
         const podcast = podcasts.find((p) => p.id === podcastId)
         if (!podcast) throw new Error('No such podcast')
         podcast.favoriteOrder = favoriteOrder
+        keep()
         queueMicrotask(notifyPodcasts)
       },
       observeEpisodes(podcastId, observer) {
@@ -393,6 +446,7 @@ export function fakeDataApi() {
         const index = olderEpisodes.findIndex((episode) => episode.id === episodeId && episode.podcastId === podcastId)
         if (index === -1) return 'notFound'
         episodes.push(...olderEpisodes.splice(index, 1))
+        keep()
         // The new episode reaches observers a little after the call answers, as a live update does.
         queueMicrotask(() => {
           notify(episodeListeners.get(podcastId), episodesOf(podcastId))
@@ -459,11 +513,13 @@ export function fakeDataApi() {
         removeWhere(podcasts, (podcast) => podcast.id === podcastId)
         removeWhere(episodes, (episode) => episode.podcastId === podcastId)
         for (const state of statesOf(podcastId)) states.delete(state.episodeId)
+        const queueAsOf = timeAt(++tick)
+        keep()
         notifyPodcasts()
         notify(episodeListeners.get(podcastId), [])
         notify(latestListeners, latestEpisodes())
         notify(stateListeners.get(podcastId), [])
-        notify(queueListeners, { entries: queue(), asOf: timeAt(++tick) })
+        notify(queueListeners, { entries: queue(), asOf: queueAsOf })
         notify(inProgressListeners, inProgress())
       },
       observeSubscribeRequest(requestId, observer) {
@@ -534,6 +590,8 @@ export function fakeDataApi() {
   }
 
   return Object.assign(device(), {
+    /** It started from records kept before, and not from nothing. */
+    restored,
     /** A second device (another phone or computer) on the same account. */
     anotherDevice: device,
     /** Makes a feed reachable. */
@@ -690,12 +748,14 @@ export function fakeDataApi() {
     seedCategory(name: string) {
       const id = `category-${nextId++}`
       categories.push({ id, name })
+      keep()
       notifyCategories()
       return id
     },
     /** A refresh of the podcast's feed records its outcome, as the backend does after an hourly or requested refresh. */
     recordRefresh(podcastId: string, outcome: { lastFetchedAt?: string; lastFetchError: FeedError | null }) {
       Object.assign(podcasts.find((podcast) => podcast.id === podcastId)!, outcome)
+      keep()
       notifyPodcasts()
     },
     /** The podcasts asked to be refreshed on demand, oldest first. */
@@ -731,6 +791,7 @@ export function fakeDataApi() {
         if (transcript) transcripts.set(id, transcript)
         return id
       })
+      keep()
       notify(episodeListeners.get(podcastId), episodesOf(podcastId))
       notify(latestListeners, latestEpisodes())
       return ids
@@ -744,16 +805,19 @@ export function fakeDataApi() {
       podcastId: string,
       older: (Omit<Episode, 'podcastId' | 'id' | 'enclosureUrl'> & { showNotes?: string | null })[],
     ) {
-      return older.map(({ showNotes: notes = null, ...episode }) => {
+      const ids = older.map(({ showNotes: notes = null, ...episode }) => {
         const id = `episode-${nextId++}`
         olderEpisodes.push({ id, podcastId, enclosureUrl: `https://media.example.com/${id}.mp3`, ...episode })
         showNotes.set(id, notes)
         return id
       })
+      keep()
+      return ids
     },
     /** The feed drops an older episode it listed, as a publisher trimming its feed does. */
     withdrawOlderEpisode(episodeId: string) {
       removeWhere(olderEpisodes, (episode) => episode.id === episodeId)
+      keep()
     },
     // Each hold stops asks being answered, as if slow, until its release, which answers those held.
     holdShowNotes: showNotesAsks.hold,
@@ -873,6 +937,22 @@ interface Listener<T> {
 }
 
 export type FakeDataApi = ReturnType<typeof fakeDataApi>
+
+/** All that `fakeDataApi` keeps, as JSON. */
+interface KeptRecords {
+  version: 1
+  podcasts: (Podcast & { feedUrl: string })[]
+  categories: Category[]
+  episodes: Episode[]
+  olderEpisodes: Episode[]
+  showNotes: [string, string | null][]
+  publishedChapters: [string, Chapter[]][]
+  transcripts: [string, Cue[]][]
+  states: [string, SavedEpisodeState][]
+  changeTimes: [string, string][]
+  nextId: number
+  tick: number
+}
 
 /** Stands in for the browser's `localStorage`, one per device: records held in memory. */
 class FakeDeviceStorage implements DeviceStorage {
