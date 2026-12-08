@@ -1,5 +1,3 @@
-import { vi } from 'vitest'
-
 /** What Amplify is configured with. Nothing in it is real. */
 export const fakeOutputs = {
   version: '1.4',
@@ -17,6 +15,10 @@ const USERNAME = 'example.user.1'
  * Stands in for Cognito at the network, for Amplify's own code to sign in to,
  * renew with and sign out of. It can't check a password, so it is told when to
  * refuse one. Each token says what it is, and can't be taken for a real one.
+ *
+ * It answers through its `fetch`, which a test puts in place of the page's
+ * (`vi.stubGlobal`). It needs no test runner, so the simulator's build of the
+ * app runs on it too (`standInBackend.ts`).
  */
 export class FakeCognito {
   /** Sign-ins are refused, as with a wrong password. */
@@ -33,9 +35,8 @@ export class FakeCognito {
   #renewals = 0
   #held: Record<string, (() => void)[]> = {}
 
-  constructor() {
-    vi.stubGlobal('fetch', (_url: unknown, init?: RequestInit) => this.#answer(init))
-  }
+  /** Answers a request to Cognito, as `fetch` would. Anything else fails, as with no network. */
+  readonly fetch = (_url: unknown, init?: RequestInit): Promise<Response> => this.#answer(init)
 
   /** From now on, this kind of call is answered only by the function returned. */
   hold(operation: 'GetTokensFromRefreshToken' | 'RevokeToken'): { waiting: () => number; release: () => void } {

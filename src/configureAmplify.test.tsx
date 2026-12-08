@@ -61,8 +61,7 @@ const json = (body: object, status = 200) => new Response(JSON.stringify(body), 
 beforeEach(() => {
   refreshed = []
   identityCalls = []
-  new FakeCognito()
-  const userPool = globalThis.fetch
+  const userPool = new FakeCognito().fetch
   vi.stubGlobal('fetch', async (url: string | URL, init?: RequestInit) => {
     const headers = new Headers(init?.headers)
     if (String(url) === DATA_API) {

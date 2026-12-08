@@ -24,6 +24,7 @@ let logs: (() => string[])[]
 
 beforeEach(() => {
   cognito = new FakeCognito()
+  vi.stubGlobal('fetch', cognito.fetch)
   data = fakeDataApi()
   logs = []
   data.seedPodcast('https://feeds.example.com/show.xml', { title: 'The Example Show' })
