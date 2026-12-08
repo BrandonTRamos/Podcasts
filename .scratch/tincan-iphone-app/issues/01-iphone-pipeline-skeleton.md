@@ -4,7 +4,7 @@
 
 **Blocked by:** none
 
-**Status:** ready-for-human
+**Status:** done
 
 **Human steps:** in Apple's developer and App Store Connect portals: accept any pending agreements, register the bundle ID, create the app record, create the App Store Connect API key, create the signing certificate and profile, add the owner as an internal tester. On the phone: install TestFlight and the build. In GitHub: create the `iphone-release` environment and put the secrets in it. Stop and say exactly what is needed at each. A script that walks the owner through them is welcome.
 
@@ -13,7 +13,7 @@
 - [x] Every pull request gets an unsigned compile-only iPhone build that uses no secrets, and a compile failure marks it red
 - [x] A push to `main` produces a signed build and uploads it to TestFlight
 - [x] The owner can start a signed build by hand from `main` or a `ticket/*` branch; nothing on `pull_request` can reach the secrets
-- [ ] A scheduled build keeps a TestFlight build inside the 90-day expiry
+- [x] A scheduled build keeps a TestFlight build inside the 90-day expiry
 - [x] Signing secrets are in the `iphone-release` environment, limited to `main` and `ticket/*`; nothing Apple-related is committed
 - [x] The owner installs the build from TestFlight on the iPhone, opens it, signs in and sees the library
 - [x] The web app's deploy still works and `npm run check` is green
@@ -168,3 +168,18 @@ Times are UTC.
 - **The wait for the deploy**: #77 changed nothing the web app or its backend uses. So run #3 went ahead while the live marker still named `307794b`, as designed. A build that has to wait has not been seen yet.
 - **The secrets**: `iphone-release.yml` has no `pull_request` trigger, and the setup script read back from GitHub that only `main` and `ticket/*` can use the environment. Nobody has tried to get round that.
 - **Still to check**: a scheduled build (the next is on 1 December), the rest of step 8, and the marker after the next deploy. The status stays `ready-for-human` until then. Ticket 02 only needed the pipeline to work, so this doesn't hold up the later tickets.
+
+### 2026-12-08: the last checks, from the runs, and done
+
+The owner asked for this ticket to be closed out. What was left of steps 7 and 8 was checked from GitHub's and Amplify's records, read-only. None of it needed the phone. Times are UTC.
+
+| Check | Run | Result |
+| --- | --- | --- |
+| A scheduled build | [run 46829545861](https://github.com/BrandonTRamos/Podcasts/actions/runs/46829545861), `schedule`, on `main` at `0d7ee73`, 2026-12-02 07:03 | Built, signed and uploaded, in 4 minutes |
+| A push that changes only documents goes ahead without waiting | [run 46806559040](https://github.com/BrandonTRamos/Podcasts/actions/runs/46806559040), the merge of #98 (`0d7ee73`, planning files only), 2026-12-02 03:59 | Uploaded at 04:03, while Amplify's deploy of the same commit ran until 04:04, so it did not wait |
+| A push that changes the backend waits for its deploy | [run 47924406834](https://github.com/BrandonTRamos/Podcasts/actions/runs/47924406834), build 25.1, the merge of #133 (`80a07f1`), 2026-12-07 | Waited 6 minutes for the deploy, then took the configuration and uploaded. Installed on the owner's iPhone and signed in (`tincan-iphone-only` ticket 12) |
+| The marker after a deploy | Every deploy since, most recently `d92131b` | The live marker named the new commit each time |
+
+- **Not exactly the pushes step 8 named.** The documents-only push was a merge, not a `[skip-cd]` push. Its backend inputs were unchanged, which is what lets a build go ahead, so the result is the same. The push that waited also changed the client, not only the backend. The wait depends only on the backend's inputs.
+- **The schedule's gap stays.** GitHub turns schedules off after 60 days with no activity in a public repository, and this one is public. The README ("Expiry") says how to turn it back on. Story 5 asks for no remembering, so this is met only while the repository is active. Keeping it alive automatically was not added.
+- **Since this ticket was written**, the web app was retired (`tincan-iphone-only` ticket 07). Signed builds now fetch the configuration the deploy publishes, instead of reading it out of the live web app. The criteria about the web build and the web app's deploy were true when they were ticked. The rest of this ticket is left as it was, as its history.
