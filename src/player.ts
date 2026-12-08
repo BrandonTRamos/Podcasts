@@ -35,7 +35,8 @@ function onlyPositionMoved(from: PlayerState, to: PlayerState): boolean {
 /**
  * The player's state as there is any use in drawing it: while the app is
  * hidden, it stays as it was until something other than the position changes,
- * and catches up when the app shows again.
+ * and catches up when the app shows again: the player then asks where native
+ * audio has got to, and tells its listeners once it knows.
  */
 function stateWhileVisible(player: Player): Pick<Player, 'getState' | 'subscribe'> {
   let shown = player.getState()
@@ -47,13 +48,6 @@ function stateWhileVisible(player: Player): Pick<Player, 'getState' | 'subscribe
       shown = current
       return shown
     },
-    subscribe(listener) {
-      const unsubscribe = player.subscribe(listener)
-      document.addEventListener('visibilitychange', listener)
-      return () => {
-        unsubscribe()
-        document.removeEventListener('visibilitychange', listener)
-      }
-    },
+    subscribe: (listener) => player.subscribe(listener),
   }
 }

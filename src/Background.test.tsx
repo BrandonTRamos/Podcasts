@@ -25,6 +25,12 @@ const second = {
   durationSeconds: 3723,
   enclosureUrl: 'https://media.example.com/show/ep2.mp3',
 }
+const third = {
+  title: 'Episode 3: The Finale',
+  publishedAt: '2026-11-17T08:00:00.000Z',
+  durationSeconds: 1800,
+  enclosureUrl: 'https://media.example.com/show/ep3.mp3',
+}
 
 /** A backend holding one show with one episode, and a device signed in to it. */
 async function setUp() {
@@ -177,6 +183,51 @@ describe('while an episode plays with the app hidden', () => {
 
     await setIphoneVisibility(app, 'visible')
     expect(seekBar()).toHaveValue('900')
+  })
+
+  describe('shown again while a command it gave is still on its way to native code', () => {
+    /**
+     * Plays to ten minutes in, with now playing open, then hides the app. The
+     * position moves on to fifteen minutes, which the app hears of but holds
+     * back. Then a third episode is queued elsewhere, and the queue that the
+     * app gives native code for it hasn't reached it when the app is shown
+     * again. Native code plays on, but what it says names an earlier command,
+     * so the app waits for the answer.
+     */
+    async function showWithQueueOnItsWay(refused: boolean) {
+      const { data, device, podcastId } = await setUp()
+      const [secondId, thirdId] = data.ingest(podcastId, [second, third])
+      const app = await launchAndPlayOnIphone(data, device)
+      await app.user.click(within(app.miniPlayer()).getByRole('button', { name: new RegExp(first.title) }))
+      const seekBar = () => app.ui.getByRole('slider', { name: 'Seek' })
+      await setIphoneVisibility(app, 'hidden')
+      act(() => app.native.audio.playTo(900))
+      await queueElsewhereWhileHidden(data, podcastId, secondId)
+      expect(seekBar()).toHaveValue('600')
+
+      app.native.audio.holdCommands()
+      if (refused) app.native.audio.refuseNext('setQueue')
+      await saveOn(data.anotherDevice(), thirdId, podcastId, { queueOrder: 2 })
+      await setIphoneVisibility(app, 'visible')
+      await playTo(app.native, 950)
+      return { app, seekBar }
+    }
+
+    it('catches up once native code answers it', async () => {
+      const { app, seekBar } = await showWithQueueOnItsWay(false)
+
+      await act(async () => app.native.audio.releaseCommands())
+
+      await waitFor(() => expect(seekBar()).toHaveValue('950'))
+    })
+
+    it('catches up if native code refuses it', async () => {
+      const { app, seekBar } = await showWithQueueOnItsWay(true)
+
+      await act(async () => app.native.audio.releaseCommands())
+
+      await waitFor(() => expect(seekBar()).toHaveValue('950'))
+    })
   })
 
   it('still draws it pausing', async () => {

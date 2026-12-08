@@ -29,6 +29,8 @@ export class FakeNativeAudio {
   #refuseAudio = false
   /** What is still on its way to JavaScript, or null while nothing is held. */
   #held: (() => void)[] | null = null
+  /** The commands still on their way to native code, or null while none are held. */
+  #heldCommands: (() => void)[] | null = null
   readonly #changes: FakeNativeChanges
   /** The place as last stored, or as loaded or adopted. */
   #storedPlace = 0
@@ -43,6 +45,8 @@ export class FakeNativeAudio {
     const gone = () => new Promise<NativeAudioState>(() => {})
     /** `episodeId` is which episode it is for, if it is for just one. */
     const command = async (name: string, id: string, act: () => void, episodeId = this.loaded?.episode.id) => {
+      const heldCommands = this.#heldCommands
+      if (heldCommands) await new Promise<void>((resolve) => heldCommands.push(resolve))
       if (!page.open) return gone()
       this.calls.push(name)
       if (this.#failNext === name) {
@@ -229,6 +233,22 @@ export class FakeNativeAudio {
   releaseReports() {
     const held = this.#held ?? []
     this.#held = null
+    held.forEach((arrives) => arrives())
+  }
+
+  /**
+   * From now on, each command JavaScript gives is on its way to native code
+   * until `releaseCommands`: it is neither taken up nor answered, and what
+   * native code reports still names the command before it.
+   */
+  holdCommands() {
+    this.#heldCommands = []
+  }
+
+  /** The held commands reach native code, in the order given, and are taken up and answered as usual. */
+  releaseCommands() {
+    const held = this.#heldCommands ?? []
+    this.#heldCommands = null
     held.forEach((arrives) => arrives())
   }
 
