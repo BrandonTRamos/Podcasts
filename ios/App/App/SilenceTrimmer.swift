@@ -26,8 +26,9 @@ final class SilenceTrimmer {
     /// Seconds of media at the end of a silence kept as they were, to lead into whatever follows. At most half of
     /// the silence in a buffer, so a buffer of a few tens of milliseconds can still be trimmed.
     static let guardSeconds: Double = 0.020
-    /// An extra pull of less than this, in seconds of media, is not made.
-    static let smallestPullSeconds: Double = 0.010
+    /// An extra pull of less than this, in seconds of media, is not made. Small, as a Mac's `AVAssetReader` gave the
+    /// tap buffers of `512` frames at 48 kHz (`10.7 ms`), which `0.010` left no room to trim.
+    static let smallestPullSeconds: Double = 0.002
     /// Seconds of media over which the samples after a cut move from the last one before it.
     static let junctionSeconds: Double = 0.005
     /// Extra source per buffer, in frames for each frame of the buffer: silence plays at up to three times.

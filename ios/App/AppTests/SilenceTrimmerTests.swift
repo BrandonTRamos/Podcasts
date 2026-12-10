@@ -3,7 +3,7 @@ import CoreAudioTypes
 import XCTest
 
 /// At 1000 frames a second, so frames are milliseconds: windows of 20 frames, a guard of up to 20, the smallest pull
-/// 10, the junction 5, and at 1x a head of 200.
+/// 2, the junction 5, and at 1x a head of 200.
 final class SilenceTrimmerTests: XCTestCase {
     private let sampleRate = 1000.0
 
