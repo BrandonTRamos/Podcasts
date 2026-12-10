@@ -165,16 +165,24 @@ export function NowPlayingScreen({
       )}
       <div className="now-playing-extras">
         <div className={speedOpen ? 'speed speed-open' : 'speed'}>
-          <button
-            type="button"
-            className={state.voiceBoost ? 'speed-value speed-effects-active' : 'speed-value'}
-            onClick={() => setSpeedOpen((open) => !open)}
-            aria-expanded={speedOpen}
-            aria-controls="speed-controls"
-            aria-label={`Speed ${formatSpeed(state.speed)}${state.voiceBoost ? ', Voice Boost on' : ''}. ${speedOpen ? 'Hide' : 'Change'} speed`}
-          >
-            {formatSpeed(state.speed)}
-          </button>
+          {(() => {
+            const activeEffects = [state.voiceBoost && 'Voice Boost', state.smartSpeed && 'Smart Speed'].filter(
+              (name): name is string => Boolean(name),
+            )
+            const hasActiveEffects = activeEffects.length > 0
+            return (
+              <button
+                type="button"
+                className={hasActiveEffects ? 'speed-value speed-effects-active' : 'speed-value'}
+                onClick={() => setSpeedOpen((open) => !open)}
+                aria-expanded={speedOpen}
+                aria-controls="speed-controls"
+                aria-label={`Speed ${formatSpeed(state.speed)}${hasActiveEffects ? `, ${activeEffects.join(' and ')} on` : ''}. ${speedOpen ? 'Hide' : 'Change'} speed`}
+              >
+                {formatSpeed(state.speed)}
+              </button>
+            )
+          })()}
           {speedOpen && (
             <div id="speed-controls" className="speed-controls">
               <div className="speed-slider-row">
@@ -215,6 +223,23 @@ export function NowPlayingScreen({
                     aria-describedby="voice-boost-hint"
                     checked={state.voiceBoost}
                     onChange={(e) => player.setVoiceBoost(e.target.checked)}
+                  />
+                </label>
+                <label className="speed-effect">
+                  <span className="speed-effect-copy">
+                    <span className="speed-effect-name">Smart Speed</span>
+                    <span id="smart-speed-hint" className="speed-effect-hint">
+                      Shortens silences automatically
+                    </span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    className="switch"
+                    aria-label="Smart Speed"
+                    aria-describedby="smart-speed-hint"
+                    checked={state.smartSpeed}
+                    onChange={(e) => player.setSmartSpeed(e.target.checked)}
                   />
                 </label>
               </div>

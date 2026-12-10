@@ -15,6 +15,17 @@ private final class AtomicFlag: @unchecked Sendable {
     }
 }
 
+@MainActor
+private final class TransitionRecorder {
+    var events: [(generation: Int, isBoosted: Bool)] = []
+    var allOnMainThread = true
+
+    func record(generation: Int, isBoosted: Bool) {
+        if !Thread.isMainThread { allOnMainThread = false }
+        events.append((generation, isBoosted))
+    }
+}
+
 final class AudioProcessingTapTests: XCTestCase {
     private let sampleRate: Double = 48_000
 
@@ -42,14 +53,69 @@ final class AudioProcessingTapTests: XCTestCase {
         return url
     }
 
-    private func readAudioSamples(from url: URL, effects: AudioEffectsState, finalized: AtomicFlag) async throws -> [Float] {
+    private func writeSilenceAndSpeechCaf() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString)-smart-speed.caf")
+        let format = try XCTUnwrap(
+            AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false)
+        )
+        let file = try AVAudioFile(
+            forWriting: url,
+            settings: format.settings,
+            commonFormat: .pcmFormatFloat32,
+            interleaved: false
+        )
+        // 0.60 s silence -> 0.50 s speech (-20 dBFS) -> 0.60 s silence -> 0.30 s speech (-20 dBFS)
+        let segments: [(frames: Int, isSpeech: Bool)] = [
+            (28_800, false),
+            (24_000, true),
+            (28_800, false),
+            (14_400, true)
+        ]
+        let totalFrames = segments.reduce(0) { $0 + $1.frames }
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(totalFrames)))
+        buffer.frameLength = AVAudioFrameCount(totalFrames)
+        let data = try XCTUnwrap(buffer.floatChannelData?[0])
+        let rms = pow(10.0, -20.0 / 20.0)
+        let amplitude = Float(rms * sqrt(2.0))
+        let step = 2.0 * Double.pi * 2000.0 / sampleRate
+        var offset = 0
+        for segment in segments {
+            for i in 0..<segment.frames {
+                data[offset + i] = segment.isSpeech ? amplitude * Float(sin(step * Double(i))) : 0.0
+            }
+            offset += segment.frames
+        }
+        try file.write(from: buffer)
+        return url
+    }
+
+    private func drainMainQueue() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async {
+                continuation.resume()
+            }
+        }
+    }
+
+    private func readAudioSamples(
+        from url: URL,
+        effects: AudioEffectsState,
+        generation: Int = 0,
+        onSmartSpeedChange: (@Sendable (Int, Bool) -> Void)? = nil,
+        finalized: AtomicFlag
+    ) async throws -> [Float] {
         let asset = AVURLAsset(url: url)
         let tracks = try await asset.loadTracks(withMediaType: .audio)
         let track = try XCTUnwrap(tracks.first)
         var samples: [Float] = []
 
         try autoreleasepool {
-            let mix = try AudioProcessingTap.makeAudioMix(for: track, effects: effects) {
+            let mix = try AudioProcessingTap.makeAudioMix(
+                for: track,
+                effects: effects,
+                generation: generation,
+                onSmartSpeedChange: onSmartSpeedChange
+            ) {
                 finalized.set()
             }
             let reader = try AVAssetReader(asset: asset)
@@ -186,5 +252,69 @@ final class AudioProcessingTapTests: XCTestCase {
             let failure = Failure(error)
             XCTAssertFalse(failure.summary.isEmpty)
         }
+    }
+
+    func testTapEmitsSmartSpeedTransitionsOnMainQueueAndBypassesVoiceBoostWhenOff() async throws {
+        let url = try writeSilenceAndSpeechCaf()
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let untouchedFinalized = AtomicFlag()
+        let untouchedEffects = AudioEffectsState()
+        let untouched = try await readAudioSamples(from: url, effects: untouchedEffects, finalized: untouchedFinalized)
+
+        let recorder = await MainActor.run { TransitionRecorder() }
+        let smartSpeedFinalized = AtomicFlag()
+        let smartSpeedEffects = AudioEffectsState()
+        smartSpeedEffects.voiceBoost = false
+        smartSpeedEffects.smartSpeed = true
+
+        let smartSpeedSamples = try await readAudioSamples(
+            from: url,
+            effects: smartSpeedEffects,
+            generation: 42,
+            onSmartSpeedChange: { generation, isBoosted in
+                MainActor.assumeIsolated {
+                    recorder.record(generation: generation, isBoosted: isBoosted)
+                }
+            },
+            finalized: smartSpeedFinalized
+        )
+        await drainMainQueue()
+
+        XCTAssertEqual(smartSpeedSamples, untouched, "Voice Boost must be completely bypassed when only Smart Speed is on")
+        XCTAssertTrue(smartSpeedFinalized.value, "Smart Speed tap context must finalize when AVAudioMix is released")
+
+        let (allOnMainThread, events) = await MainActor.run { (recorder.allOnMainThread, recorder.events) }
+        XCTAssertTrue(allOnMainThread, "Smart Speed transition callbacks must run on the main queue")
+        XCTAssertEqual(events.map(\.generation), [42, 42, 42, 42])
+        XCTAssertEqual(events.map(\.isBoosted), [true, false, true, false])
+    }
+
+    func testTapEmitsNoSmartSpeedTransitionsWhenSmartSpeedIsDisabled() async throws {
+        let url = try writeSilenceAndSpeechCaf()
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let recorder = await MainActor.run { TransitionRecorder() }
+        let finalized = AtomicFlag()
+        let effects = AudioEffectsState()
+        effects.voiceBoost = true
+        effects.smartSpeed = false
+
+        _ = try await readAudioSamples(
+            from: url,
+            effects: effects,
+            generation: 7,
+            onSmartSpeedChange: { generation, isBoosted in
+                MainActor.assumeIsolated {
+                    recorder.record(generation: generation, isBoosted: isBoosted)
+                }
+            },
+            finalized: finalized
+        )
+        await drainMainQueue()
+
+        let events = await MainActor.run { recorder.events }
+        XCTAssertTrue(events.isEmpty, "Disabled Smart Speed must not emit transition callbacks")
+        XCTAssertTrue(finalized.value)
     }
 }
