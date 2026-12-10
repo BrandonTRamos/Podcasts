@@ -7,9 +7,13 @@ import {
   PLAY_ON_GRACE_MS,
   SAVE_INTERVAL_MS,
   storedSkip,
+  storedSmartSpeed,
   storedSpeed,
+  storedVoiceBoost,
   storeSkip,
+  storeSmartSpeed,
   storeSpeed,
+  storeVoiceBoost,
   toSpeedStep,
 } from './playerSettings'
 import {
@@ -82,7 +86,13 @@ export function createIphonePlayer(
   log: PlaybackLog,
   copiesKnown: Promise<void>,
 ): Player {
-  let state: PlayerState = { episode: null, speed: storedSpeed(), skip: storedSkip() }
+  let state: PlayerState = {
+    episode: null,
+    speed: storedSpeed(),
+    skip: storedSkip(),
+    voiceBoost: storedVoiceBoost(),
+    smartSpeed: storedSmartSpeed(),
+  }
   const listeners = new Set<() => void>()
   let app: PlayerApp | null = null
   /** The last command given, until one is not done: what native code reports then is taken as it comes. */
@@ -190,6 +200,8 @@ export function createIphonePlayer(
       failed,
       speed: state.speed,
       skip: state.skip,
+      voiceBoost: state.voiceBoost,
+      smartSpeed: state.smartSpeed,
       embeddedChapters: embeddedChapters(chapters, joining || !state.episode ? NO_CHAPTERS : state.embeddedChapters),
     })
     if (failed && !failedBefore) {
@@ -329,7 +341,13 @@ export function createIphonePlayer(
   function forget() {
     silent(false)
     last = null
-    set({ episode: null, speed: state.speed, skip: state.skip })
+    set({
+      episode: null,
+      speed: state.speed,
+      skip: state.skip,
+      voiceBoost: state.voiceBoost,
+      smartSpeed: state.smartSpeed,
+    })
   }
 
   function whenJoined(act: () => void) {
@@ -358,6 +376,8 @@ export function createIphonePlayer(
       failed: false,
       speed: state.speed,
       skip: state.skip,
+      voiceBoost: state.voiceBoost,
+      smartSpeed: state.smartSpeed,
       embeddedChapters: NO_CHAPTERS,
     })
     // Native code has then stored where the one before got to.
@@ -413,6 +433,11 @@ export function createIphonePlayer(
     void send('setSkip', (command) => audio.setSkip({ ...command, ...skip }))
   }
 
+  function sendAudioEffects() {
+    const { voiceBoost, smartSpeed } = state
+    void send('setAudioEffects', (command) => audio.setAudioEffects({ ...command, voiceBoost, smartSpeed }))
+  }
+
   /**
    * Takes what is stored as the app goes to the background and as it comes
    * back, when it also asks where native audio has got to, and every so often
@@ -448,7 +473,13 @@ export function createIphonePlayer(
       const acts: (() => void)[] = []
       waiting = acts
       // They may have been chosen since the player was last connected.
-      set({ ...state, speed: storedSpeed(), skip: storedSkip() })
+      set({
+        ...state,
+        speed: storedSpeed(),
+        skip: storedSkip(),
+        voiceBoost: storedVoiceBoost(),
+        smartSpeed: storedSmartSpeed(),
+      })
       // Before asking for the state, so that no change after that is missed.
       const stopListening = audio.onState(heard)
       const joinWith = (report: NativeAudioState | null) => {
@@ -459,6 +490,7 @@ export function createIphonePlayer(
         if (report) take(report)
         sendSpeed()
         sendSkip()
+        sendAudioEffects()
         acts.forEach((act) => act())
       }
       // First, so that what waits, such as an episode to load, starts from the place last stored, in its stored copy if
@@ -536,6 +568,16 @@ export function createIphonePlayer(
       set({ ...state, skip: { ...state.skip, [direction]: seconds } })
       storeSkip(state.skip)
       whenJoined(sendSkip)
+    },
+    setVoiceBoost(enabled) {
+      set({ ...state, voiceBoost: enabled })
+      storeVoiceBoost(enabled)
+      whenJoined(sendAudioEffects)
+    },
+    setSmartSpeed(enabled) {
+      set({ ...state, smartSpeed: enabled })
+      storeSmartSpeed(enabled)
+      whenJoined(sendAudioEffects)
     },
 
     adoptSavedPosition: () => whenJoined(() => void takeChanges()),

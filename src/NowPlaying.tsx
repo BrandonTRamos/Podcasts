@@ -65,6 +65,24 @@ export function NowPlayingScreen({
     setChapterListOpen(false)
     chapterListButton.current?.focus()
   }
+  const audioEffects = [
+    {
+      id: 'voice-boost-hint',
+      name: 'Voice Boost',
+      hint: 'Clearer, steadier voices',
+      enabled: state.voiceBoost,
+      onChange: player.setVoiceBoost,
+    },
+    {
+      id: 'smart-speed-hint',
+      name: 'Smart Speed',
+      hint: 'Shortens silences automatically',
+      enabled: state.smartSpeed,
+      onChange: player.setSmartSpeed,
+    },
+  ]
+  const activeEffects = audioEffects.filter((effect) => effect.enabled).map((effect) => effect.name)
+  const hasActiveEffects = activeEffects.length > 0
   return (
     <main className="now-playing">
       <nav>
@@ -167,36 +185,59 @@ export function NowPlayingScreen({
         <div className={speedOpen ? 'speed speed-open' : 'speed'}>
           <button
             type="button"
-            className="speed-value"
+            className={hasActiveEffects ? 'speed-value speed-effects-active' : 'speed-value'}
             onClick={() => setSpeedOpen((open) => !open)}
             aria-expanded={speedOpen}
             aria-controls="speed-controls"
-            aria-label={`Speed ${formatSpeed(state.speed)}. ${speedOpen ? 'Hide' : 'Change'} speed`}
+            aria-label={`Speed ${formatSpeed(state.speed)}${hasActiveEffects ? `, ${activeEffects.join(' and ')} on` : ''}. ${speedOpen ? 'Hide' : 'Change'} speed`}
           >
             {formatSpeed(state.speed)}
           </button>
           {speedOpen && (
             <div id="speed-controls" className="speed-controls">
-              <input
-                type="range"
-                className="seek-bar speed-bar"
-                aria-label="Playback speed"
-                aria-valuetext={formatSpeed(state.speed)}
-                min={MIN_SPEED}
-                max={MAX_SPEED}
-                step={SPEED_STEP}
-                value={state.speed}
-                onChange={(e) => player.setSpeed(Number(e.target.value))}
-              />
-              <button
-                type="button"
-                className="speed-reset"
-                onClick={() => player.setSpeed(1)}
-                disabled={state.speed === 1}
-                aria-label="Reset to normal speed"
-              >
-                1×
-              </button>
+              <div className="speed-slider-row">
+                <input
+                  type="range"
+                  className="seek-bar speed-bar"
+                  aria-label="Playback speed"
+                  aria-valuetext={formatSpeed(state.speed)}
+                  min={MIN_SPEED}
+                  max={MAX_SPEED}
+                  step={SPEED_STEP}
+                  value={state.speed}
+                  onChange={(e) => player.setSpeed(Number(e.target.value))}
+                />
+                <button
+                  type="button"
+                  className="speed-reset"
+                  onClick={() => player.setSpeed(1)}
+                  disabled={state.speed === 1}
+                  aria-label="Reset to normal speed"
+                >
+                  1×
+                </button>
+              </div>
+              <div className="speed-effects">
+                {audioEffects.map((effect) => (
+                  <label key={effect.id} className="speed-effect">
+                    <span className="speed-effect-copy">
+                      <span className="speed-effect-name">{effect.name}</span>
+                      <span id={effect.id} className="speed-effect-hint">
+                        {effect.hint}
+                      </span>
+                    </span>
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      className="switch"
+                      aria-label={effect.name}
+                      aria-describedby={effect.id}
+                      checked={effect.enabled}
+                      onChange={(e) => effect.onChange(e.target.checked)}
+                    />
+                  </label>
+                ))}
+              </div>
             </div>
           )}
         </div>

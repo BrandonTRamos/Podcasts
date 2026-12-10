@@ -32,6 +32,12 @@ _Avoid_: Update, save, sync event
 A device's own record of what happened during playback, which the owner copies out of Settings to find the cause of a fault.
 _Avoid_: Debug log, diagnostics
 
+**Voice Boost**:
+Real-time native audio processing (rumble filtering, speech-presence EQ, dynamic range compression, and peak limiting) that makes quiet voices clearer and keeps volume consistent across speakers and shows.
+
+**Smart Speed**:
+Real-time native silence shortening that detects sustained silent gaps during playback, temporarily raises playback rate across the silence, and immediately returns to the listener's chosen speed when speech resumes.
+
 ### Chapters
 
 **Chapter**:

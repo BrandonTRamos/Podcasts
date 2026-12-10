@@ -20,6 +20,8 @@ export class FakeNativeAudio {
   speed = 1
   /** What the lock screen's skip buttons move by, or null until native code is told. */
   skip: SkipSeconds | null = null
+  voiceBoost = false
+  smartSpeed = false
   /** The name of each call made, in order, but those that only read. */
   readonly calls: string[] = []
   #command: string | undefined
@@ -86,6 +88,11 @@ export class FakeNativeAudio {
         ),
       setSpeed: ({ command: id, speed }) => command('setSpeed', id, () => void (this.speed = speed)),
       setSkip: ({ command: id, back, forward }) => command('setSkip', id, () => void (this.skip = { back, forward })),
+      setAudioEffects: ({ command: id, voiceBoost, smartSpeed }) =>
+        command('setAudioEffects', id, () => {
+          this.voiceBoost = voiceBoost
+          this.smartSpeed = smartSpeed
+        }),
       stop: ({ command: id, episodeId }) =>
         command(
           'stop',
@@ -199,7 +206,7 @@ export class FakeNativeAudio {
   }
 
   /** The next call of this name is not done, and rejects. */
-  refuseNext(name: 'load' | 'play' | 'pause' | 'seek' | 'setQueue') {
+  refuseNext(name: 'load' | 'play' | 'pause' | 'seek' | 'setQueue' | 'setAudioEffects') {
     this.#failNext = name
   }
 

@@ -76,3 +76,41 @@ export function storeSkip(skip: SkipSeconds) {
     // As with the speed, the skips then last until the app closes.
   }
 }
+
+function storedFlag(key: string): boolean {
+  try {
+    return localStorage.getItem(key) === 'true'
+  } catch {
+    return false
+  }
+}
+
+function storeFlag(key: string, enabled: boolean) {
+  try {
+    localStorage.setItem(key, String(enabled))
+  } catch {
+    // Storage can be unavailable; the choice then lasts until the app closes.
+  }
+}
+
+const VOICE_BOOST_KEY = 'tincan.voiceBoost'
+
+/** Whether Voice Boost was last turned on on this device, defaulting to off. */
+export function storedVoiceBoost(): boolean {
+  return storedFlag(VOICE_BOOST_KEY)
+}
+
+export function storeVoiceBoost(enabled: boolean) {
+  storeFlag(VOICE_BOOST_KEY, enabled)
+}
+
+const SMART_SPEED_KEY = 'tincan.smartSpeed'
+
+/** Whether Smart Speed was last turned on on this device, defaulting to off. */
+export function storedSmartSpeed(): boolean {
+  return storedFlag(SMART_SPEED_KEY)
+}
+
+export function storeSmartSpeed(enabled: boolean) {
+  storeFlag(SMART_SPEED_KEY, enabled)
+}

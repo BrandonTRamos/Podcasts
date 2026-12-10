@@ -46,6 +46,8 @@ export interface NativeAudio {
   setSpeed(options: Command & { speed: number }): Promise<NativeAudioState>
   /** How many seconds the lock screen's skip buttons move by. Native code skips by them without JavaScript. */
   setSkip(options: Command & SkipSeconds): Promise<NativeAudioState>
+  /** Native audio effects (Voice Boost and Smart Speed) applied to this and every later episode. */
+  setAudioEffects(options: Command & { voiceBoost: boolean; smartSpeed: boolean }): Promise<NativeAudioState>
   /** Stops, and forgets the episode: this one alone, or whatever is loaded if it names none. */
   stop(options: Command & Partial<ForEpisode>): Promise<NativeAudioState>
   /**

@@ -28,6 +28,8 @@ function onlyPositionMoved(from: PlayerState, to: PlayerState): boolean {
     from.failed === to.failed &&
     from.speed === to.speed &&
     from.skip === to.skip &&
+    from.voiceBoost === to.voiceBoost &&
+    from.smartSpeed === to.smartSpeed &&
     from.embeddedChapters === to.embeddedChapters
   )
 }
