@@ -45,8 +45,8 @@ struct SmartSpeedController {
     static let minimumBoostRatio: Float = 1.25
     /// Real seconds before speech that a boost is left, so the rate change, and any gap it causes, falls in the
     /// silence. The main-queue hop and the rate change itself take time. With this and `minimumBoostWallSeconds`
-    /// at 0.10 s the owner's iPhone played worse (build 35.1): see `docs/iphone/native-audio.md` before lowering
-    /// either.
+    /// at 0.10 s the owner's iPhone played worse (build 35.1), as more silences were boosted and each rate change
+    /// costs a gap that no margin removes: see `docs/iphone/native-audio.md`.
     static let unboostLeadWallSeconds: Double = 0.15
     /// The shortest boost, in real seconds, worth two rate changes.
     static let minimumBoostWallSeconds: Double = 0.15
@@ -302,8 +302,8 @@ enum SmartSpeedRatePolicy {
         let refused: Refusal?
         /// Whether `rateToApply` is applied with `playImmediately(atRate:)` rather than by setting `player.rate`: only
         /// while the player really plays (`status == .playing`), so that a player out of audio is never made to play.
-        /// Setting `player.rate` while playing may let the player stop to judge its buffering again: not documented,
-        /// but the gap heard at pauses was gone by ear once this was used.
+        /// Tried in case setting `player.rate` while playing lets the player stop to judge its buffering again: the
+        /// gap at each rate change stayed all the same (`docs/iphone/native-audio.md`, build 35.1).
         let playsImmediately: Bool
 
         init(nextBoosted: Bool?, rateToApply: Float?, refused: Refusal? = nil, playsImmediately: Bool = false) {
