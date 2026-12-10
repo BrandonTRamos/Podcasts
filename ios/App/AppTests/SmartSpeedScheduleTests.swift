@@ -124,9 +124,9 @@ final class SmartSpeedScheduleTests: XCTestCase {
 
     func testLeavingBoostIsDueTheLeadEarlyAndEnteringExactlyOnTime() {
         var schedule = SmartSpeedSchedule()
-        // 0.10 s of real time at 2x.
+        // 0.15 s of real time at 2x.
         schedule.unboostLeadSeconds = SmartSpeedController.unboostLeadSeconds(baseSpeed: 1.15)
-        XCTAssertEqual(schedule.unboostLeadSeconds, 0.20, accuracy: 1e-6)
+        XCTAssertEqual(schedule.unboostLeadSeconds, 0.30, accuracy: 1e-6)
 
         schedule.add(enter(10.0))
         XCTAssertEqual(schedule.nextDueTime, 10.0)
@@ -134,9 +134,9 @@ final class SmartSpeedScheduleTests: XCTestCase {
         XCTAssertEqual(schedule.takeDue(at: 10.0), enter(10.0))
 
         schedule.add(leave(12.0))
-        XCTAssertEqual(schedule.nextDueTime!, 11.80, accuracy: 1e-6)
-        XCTAssertNil(schedule.takeDue(at: 11.79))
-        XCTAssertEqual(schedule.takeDue(at: 11.801), leave(12.0))
+        XCTAssertEqual(schedule.nextDueTime!, 11.70, accuracy: 1e-6)
+        XCTAssertNil(schedule.takeDue(at: 11.69))
+        XCTAssertEqual(schedule.takeDue(at: 11.701), leave(12.0))
     }
 
     func testLeadIsZeroUntilSetAndWhenNotAFiniteNumberOfAtLeastZero() {

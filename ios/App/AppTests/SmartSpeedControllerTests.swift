@@ -81,7 +81,7 @@ final class SmartSpeedControllerTests: XCTestCase {
         XCTAssertEqual(badDb, 0.0)
     }
 
-    /// Continuous silence needed to boost at 1x: 220 ms, plus 0.10 s of real time at 1.8x twice (lead and span).
+    /// Continuous silence needed to boost at 1x: 220 ms, plus 0.15 s of real time at 1.8x twice (lead and span).
     private let confirmAt1x = SmartSpeedController.silenceConfirmSeconds(baseSpeed: 1.0)
 
     /// How many 20 ms buffers reach `confirmAt1x`.
@@ -107,14 +107,14 @@ final class SmartSpeedControllerTests: XCTestCase {
     }
 
     func testLeadSpanAndConfirmTimeAreRealTimeAtTheBoostedRate() {
-        // At 2x (from 1.15x): 0.10 s of real time is 0.20 s of media.
-        XCTAssertEqual(SmartSpeedController.unboostLeadSeconds(baseSpeed: 1.15), 0.20, accuracy: 1e-6)
-        XCTAssertEqual(SmartSpeedController.minimumBoostSpanSeconds(baseSpeed: 1.15), 0.20, accuracy: 1e-6)
-        XCTAssertEqual(SmartSpeedController.silenceConfirmSeconds(baseSpeed: 1.15), 0.62, accuracy: 1e-6)
+        // At 2x (from 1.15x): 0.15 s of real time is 0.30 s of media.
+        XCTAssertEqual(SmartSpeedController.unboostLeadSeconds(baseSpeed: 1.15), 0.30, accuracy: 1e-6)
+        XCTAssertEqual(SmartSpeedController.minimumBoostSpanSeconds(baseSpeed: 1.15), 0.30, accuracy: 1e-6)
+        XCTAssertEqual(SmartSpeedController.silenceConfirmSeconds(baseSpeed: 1.15), 0.82, accuracy: 1e-6)
         // At 1.8x (from 1x).
-        XCTAssertEqual(SmartSpeedController.unboostLeadSeconds(baseSpeed: 1.0), 0.18, accuracy: 1e-6)
-        XCTAssertEqual(SmartSpeedController.minimumBoostSpanSeconds(baseSpeed: 1.0), 0.18, accuracy: 1e-6)
-        XCTAssertEqual(confirmAt1x, 0.58, accuracy: 1e-6)
+        XCTAssertEqual(SmartSpeedController.unboostLeadSeconds(baseSpeed: 1.0), 0.27, accuracy: 1e-6)
+        XCTAssertEqual(SmartSpeedController.minimumBoostSpanSeconds(baseSpeed: 1.0), 0.27, accuracy: 1e-6)
+        XCTAssertEqual(confirmAt1x, 0.76, accuracy: 1e-6)
     }
 
     func testSilenceShorterThanTheConfirmTimeDoesNotBoost() {
@@ -173,11 +173,11 @@ final class SmartSpeedControllerTests: XCTestCase {
     }
 
     func testConfirmTimeFollowsTheBaseSpeed() {
-        // At 1.15x the boost is 2x, so 0.62 s of silence is needed.
+        // At 1.15x the boost is 2x, so 0.82 s of silence is needed.
         var controller = SmartSpeedController()
-        XCTAssertNil(controller.process(dbfs: -50.0, duration: 0.61, baseSpeed: 1.15))
+        XCTAssertNil(controller.process(dbfs: -50.0, duration: 0.81, baseSpeed: 1.15))
         XCTAssertEqual(controller.process(dbfs: -50.0, duration: 0.01, baseSpeed: 1.15), true)
-        XCTAssertEqual(controller.boostBackdateSeconds, 0.62 - 0.22, accuracy: 1e-6)
+        XCTAssertEqual(controller.boostBackdateSeconds, 0.82 - 0.22, accuracy: 1e-6)
     }
 
     func testHysteresisBetweenMinus40AndMinus35PreventsFlapping() {
@@ -324,7 +324,7 @@ final class SmartSpeedControllerTests: XCTestCase {
         let speechBlock = sineWave(frequencyHz: 1000, dbfs: -20.0, frames: blockFrames)
 
         var transitions: [Bool] = []
-        // 45 silent blocks (~960 ms) -> single true transition once the confirm time (580 ms at 1x) has elapsed.
+        // 45 silent blocks (~960 ms) -> single true transition once the confirm time (760 ms at 1x) has elapsed.
         for _ in 0..<45 {
             let change = withAudioBufferList(channels: [silentBlock]) { list, count in
                 controller.process(bufferList: list, frameCount: count, sampleRate: sampleRate, baseSpeed: 1.0)
@@ -481,10 +481,10 @@ final class SmartSpeedControllerTests: XCTestCase {
 
     func testRatePolicyRefusesBoostWithoutLookAheadForTheLeadAndTheShortestBoost() {
         let boost = SmartSpeedTransition(generation: 5, isBoosted: true)
-        // At 1.15x the boost is 2x: the lead and the shortest boost are 0.20 s of media each.
+        // At 1.15x the boost is 2x: the lead and the shortest boost are 0.30 s of media each.
         let needed = SmartSpeedController.unboostLeadSeconds(baseSpeed: 1.15)
             + SmartSpeedController.minimumBoostSpanSeconds(baseSpeed: 1.15)
-        XCTAssertEqual(needed, 0.40, accuracy: 1e-6)
+        XCTAssertEqual(needed, 0.60, accuracy: 1e-6)
         for lookAhead in [needed, needed + 0.001, 1.0] {
             XCTAssertEqual(
                 SmartSpeedRatePolicy.decide(
