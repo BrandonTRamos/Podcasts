@@ -87,20 +87,21 @@ enum AudioProcessingTap {
             process: tapProcessCallback
         )
 
-        var tapRef: Unmanaged<MTAudioProcessingTap>?
-        let status = MTAudioProcessingTapCreate(
-            kCFAllocatorDefault,
-            &callbacks,
-            kMTAudioProcessingTapCreationFlag_PreEffects,
-            &tapRef
-        )
-        guard status == noErr, let tapRef else {
+        var tap: MTAudioProcessingTap?
+        let status = withExtendedLifetime(context) {
+            MTAudioProcessingTapCreate(
+                kCFAllocatorDefault,
+                &callbacks,
+                kMTAudioProcessingTapCreationFlag_PreEffects,
+                &tap
+            )
+        }
+        guard status == noErr, let tap else {
             throw FailureReason.tapCreationFailed(status)
         }
 
         let inputParameters = AVMutableAudioMixInputParameters(track: track)
-        // `MTAudioProcessingTapCreate` follows the Create Rule (+1); transfer ownership cleanly.
-        inputParameters.audioTapProcessor = tapRef.takeRetainedValue()
+        inputParameters.audioTapProcessor = tap
         let mix = AVMutableAudioMix()
         mix.inputParameters = [inputParameters]
         return mix

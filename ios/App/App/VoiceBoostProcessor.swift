@@ -1,4 +1,6 @@
 import AudioToolbox
+import AVFoundation
+import CoreAudioTypes
 import Foundation
 
 /// Real-time Voice Boost DSP processor built on Apple's built-in Audio Units:
