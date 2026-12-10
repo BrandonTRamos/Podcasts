@@ -34,7 +34,8 @@ final class AudioEffectsState: @unchecked Sendable {
     }
 
     /// Whether `QueuePlayer` has Smart Speed boosting `player.rate` now. Written before the rate changes, as the tap
-    /// takes it after the discontinuity that a rate change can cause.
+    /// takes it after a discontinuity, or when it is prepared again. A rate change gave no discontinuity on the
+    /// owner's iPhone (`docs/iphone/native-audio.md`).
     var isPlayerBoosted: Bool {
         get { playerBoostedFlag.load(ordering: .relaxed) }
         set { playerBoostedFlag.store(newValue, ordering: .relaxed) }
@@ -342,9 +343,8 @@ private let tapProcessCallback: MTAudioProcessingTapProcessCallback = {
         context.lastResetGeneration = resetGen
     }
 
-    // Not on a discontinuity alone: each Smart Speed rate change is believed to cause one, and resetting the
-    // EQ, compressor and limiter there would throw their state away twice per boosted silence, the second time
-    // just before speech. Every seek, pause, start, speed or file change requests a reset already.
+    // Not on a discontinuity alone: one, if it comes while playing on, would throw away the EQ, compressor and
+    // limiter state mid-speech. Every seek, pause, start, speed or file change requests a reset already.
     if resetRequested || (voiceBoostOn && !context.wasVoiceBoostEnabled) {
         context.voiceBoost.reset()
     }
@@ -356,11 +356,10 @@ private let tapProcessCallback: MTAudioProcessingTapProcessCallback = {
         context.smartSpeed.reset()
         context.lastReportedBoosted = false
     } else if isDiscontinuity {
-        // A discontinuity alone (for example after our own `player.rate` change) re-reads from the
-        // playhead, where the state this had read ahead to need not hold. Take the player's: silence
-        // there keeps a boost, and speech there ends it through the state machine below. Resetting
-        // here would cascade into repeated rate changes, and keeping the look-ahead state could miss
-        // the speech that ends a boost.
+        // A discontinuity alone may mean the tap reads again from nearer the playhead, where the state
+        // this had read ahead to need not hold. Take the player's: silence there keeps a boost, and
+        // speech there ends it through the state machine below. Keeping the look-ahead state could miss
+        // the speech that ends a boost. On the owner's iPhone a rate change did not cause one.
         context.adoptPlayerSmartSpeed()
     }
     context.wasSmartSpeedEnabled = smartSpeedOn

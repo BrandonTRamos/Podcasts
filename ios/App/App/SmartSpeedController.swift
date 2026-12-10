@@ -243,10 +243,10 @@ struct SmartSpeedController {
 
     /// Takes `isBoosted` as given, and clears the silence debounce accumulator and post-speech cooldown.
     ///
-    /// Used on an audio discontinuity (`kMTAudioProcessingTapFlag_StartOfStream`), such as the one a
-    /// `player.rate` change causes, and when the tap is prepared again. The tap then reads again from the
-    /// playhead, where the state it had read ahead to need not hold: the player's own state does. Silence
-    /// there keeps a boost, and speech there ends it through the normal state machine.
+    /// Used on an audio discontinuity (`kMTAudioProcessingTapFlag_StartOfStream`), and when the tap is prepared
+    /// again. The tap may then read from nearer the playhead, where the state it had read ahead to need not hold:
+    /// the player's own state does. Silence there keeps a boost, and speech there ends it through the normal state
+    /// machine. On the owner's iPhone a `player.rate` change did not cause a discontinuity.
     mutating func adopt(isBoosted: Bool) {
         self.isBoosted = isBoosted
         silenceDuration = 0
@@ -298,11 +298,16 @@ enum SmartSpeedRatePolicy {
         let rateToApply: Float?
         /// Set when a boost was refused for look-ahead or buffer only.
         let refused: Refusal?
+        /// Whether `rateToApply` is applied with `playImmediately(atRate:)` rather than by setting `player.rate`: only
+        /// while the player really plays (`status == .playing`), so that a player out of audio is never made to play.
+        /// Setting `player.rate` while playing may let the player stop to judge its buffering again (unverified).
+        let playsImmediately: Bool
 
-        init(nextBoosted: Bool?, rateToApply: Float?, refused: Refusal? = nil) {
+        init(nextBoosted: Bool?, rateToApply: Float?, refused: Refusal? = nil, playsImmediately: Bool = false) {
             self.nextBoosted = nextBoosted
             self.rateToApply = rateToApply
             self.refused = refused
+            self.playsImmediately = playsImmediately
         }
     }
 
@@ -317,6 +322,8 @@ enum SmartSpeedRatePolicy {
     ///   for a matching generation and restores `baseSpeed` whenever `isTold && currentRate != 0
     ///   && !isInterrupted` (even if `status` was momentarily `.waiting`), never setting a non-zero
     ///   rate on a paused, stopped, or interrupted player.
+    /// - A rate is applied immediately (`playsImmediately`) only while `status == .playing`, which
+    ///   entering boost always requires.
     static func decide(transition: SmartSpeedTransition, context: Context) -> Decision {
         guard transition.generation == context.currentGeneration, context.hasCurrentItem else {
             return Decision(nextBoosted: nil, rateToApply: nil)
@@ -349,14 +356,22 @@ enum SmartSpeedRatePolicy {
                 return Decision(nextBoosted: nil, rateToApply: nil, refused: .buffer)
             }
             let rateToApply = context.currentRate != boostedRate ? boostedRate : nil
-            return Decision(nextBoosted: true, rateToApply: rateToApply)
+            return Decision(
+                nextBoosted: true,
+                rateToApply: rateToApply,
+                playsImmediately: rateToApply != nil && context.status == .playing
+            )
         }
 
         let shouldRestoreRate = context.isTold && context.currentRate != 0 && !context.isInterrupted
         let rateToApply = (shouldRestoreRate && context.currentRate != context.baseSpeed)
             ? context.baseSpeed
             : nil
-        return Decision(nextBoosted: false, rateToApply: rateToApply)
+        return Decision(
+            nextBoosted: false,
+            rateToApply: rateToApply,
+            playsImmediately: rateToApply != nil && context.status == .playing
+        )
     }
 
     /// Playback rate to restore when resetting Smart Speed to the listener's base speed, or `nil`

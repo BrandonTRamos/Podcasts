@@ -39,7 +39,7 @@ final class SmartSpeedStatsTests: XCTestCase {
         XCTAssertEqual(
             line.text,
             " boosts=2 refusedAhead=1 refusedBuffer=2 late=2 worstLate=0.30 watchdog=1 aheadMin=0.40 aheadMax=1.50"
-                + " boosted=3.5 rereads=3 prepares=1"
+                + " boosted=3.5 rereads=3 prepares=1 waits=0 waited=0.00 gapIn=0.00 gapOut=0.00 gapWorst=unknown"
         )
         XCTAssertNil(stats.take(at: start.addingTimeInterval(20), rereads: 3, prepares: 1))
     }
@@ -53,7 +53,7 @@ final class SmartSpeedStatsTests: XCTestCase {
             line.text,
             " boosts=0 refusedAhead=0 refusedBuffer=0 late=0 worstLate=0.00 watchdog=0 aheadMin=unknown"
                 + " aheadMax=unknown"
-                + " boosted=0.0 rereads=2 prepares=0"
+                + " boosted=0.0 rereads=2 prepares=0 waits=0 waited=0.00 gapIn=0.00 gapOut=0.00 gapWorst=unknown"
         )
     }
 
@@ -90,5 +90,83 @@ final class SmartSpeedStatsTests: XCTestCase {
         let second = try XCTUnwrap(stats.take(at: start.addingTimeInterval(8), rereads: 0, prepares: 0))
         XCTAssertTrue(second.text.contains(" boosts=1 "), second.text)
         XCTAssertTrue(second.text.contains(" boosted=2.0 "), second.text)
+    }
+
+    /// Exact in a `Date`, unlike `start`, for times to two decimals.
+    private let zero = Date(timeIntervalSinceReferenceDate: 0)
+
+    private func at(_ seconds: TimeInterval) -> Date {
+        zero.addingTimeInterval(seconds)
+    }
+
+    func testWaitsAfterARateChangeAreCountedAndTimedUntilItPlays() throws {
+        var stats = SmartSpeedStats()
+        stats.boosted()
+        // With no rate change before it, a wait is not Smart Speed's.
+        stats.statusChanged(isWaiting: true, isPlaying: false, at: at(0))
+        stats.statusChanged(isWaiting: false, isPlaying: true, at: at(0.1))
+
+        stats.rateChanged(at: at(1), playhead: 10, rate: 2, isBoost: true)
+        stats.statusChanged(isWaiting: true, isPlaying: false, at: at(1.2))
+        stats.statusChanged(isWaiting: true, isPlaying: false, at: at(1.25))
+        stats.statusChanged(isWaiting: false, isPlaying: true, at: at(1.33))
+
+        // More than a second after the change.
+        stats.statusChanged(isWaiting: true, isPlaying: false, at: at(2.5))
+        stats.statusChanged(isWaiting: false, isPlaying: true, at: at(2.6))
+
+        // Counted, but paused before it played: not timed.
+        stats.rateChanged(at: at(3), playhead: 12, rate: 1.15, isBoost: false)
+        stats.statusChanged(isWaiting: true, isPlaying: false, at: at(3.5))
+        stats.statusChanged(isWaiting: false, isPlaying: false, at: at(4))
+
+        // Smart Speed was cleared since its change.
+        stats.rateChanged(at: at(5), playhead: 14, rate: 2, isBoost: true)
+        stats.cancelRateChange()
+        stats.statusChanged(isWaiting: true, isPlaying: false, at: at(5.1))
+        stats.statusChanged(isWaiting: false, isPlaying: true, at: at(5.2))
+
+        let line = try XCTUnwrap(stats.take(at: at(10), rereads: 0, prepares: 0))
+        // The gaps are measured at each change too, but are not what this is about.
+        XCTAssertTrue(line.text.contains(" waits=2 waited=0.13 gapIn="), line.text)
+    }
+
+    func testEachRateChangeCostIsMeasuredAtTheNextChangeOrASettledTick() throws {
+        var stats = SmartSpeedStats()
+        stats.boosted()
+
+        // Into a boost at 2x: 0.5 s later the media has moved on 0.84 s, which takes 0.42 s at 2x.
+        stats.rateChanged(at: at(0), playhead: 10, rate: 2, isBoost: true)
+        stats.played(at: at(0.3), playhead: 10.5) // too soon to have settled
+        stats.played(at: at(0.5), playhead: 10.84)
+        stats.played(at: at(1.0), playhead: 11.8) // measured already
+
+        // Out of it at 1.15x, measured at the next change: 0.3 s for 0.3 s of media.
+        stats.rateChanged(at: at(1.0), playhead: 11.8, rate: 1.15, isBoost: false)
+        stats.rateChanged(at: at(1.3), playhead: 12.1, rate: 2, isBoost: true)
+        // Cleared before it was measured.
+        stats.cancelRateChange()
+        stats.played(at: at(2), playhead: 99)
+
+        // Too little time before the next change to measure by.
+        stats.rateChanged(at: at(2), playhead: 13, rate: 1.15, isBoost: false)
+        stats.rateChanged(at: at(2.05), playhead: 13.05, rate: 2, isBoost: true)
+        // On time to the hundredth: no cost.
+        stats.played(at: at(2.5), playhead: 13.95)
+        // Not a number: not measured.
+        stats.rateChanged(at: at(3), playhead: .nan, rate: 1.15, isBoost: false)
+        stats.played(at: at(3.5), playhead: 14)
+
+        let line = try XCTUnwrap(stats.take(at: at(10), rereads: 0, prepares: 0))
+        XCTAssertTrue(line.text.hasSuffix(" waits=0 waited=0.00 gapIn=0.08 gapOut=0.04 gapWorst=0.08"), line.text)
+    }
+
+    func testWaitsAndGapsAloneAreNotWorthALine() {
+        var stats = SmartSpeedStats()
+        stats.rateChanged(at: at(0), playhead: 10, rate: 2, isBoost: true)
+        stats.statusChanged(isWaiting: true, isPlaying: false, at: at(0.1))
+        stats.statusChanged(isWaiting: false, isPlaying: true, at: at(0.2))
+        stats.played(at: at(0.5), playhead: 10.6)
+        XCTAssertNil(stats.take(at: at(1), rereads: 0, prepares: 0))
     }
 }

@@ -427,15 +427,15 @@ final class SmartSpeedControllerTests: XCTestCase {
         // Active playback boosts to 1.8x at 1x, and to the 2x cap at 1.15x and 1.5x.
         XCTAssertEqual(
             SmartSpeedRatePolicy.decide(transition: boost, context: makePolicyContext(currentRate: 1.0, baseSpeed: 1.0)),
-            SmartSpeedRatePolicy.Decision(nextBoosted: true, rateToApply: 1.8)
+            SmartSpeedRatePolicy.Decision(nextBoosted: true, rateToApply: 1.8, playsImmediately: true)
         )
         XCTAssertEqual(
             SmartSpeedRatePolicy.decide(transition: boost, context: makePolicyContext(currentRate: 1.15, baseSpeed: 1.15)),
-            SmartSpeedRatePolicy.Decision(nextBoosted: true, rateToApply: 2.0)
+            SmartSpeedRatePolicy.Decision(nextBoosted: true, rateToApply: 2.0, playsImmediately: true)
         )
         XCTAssertEqual(
             SmartSpeedRatePolicy.decide(transition: boost, context: makePolicyContext(currentRate: 1.5, baseSpeed: 1.5)),
-            SmartSpeedRatePolicy.Decision(nextBoosted: true, rateToApply: 2.0)
+            SmartSpeedRatePolicy.Decision(nextBoosted: true, rateToApply: 2.0, playsImmediately: true)
         )
 
         // Already boosted: nothing to write.
@@ -446,7 +446,7 @@ final class SmartSpeedControllerTests: XCTestCase {
 
         XCTAssertEqual(
             SmartSpeedRatePolicy.decide(transition: boost, context: makePolicyContext(currentRate: 1.6, baseSpeed: 1.6)),
-            SmartSpeedRatePolicy.Decision(nextBoosted: true, rateToApply: 2.0)
+            SmartSpeedRatePolicy.Decision(nextBoosted: true, rateToApply: 2.0, playsImmediately: true)
         )
 
         // No boost where it would not raise the rate by at least 1.25 times.
@@ -491,7 +491,7 @@ final class SmartSpeedControllerTests: XCTestCase {
                     transition: boost,
                     context: makePolicyContext(currentRate: 1.15, baseSpeed: 1.15, lookAheadSeconds: lookAhead)
                 ),
-                SmartSpeedRatePolicy.Decision(nextBoosted: true, rateToApply: 2.0),
+                SmartSpeedRatePolicy.Decision(nextBoosted: true, rateToApply: 2.0, playsImmediately: true),
                 "look-ahead \(lookAhead)"
             )
         }
@@ -516,7 +516,7 @@ final class SmartSpeedControllerTests: XCTestCase {
                 transition: boost,
                 context: makePolicyContext(bufferedSeconds: SmartSpeedRatePolicy.minimumBufferedSeconds)
             ),
-            SmartSpeedRatePolicy.Decision(nextBoosted: true, rateToApply: 1.8)
+            SmartSpeedRatePolicy.Decision(nextBoosted: true, rateToApply: 1.8, playsImmediately: true)
         )
         for buffered in [9.9, 0, .nan] {
             XCTAssertEqual(
@@ -533,7 +533,7 @@ final class SmartSpeedControllerTests: XCTestCase {
                 transition: snapBack,
                 context: makePolicyContext(currentRate: 1.8, lookAheadSeconds: .nan, bufferedSeconds: 0)
             ),
-            SmartSpeedRatePolicy.Decision(nextBoosted: false, rateToApply: 1.0)
+            SmartSpeedRatePolicy.Decision(nextBoosted: false, rateToApply: 1.0, playsImmediately: true)
         )
     }
 
@@ -543,14 +543,15 @@ final class SmartSpeedControllerTests: XCTestCase {
         // Normal speech snap-back while playing at 1.8x restores 1.0x.
         XCTAssertEqual(
             SmartSpeedRatePolicy.decide(transition: snapBack, context: makePolicyContext(status: .playing, currentRate: 1.8, baseSpeed: 1.0)),
-            SmartSpeedRatePolicy.Decision(nextBoosted: false, rateToApply: 1.0)
+            SmartSpeedRatePolicy.Decision(nextBoosted: false, rateToApply: 1.0, playsImmediately: true)
         )
 
         // Critical bug fix: if playback briefly stalled (.waiting) while boosted, speech onset must STILL
-        // clear isSmartSpeedBoosted and restore baseSpeed so playback never resumes stuck at 1.8x.
+        // clear isSmartSpeedBoosted and restore baseSpeed so playback never resumes stuck at 1.8x. Not
+        // immediately: a player really out of audio is not made to play.
         XCTAssertEqual(
             SmartSpeedRatePolicy.decide(transition: snapBack, context: makePolicyContext(status: .waiting, currentRate: 1.8, baseSpeed: 1.0)),
-            SmartSpeedRatePolicy.Decision(nextBoosted: false, rateToApply: 1.0)
+            SmartSpeedRatePolicy.Decision(nextBoosted: false, rateToApply: 1.0, playsImmediately: false)
         )
 
         // Snap-back while already at baseSpeed clears boosted flag without redundant rate write.

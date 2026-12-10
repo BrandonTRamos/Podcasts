@@ -137,6 +137,8 @@ final class QueuePlayer {
     /// A file moved ahead of time has to say that it is this close to where it is to start, in seconds. Otherwise it
     /// is moved again before it plays.
     private static let closeEnough = 0.5
+    /// A rate change the player reports this soon after one of Smart Speed's own, in seconds, is taken to be that one.
+    private static let smartSpeedRateWindow: TimeInterval = 0.5
 
     /// Called soon after the state changes, and as the position moves on, but never in the background: JavaScript
     /// is stopped there, and would be told of it all at once when the app comes back.
@@ -170,7 +172,7 @@ final class QueuePlayer {
     private var fileGeneration = 0
     private let audioEffects = AudioEffectsState()
     /// Whether Smart Speed is currently boosting `player.rate` above the listener's base `speed`. Shared with the tap
-    /// as it changes, before any `player.rate` change: the tap takes it after the discontinuity that one can cause.
+    /// as it changes, before any `player.rate` change: the tap takes it after a discontinuity.
     private var isSmartSpeedBoosted = false {
         didSet {
             audioEffects.isPlayerBoosted = isSmartSpeedBoosted
@@ -179,6 +181,10 @@ final class QueuePlayer {
     }
     /// What Smart Speed has done since its last line in the log (`recordSmartSpeed`).
     private var smartSpeedStats = SmartSpeedStats()
+    /// When Smart Speed last changed the rate itself, and the reasons other than `setRateCalled` that the player has
+    /// given for one, each of which has had its line in the log (`observeRate`).
+    private var smartSpeedRateChangedAt: Date?
+    private var smartSpeedRateReasons: Set<String> = []
     /// Smart Speed transitions reported by the tap, which runs ahead of the playhead, until the playhead reaches them.
     private var smartSpeedSchedule = SmartSpeedSchedule()
     /// Fires as the playhead reaches the next of them. Kept with the player that made it, which can be made again,
@@ -959,6 +965,7 @@ final class QueuePlayer {
     /// processing tap to reset its DSP/silence state without altering `player.rate`.
     private func clearSmartSpeed() {
         isSmartSpeedBoosted = false
+        smartSpeedStats.cancelRateChange()
         smartSpeedSchedule.clear()
         stopWatchingSmartSpeed()
         audioEffects.requestReset()
@@ -1051,12 +1058,21 @@ final class QueuePlayer {
         if let refusal = decision.refused {
             smartSpeedStats.refused(refusal)
         }
-        // Before the rate changes, as the tap takes it after the discontinuity that can cause.
+        // Before the rate changes, as the tap takes it after any discontinuity.
         if let nextBoosted = decision.nextBoosted {
             isSmartSpeedBoosted = nextBoosted
         }
         if let rate = decision.rateToApply {
-            player.rate = rate
+            let now = Date()
+            smartSpeedStats.rateChanged(at: now, playhead: seconds, rate: Double(rate), isBoost: transition.isBoosted)
+            smartSpeedRateChangedAt = now
+            if decision.playsImmediately {
+                // Setting `player.rate` may let the player stop to judge its buffering again, heard as a gap
+                // (unverified). Only while it really plays: one out of audio is not made to play.
+                player.playImmediately(atRate: rate)
+            } else {
+                player.rate = rate
+            }
             if transition.isBoosted { smartSpeedStats.boosted() }
         }
         if !transition.isBoosted, wasBoosted, let mediaTime = transition.mediaTime {
@@ -1364,6 +1380,15 @@ final class QueuePlayer {
             let reason = notification.userInfo?[AVPlayer.rateDidChangeReasonKey] as? String
             // The app's own changes have lines already. Of the rest, this can be the only sign.
             guard let reason, reason != AVPlayer.RateDidChangeReason.setRateCalled.rawValue else { return }
+            // Apple doesn't say which reason `playImmediately(atRate:)` gives. If it is another, Smart Speed's own
+            // changes would write a line each: the first with each reason is written, and says so.
+            if let changedAt = self.smartSpeedRateChangedAt,
+               (0..<Self.smartSpeedRateWindow).contains(at.timeIntervalSince(changedAt)),
+               reason != AVPlayer.RateDidChangeReason.audioSessionInterrupted.rawValue {
+                guard self.smartSpeedRateReasons.insert(reason).inserted else { return }
+                self.record("rate changed", at: at, ["why": .name(reason), "after": "smart-speed"])
+                return
+            }
             self.record("rate changed", at: at, ["why": .name(reason)])
             // It can come before the session's own notifications. Told of late, it can also be about an
             // interruption that playback has carried on after.
@@ -1387,6 +1412,9 @@ final class QueuePlayer {
         let status = player.timeControlStatus
         guard status != lastStatus else { return }
         lastStatus = status
+        smartSpeedStats.statusChanged(
+            isWaiting: status == .waitingToPlayAtSpecifiedRate, isPlaying: status == .playing, at: at
+        )
         // Nobody here asked for this, as they would not have left it told to play: a call, say, or lost headphones.
         // iOS may say which only after this. A failed file can look the same at first (`pauseBeforeFailure`). The rate
         // is looked at too, as `play()` sets it at once, and the status may still be the one from before.
@@ -1446,8 +1474,9 @@ final class QueuePlayer {
     }
 
     /// Makes sure, as it plays, that a Smart Speed boost can end, and notes how far ahead of the playhead the tap
-    /// reads (`SmartSpeedStats`).
+    /// reads and what the last rate change cost (`SmartSpeedStats`).
     private func checkSmartSpeed(at seconds: Double) {
+        smartSpeedStats.played(at: Date(), playhead: seconds)
         let ahead = audioEffects.analysedThrough - seconds
         if audioEffects.smartSpeed { smartSpeedStats.sampled(lookAhead: ahead) }
         // The tap is not analysing what plays, so nothing would report the speech that ends the boost.
