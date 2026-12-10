@@ -64,11 +64,15 @@ final class AudioProcessingTapTests: XCTestCase {
             commonFormat: .pcmFormatFloat32,
             interleaved: false
         )
-        // 0.60 s silence -> 0.50 s speech (-20 dBFS) -> 0.60 s silence -> 0.30 s speech (-20 dBFS)
+        // 1.20 s silence -> 0.50 s speech (-20 dBFS) -> 1.20 s silence -> 0.30 s speech (-20 dBFS)
+        // -> 0.50 s silence -> 0.30 s speech (-20 dBFS). At 1x a silence is boosted only once it has lasted
+        // 0.76 s (`silenceConfirmSeconds`), so the first two are, and the last is not.
         let segments: [(frames: Int, isSpeech: Bool)] = [
-            (28_800, false),
+            (57_600, false),
             (24_000, true),
-            (28_800, false),
+            (57_600, false),
+            (14_400, true),
+            (24_000, false),
             (14_400, true)
         ]
         let totalFrames = segments.reduce(0) { $0 + $1.frames }
@@ -165,13 +169,16 @@ final class AudioProcessingTapTests: XCTestCase {
         return 20.0 * log10(max(Double(rms), 1e-12))
     }
 
-    func testEffectsStateTracksAtomicFlagsSpeedBoundsAndResetGeneration() {
+    func testEffectsStateTracksAtomicFlagsSpeedSmartSpeedStateAndResetGeneration() {
         let effects = AudioEffectsState()
         XCTAssertFalse(effects.voiceBoost)
         XCTAssertFalse(effects.smartSpeed)
         XCTAssertFalse(effects.hasAnyEffect)
         XCTAssertEqual(effects.baseSpeed, 1.0, accuracy: 1e-5)
-        XCTAssertEqual(effects.maxAllowedSpeed, 3.0, accuracy: 1e-5)
+        XCTAssertFalse(effects.isPlayerBoosted)
+        XCTAssertTrue(effects.analysedThrough.isNaN)
+        XCTAssertEqual(effects.rereads, 0)
+        XCTAssertEqual(effects.prepares, 0)
 
         effects.voiceBoost = true
         XCTAssertTrue(effects.hasAnyEffect)
@@ -184,20 +191,32 @@ final class AudioProcessingTapTests: XCTestCase {
         XCTAssertFalse(effects.hasAnyEffect)
 
         effects.baseSpeed = 1.5
-        effects.maxAllowedSpeed = 2.0
         XCTAssertEqual(effects.baseSpeed, 1.5, accuracy: 1e-5)
-        XCTAssertEqual(effects.maxAllowedSpeed, 2.0, accuracy: 1e-5)
 
         // Non-finite or non-positive speed writes are ignored.
         effects.baseSpeed = .nan
         effects.baseSpeed = 0
-        effects.maxAllowedSpeed = -1
         XCTAssertEqual(effects.baseSpeed, 1.5, accuracy: 1e-5)
-        XCTAssertEqual(effects.maxAllowedSpeed, 2.0, accuracy: 1e-5)
 
+        effects.isPlayerBoosted = true
+        XCTAssertTrue(effects.isPlayerBoosted)
+        effects.isPlayerBoosted = false
+        XCTAssertFalse(effects.isPlayerBoosted)
+
+        effects.countReread()
+        effects.countReread()
+        effects.countPrepare()
+        XCTAssertEqual(effects.rereads, 2)
+        XCTAssertEqual(effects.prepares, 1)
+
+        effects.analysedThrough = 12.25
+        XCTAssertEqual(effects.analysedThrough, 12.25)
+
+        // A reset forgets how far the tap had analysed: it says again on its next buffer.
         let before = effects.resetGeneration
         effects.requestReset()
         XCTAssertEqual(effects.resetGeneration, before &+ 1)
+        XCTAssertTrue(effects.analysedThrough.isNaN)
     }
 
     func testTapProcessesLocalAudioFileAndFinalizesContextWithoutLeaks() async throws {
@@ -306,21 +325,28 @@ final class AudioProcessingTapTests: XCTestCase {
         XCTAssertTrue(allOnMainThread, "Smart Speed transition callbacks must run on the main queue")
         XCTAssertEqual(events.map(\.generation), [42, 42, 42, 42])
         XCTAssertEqual(events.map(\.isBoosted), [true, false, true, false])
+
+        // The tap says how far it has analysed, and that it was prepared with Smart Speed on.
+        let fileEnd = 4.0
+        XCTAssertGreaterThanOrEqual(smartSpeedEffects.analysedThrough, fileEnd - 0.2)
+        XCTAssertLessThanOrEqual(smartSpeedEffects.analysedThrough, fileEnd + 0.01)
+        XCTAssertGreaterThanOrEqual(smartSpeedEffects.prepares, 1)
         guard events.count == 4 else { return }
 
         // Each transition carries the media time at which it takes effect. Buffer sizes are chosen by
-        // the reader, so allow up to one buffer of slack. Entering boost: the end of the buffer that
-        // completed 220 ms of silence (silence starts at 0.0 s and 1.1 s). Leaving boost: the start of
-        // the buffer in which speech returned (speech starts at 0.6 s and 1.7 s).
+        // the reader, so allow up to one buffer of slack. Entering boost: 220 ms into the silence,
+        // although it is reported only once the silence has lasted the confirm time, which would put it
+        // more than 0.5 s later (silence starts at 0.0 s and 1.7 s). Leaving boost: the start of the
+        // buffer in which speech returned (speech starts at 1.2 s and 2.9 s).
         let bufferSlack = 0.2
-        let boostEntries: [(index: Int, silenceStart: Double)] = [(0, 0.0), (2, 1.1)]
+        let boostEntries: [(index: Int, silenceStart: Double)] = [(0, 0.0), (2, 1.7)]
         for (index, silenceStart) in boostEntries {
             let mediaTime = try XCTUnwrap(events[index].mediaTime, "Boost entry \(index) must carry a media time")
-            let earliest = silenceStart + SmartSpeedController.silenceDebounceSeconds
-            XCTAssertGreaterThanOrEqual(mediaTime, earliest - 0.01, "Boost entry \(index) at \(mediaTime)")
-            XCTAssertLessThanOrEqual(mediaTime, earliest + bufferSlack, "Boost entry \(index) at \(mediaTime)")
+            let expected = silenceStart + SmartSpeedController.silenceDebounceSeconds
+            XCTAssertGreaterThanOrEqual(mediaTime, expected - bufferSlack, "Boost entry \(index) at \(mediaTime)")
+            XCTAssertLessThanOrEqual(mediaTime, expected + bufferSlack, "Boost entry \(index) at \(mediaTime)")
         }
-        let boostExits: [(index: Int, speechStart: Double)] = [(1, 0.6), (3, 1.7)]
+        let boostExits: [(index: Int, speechStart: Double)] = [(1, 1.2), (3, 2.9)]
         for (index, speechStart) in boostExits {
             let mediaTime = try XCTUnwrap(events[index].mediaTime, "Boost exit \(index) must carry a media time")
             XCTAssertGreaterThanOrEqual(mediaTime, speechStart - bufferSlack, "Boost exit \(index) at \(mediaTime)")
@@ -356,17 +382,16 @@ final class AudioProcessingTapTests: XCTestCase {
         XCTAssertTrue(finalized.value)
     }
 
-    func testTapEmitsNoSmartSpeedTransitionsWhenBaseSpeedMeetsOrExceedsCap() async throws {
+    func testTapEmitsNoSmartSpeedTransitionsWhenNoBoostIsWorthMaking() async throws {
         let url = try writeSilenceAndSpeechCaf()
         defer { try? FileManager.default.removeItem(at: url) }
 
-        for (baseSpeed, maxAllowedSpeed) in [(Float(3.0), Float(3.0)), (Float(2.0), Float(2.0)), (Float(2.5), Float(2.0))] {
+        for baseSpeed: Float in [1.65, 2.0, 2.5, 3.0] {
             let recorder = await MainActor.run { TransitionRecorder() }
             let finalized = AtomicFlag()
             let effects = AudioEffectsState()
             effects.smartSpeed = true
             effects.baseSpeed = baseSpeed
-            effects.maxAllowedSpeed = maxAllowedSpeed
 
             _ = try await readAudioSamples(
                 from: url,
@@ -384,7 +409,7 @@ final class AudioProcessingTapTests: XCTestCase {
             let events = await MainActor.run { recorder.events }
             XCTAssertTrue(
                 events.isEmpty,
-                "Expected zero transitions when baseSpeed (\(baseSpeed)) >= maxAllowedSpeed (\(maxAllowedSpeed))"
+                "Expected zero transitions when the boost at baseSpeed (\(baseSpeed)) is not worth making"
             )
             XCTAssertTrue(finalized.value)
         }
