@@ -26,7 +26,7 @@ import UIKit
 /// else has stopped it (`Interruptions`), which changes are worth a line in
 /// the log (`PlaybackEvents`), and how Voice Boost and Smart Speed shape audio
 /// and modulate playback rate (`VoiceBoostProcessor`, `SmartSpeedController`,
-/// `SmartSpeedRatePolicy`).
+/// `SmartSpeedSchedule`, `SmartSpeedRatePolicy`).
 ///
 /// **Every pause that the listener or iOS makes goes through `halt`**, which
 /// leaves the episode not wanted. What this does to the player by itself
@@ -171,6 +171,11 @@ final class QueuePlayer {
     private let audioEffects = AudioEffectsState()
     /// Whether Smart Speed is currently boosting `player.rate` above the listener's base `speed`.
     private var isSmartSpeedBoosted = false
+    /// Smart Speed transitions reported by the tap, which runs ahead of the playhead, until the playhead reaches them.
+    private var smartSpeedSchedule = SmartSpeedSchedule()
+    /// Fires as the playhead reaches the next of them. Kept with the player that made it, which can be made again,
+    /// as only that one can remove it.
+    private var smartSpeedWatch: (player: AVPlayer, token: Any)?
     private var queue = UpcomingQueue<Item>()
     /// How many finished and taken episodes have been stored since the app started, for JavaScript to tell that there
     /// is a new one.
@@ -947,10 +952,12 @@ final class QueuePlayer {
         clearSmartSpeed()
     }
 
-    /// Clears any active Smart Speed boost and asks the audio processing tap to reset its DSP/silence state
-    /// without altering `player.rate`.
+    /// Clears any active Smart Speed boost, drops the transitions waiting for the playhead, and asks the audio
+    /// processing tap to reset its DSP/silence state without altering `player.rate`.
     private func clearSmartSpeed() {
         isSmartSpeedBoosted = false
+        smartSpeedSchedule.clear()
+        stopWatchingSmartSpeed()
         audioEffects.requestReset()
     }
 
@@ -970,10 +977,50 @@ final class QueuePlayer {
         }
     }
 
-    /// Applies a Smart Speed silence/speech transition dispatched from the audio tap on the main queue.
-    /// Never sets a non-zero rate on a paused, stopped, seeking, or interrupted player, and never mutates
-    /// the listener's base `speed` or `player.defaultRate`.
+    /// Takes a Smart Speed silence/speech transition dispatched from the audio tap on the main queue. The tap sees
+    /// audio before it is heard, so it is applied only once the playhead reaches its media time, never earlier.
     private func smartSpeedChanged(_ transition: SmartSpeedTransition) {
+        let currentFile = loaded?.file
+        guard transition.generation == fileGeneration, currentFile != nil, player.currentItem === currentFile else {
+            return
+        }
+        smartSpeedSchedule.add(transition)
+        applyDueSmartSpeed()
+    }
+
+    /// Applies the Smart Speed transition due with the playhead where it is, then watches for the next. `reached` is a
+    /// time the playhead is known to have reached: a boundary observer's own, which it can fire a little before.
+    private func applyDueSmartSpeed(reached: Double = -.infinity) {
+        stopWatchingSmartSpeed()
+        let seconds = playerSeconds
+        // Another file, or none: `clearSmartSpeed` comes with the change.
+        guard !seconds.isNaN else { return }
+        if let transition = smartSpeedSchedule.takeDue(at: max(seconds, reached)) {
+            applySmartSpeed(transition)
+        }
+        guard let next = smartSpeedSchedule.nextDueTime else { return }
+        // Reached while this ran.
+        if next <= playerSeconds {
+            applyDueSmartSpeed(reached: next)
+            return
+        }
+        let watched: AVPlayer = player
+        let time = NSValue(time: CMTime(seconds: next, preferredTimescale: 1000))
+        let token = watched.addBoundaryTimeObserver(forTimes: [time], queue: .main) { [weak self] in
+            MainActor.assumeIsolated { self?.applyDueSmartSpeed(reached: next) }
+        }
+        smartSpeedWatch = (watched, token)
+    }
+
+    private func stopWatchingSmartSpeed() {
+        guard let smartSpeedWatch else { return }
+        smartSpeedWatch.player.removeTimeObserver(smartSpeedWatch.token)
+        self.smartSpeedWatch = nil
+    }
+
+    /// Applies a Smart Speed transition that the playhead has reached. Never sets a non-zero rate on a paused,
+    /// stopped, seeking, or interrupted player, and never mutates the listener's base `speed` or `player.defaultRate`.
+    private func applySmartSpeed(_ transition: SmartSpeedTransition) {
         let currentFile = loaded?.file
         let hasCurrentItem = currentFile != nil && player.currentItem === currentFile
         let context = SmartSpeedRatePolicy.Context(
@@ -1319,7 +1366,6 @@ final class QueuePlayer {
         pauseIfStartedByItself()
         let status = player.timeControlStatus
         guard status != lastStatus else { return }
-        let previousStatus = lastStatus
         lastStatus = status
         // Nobody here asked for this, as they would not have left it told to play: a call, say, or lost headphones.
         // iOS may say which only after this. A failed file can look the same at first (`pauseBeforeFailure`). The rate
@@ -1329,10 +1375,6 @@ final class QueuePlayer {
             halt(by: "unknown", at: at)
             loaded?.pausedItself = at
         } else {
-            if SmartSpeedRatePolicy.shouldResetOnStatusChange(to: self.status)
-                || (previousStatus == .waitingToPlayAtSpecifiedRate && status == .playing) {
-                resetSmartSpeedToBaseRate()
-            }
             changed(at: at)
         }
     }

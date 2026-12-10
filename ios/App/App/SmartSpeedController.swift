@@ -4,9 +4,21 @@ import CoreAudioTypes
 import Foundation
 
 /// A Smart Speed silence/speech state transition emitted by `AudioProcessingTap` for a specific file generation.
+///
+/// The tap sees audio before it is heard, so a transition carries the media time at which it takes effect.
 struct SmartSpeedTransition: Equatable, Sendable {
     let generation: Int
     let isBoosted: Bool
+    /// Seconds on the item's timeline at which the transition takes effect: the end of the buffer that
+    /// completed the silence debounce when entering boost, or the start of the buffer in which speech
+    /// returned when leaving it. `nil` means the time is unknown and the transition applies at once.
+    let mediaTime: Double?
+
+    init(generation: Int, isBoosted: Bool, mediaTime: Double? = nil) {
+        self.generation = generation
+        self.isBoosted = isBoosted
+        self.mediaTime = mediaTime
+    }
 }
 
 /// Pure Swift Smart Speed loudness analyzer and silence/speech state machine.
@@ -236,10 +248,20 @@ struct SmartSpeedController {
         silenceDuration = 0
         cooldownRemaining = 0
     }
+
+    /// Clears the silence debounce accumulator and post-speech cooldown but keeps `isBoosted`.
+    ///
+    /// Used on an audio discontinuity (`kMTAudioProcessingTapFlag_StartOfStream`), such as the one a
+    /// `player.rate` change causes: the tap re-reads from the playhead, and if that is still silence the
+    /// boost holds, while speech there ends it through the normal state machine.
+    mutating func resetDebounce() {
+        silenceDuration = 0
+        cooldownRemaining = 0
+    }
 }
 
-/// Pure Swift decision policy for applying Smart Speed rate transitions, stall/status resets,
-/// and Lock Screen rate reporting in `QueuePlayer`.
+/// Pure Swift decision policy for applying Smart Speed rate transitions, restoring the base rate on
+/// reset, and Lock Screen rate reporting in `QueuePlayer`.
 ///
 /// Compiles on both macOS (`AppTests`) and iOS (`App`) so every guard branch is unit tested.
 enum SmartSpeedRatePolicy {
@@ -307,12 +329,6 @@ enum SmartSpeedRatePolicy {
             ? context.baseSpeed
             : nil
         return Decision(nextBoosted: false, rateToApply: rateToApply)
-    }
-
-    /// Whether transitioning to `newStatus` should reset Smart Speed so a stale boost cannot survive
-    /// a buffering stall, pause, or failure.
-    static func shouldResetOnStatusChange(to newStatus: PlaybackStatus) -> Bool {
-        newStatus != .playing
     }
 
     /// Playback rate to restore when resetting Smart Speed to the listener's base speed, or `nil`

@@ -193,11 +193,13 @@ private final class TapContext {
         }
     }
 
-    func emitSmartSpeedTransition(isBoosted: Bool, expectedResetGeneration: UInt64) {
+    /// Reports a Smart Speed transition taking effect at `mediaTime` (seconds on the item's timeline,
+    /// `nil` if unknown) to the main queue, unless it repeats the last reported state.
+    func emitSmartSpeedTransition(isBoosted: Bool, mediaTime: Double?, expectedResetGeneration: UInt64) {
         guard isBoosted != lastReportedBoosted else { return }
         lastReportedBoosted = isBoosted
         guard let handler = onSmartSpeedChange else { return }
-        let transition = SmartSpeedTransition(generation: generation, isBoosted: isBoosted)
+        let transition = SmartSpeedTransition(generation: generation, isBoosted: isBoosted, mediaTime: mediaTime)
         let audioEffects = self.effects
         DispatchQueue.main.async {
             guard audioEffects.resetGeneration == expectedResetGeneration else { return }
@@ -274,18 +276,27 @@ private let tapUnprepareCallback: MTAudioProcessingTapUnprepareCallback = { tap 
 
 private let tapProcessCallback: MTAudioProcessingTapProcessCallback = {
     tap, numberFrames, flags, bufferListInOut, numberFramesOut, flagsOut in
+    var timeRange = CMTimeRange.invalid
     let status = MTAudioProcessingTapGetSourceAudio(
         tap,
         numberFrames,
         bufferListInOut,
         flagsOut,
-        nil,
+        &timeRange,
         numberFramesOut
     )
     guard status == noErr else { return }
 
     let frames = numberFramesOut.pointee
     guard frames > 0 else { return }
+
+    // Where this buffer starts on the item's timeline, or `nil` if the tap did not report a usable time.
+    // The player renders ahead of the playhead, so transitions carry this time instead of applying at once.
+    var bufferStartSeconds: Double?
+    if timeRange.isValid, timeRange.start.isNumeric {
+        let seconds = timeRange.start.seconds
+        if seconds.isFinite { bufferStartSeconds = seconds }
+    }
 
     let storage = MTAudioProcessingTapGetStorage(tap)
     let context = Unmanaged<TapContext>.fromOpaque(storage).takeUnretainedValue()
@@ -304,13 +315,15 @@ private let tapProcessCallback: MTAudioProcessingTapProcessCallback = {
     }
     context.wasVoiceBoostEnabled = voiceBoostOn
 
-    if isDiscontinuity || resetRequested || !smartSpeedOn || (smartSpeedOn && !context.wasSmartSpeedEnabled) {
+    if resetRequested || !smartSpeedOn || !context.wasSmartSpeedEnabled {
+        // `QueuePlayer` asked for a reset, or Smart Speed is off or was just switched on: start clean.
         context.smartSpeed.reset()
-        if isDiscontinuity, !resetRequested, smartSpeedOn {
-            context.emitSmartSpeedTransition(isBoosted: false, expectedResetGeneration: resetGen)
-        } else {
-            context.lastReportedBoosted = false
-        }
+        context.lastReportedBoosted = false
+    } else if isDiscontinuity {
+        // A discontinuity alone (for example after our own `player.rate` change) re-reads from the
+        // playhead. Keep the boost: silence there changes nothing, and speech there ends the boost
+        // through the state machine below. Resetting here would cascade into repeated rate changes.
+        context.smartSpeed.resetDebounce()
     }
     context.wasSmartSpeedEnabled = smartSpeedOn
 
@@ -324,7 +337,19 @@ private let tapProcessCallback: MTAudioProcessingTapProcessCallback = {
             baseSpeed: context.effects.baseSpeed,
             maxAllowedSpeed: context.effects.maxAllowedSpeed
         ) {
-            context.emitSmartSpeedTransition(isBoosted: isBoosted, expectedResetGeneration: resetGen)
+            // Entering boost takes effect at the end of the buffer that completed the silence debounce;
+            // leaving it takes effect at the start of the buffer in which speech returned.
+            var mediaTime: Double?
+            if let bufferStartSeconds {
+                mediaTime = isBoosted
+                    ? bufferStartSeconds + Double(frames) / context.sampleRate
+                    : bufferStartSeconds
+            }
+            context.emitSmartSpeedTransition(
+                isBoosted: isBoosted,
+                mediaTime: mediaTime,
+                expectedResetGeneration: resetGen
+            )
         }
     }
 

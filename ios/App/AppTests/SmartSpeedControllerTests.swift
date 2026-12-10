@@ -254,6 +254,42 @@ final class SmartSpeedControllerTests: XCTestCase {
         XCTAssertEqual(controller.process(dbfs: -50.0, duration: 0.220), true)
     }
 
+    func testResetDebounceKeepsBoostedStateButClearsSilenceAccumulatorAndCooldown() {
+        var controller = SmartSpeedController()
+
+        // Partial silence before resetDebounce must not carry over.
+        XCTAssertNil(controller.process(dbfs: -50.0, duration: 0.200))
+        controller.resetDebounce()
+        XCTAssertFalse(controller.isBoosted)
+        XCTAssertNil(controller.process(dbfs: -50.0, duration: 0.100))
+        XCTAssertFalse(controller.isBoosted)
+        XCTAssertEqual(controller.process(dbfs: -50.0, duration: 0.120), true) // 220 ms since resetDebounce
+
+        // Boosted state survives resetDebounce: more silence emits nothing, speech still ends the boost.
+        controller.resetDebounce()
+        XCTAssertTrue(controller.isBoosted)
+        XCTAssertNil(controller.process(dbfs: -50.0, duration: 0.100))
+        XCTAssertTrue(controller.isBoosted)
+        XCTAssertEqual(controller.process(dbfs: -20.0, duration: 0.020), false) // starts 150 ms cooldown
+        XCTAssertFalse(controller.isBoosted)
+
+        // Cooldown is cleared by resetDebounce so silence after it boosts in the standard 220 ms.
+        controller.resetDebounce()
+        XCTAssertEqual(controller.process(dbfs: -50.0, duration: 0.220), true)
+    }
+
+    func testTransitionMediaTimeDefaultsToUnknown() {
+        let unknown = SmartSpeedTransition(generation: 3, isBoosted: true)
+        XCTAssertEqual(unknown.generation, 3)
+        XCTAssertTrue(unknown.isBoosted)
+        XCTAssertNil(unknown.mediaTime)
+
+        let timed = SmartSpeedTransition(generation: 3, isBoosted: true, mediaTime: 12.5)
+        XCTAssertEqual(timed.mediaTime, 12.5)
+        XCTAssertNotEqual(timed, unknown)
+        XCTAssertEqual(timed, SmartSpeedTransition(generation: 3, isBoosted: true, mediaTime: 12.5))
+    }
+
     func testProcessesPcmAudioBufferListsEndToEnd() {
         var controller = SmartSpeedController()
         let blockFrames = 1024 // ~21.33 ms at 48 kHz
@@ -448,12 +484,7 @@ final class SmartSpeedControllerTests: XCTestCase {
         }
     }
 
-    func testRatePolicyStatusResetAndLockScreenBaseSpeed() {
-        XCTAssertFalse(SmartSpeedRatePolicy.shouldResetOnStatusChange(to: .playing))
-        XCTAssertTrue(SmartSpeedRatePolicy.shouldResetOnStatusChange(to: .waiting))
-        XCTAssertTrue(SmartSpeedRatePolicy.shouldResetOnStatusChange(to: .paused))
-        XCTAssertTrue(SmartSpeedRatePolicy.shouldResetOnStatusChange(to: .failed))
-
+    func testRatePolicyResetRateAndLockScreenBaseSpeed() {
         // Reset restores base speed only when a boost was active during uninterrupted playback.
         XCTAssertEqual(
             SmartSpeedRatePolicy.rateOnReset(wasBoosted: true, isTold: true, currentRate: 1.8, baseSpeed: 1.0, isInterrupted: false),
