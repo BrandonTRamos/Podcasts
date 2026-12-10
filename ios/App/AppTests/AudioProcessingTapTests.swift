@@ -212,6 +212,26 @@ final class AudioProcessingTapTests: XCTestCase {
         effects.analysedThrough = 12.25
         XCTAssertEqual(effects.analysedThrough, 12.25)
 
+        // Trimming's counts add up; the drift and the last buffer's frames are as they were last set.
+        XCTAssertEqual(effects.trimsSilence, SilenceTrimmer.isOn)
+        XCTAssertEqual(effects.tapCounts, SmartSpeedStats.TapCounts(rereads: 2, prepares: 1))
+        effects.countCheck(frames: 4096)
+        effects.countCheck(frames: 1024)
+        var outcome = SilenceTrimmer.Outcome()
+        outcome.droppedFrames = 24_000
+        outcome.pulls = 3
+        outcome.shortPulls = 1
+        effects.countTrim(outcome, sampleRate: 48_000, drift: 0.5)
+        effects.countTrim(SilenceTrimmer.Outcome(pulls: 1, shortPulls: 1, gaveUp: true), sampleRate: 48_000, drift: 0.5)
+        effects.countTrim(SilenceTrimmer.Outcome(capped: true), sampleRate: 48_000, drift: 20)
+        XCTAssertEqual(
+            effects.tapCounts,
+            SmartSpeedStats.TapCounts(
+                rereads: 2, prepares: 1, checks: 2, trims: 1, trimmedMicroseconds: 500_000, pulls: 4, shortPulls: 2,
+                gaveUp: 1, capped: 1, drift: 20, bufferFrames: 1024
+            )
+        )
+
         // A reset forgets how far the tap had analysed: it says again on its next buffer.
         let before = effects.resetGeneration
         effects.requestReset()
@@ -304,6 +324,8 @@ final class AudioProcessingTapTests: XCTestCase {
         let smartSpeedEffects = AudioEffectsState()
         smartSpeedEffects.voiceBoost = false
         smartSpeedEffects.smartSpeed = true
+        // The rate path, which `SilenceTrimmer.isOn` leaves idle in the app.
+        smartSpeedEffects.trimsSilence = false
 
         let smartSpeedSamples = try await readAudioSamples(
             from: url,
@@ -354,6 +376,57 @@ final class AudioProcessingTapTests: XCTestCase {
         }
     }
 
+    func testTrimmingSilenceInTheTapEmitsNoTransitionsAndCountsWhatItDid() async throws {
+        let url = try writeSilenceAndSpeechCaf()
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let untouched = try await readAudioSamples(from: url, effects: AudioEffectsState(), finalized: AtomicFlag())
+
+        let recorder = await MainActor.run { TransitionRecorder() }
+        let finalized = AtomicFlag()
+        let effects = AudioEffectsState()
+        effects.smartSpeed = true
+        effects.trimsSilence = true
+        let samples = try await readAudioSamples(
+            from: url,
+            effects: effects,
+            generation: 3,
+            onSmartSpeedChange: { transition in
+                MainActor.assumeIsolated {
+                    recorder.record(transition)
+                }
+            },
+            finalized: finalized
+        )
+        await drainMainQueue()
+
+        let events = await MainActor.run { recorder.events }
+        XCTAssertTrue(events.isEmpty, "Trimming leaves the rate alone")
+        XCTAssertTrue(finalized.value)
+
+        // Whether a reader lets the tap pull more source than it was asked for is what the experiment is about, so
+        // only what holds either way is asserted, and what happened is printed in the test log.
+        let counts = effects.tapCounts
+        print(
+            "SilenceTrimmer in an AVAssetReader: checks=\(counts.checks) trims=\(counts.trims)"
+                + " trimmedMicroseconds=\(counts.trimmedMicroseconds) pulls=\(counts.pulls) short=\(counts.shortPulls)"
+                + " gaveUp=\(counts.gaveUp) drift=\(counts.drift) buffer=\(counts.bufferFrames)"
+                + " samples=\(samples.count) untouched=\(untouched.count)"
+        )
+        XCTAssertGreaterThan(counts.checks, 0)
+        XCTAssertGreaterThan(counts.bufferFrames, 0)
+        XCTAssertLessThanOrEqual(counts.trims, counts.pulls)
+        XCTAssertLessThanOrEqual(counts.shortPulls, counts.pulls)
+        XCTAssertLessThanOrEqual(counts.trims, counts.checks)
+        XCTAssertGreaterThanOrEqual(counts.drift, 0)
+        XCTAssertLessThanOrEqual(counts.drift, SilenceTrimmer.driftCapSeconds)
+        // The file is 4.0 s long.
+        XCTAssertLessThanOrEqual(effects.analysedThrough, 4.0 + 0.01)
+        if counts.trims == 0 {
+            XCTAssertEqual(samples, untouched, "With nothing trimmed, the audio must be as it was")
+        }
+    }
+
     func testTapEmitsNoSmartSpeedTransitionsWhenSmartSpeedIsDisabled() async throws {
         let url = try writeSilenceAndSpeechCaf()
         defer { try? FileManager.default.removeItem(at: url) }
@@ -391,6 +464,7 @@ final class AudioProcessingTapTests: XCTestCase {
             let finalized = AtomicFlag()
             let effects = AudioEffectsState()
             effects.smartSpeed = true
+            effects.trimsSilence = false
             effects.baseSpeed = baseSpeed
 
             _ = try await readAudioSamples(

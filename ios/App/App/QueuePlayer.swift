@@ -1494,9 +1494,7 @@ final class QueuePlayer {
 
     /// One line for what Smart Speed did since the last, if it did anything, as a stretch of playing ends.
     private func recordSmartSpeed(at: Date = Date()) {
-        guard let details = smartSpeedStats.take(
-            at: at, rereads: audioEffects.rereads, prepares: audioEffects.prepares
-        ) else { return }
+        guard let details = smartSpeedStats.take(at: at, tap: audioEffects.tapCounts) else { return }
         record("smart speed", at: at, details)
     }
 

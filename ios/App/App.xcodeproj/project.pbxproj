@@ -108,6 +108,9 @@
 		C79D0B70490CDD861D580EF4 /* SmartSpeedStats.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6E2018E98A95FADAA01D0F5 /* SmartSpeedStats.swift */; };
 		0102BE254A9F54607CE97336 /* SmartSpeedStats.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6E2018E98A95FADAA01D0F5 /* SmartSpeedStats.swift */; };
 		1D02A0419D18925BA9C0AA9B /* SmartSpeedStatsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60BB0F7ACDCCC9C05215DF1D /* SmartSpeedStatsTests.swift */; };
+		4FBD28044686DAB8401EB806 /* SilenceTrimmer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A93D590A8B5579099C8AC7D2 /* SilenceTrimmer.swift */; };
+		31A37776C4C7767F3889156E /* SilenceTrimmer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A93D590A8B5579099C8AC7D2 /* SilenceTrimmer.swift */; };
+		280500084BE189DBEE51AFA2 /* SilenceTrimmerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CB7F944FA8372AF742EAF30 /* SilenceTrimmerTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -188,6 +191,8 @@
 		B1CBC68DA6BF59ECB9E8882D /* SmartSpeedScheduleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartSpeedScheduleTests.swift; sourceTree = "<group>"; };
 		E6E2018E98A95FADAA01D0F5 /* SmartSpeedStats.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartSpeedStats.swift; sourceTree = "<group>"; };
 		60BB0F7ACDCCC9C05215DF1D /* SmartSpeedStatsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartSpeedStatsTests.swift; sourceTree = "<group>"; };
+		A93D590A8B5579099C8AC7D2 /* SilenceTrimmer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilenceTrimmer.swift; sourceTree = "<group>"; };
+		8CB7F944FA8372AF742EAF30 /* SilenceTrimmerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilenceTrimmerTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -272,6 +277,7 @@
 				6B7A4E91C20D385F19A4B2E1 /* SmartSpeedController.swift */,
 				A213109AA19D72487B798357 /* SmartSpeedSchedule.swift */,
 				E6E2018E98A95FADAA01D0F5 /* SmartSpeedStats.swift */,
+				A93D590A8B5579099C8AC7D2 /* SilenceTrimmer.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -305,6 +311,7 @@
 				9C4D1E82B5F74A60D3C5E7F4 /* SmartSpeedControllerTests.swift */,
 				B1CBC68DA6BF59ECB9E8882D /* SmartSpeedScheduleTests.swift */,
 				60BB0F7ACDCCC9C05215DF1D /* SmartSpeedStatsTests.swift */,
+				8CB7F944FA8372AF742EAF30 /* SilenceTrimmerTests.swift */,
 			);
 			path = AppTests;
 			sourceTree = "<group>";
@@ -447,6 +454,7 @@
 				3D8C5F12A4E76B90C1D3E5A2 /* SmartSpeedController.swift in Sources */,
 				C260383FD289305382DF012A /* SmartSpeedSchedule.swift in Sources */,
 				C79D0B70490CDD861D580EF4 /* SmartSpeedStats.swift in Sources */,
+				4FBD28044686DAB8401EB806 /* SilenceTrimmer.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -507,6 +515,8 @@
 				B0350B61A731EED36D94A91D /* SmartSpeedScheduleTests.swift in Sources */,
 				0102BE254A9F54607CE97336 /* SmartSpeedStats.swift in Sources */,
 				1D02A0419D18925BA9C0AA9B /* SmartSpeedStatsTests.swift in Sources */,
+				31A37776C4C7767F3889156E /* SilenceTrimmer.swift in Sources */,
+				280500084BE189DBEE51AFA2 /* SilenceTrimmerTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
