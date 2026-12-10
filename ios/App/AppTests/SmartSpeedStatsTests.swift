@@ -40,7 +40,7 @@ final class SmartSpeedStatsTests: XCTestCase {
             line.text,
             " boosts=2 refusedAhead=1 refusedBuffer=2 late=2 worstLate=0.30 watchdog=1 aheadMin=0.40 aheadMax=1.50"
                 + " boosted=3.5 rereads=3 prepares=1 waits=0 waited=0.00 gapIn=0.00 gapOut=0.00 gapWorst=unknown"
-                + " trims=0 trimmed=0.00 pulls=0 short=0 gaveUp=0 capped=0 drift=0.00 buffer=0"
+                + " trims=0 trimmed=0.00 pulls=0 short=0 gaveUp=0 capped=0 drift=0.00 buffer=0 rewinds=0"
         )
         XCTAssertNil(stats.take(at: start.addingTimeInterval(20), tap: .init(rereads: 3, prepares: 1)))
     }
@@ -55,7 +55,7 @@ final class SmartSpeedStatsTests: XCTestCase {
             " boosts=0 refusedAhead=0 refusedBuffer=0 late=0 worstLate=0.00 watchdog=0 aheadMin=unknown"
                 + " aheadMax=unknown"
                 + " boosted=0.0 rereads=2 prepares=0 waits=0 waited=0.00 gapIn=0.00 gapOut=0.00 gapWorst=unknown"
-                + " trims=0 trimmed=0.00 pulls=0 short=0 gaveUp=0 capped=0 drift=0.00 buffer=0"
+                + " trims=0 trimmed=0.00 pulls=0 short=0 gaveUp=0 capped=0 drift=0.00 buffer=0 rewinds=0"
         )
     }
 
@@ -190,9 +190,10 @@ final class SmartSpeedStatsTests: XCTestCase {
         now.capped = 2
         now.drift = 1.75
         now.bufferFrames = 1024
+        now.rewinds = 2
         let line = try XCTUnwrap(stats.take(at: start, tap: now))
         XCTAssertTrue(
-            line.text.hasSuffix(" trims=3 trimmed=1.75 pulls=6 short=8 gaveUp=1 capped=0 drift=1.75 buffer=1024"),
+            line.text.hasSuffix(" trims=3 trimmed=1.75 pulls=6 short=8 gaveUp=1 capped=0 drift=1.75 buffer=1024 rewinds=2"),
             line.text
         )
         // Nothing since, though the drift is left: no line.
@@ -204,7 +205,7 @@ final class SmartSpeedStatsTests: XCTestCase {
         let line = try XCTUnwrap(stats.take(at: start, tap: .init(checks: 1, bufferFrames: 2048)))
         // Nothing trimmed is to be seen too.
         XCTAssertTrue(
-            line.text.hasSuffix(" trims=0 trimmed=0.00 pulls=0 short=0 gaveUp=0 capped=0 drift=0.00 buffer=2048"),
+            line.text.hasSuffix(" trims=0 trimmed=0.00 pulls=0 short=0 gaveUp=0 capped=0 drift=0.00 buffer=2048 rewinds=0"),
             line.text
         )
     }

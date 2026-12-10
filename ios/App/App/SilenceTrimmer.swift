@@ -47,6 +47,9 @@ final class SilenceTrimmer {
         /// Frames written to the buffers it was given; none if it failed.
         var frames: Int
         var failed = false
+        /// What it gave does not go on from where the source before it ended, so pulls don't move the source on:
+        /// none of it is used, and trimming stops until the pipeline starts again.
+        var isOutOfPlace = false
         /// `kMTAudioProcessingTapFlag_StartOfStream`: the source starts again from somewhere else.
         var startsStream = false
         /// `kMTAudioProcessingTapFlag_EndOfStream`.
@@ -160,6 +163,13 @@ final class SilenceTrimmer {
         hasGivenUp = false
     }
 
+    /// The source went back to before what an extra pull gave: pulls don't move it on, so nothing was really dropped.
+    /// Trimming stops until the pipeline starts again.
+    func sourceWentBack() {
+        driftFrames = 0
+        hasGivenUp = true
+    }
+
     /// Trims the silence at the end of the `frames` frames that `bufferList` holds, in place, pulling more source with
     /// `pull` (into the buffer list it is given, for up to the frames it is given). The buffer is left as it was unless
     /// a pull was made; it is always `frames` long.
@@ -212,7 +222,7 @@ final class SilenceTrimmer {
             }
             let result = pull(pullList.unsafeMutablePointer, wanted)
             outcome.pulls += 1
-            var got = result.failed ? 0 : min(max(result.frames, 0), wanted)
+            var got = result.failed || result.isOutOfPlace ? 0 : min(max(result.frames, 0), wanted)
             // Read from where the pull says it put them, and only if it says it filled enough.
             for ch in 0..<channelCount where got > 0 {
                 let buffer = pullList[ch]
@@ -239,7 +249,7 @@ final class SilenceTrimmer {
             // A pull that gave some frames, if fewer than asked, still trims: only ones that gave none count here.
             if got == 0 {
                 failuresInARow += 1
-                if failuresInARow >= Self.failuresBeforeGivingUp, !hasGivenUp {
+                if failuresInARow >= Self.failuresBeforeGivingUp || result.isOutOfPlace, !hasGivenUp {
                     hasGivenUp = true
                     outcome.gaveUp = true
                 }

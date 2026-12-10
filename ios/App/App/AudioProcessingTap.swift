@@ -23,6 +23,7 @@ final class AudioEffectsState: @unchecked Sendable {
     private let shortPullCounter = Atomic<UInt64>(0)
     private let gaveUpCounter = Atomic<UInt64>(0)
     private let cappedCounter = Atomic<UInt64>(0)
+    private let rewindCounter = Atomic<UInt64>(0)
     private let driftBits = Atomic<UInt64>(Double(0).bitPattern)
 
     var voiceBoost: Bool {
@@ -92,7 +93,8 @@ final class AudioEffectsState: @unchecked Sendable {
             gaveUp: gaveUpCounter.load(ordering: .relaxed),
             capped: cappedCounter.load(ordering: .relaxed),
             drift: trimDrift,
-            bufferFrames: lastBufferFrames.load(ordering: .relaxed)
+            bufferFrames: lastBufferFrames.load(ordering: .relaxed),
+            rewinds: rewindCounter.load(ordering: .relaxed)
         )
     }
 
@@ -110,6 +112,11 @@ final class AudioEffectsState: @unchecked Sendable {
     func countCheck(frames: Int) {
         _ = checkCounter.wrappingAdd(1, ordering: .relaxed)
         lastBufferFrames.store(frames, ordering: .relaxed)
+    }
+
+    /// The tap's buffer began before where an extra pull had ended, with no discontinuity flagged.
+    func countRewind() {
+        _ = rewindCounter.wrappingAdd(1, ordering: .relaxed)
     }
 
     /// What `SilenceTrimmer` did to one buffer, and the drift after it.
@@ -238,6 +245,13 @@ private final class TapContext {
     let voiceBoost = VoiceBoostProcessor()
     var smartSpeed = SmartSpeedController()
     let trimmer = SilenceTrimmer()
+    /// Two stretches of source are taken to follow one another if they are no further apart than this, in seconds.
+    static let sourceTolerance: Double = 0.005
+    /// Seconds on the item's timeline where the source last given to the tap ended, extra pulls included. Not a
+    /// number if that is not known.
+    var sourceEnd = Double.nan
+    /// Whether the last buffer took extra source.
+    var didPullExtra = false
     var sampleRate: Double = 0
     var isNonInterleavedFloat = false
     var lastResetGeneration: UInt64
@@ -271,6 +285,8 @@ private final class TapContext {
         smartSpeed.reset()
         lastReportedBoosted = false
         trimmer.tearDown()
+        sourceEnd = .nan
+        didPullExtra = false
     }
 
     /// Takes the player's Smart Speed state where the tap reads from now, in place of the state it had read ahead to.
@@ -303,8 +319,13 @@ private final class TapContext {
         }
     }
 
-    /// Trims the silence ending the `frames` frames in `bufferList` (`SilenceTrimmer`), pulling more source from
-    /// `tap`, and says how far it has analysed: the end of the last source it was given.
+    /// Trims the silence ending the `frames` frames in `bufferList` (`SilenceTrimmer`), which end at `firstEnd` on
+    /// the item's timeline, pulling more source from `tap`, and says how far it has analysed: the end of the last
+    /// source it was given.
+    ///
+    /// An extra pull is used only if its time says that it goes on from where the source before it ended. On a Mac,
+    /// an `AVAssetReader` gave the frames asked for and no error, but its source did not move on: the next buffer
+    /// was the one it would have been anyway (`docs/iphone/native-audio.md`). Such frames would repeat audio.
     func trimSilence(
         tap: MTAudioProcessingTap,
         bufferList: UnsafeMutablePointer<AudioBufferList>,
@@ -312,7 +333,8 @@ private final class TapContext {
         analysedThrough firstEnd: Double,
         flagsOut: UnsafeMutablePointer<MTAudioProcessingTapFlags>
     ) {
-        var analysedThrough = firstEnd
+        sourceEnd = firstEnd
+        didPullExtra = false
         let sampleRate = self.sampleRate
         let baseSpeed = effects.baseSpeed
         let outcome = trimmer.trim(bufferList: bufferList, frames: frames, baseSpeed: baseSpeed) { list, wanted in
@@ -321,21 +343,22 @@ private final class TapContext {
             var got: CMItemCount = 0
             let status = MTAudioProcessingTapGetSourceAudio(tap, wanted, list, &pullFlags, &range, &got)
             guard status == noErr else { return SilenceTrimmer.Pulled(frames: 0, failed: true) }
+            let startsStream = (pullFlags & kMTAudioProcessingTapFlag_StartOfStream) != 0
+            let endsStream = (pullFlags & kMTAudioProcessingTapFlag_EndOfStream) != 0
             if got > 0 {
                 let start = range.isValid && range.start.isNumeric ? range.start.seconds : Double.nan
-                analysedThrough = start.isFinite
-                    ? start + Double(got) / sampleRate
-                    : analysedThrough + Double(got) / sampleRate
+                // Not a number on either side fails this too. A stream that starts again is taken from wherever.
+                guard startsStream || abs(start - self.sourceEnd) <= Self.sourceTolerance else {
+                    return SilenceTrimmer.Pulled(frames: 0, isOutOfPlace: true, endsStream: endsStream)
+                }
+                self.sourceEnd = start + Double(got) / sampleRate
+                self.didPullExtra = true
             }
-            return SilenceTrimmer.Pulled(
-                frames: got,
-                startsStream: (pullFlags & kMTAudioProcessingTapFlag_StartOfStream) != 0,
-                endsStream: (pullFlags & kMTAudioProcessingTapFlag_EndOfStream) != 0
-            )
+            return SilenceTrimmer.Pulled(frames: got, startsStream: startsStream, endsStream: endsStream)
         }
         if outcome.endedStream { flagsOut.pointee |= kMTAudioProcessingTapFlag_EndOfStream }
         if outcome.startedStream { effects.countReread() }
-        effects.analysedThrough = analysedThrough
+        effects.analysedThrough = sourceEnd
         effects.countTrim(outcome, sampleRate: sampleRate, drift: trimmer.driftSeconds)
     }
 
@@ -468,6 +491,8 @@ private let tapProcessCallback: MTAudioProcessingTapProcessCallback = {
         context.smartSpeed.reset()
         context.lastReportedBoosted = false
         context.trimmer.reset()
+        // A move may take the source back: that is no sign of pulls that don't move it on.
+        context.didPullExtra = false
     } else if isDiscontinuity {
         // A discontinuity alone may mean the tap reads again from nearer the playhead, where the state
         // this had read ahead to need not hold. Take the player's: silence there keeps a boost, and
@@ -489,6 +514,14 @@ private let tapProcessCallback: MTAudioProcessingTapProcessCallback = {
         if context.effects.trimsSilence {
             // No transitions: the rate is left alone. Not if more could be asked for than the tap was prepared for.
             if numberFrames <= context.trimmer.maxFrames {
+                // Not a number on either side is no sign of it.
+                if context.didPullExtra, !isDiscontinuity, let bufferStartSeconds,
+                   bufferStartSeconds < context.sourceEnd - TapContext.sourceTolerance {
+                    // The extra source was not taken from what follows: this buffer holds it again.
+                    context.trimmer.sourceWentBack()
+                    context.effects.countRewind()
+                    context.effects.trimDrift = 0
+                }
                 context.trimSilence(
                     tap: tap,
                     bufferList: bufferListInOut,

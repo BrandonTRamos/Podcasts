@@ -224,11 +224,12 @@ final class AudioProcessingTapTests: XCTestCase {
         effects.countTrim(outcome, sampleRate: 48_000, drift: 0.5)
         effects.countTrim(SilenceTrimmer.Outcome(pulls: 1, shortPulls: 1, gaveUp: true), sampleRate: 48_000, drift: 0.5)
         effects.countTrim(SilenceTrimmer.Outcome(capped: true), sampleRate: 48_000, drift: 20)
+        effects.countRewind()
         XCTAssertEqual(
             effects.tapCounts,
             SmartSpeedStats.TapCounts(
                 rereads: 2, prepares: 1, checks: 2, trims: 1, trimmedMicroseconds: 500_000, pulls: 4, shortPulls: 2,
-                gaveUp: 1, capped: 1, drift: 20, bufferFrames: 1024
+                gaveUp: 1, capped: 1, drift: 20, bufferFrames: 1024, rewinds: 1
             )
         )
 
@@ -411,6 +412,7 @@ final class AudioProcessingTapTests: XCTestCase {
             "SilenceTrimmer in an AVAssetReader: checks=\(counts.checks) trims=\(counts.trims)"
                 + " trimmedMicroseconds=\(counts.trimmedMicroseconds) pulls=\(counts.pulls) short=\(counts.shortPulls)"
                 + " gaveUp=\(counts.gaveUp) drift=\(counts.drift) buffer=\(counts.bufferFrames)"
+                + " rewinds=\(counts.rewinds)"
                 + " samples=\(samples.count) untouched=\(untouched.count)"
         )
         XCTAssertGreaterThan(counts.checks, 0)

@@ -14,6 +14,7 @@ final class SilenceTrimmerTests: XCTestCase {
             case normal
             case empty
             case failing
+            case outOfPlace
             case startsStream
             case shortBy(Int)
         }
@@ -54,6 +55,8 @@ final class SilenceTrimmerTests: XCTestCase {
                 return SilenceTrimmer.Pulled(frames: 0, failed: true)
             case .empty:
                 return SilenceTrimmer.Pulled(frames: 0)
+            case .outOfPlace:
+                return SilenceTrimmer.Pulled(frames: 0, isOutOfPlace: true)
             case .normal, .startsStream, .shortBy:
                 break
             }
@@ -269,6 +272,43 @@ final class SilenceTrimmerTests: XCTestCase {
         XCTAssertEqual(Array(output[0][0..<200]), source.samples(0..<200))
         XCTAssertEqual(output[0][205..<500].map(index(of:)), Array(455..<750))
         XCTAssertEqual(trimmer.driftFrames, 250)
+    }
+
+    func testAPullOutOfPlaceIsNotUsedAndStopsTrimmingAtOnce() {
+        let trimmer = prepared()
+        let source = Source([(false, 5000)])
+        source.behaviour = .outOfPlace
+        let (output, outcome) = trimNext(trimmer, source)
+        XCTAssertEqual(output[0], source.samples(0..<500))
+        XCTAssertEqual(outcome.pulls, 1)
+        XCTAssertEqual(outcome.shortPulls, 1)
+        XCTAssertEqual(outcome.droppedFrames, 0)
+        XCTAssertTrue(outcome.gaveUp)
+        XCTAssertTrue(trimmer.hasGivenUp)
+
+        source.behaviour = .normal
+        let (_, after) = trimNext(trimmer, source)
+        XCTAssertEqual(after.pulls, 0)
+
+        trimmer.restart()
+        let (_, again) = trimNext(trimmer, source)
+        XCTAssertGreaterThan(again.droppedFrames, 0)
+    }
+
+    func testASourceThatWentBackStopsTrimmingAndForgetsTheDrift() {
+        let trimmer = prepared()
+        let source = Source([(false, 5000)])
+        _ = trimNext(trimmer, source)
+        XCTAssertGreaterThan(trimmer.driftFrames, 0)
+
+        trimmer.sourceWentBack()
+        XCTAssertEqual(trimmer.driftFrames, 0)
+        XCTAssertTrue(trimmer.hasGivenUp)
+        let (_, after) = trimNext(trimmer, source)
+        XCTAssertEqual(after.pulls, 0)
+
+        trimmer.restart()
+        XCTAssertFalse(trimmer.hasGivenUp)
     }
 
     func testPullsThatGiveSomeFramesNeverMakeItGiveUp() {

@@ -36,6 +36,8 @@ struct SmartSpeedStats {
         var drift: Double = 0
         /// Frames in the last buffer the tap was given with Smart Speed on; 0 if none.
         var bufferFrames = 0
+        /// Buffers that began before where an extra pull had ended, with no discontinuity flagged.
+        var rewinds: UInt64 = 0
     }
 
     /// A Smart Speed rate change whose cost in real time is not yet measured.
@@ -185,9 +187,10 @@ struct SmartSpeedStats {
         let newShortPulls = delta(tap.shortPulls, taken.shortPulls)
         let newGaveUp = delta(tap.gaveUp, taken.gaveUp)
         let newCapped = delta(tap.capped, taken.capped)
+        let newRewinds = delta(tap.rewinds, taken.rewinds)
         let hasAny = boosts != 0 || refusedAhead != 0 || refusedBuffer != 0 || late != 0 || watchdog != 0
             || newRereads != 0 || newPrepares != 0 || aheadMin != nil || newChecks != 0 || newTrims != 0
-            || newPulls != 0 || newShortPulls != 0 || newGaveUp != 0 || newCapped != 0
+            || newPulls != 0 || newShortPulls != 0 || newGaveUp != 0 || newCapped != 0 || newRewinds != 0
         let details: LogDetails = [
             "boosts": .whole(boosts),
             "refusedAhead": .whole(refusedAhead),
@@ -212,7 +215,8 @@ struct SmartSpeedStats {
             "gaveUp": .whole(newGaveUp),
             "capped": .whole(newCapped),
             "drift": .number(tap.drift),
-            "buffer": .whole(tap.bufferFrames)
+            "buffer": .whole(tap.bufferFrames),
+            "rewinds": .whole(newRewinds)
         ]
         let since = boostedSince
         self = SmartSpeedStats()
