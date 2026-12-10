@@ -366,10 +366,12 @@ final class SmartSpeedControllerTests: XCTestCase {
             SmartSpeedRatePolicy.decide(transition: boost, context: makePolicyContext(currentRate: 1.0, baseSpeed: 1.0)),
             SmartSpeedRatePolicy.Decision(nextBoosted: true, rateToApply: 1.8)
         )
-        XCTAssertEqual(
-            SmartSpeedRatePolicy.decide(transition: boost, context: makePolicyContext(currentRate: 1.5, baseSpeed: 1.5, canPlayFastForward: true)),
-            SmartSpeedRatePolicy.Decision(nextBoosted: true, rateToApply: 2.7)
+        let decision15 = SmartSpeedRatePolicy.decide(
+            transition: boost,
+            context: makePolicyContext(currentRate: 1.5, baseSpeed: 1.5, canPlayFastForward: true)
         )
+        XCTAssertEqual(decision15.nextBoosted, true)
+        XCTAssertEqual(decision15.rateToApply ?? 0, 2.7, accuracy: 0.001)
         XCTAssertEqual(
             SmartSpeedRatePolicy.decide(transition: boost, context: makePolicyContext(currentRate: 2.0, baseSpeed: 2.0, canPlayFastForward: true)),
             SmartSpeedRatePolicy.Decision(nextBoosted: true, rateToApply: 3.0)
