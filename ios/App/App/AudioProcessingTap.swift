@@ -14,6 +14,17 @@ final class AudioEffectsState: @unchecked Sendable {
     private let rereadCounter = Atomic<UInt64>(0)
     private let prepareCounter = Atomic<UInt64>(0)
     private let resetGenerationCounter = Atomic<UInt64>(0)
+    private let trimsSilenceFlag = Atomic<Bool>(SilenceTrimmer.isOn)
+    private let checkCounter = Atomic<UInt64>(0)
+    private let lastBufferFrames = Atomic<Int>(0)
+    private let trimCounter = Atomic<UInt64>(0)
+    private let trimmedMicroseconds = Atomic<UInt64>(0)
+    private let pullCounter = Atomic<UInt64>(0)
+    private let shortPullCounter = Atomic<UInt64>(0)
+    private let gaveUpCounter = Atomic<UInt64>(0)
+    private let cappedCounter = Atomic<UInt64>(0)
+    private let rewindCounter = Atomic<UInt64>(0)
+    private let driftBits = Atomic<UInt64>(Double(0).bitPattern)
 
     var voiceBoost: Bool {
         get { voiceBoostFlag.load(ordering: .relaxed) }
@@ -54,6 +65,39 @@ final class AudioEffectsState: @unchecked Sendable {
     /// How many times the tap has been prepared with Smart Speed on.
     var prepares: UInt64 { prepareCounter.load(ordering: .relaxed) }
 
+    /// Whether Smart Speed trims silences in the tap (`SilenceTrimmer`) rather than changing the rate. Set from
+    /// `SilenceTrimmer.isOn`; tests of the rate path turn it off.
+    var trimsSilence: Bool {
+        get { trimsSilenceFlag.load(ordering: .relaxed) }
+        set { trimsSilenceFlag.store(newValue, ordering: .relaxed) }
+    }
+
+    /// Seconds of media that what is heard runs ahead of the player's clock: what `SilenceTrimmer` dropped since
+    /// the player's pipeline last started again.
+    var trimDrift: Double {
+        get { Double(bitPattern: driftBits.load(ordering: .relaxed)) }
+        set { driftBits.store(newValue.bitPattern, ordering: .relaxed) }
+    }
+
+    /// The tap's counts, all since the app started but the drift and the last buffer's frames, for the
+    /// `smart speed` line (`SmartSpeedStats`).
+    var tapCounts: SmartSpeedStats.TapCounts {
+        SmartSpeedStats.TapCounts(
+            rereads: rereads,
+            prepares: prepares,
+            checks: checkCounter.load(ordering: .relaxed),
+            trims: trimCounter.load(ordering: .relaxed),
+            trimmedMicroseconds: trimmedMicroseconds.load(ordering: .relaxed),
+            pulls: pullCounter.load(ordering: .relaxed),
+            shortPulls: shortPullCounter.load(ordering: .relaxed),
+            gaveUp: gaveUpCounter.load(ordering: .relaxed),
+            capped: cappedCounter.load(ordering: .relaxed),
+            drift: trimDrift,
+            bufferFrames: lastBufferFrames.load(ordering: .relaxed),
+            rewinds: rewindCounter.load(ordering: .relaxed)
+        )
+    }
+
     var hasAnyEffect: Bool { voiceBoost || smartSpeed }
 
     func countReread() {
@@ -62,6 +106,31 @@ final class AudioEffectsState: @unchecked Sendable {
 
     func countPrepare() {
         _ = prepareCounter.wrappingAdd(1, ordering: .relaxed)
+    }
+
+    /// The tap was given a buffer of `frames` with Smart Speed on.
+    func countCheck(frames: Int) {
+        _ = checkCounter.wrappingAdd(1, ordering: .relaxed)
+        lastBufferFrames.store(frames, ordering: .relaxed)
+    }
+
+    /// The tap's buffer began before where an extra pull had ended, with no discontinuity flagged.
+    func countRewind() {
+        _ = rewindCounter.wrappingAdd(1, ordering: .relaxed)
+    }
+
+    /// What `SilenceTrimmer` did to one buffer, and the drift after it.
+    func countTrim(_ outcome: SilenceTrimmer.Outcome, sampleRate: Double, drift: Double) {
+        if outcome.droppedFrames > 0, sampleRate > 0 {
+            _ = trimCounter.wrappingAdd(1, ordering: .relaxed)
+            let microseconds = (Double(outcome.droppedFrames) / sampleRate * 1_000_000).rounded()
+            _ = trimmedMicroseconds.wrappingAdd(UInt64(microseconds), ordering: .relaxed)
+        }
+        if outcome.pulls > 0 { _ = pullCounter.wrappingAdd(UInt64(outcome.pulls), ordering: .relaxed) }
+        if outcome.shortPulls > 0 { _ = shortPullCounter.wrappingAdd(UInt64(outcome.shortPulls), ordering: .relaxed) }
+        if outcome.gaveUp { _ = gaveUpCounter.wrappingAdd(1, ordering: .relaxed) }
+        if outcome.capped { _ = cappedCounter.wrappingAdd(1, ordering: .relaxed) }
+        trimDrift = drift
     }
 
     /// Signals the render thread to clear stateful DSP filters on its next buffer without locking.
@@ -175,6 +244,14 @@ private final class TapContext {
     let generation: Int
     let voiceBoost = VoiceBoostProcessor()
     var smartSpeed = SmartSpeedController()
+    let trimmer = SilenceTrimmer()
+    /// Two stretches of source are taken to follow one another if they are no further apart than this, in seconds.
+    static let sourceTolerance: Double = 0.005
+    /// Seconds on the item's timeline where the source last given to the tap ended, extra pulls included. Not a
+    /// number if that is not known.
+    var sourceEnd = Double.nan
+    /// Whether the last buffer took extra source.
+    var didPullExtra = false
     var sampleRate: Double = 0
     var isNonInterleavedFloat = false
     var lastResetGeneration: UInt64
@@ -207,6 +284,9 @@ private final class TapContext {
         voiceBoost.tearDown()
         smartSpeed.reset()
         lastReportedBoosted = false
+        trimmer.tearDown()
+        sourceEnd = .nan
+        didPullExtra = false
     }
 
     /// Takes the player's Smart Speed state where the tap reads from now, in place of the state it had read ahead to.
@@ -237,6 +317,49 @@ private final class TapContext {
             guard audioEffects.resetGeneration == expectedResetGeneration else { return }
             handler(transition)
         }
+    }
+
+    /// Trims the silence ending the `frames` frames in `bufferList` (`SilenceTrimmer`), which end at `firstEnd` on
+    /// the item's timeline, pulling more source from `tap`, and says how far it has analysed: the end of the last
+    /// source it was given.
+    ///
+    /// An extra pull is used only if its time says that it goes on from where the source before it ended. On a Mac,
+    /// an `AVAssetReader` gave the frames asked for and no error, but its source did not move on: the next buffer
+    /// was the one it would have been anyway (`docs/iphone/native-audio.md`). Such frames would repeat audio.
+    func trimSilence(
+        tap: MTAudioProcessingTap,
+        bufferList: UnsafeMutablePointer<AudioBufferList>,
+        frames: Int,
+        analysedThrough firstEnd: Double,
+        flagsOut: UnsafeMutablePointer<MTAudioProcessingTapFlags>
+    ) {
+        sourceEnd = firstEnd
+        didPullExtra = false
+        let sampleRate = self.sampleRate
+        let baseSpeed = effects.baseSpeed
+        let outcome = trimmer.trim(bufferList: bufferList, frames: frames, baseSpeed: baseSpeed) { list, wanted in
+            var pullFlags: MTAudioProcessingTapFlags = 0
+            var range = CMTimeRange.invalid
+            var got: CMItemCount = 0
+            let status = MTAudioProcessingTapGetSourceAudio(tap, wanted, list, &pullFlags, &range, &got)
+            guard status == noErr else { return SilenceTrimmer.Pulled(frames: 0, failed: true) }
+            let startsStream = (pullFlags & kMTAudioProcessingTapFlag_StartOfStream) != 0
+            let endsStream = (pullFlags & kMTAudioProcessingTapFlag_EndOfStream) != 0
+            if got > 0 {
+                let start = range.isValid && range.start.isNumeric ? range.start.seconds : Double.nan
+                // Not a number on either side fails this too. A stream that starts again is taken from wherever.
+                guard startsStream || abs(start - self.sourceEnd) <= Self.sourceTolerance else {
+                    return SilenceTrimmer.Pulled(frames: 0, isOutOfPlace: true, endsStream: endsStream)
+                }
+                self.sourceEnd = start + Double(got) / sampleRate
+                self.didPullExtra = true
+            }
+            return SilenceTrimmer.Pulled(frames: got, startsStream: startsStream, endsStream: endsStream)
+        }
+        if outcome.endedStream { flagsOut.pointee |= kMTAudioProcessingTapFlag_EndOfStream }
+        if outcome.startedStream { effects.countReread() }
+        effects.analysedThrough = sourceEnd
+        effects.countTrim(outcome, sampleRate: sampleRate, drift: trimmer.driftSeconds)
     }
 
     deinit {
@@ -294,6 +417,13 @@ private let tapPrepareCallback: MTAudioProcessingTapPrepareCallback = { tap, max
     } catch {
         context.reportPrepareFailureOnce(.unsupportedFormat)
     }
+    // A new pipeline: what is heard starts again level with the player's clock.
+    context.trimmer.prepare(
+        channelCount: Int(format.mChannelsPerFrame),
+        maxFrames: maxFrames,
+        sampleRate: format.mSampleRate
+    )
+    context.effects.trimDrift = 0
     // Prepared again, the tap reads from the playhead, where the player may be boosted.
     context.adoptPlayerSmartSpeed()
     context.lastResetGeneration = context.effects.resetGeneration
@@ -351,10 +481,18 @@ private let tapProcessCallback: MTAudioProcessingTapProcessCallback = {
     context.wasVoiceBoostEnabled = voiceBoostOn
 
     if isDiscontinuity, smartSpeedOn { context.effects.countReread() }
+    if isDiscontinuity {
+        // The player's pipeline starts again, and its clock with it: what was trimmed before is behind it.
+        context.trimmer.restart()
+        context.effects.trimDrift = 0
+    }
     if resetRequested || !smartSpeedOn || !context.wasSmartSpeedEnabled {
         // `QueuePlayer` asked for a reset, or Smart Speed is off or was just switched on: start clean.
         context.smartSpeed.reset()
         context.lastReportedBoosted = false
+        context.trimmer.reset()
+        // A move may take the source back: that is no sign of pulls that don't move it on.
+        context.didPullExtra = false
     } else if isDiscontinuity {
         // A discontinuity alone may mean the tap reads again from nearer the playhead, where the state
         // this had read ahead to need not hold. Take the player's: silence there keeps a boost, and
@@ -372,27 +510,51 @@ private let tapProcessCallback: MTAudioProcessingTapProcessCallback = {
         if let bufferStartSeconds {
             bufferEndSeconds = bufferStartSeconds + Double(frames) / context.sampleRate
         }
-        context.effects.analysedThrough = bufferEndSeconds
-        if let isBoosted = context.smartSpeed.processTransition(
-            bufferList: bufferListInOut,
-            frameCount: UInt32(frames),
-            sampleRate: context.sampleRate,
-            baseSpeed: context.effects.baseSpeed
-        ) {
-            // Entering boost takes effect `silenceDebounceSeconds` into the silence, which the state machine
-            // confirmed was long enough, so it may be behind this buffer; leaving it takes effect at the start
-            // of the buffer in which speech returned.
-            var mediaTime: Double?
-            if let bufferStartSeconds {
-                mediaTime = isBoosted
-                    ? bufferEndSeconds - context.smartSpeed.boostBackdateSeconds
-                    : bufferStartSeconds
+        context.effects.countCheck(frames: frames)
+        if context.effects.trimsSilence {
+            // No transitions: the rate is left alone. Not if more could be asked for than the tap was prepared for.
+            if numberFrames <= context.trimmer.maxFrames {
+                // Not a number on either side is no sign of it.
+                if context.didPullExtra, !isDiscontinuity, let bufferStartSeconds,
+                   bufferStartSeconds < context.sourceEnd - TapContext.sourceTolerance {
+                    // The extra source was not taken from what follows: this buffer holds it again.
+                    context.trimmer.sourceWentBack()
+                    context.effects.countRewind()
+                    context.effects.trimDrift = 0
+                }
+                context.trimSilence(
+                    tap: tap,
+                    bufferList: bufferListInOut,
+                    frames: frames,
+                    analysedThrough: bufferEndSeconds,
+                    flagsOut: flagsOut
+                )
+            } else {
+                context.effects.analysedThrough = bufferEndSeconds
             }
-            context.emitSmartSpeedTransition(
-                isBoosted: isBoosted,
-                mediaTime: mediaTime,
-                expectedResetGeneration: resetGen
-            )
+        } else {
+            context.effects.analysedThrough = bufferEndSeconds
+            if let isBoosted = context.smartSpeed.processTransition(
+                bufferList: bufferListInOut,
+                frameCount: UInt32(frames),
+                sampleRate: context.sampleRate,
+                baseSpeed: context.effects.baseSpeed
+            ) {
+                // Entering boost takes effect `silenceDebounceSeconds` into the silence, which the state machine
+                // confirmed was long enough, so it may be behind this buffer; leaving it takes effect at the start
+                // of the buffer in which speech returned.
+                var mediaTime: Double?
+                if let bufferStartSeconds {
+                    mediaTime = isBoosted
+                        ? bufferEndSeconds - context.smartSpeed.boostBackdateSeconds
+                        : bufferStartSeconds
+                }
+                context.emitSmartSpeedTransition(
+                    isBoosted: isBoosted,
+                    mediaTime: mediaTime,
+                    expectedResetGeneration: resetGen
+                )
+            }
         }
     }
 

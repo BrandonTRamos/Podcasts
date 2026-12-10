@@ -6,7 +6,7 @@ final class SmartSpeedStatsTests: XCTestCase {
 
     func testNothingToSayGivesNoLine() {
         var stats = SmartSpeedStats()
-        XCTAssertNil(stats.take(at: start, rereads: 0, prepares: 0))
+        XCTAssertNil(stats.take(at: start, tap: .init()))
     }
 
     func testCountsEverythingSinceTheLastLineThenStartsAgain() throws {
@@ -35,40 +35,42 @@ final class SmartSpeedStatsTests: XCTestCase {
             stats.sampled(lookAhead: ignored)
         }
 
-        let line = try XCTUnwrap(stats.take(at: start.addingTimeInterval(10), rereads: 3, prepares: 1))
+        let line = try XCTUnwrap(stats.take(at: start.addingTimeInterval(10), tap: .init(rereads: 3, prepares: 1)))
         XCTAssertEqual(
             line.text,
             " boosts=2 refusedAhead=1 refusedBuffer=2 late=2 worstLate=0.30 watchdog=1 aheadMin=0.40 aheadMax=1.50"
                 + " boosted=3.5 rereads=3 prepares=1 waits=0 waited=0.00 gapIn=0.00 gapOut=0.00 gapWorst=unknown"
+                + " trims=0 trimmed=0.00 pulls=0 short=0 gaveUp=0 capped=0 drift=0.00 buffer=0 rewinds=0"
         )
-        XCTAssertNil(stats.take(at: start.addingTimeInterval(20), rereads: 3, prepares: 1))
+        XCTAssertNil(stats.take(at: start.addingTimeInterval(20), tap: .init(rereads: 3, prepares: 1)))
     }
 
     func testTapCountsAreDifferencesSinceTheLastLine() throws {
         var stats = SmartSpeedStats()
-        _ = stats.take(at: start, rereads: 5, prepares: 2)
+        _ = stats.take(at: start, tap: .init(rereads: 5, prepares: 2))
 
-        let line = try XCTUnwrap(stats.take(at: start, rereads: 7, prepares: 2))
+        let line = try XCTUnwrap(stats.take(at: start, tap: .init(rereads: 7, prepares: 2)))
         XCTAssertEqual(
             line.text,
             " boosts=0 refusedAhead=0 refusedBuffer=0 late=0 worstLate=0.00 watchdog=0 aheadMin=unknown"
                 + " aheadMax=unknown"
                 + " boosted=0.0 rereads=2 prepares=0 waits=0 waited=0.00 gapIn=0.00 gapOut=0.00 gapWorst=unknown"
+                + " trims=0 trimmed=0.00 pulls=0 short=0 gaveUp=0 capped=0 drift=0.00 buffer=0 rewinds=0"
         )
     }
 
     func testAWatchdogEndAloneIsWorthALine() throws {
         var stats = SmartSpeedStats()
         stats.watchdogEnded()
-        let line = try XCTUnwrap(stats.take(at: start, rereads: 0, prepares: 0))
+        let line = try XCTUnwrap(stats.take(at: start, tap: .init()))
         XCTAssertTrue(line.text.contains(" watchdog=1 "), line.text)
-        XCTAssertNil(stats.take(at: start, rereads: 0, prepares: 0))
+        XCTAssertNil(stats.take(at: start, tap: .init()))
     }
 
     func testALookAheadSampleAloneIsWorthALine() throws {
         var stats = SmartSpeedStats()
         stats.sampled(lookAhead: 0)
-        let line = try XCTUnwrap(stats.take(at: start, rereads: 0, prepares: 0))
+        let line = try XCTUnwrap(stats.take(at: start, tap: .init()))
         XCTAssertTrue(line.text.contains(" aheadMin=0.00 aheadMax=0.00 "), line.text)
     }
 
@@ -76,18 +78,18 @@ final class SmartSpeedStatsTests: XCTestCase {
         var stats = SmartSpeedStats()
         stats.boosted()
         stats.boosting(true, at: start)
-        let first = try XCTUnwrap(stats.take(at: start.addingTimeInterval(1), rereads: 0, prepares: 0))
+        let first = try XCTUnwrap(stats.take(at: start.addingTimeInterval(1), tap: .init()))
         XCTAssertTrue(first.text.contains(" boosted=1.0 "), first.text)
 
         // Boosted time alone is not a line.
         stats.boosting(false, at: start.addingTimeInterval(3))
-        XCTAssertNil(stats.take(at: start.addingTimeInterval(4), rereads: 0, prepares: 0))
+        XCTAssertNil(stats.take(at: start.addingTimeInterval(4), tap: .init()))
 
         stats.boosted()
         stats.boosting(true, at: start.addingTimeInterval(5))
         stats.boosting(true, at: start.addingTimeInterval(6))
         stats.boosting(false, at: start.addingTimeInterval(7))
-        let second = try XCTUnwrap(stats.take(at: start.addingTimeInterval(8), rereads: 0, prepares: 0))
+        let second = try XCTUnwrap(stats.take(at: start.addingTimeInterval(8), tap: .init()))
         XCTAssertTrue(second.text.contains(" boosts=1 "), second.text)
         XCTAssertTrue(second.text.contains(" boosted=2.0 "), second.text)
     }
@@ -126,7 +128,7 @@ final class SmartSpeedStatsTests: XCTestCase {
         stats.statusChanged(isWaiting: true, isPlaying: false, at: at(5.1))
         stats.statusChanged(isWaiting: false, isPlaying: true, at: at(5.2))
 
-        let line = try XCTUnwrap(stats.take(at: at(10), rereads: 0, prepares: 0))
+        let line = try XCTUnwrap(stats.take(at: at(10), tap: .init()))
         // The gaps are measured at each change too, but are not what this is about.
         XCTAssertTrue(line.text.contains(" waits=2 waited=0.13 gapIn="), line.text)
     }
@@ -157,8 +159,8 @@ final class SmartSpeedStatsTests: XCTestCase {
         stats.rateChanged(at: at(3), playhead: .nan, rate: 1.15, isBoost: false)
         stats.played(at: at(3.5), playhead: 14)
 
-        let line = try XCTUnwrap(stats.take(at: at(10), rereads: 0, prepares: 0))
-        XCTAssertTrue(line.text.hasSuffix(" waits=0 waited=0.00 gapIn=0.08 gapOut=0.04 gapWorst=0.08"), line.text)
+        let line = try XCTUnwrap(stats.take(at: at(10), tap: .init()))
+        XCTAssertTrue(line.text.contains(" waits=0 waited=0.00 gapIn=0.08 gapOut=0.04 gapWorst=0.08 "), line.text)
     }
 
     func testWaitsAndGapsAloneAreNotWorthALine() {
@@ -167,6 +169,44 @@ final class SmartSpeedStatsTests: XCTestCase {
         stats.statusChanged(isWaiting: true, isPlaying: false, at: at(0.1))
         stats.statusChanged(isWaiting: false, isPlaying: true, at: at(0.2))
         stats.played(at: at(0.5), playhead: 10.6)
-        XCTAssertNil(stats.take(at: at(1), rereads: 0, prepares: 0))
+        XCTAssertNil(stats.take(at: at(1), tap: .init()))
+    }
+
+    func testTrimmingCountsAreDifferencesSinceTheLastLineAndTheDriftIsAsItIsNow() throws {
+        var stats = SmartSpeedStats()
+        let before = SmartSpeedStats.TapCounts(
+            checks: 100, trims: 4, trimmedMicroseconds: 2_500_000, pulls: 9, shortPulls: 1, gaveUp: 0, capped: 2,
+            drift: 2.5, bufferFrames: 4096
+        )
+        _ = stats.take(at: start, tap: before)
+
+        var now = before
+        now.checks = 300
+        now.trims = 7
+        now.trimmedMicroseconds = 4_250_000
+        now.pulls = 15
+        now.shortPulls = 9
+        now.gaveUp = 1
+        now.capped = 2
+        now.drift = 1.75
+        now.bufferFrames = 1024
+        now.rewinds = 2
+        let line = try XCTUnwrap(stats.take(at: start, tap: now))
+        XCTAssertTrue(
+            line.text.hasSuffix(" trims=3 trimmed=1.75 pulls=6 short=8 gaveUp=1 capped=0 drift=1.75 buffer=1024 rewinds=2"),
+            line.text
+        )
+        // Nothing since, though the drift is left: no line.
+        XCTAssertNil(stats.take(at: start, tap: now))
+    }
+
+    func testABufferGivenToTheTapAloneIsWorthALine() throws {
+        var stats = SmartSpeedStats()
+        let line = try XCTUnwrap(stats.take(at: start, tap: .init(checks: 1, bufferFrames: 2048)))
+        // Nothing trimmed is to be seen too.
+        XCTAssertTrue(
+            line.text.hasSuffix(" trims=0 trimmed=0.00 pulls=0 short=0 gaveUp=0 capped=0 drift=0.00 buffer=2048 rewinds=0"),
+            line.text
+        )
     }
 }
