@@ -277,5 +277,196 @@ final class SmartSpeedControllerTests: XCTestCase {
         }
         XCTAssertEqual(speechChange, false)
         XCTAssertFalse(controller.isBoosted)
+
+        // Rate-aware PCM overload emits zero transitions when baseSpeed >= maxAllowedSpeed.
+        var cappedController = SmartSpeedController()
+        var cappedTransitions: [Bool] = []
+        for _ in 0..<15 {
+            let change = withAudioBufferList(channels: [silentBlock]) { list, count in
+                cappedController.processTransition(
+                    bufferList: list,
+                    frameCount: count,
+                    sampleRate: sampleRate,
+                    baseSpeed: 2.0,
+                    maxAllowedSpeed: 2.0
+                )
+            }
+            if let change { cappedTransitions.append(change) }
+        }
+        let cappedSpeech = withAudioBufferList(channels: [speechBlock]) { list, count in
+            cappedController.processTransition(
+                bufferList: list,
+                frameCount: count,
+                sampleRate: sampleRate,
+                baseSpeed: 2.0,
+                maxAllowedSpeed: 2.0
+            )
+        }
+        if let cappedSpeech { cappedTransitions.append(cappedSpeech) }
+        XCTAssertTrue(cappedTransitions.isEmpty)
+    }
+
+    // MARK: - SmartSpeedRatePolicy
+
+    private func makePolicyContext(
+        currentGeneration: Int = 5,
+        hasCurrentItem: Bool = true,
+        smartSpeedEnabled: Bool = true,
+        isWanted: Bool = true,
+        isTold: Bool = true,
+        status: PlaybackStatus = .playing,
+        currentRate: Float = 1.0,
+        baseSpeed: Float = 1.0,
+        canPlayFastForward: Bool = true,
+        isMoving: Bool = false,
+        isInterrupted: Bool = false
+    ) -> SmartSpeedRatePolicy.Context {
+        SmartSpeedRatePolicy.Context(
+            currentGeneration: currentGeneration,
+            hasCurrentItem: hasCurrentItem,
+            smartSpeedEnabled: smartSpeedEnabled,
+            isWanted: isWanted,
+            isTold: isTold,
+            status: status,
+            currentRate: currentRate,
+            baseSpeed: baseSpeed,
+            canPlayFastForward: canPlayFastForward,
+            isMoving: isMoving,
+            isInterrupted: isInterrupted
+        )
+    }
+
+    func testRatePolicyIgnoresStaleGenerationOrMissingCurrentItem() {
+        let context = makePolicyContext(currentGeneration: 5, currentRate: 1.0, baseSpeed: 1.0)
+        XCTAssertEqual(
+            SmartSpeedRatePolicy.decide(transition: SmartSpeedTransition(generation: 4, isBoosted: true), context: context),
+            SmartSpeedRatePolicy.Decision(nextBoosted: nil, rateToApply: nil)
+        )
+        XCTAssertEqual(
+            SmartSpeedRatePolicy.decide(transition: SmartSpeedTransition(generation: 4, isBoosted: false), context: context),
+            SmartSpeedRatePolicy.Decision(nextBoosted: nil, rateToApply: nil)
+        )
+
+        let noItem = makePolicyContext(currentGeneration: 5, hasCurrentItem: false, currentRate: 1.8)
+        XCTAssertEqual(
+            SmartSpeedRatePolicy.decide(transition: SmartSpeedTransition(generation: 5, isBoosted: true), context: noItem),
+            SmartSpeedRatePolicy.Decision(nextBoosted: nil, rateToApply: nil)
+        )
+        XCTAssertEqual(
+            SmartSpeedRatePolicy.decide(transition: SmartSpeedTransition(generation: 5, isBoosted: false), context: noItem),
+            SmartSpeedRatePolicy.Decision(nextBoosted: nil, rateToApply: nil)
+        )
+    }
+
+    func testRatePolicyGuardsBoostEntryAndRespectsFastForwardCaps() {
+        let boost = SmartSpeedTransition(generation: 5, isBoosted: true)
+
+        // Active playback boosts to 1.8x (3.0x cap) and 2.7x at 1.5x base speed.
+        XCTAssertEqual(
+            SmartSpeedRatePolicy.decide(transition: boost, context: makePolicyContext(currentRate: 1.0, baseSpeed: 1.0)),
+            SmartSpeedRatePolicy.Decision(nextBoosted: true, rateToApply: 1.8)
+        )
+        XCTAssertEqual(
+            SmartSpeedRatePolicy.decide(transition: boost, context: makePolicyContext(currentRate: 1.5, baseSpeed: 1.5, canPlayFastForward: true)),
+            SmartSpeedRatePolicy.Decision(nextBoosted: true, rateToApply: 2.7)
+        )
+        XCTAssertEqual(
+            SmartSpeedRatePolicy.decide(transition: boost, context: makePolicyContext(currentRate: 2.0, baseSpeed: 2.0, canPlayFastForward: true)),
+            SmartSpeedRatePolicy.Decision(nextBoosted: true, rateToApply: 3.0)
+        )
+
+        // Restricted fast-forward cap clamps to 2.0x and suppresses boost when baseSpeed >= 2.0x.
+        XCTAssertEqual(
+            SmartSpeedRatePolicy.decide(transition: boost, context: makePolicyContext(currentRate: 1.5, baseSpeed: 1.5, canPlayFastForward: false)),
+            SmartSpeedRatePolicy.Decision(nextBoosted: true, rateToApply: 2.0)
+        )
+        XCTAssertEqual(
+            SmartSpeedRatePolicy.decide(transition: boost, context: makePolicyContext(currentRate: 2.0, baseSpeed: 2.0, canPlayFastForward: false)),
+            SmartSpeedRatePolicy.Decision(nextBoosted: nil, rateToApply: nil)
+        )
+        XCTAssertEqual(
+            SmartSpeedRatePolicy.decide(transition: boost, context: makePolicyContext(currentRate: 3.0, baseSpeed: 3.0, canPlayFastForward: true)),
+            SmartSpeedRatePolicy.Decision(nextBoosted: nil, rateToApply: nil)
+        )
+
+        // Every guard condition blocks boost entry and never applies a non-zero rate when paused/stopped.
+        let blockedContexts = [
+            makePolicyContext(smartSpeedEnabled: false),
+            makePolicyContext(isWanted: false),
+            makePolicyContext(isTold: false),
+            makePolicyContext(status: .paused, currentRate: 0),
+            makePolicyContext(status: .waiting, currentRate: 1.0),
+            makePolicyContext(status: .failed, currentRate: 0),
+            makePolicyContext(currentRate: 0),
+            makePolicyContext(isMoving: true),
+            makePolicyContext(isInterrupted: true)
+        ]
+        for blocked in blockedContexts {
+            XCTAssertEqual(
+                SmartSpeedRatePolicy.decide(transition: boost, context: blocked),
+                SmartSpeedRatePolicy.Decision(nextBoosted: nil, rateToApply: nil)
+            )
+        }
+    }
+
+    func testRatePolicySnapBackRestoresBaseRateOnStallAndNeverStartsPausedOrInterruptedPlayer() {
+        let snapBack = SmartSpeedTransition(generation: 5, isBoosted: false)
+
+        // Normal speech snap-back while playing at 1.8x restores 1.0x.
+        XCTAssertEqual(
+            SmartSpeedRatePolicy.decide(transition: snapBack, context: makePolicyContext(status: .playing, currentRate: 1.8, baseSpeed: 1.0)),
+            SmartSpeedRatePolicy.Decision(nextBoosted: false, rateToApply: 1.0)
+        )
+
+        // Critical bug fix: if playback briefly stalled (.waiting) while boosted, speech onset must STILL
+        // clear isSmartSpeedBoosted and restore baseSpeed so playback never resumes stuck at 1.8x.
+        XCTAssertEqual(
+            SmartSpeedRatePolicy.decide(transition: snapBack, context: makePolicyContext(status: .waiting, currentRate: 1.8, baseSpeed: 1.0)),
+            SmartSpeedRatePolicy.Decision(nextBoosted: false, rateToApply: 1.0)
+        )
+
+        // Snap-back while already at baseSpeed clears boosted flag without redundant rate write.
+        XCTAssertEqual(
+            SmartSpeedRatePolicy.decide(transition: snapBack, context: makePolicyContext(status: .playing, currentRate: 1.0, baseSpeed: 1.0)),
+            SmartSpeedRatePolicy.Decision(nextBoosted: false, rateToApply: nil)
+        )
+
+        // Paused, stopped, or interrupted players clear boosted flag but NEVER get a non-zero rate.
+        let mustNotTouchRate = [
+            makePolicyContext(isWanted: false, isTold: false, status: .paused, currentRate: 0, baseSpeed: 1.0),
+            makePolicyContext(isTold: false, status: .paused, currentRate: 1.8, baseSpeed: 1.0),
+            makePolicyContext(status: .waiting, currentRate: 0, baseSpeed: 1.0),
+            makePolicyContext(status: .playing, currentRate: 1.8, baseSpeed: 1.0, isInterrupted: true)
+        ]
+        for ctx in mustNotTouchRate {
+            XCTAssertEqual(
+                SmartSpeedRatePolicy.decide(transition: snapBack, context: ctx),
+                SmartSpeedRatePolicy.Decision(nextBoosted: false, rateToApply: nil)
+            )
+        }
+    }
+
+    func testRatePolicyStatusResetAndLockScreenBaseSpeed() {
+        XCTAssertFalse(SmartSpeedRatePolicy.shouldResetOnStatusChange(to: .playing))
+        XCTAssertTrue(SmartSpeedRatePolicy.shouldResetOnStatusChange(to: .waiting))
+        XCTAssertTrue(SmartSpeedRatePolicy.shouldResetOnStatusChange(to: .paused))
+        XCTAssertTrue(SmartSpeedRatePolicy.shouldResetOnStatusChange(to: .failed))
+
+        // Reset restores base speed only when a boost was active during uninterrupted playback.
+        XCTAssertEqual(
+            SmartSpeedRatePolicy.rateOnReset(wasBoosted: true, isTold: true, currentRate: 1.8, baseSpeed: 1.0, isInterrupted: false),
+            1.0
+        )
+        XCTAssertNil(SmartSpeedRatePolicy.rateOnReset(wasBoosted: false, isTold: true, currentRate: 1.8, baseSpeed: 1.0, isInterrupted: false))
+        XCTAssertNil(SmartSpeedRatePolicy.rateOnReset(wasBoosted: true, isTold: false, currentRate: 1.8, baseSpeed: 1.0, isInterrupted: false))
+        XCTAssertNil(SmartSpeedRatePolicy.rateOnReset(wasBoosted: true, isTold: true, currentRate: 0, baseSpeed: 1.0, isInterrupted: false))
+        XCTAssertNil(SmartSpeedRatePolicy.rateOnReset(wasBoosted: true, isTold: true, currentRate: 1.8, baseSpeed: 1.0, isInterrupted: true))
+        XCTAssertNil(SmartSpeedRatePolicy.rateOnReset(wasBoosted: true, isTold: true, currentRate: 1.0, baseSpeed: 1.0, isInterrupted: false))
+
+        // Lock Screen always reports the listener's base speed when playing and 0 otherwise.
+        XCTAssertEqual(SmartSpeedRatePolicy.lockScreenRate(status: .playing, baseSpeed: 1.25), 1.25, accuracy: 1e-5)
+        XCTAssertEqual(SmartSpeedRatePolicy.lockScreenRate(status: .waiting, baseSpeed: 1.25), 0)
+        XCTAssertEqual(SmartSpeedRatePolicy.lockScreenRate(status: .paused, baseSpeed: 1.25), 0)
+        XCTAssertEqual(SmartSpeedRatePolicy.lockScreenRate(status: .failed, baseSpeed: 1.25), 0)
     }
 }

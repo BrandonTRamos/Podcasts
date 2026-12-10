@@ -3,11 +3,13 @@ import Foundation
 import MediaToolbox
 import Synchronization
 
-/// Lock-free effect toggles and reset token shared between the main actor (`QueuePlayer`)
-/// and Core Audio's real-time `MTAudioProcessingTap` render thread.
+/// Lock-free effect toggles, playback speed bounds, and reset token shared between the main actor
+/// (`QueuePlayer`) and Core Audio's real-time `MTAudioProcessingTap` render thread.
 final class AudioEffectsState: @unchecked Sendable {
     private let voiceBoostFlag = Atomic<Bool>(false)
     private let smartSpeedFlag = Atomic<Bool>(false)
+    private let baseSpeedBits = Atomic<UInt32>(Float(1.0).bitPattern)
+    private let maxAllowedSpeedBits = Atomic<UInt32>(SmartSpeedController.standardMaxSpeed.bitPattern)
     private let resetGenerationCounter = Atomic<UInt64>(0)
 
     var voiceBoost: Bool {
@@ -18,6 +20,22 @@ final class AudioEffectsState: @unchecked Sendable {
     var smartSpeed: Bool {
         get { smartSpeedFlag.load(ordering: .relaxed) }
         set { smartSpeedFlag.store(newValue, ordering: .relaxed) }
+    }
+
+    var baseSpeed: Float {
+        get { Float(bitPattern: baseSpeedBits.load(ordering: .relaxed)) }
+        set {
+            guard newValue.isFinite, newValue > 0 else { return }
+            baseSpeedBits.store(newValue.bitPattern, ordering: .relaxed)
+        }
+    }
+
+    var maxAllowedSpeed: Float {
+        get { Float(bitPattern: maxAllowedSpeedBits.load(ordering: .relaxed)) }
+        set {
+            guard newValue.isFinite, newValue > 0 else { return }
+            maxAllowedSpeedBits.store(newValue.bitPattern, ordering: .relaxed)
+        }
     }
 
     var hasAnyEffect: Bool { voiceBoost || smartSpeed }
@@ -39,19 +57,20 @@ final class AudioEffectsState: @unchecked Sendable {
 /// Compiles on both macOS (`AppTests`) and iOS (`App`) with zero UIKit, Capacitor,
 /// or `AVAudioSession` dependencies.
 enum AudioProcessingTap {
-    enum FailureReason: Error {
+    enum FailureReason: Error, Equatable, Sendable {
         case noAudioTrack
         case tapCreationFailed(OSStatus)
+    }
 
-        /// Safe error with Apple domain and code only (no raw strings or URLs) for `Failure` / `PlaybackLog`.
-        var logError: NSError {
-            switch self {
-            case .noAudioTrack:
-                return NSError(domain: "AVFoundationErrorDomain", code: -11800)
-            case .tapCreationFailed(let status):
-                return NSError(domain: NSOSStatusErrorDomain, code: Int(status))
-            }
-        }
+    enum PrepareFailureReason: Equatable, Sendable {
+        case unsupportedFormat
+        case componentNotFound(OSType)
+        case audioUnitFailure(OSStatus)
+    }
+
+    struct PrepareFailure: Equatable, Sendable {
+        let generation: Int
+        let reason: PrepareFailureReason
     }
 
     /// Loads the asset's audio tracks off the main actor and returns an `AVAudioMix` with a
@@ -61,7 +80,8 @@ enum AudioProcessingTap {
         for asset: AVAsset,
         effects: AudioEffectsState,
         generation: Int = 0,
-        onSmartSpeedChange: (@Sendable (Int, Bool) -> Void)? = nil,
+        onSmartSpeedChange: (@Sendable (SmartSpeedTransition) -> Void)? = nil,
+        onPrepareFailure: (@Sendable (PrepareFailure) -> Void)? = nil,
         onFinalize: (@Sendable () -> Void)? = nil
     ) async throws -> AVAudioMix {
         let tracks = try await asset.loadTracks(withMediaType: .audio)
@@ -73,6 +93,7 @@ enum AudioProcessingTap {
             effects: effects,
             generation: generation,
             onSmartSpeedChange: onSmartSpeedChange,
+            onPrepareFailure: onPrepareFailure,
             onFinalize: onFinalize
         )
     }
@@ -82,13 +103,15 @@ enum AudioProcessingTap {
         for track: AVAssetTrack,
         effects: AudioEffectsState,
         generation: Int = 0,
-        onSmartSpeedChange: (@Sendable (Int, Bool) -> Void)? = nil,
+        onSmartSpeedChange: (@Sendable (SmartSpeedTransition) -> Void)? = nil,
+        onPrepareFailure: (@Sendable (PrepareFailure) -> Void)? = nil,
         onFinalize: (@Sendable () -> Void)? = nil
     ) throws -> AVAudioMix {
         let context = TapContext(
             effects: effects,
             generation: generation,
             onSmartSpeedChange: onSmartSpeedChange,
+            onPrepareFailure: onPrepareFailure,
             onFinalize: onFinalize
         )
         var callbacks = MTAudioProcessingTapCallbacks(
@@ -132,20 +155,54 @@ private final class TapContext {
     var lastResetGeneration: UInt64
     var wasVoiceBoostEnabled = false
     var wasSmartSpeedEnabled = false
-    let onSmartSpeedChange: (@Sendable (Int, Bool) -> Void)?
+    var lastReportedBoosted = false
+    private var didReportPrepareFailure = false
+    let onSmartSpeedChange: (@Sendable (SmartSpeedTransition) -> Void)?
+    let onPrepareFailure: (@Sendable (AudioProcessingTap.PrepareFailure) -> Void)?
     let onFinalize: (@Sendable () -> Void)?
 
     init(
         effects: AudioEffectsState,
         generation: Int,
-        onSmartSpeedChange: (@Sendable (Int, Bool) -> Void)?,
+        onSmartSpeedChange: (@Sendable (SmartSpeedTransition) -> Void)?,
+        onPrepareFailure: (@Sendable (AudioProcessingTap.PrepareFailure) -> Void)?,
         onFinalize: (@Sendable () -> Void)?
     ) {
         self.effects = effects
         self.generation = generation
         self.lastResetGeneration = effects.resetGeneration
         self.onSmartSpeedChange = onSmartSpeedChange
+        self.onPrepareFailure = onPrepareFailure
         self.onFinalize = onFinalize
+    }
+
+    func tearDownProcessing() {
+        isNonInterleavedFloat = false
+        sampleRate = 0
+        voiceBoost.tearDown()
+        smartSpeed.reset()
+        lastReportedBoosted = false
+    }
+
+    func reportPrepareFailureOnce(_ reason: AudioProcessingTap.PrepareFailureReason) {
+        guard !didReportPrepareFailure, let handler = onPrepareFailure else { return }
+        didReportPrepareFailure = true
+        let failure = AudioProcessingTap.PrepareFailure(generation: generation, reason: reason)
+        DispatchQueue.main.async {
+            handler(failure)
+        }
+    }
+
+    func emitSmartSpeedTransition(isBoosted: Bool, expectedResetGeneration: UInt64) {
+        guard isBoosted != lastReportedBoosted else { return }
+        lastReportedBoosted = isBoosted
+        guard let handler = onSmartSpeedChange else { return }
+        let transition = SmartSpeedTransition(generation: generation, isBoosted: isBoosted)
+        let audioEffects = self.effects
+        DispatchQueue.main.async {
+            guard audioEffects.resetGeneration == expectedResetGeneration else { return }
+            handler(transition)
+        }
     }
 
     deinit {
@@ -176,20 +233,34 @@ private let tapPrepareCallback: MTAudioProcessingTapPrepareCallback = { tap, max
         format.mBitsPerChannel == 32
     guard isNonInterleavedFloat, maxFrames > 0, format.mChannelsPerFrame > 0,
           format.mSampleRate.isFinite, format.mSampleRate > 0 else {
-        context.isNonInterleavedFloat = false
-        context.sampleRate = 0
-        context.voiceBoost.tearDown()
-        context.smartSpeed.reset()
+        context.tearDownProcessing()
+        context.reportPrepareFailureOnce(.unsupportedFormat)
         return
     }
     context.isNonInterleavedFloat = true
     context.sampleRate = format.mSampleRate
-    try? context.voiceBoost.prepare(
-        sampleRate: format.mSampleRate,
-        channelCount: format.mChannelsPerFrame,
-        maxFrames: UInt32(maxFrames)
-    )
+    do {
+        try context.voiceBoost.prepare(
+            sampleRate: format.mSampleRate,
+            channelCount: format.mChannelsPerFrame,
+            maxFrames: UInt32(maxFrames)
+        )
+    } catch let error as VoiceBoostProcessor.ProcessorError {
+        switch error {
+        case .invalidFormat:
+            context.tearDownProcessing()
+            context.reportPrepareFailureOnce(.unsupportedFormat)
+            return
+        case .componentNotFound(let subType):
+            context.reportPrepareFailureOnce(.componentNotFound(subType))
+        case .audioUnitFailure(let status):
+            context.reportPrepareFailureOnce(.audioUnitFailure(status))
+        }
+    } catch {
+        context.reportPrepareFailureOnce(.unsupportedFormat)
+    }
     context.smartSpeed.reset()
+    context.lastReportedBoosted = false
     context.lastResetGeneration = context.effects.resetGeneration
     context.wasVoiceBoostEnabled = context.effects.voiceBoost
     context.wasSmartSpeedEnabled = context.effects.smartSpeed
@@ -198,10 +269,7 @@ private let tapPrepareCallback: MTAudioProcessingTapPrepareCallback = { tap, max
 private let tapUnprepareCallback: MTAudioProcessingTapUnprepareCallback = { tap in
     let storage = MTAudioProcessingTapGetStorage(tap)
     let context = Unmanaged<TapContext>.fromOpaque(storage).takeUnretainedValue()
-    context.isNonInterleavedFloat = false
-    context.sampleRate = 0
-    context.voiceBoost.tearDown()
-    context.smartSpeed.reset()
+    context.tearDownProcessing()
 }
 
 private let tapProcessCallback: MTAudioProcessingTapProcessCallback = {
@@ -236,17 +304,12 @@ private let tapProcessCallback: MTAudioProcessingTapProcessCallback = {
     }
     context.wasVoiceBoostEnabled = voiceBoostOn
 
-    let wasSmartSpeedBoosted = context.smartSpeed.isBoosted
     if isDiscontinuity || resetRequested || !smartSpeedOn || (smartSpeedOn && !context.wasSmartSpeedEnabled) {
         context.smartSpeed.reset()
-        if isDiscontinuity, !resetRequested, smartSpeedOn, wasSmartSpeedBoosted,
-           let handler = context.onSmartSpeedChange {
-            let generation = context.generation
-            let effects = context.effects
-            DispatchQueue.main.async {
-                guard effects.resetGeneration == resetGen else { return }
-                handler(generation, false)
-            }
+        if isDiscontinuity, !resetRequested, smartSpeedOn {
+            context.emitSmartSpeedTransition(isBoosted: false, expectedResetGeneration: resetGen)
+        } else {
+            context.lastReportedBoosted = false
         }
     }
     context.wasSmartSpeedEnabled = smartSpeedOn
@@ -254,17 +317,14 @@ private let tapProcessCallback: MTAudioProcessingTapProcessCallback = {
     // Measure Smart Speed RMS on raw decoded PCM frames before Voice Boost runs so Voice Boost
     // makeup gain does not shift silence detection thresholds.
     if smartSpeedOn, context.isNonInterleavedFloat, context.sampleRate > 0 {
-        if let isBoosted = context.smartSpeed.process(
+        if let isBoosted = context.smartSpeed.processTransition(
             bufferList: bufferListInOut,
             frameCount: UInt32(frames),
-            sampleRate: context.sampleRate
-        ), let handler = context.onSmartSpeedChange {
-            let generation = context.generation
-            let effects = context.effects
-            DispatchQueue.main.async {
-                guard effects.resetGeneration == resetGen else { return }
-                handler(generation, isBoosted)
-            }
+            sampleRate: context.sampleRate,
+            baseSpeed: context.effects.baseSpeed,
+            maxAllowedSpeed: context.effects.maxAllowedSpeed
+        ) {
+            context.emitSmartSpeedTransition(isBoosted: isBoosted, expectedResetGeneration: resetGen)
         }
     }
 

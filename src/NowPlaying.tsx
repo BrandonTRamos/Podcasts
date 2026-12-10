@@ -65,6 +65,24 @@ export function NowPlayingScreen({
     setChapterListOpen(false)
     chapterListButton.current?.focus()
   }
+  const audioEffects = [
+    {
+      id: 'voice-boost-hint',
+      name: 'Voice Boost',
+      hint: 'Clearer, steadier voices',
+      enabled: state.voiceBoost,
+      onChange: player.setVoiceBoost,
+    },
+    {
+      id: 'smart-speed-hint',
+      name: 'Smart Speed',
+      hint: 'Shortens silences automatically',
+      enabled: state.smartSpeed,
+      onChange: player.setSmartSpeed,
+    },
+  ]
+  const activeEffects = audioEffects.filter((effect) => effect.enabled).map((effect) => effect.name)
+  const hasActiveEffects = activeEffects.length > 0
   return (
     <main className="now-playing">
       <nav>
@@ -165,24 +183,16 @@ export function NowPlayingScreen({
       )}
       <div className="now-playing-extras">
         <div className={speedOpen ? 'speed speed-open' : 'speed'}>
-          {(() => {
-            const activeEffects = [state.voiceBoost && 'Voice Boost', state.smartSpeed && 'Smart Speed'].filter(
-              (name): name is string => Boolean(name),
-            )
-            const hasActiveEffects = activeEffects.length > 0
-            return (
-              <button
-                type="button"
-                className={hasActiveEffects ? 'speed-value speed-effects-active' : 'speed-value'}
-                onClick={() => setSpeedOpen((open) => !open)}
-                aria-expanded={speedOpen}
-                aria-controls="speed-controls"
-                aria-label={`Speed ${formatSpeed(state.speed)}${hasActiveEffects ? `, ${activeEffects.join(' and ')} on` : ''}. ${speedOpen ? 'Hide' : 'Change'} speed`}
-              >
-                {formatSpeed(state.speed)}
-              </button>
-            )
-          })()}
+          <button
+            type="button"
+            className={hasActiveEffects ? 'speed-value speed-effects-active' : 'speed-value'}
+            onClick={() => setSpeedOpen((open) => !open)}
+            aria-expanded={speedOpen}
+            aria-controls="speed-controls"
+            aria-label={`Speed ${formatSpeed(state.speed)}${hasActiveEffects ? `, ${activeEffects.join(' and ')} on` : ''}. ${speedOpen ? 'Hide' : 'Change'} speed`}
+          >
+            {formatSpeed(state.speed)}
+          </button>
           {speedOpen && (
             <div id="speed-controls" className="speed-controls">
               <div className="speed-slider-row">
@@ -208,40 +218,25 @@ export function NowPlayingScreen({
                 </button>
               </div>
               <div className="speed-effects">
-                <label className="speed-effect">
-                  <span className="speed-effect-copy">
-                    <span className="speed-effect-name">Voice Boost</span>
-                    <span id="voice-boost-hint" className="speed-effect-hint">
-                      Clearer, steadier voices
+                {audioEffects.map((effect) => (
+                  <label key={effect.id} className="speed-effect">
+                    <span className="speed-effect-copy">
+                      <span className="speed-effect-name">{effect.name}</span>
+                      <span id={effect.id} className="speed-effect-hint">
+                        {effect.hint}
+                      </span>
                     </span>
-                  </span>
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    className="switch"
-                    aria-label="Voice Boost"
-                    aria-describedby="voice-boost-hint"
-                    checked={state.voiceBoost}
-                    onChange={(e) => player.setVoiceBoost(e.target.checked)}
-                  />
-                </label>
-                <label className="speed-effect">
-                  <span className="speed-effect-copy">
-                    <span className="speed-effect-name">Smart Speed</span>
-                    <span id="smart-speed-hint" className="speed-effect-hint">
-                      Shortens silences automatically
-                    </span>
-                  </span>
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    className="switch"
-                    aria-label="Smart Speed"
-                    aria-describedby="smart-speed-hint"
-                    checked={state.smartSpeed}
-                    onChange={(e) => player.setSmartSpeed(e.target.checked)}
-                  />
-                </label>
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      className="switch"
+                      aria-label={effect.name}
+                      aria-describedby={effect.id}
+                      checked={effect.enabled}
+                      onChange={(e) => effect.onChange(e.target.checked)}
+                    />
+                  </label>
+                ))}
               </div>
             </div>
           )}

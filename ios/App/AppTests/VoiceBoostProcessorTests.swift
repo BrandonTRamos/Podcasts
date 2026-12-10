@@ -80,7 +80,7 @@ final class VoiceBoostProcessorTests: XCTestCase {
         let outputDb = db(rms(boosted[steadyStart...]))
         let gainDb = outputDb - inputDb
 
-        XCTAssertGreaterThan(gainDb, 3.0, "Quiet speech (-30 dBFS at 2 kHz) should gain at least +3 dB RMS; got \(gainDb) dB")
+        XCTAssertGreaterThan(gainDb, 4.5, "Quiet speech (-30 dBFS at 2 kHz) should receive full +5 dB net makeup plus presence lift; got \(gainDb) dB")
         XCTAssertTrue(boosted.allSatisfy { $0.isFinite && abs($0) <= 1.0 })
     }
 

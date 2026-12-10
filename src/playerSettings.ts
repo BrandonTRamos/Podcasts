@@ -77,40 +77,40 @@ export function storeSkip(skip: SkipSeconds) {
   }
 }
 
-const VOICE_BOOST_KEY = 'tincan.voiceBoost'
-
-/** Whether Voice Boost was last turned on on this device, defaulting to off. */
-export function storedVoiceBoost(): boolean {
+function storedFlag(key: string): boolean {
   try {
-    return localStorage.getItem(VOICE_BOOST_KEY) === 'true'
+    return localStorage.getItem(key) === 'true'
   } catch {
     return false
   }
 }
 
-export function storeVoiceBoost(enabled: boolean) {
+function storeFlag(key: string, enabled: boolean) {
   try {
-    localStorage.setItem(VOICE_BOOST_KEY, String(enabled))
+    localStorage.setItem(key, String(enabled))
   } catch {
     // Storage can be unavailable; the choice then lasts until the app closes.
   }
+}
+
+const VOICE_BOOST_KEY = 'tincan.voiceBoost'
+
+/** Whether Voice Boost was last turned on on this device, defaulting to off. */
+export function storedVoiceBoost(): boolean {
+  return storedFlag(VOICE_BOOST_KEY)
+}
+
+export function storeVoiceBoost(enabled: boolean) {
+  storeFlag(VOICE_BOOST_KEY, enabled)
 }
 
 const SMART_SPEED_KEY = 'tincan.smartSpeed'
 
 /** Whether Smart Speed was last turned on on this device, defaulting to off. */
 export function storedSmartSpeed(): boolean {
-  try {
-    return localStorage.getItem(SMART_SPEED_KEY) === 'true'
-  } catch {
-    return false
-  }
+  return storedFlag(SMART_SPEED_KEY)
 }
 
 export function storeSmartSpeed(enabled: boolean) {
-  try {
-    localStorage.setItem(SMART_SPEED_KEY, String(enabled))
-  } catch {
-    // Storage can be unavailable; the choice then lasts until the app closes.
-  }
+  storeFlag(SMART_SPEED_KEY, enabled)
 }

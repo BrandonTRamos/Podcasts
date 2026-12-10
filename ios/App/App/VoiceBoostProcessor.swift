@@ -12,7 +12,7 @@ import Foundation
 /// `process(bufferList:frameCount:enabled:)` runs in place on non-interleaved 32-bit
 /// float PCM with zero heap allocations, locks, or main-actor calls.
 final class VoiceBoostProcessor {
-    enum ProcessorError: Error {
+    enum ProcessorError: Error, Equatable, Sendable {
         case invalidFormat
         case componentNotFound(OSType)
         case audioUnitFailure(OSStatus)
@@ -31,7 +31,9 @@ final class VoiceBoostProcessor {
     private static let compressorExpansionRatio: AudioUnitParameterValue = 1.0
     private static let compressorAttackSeconds: AudioUnitParameterValue = 0.010
     private static let compressorReleaseSeconds: AudioUnitParameterValue = 0.150
-    private static let compressorMakeupGainDb: AudioUnitParameterValue = 5.0
+    /// +6.0 dB compressor makeup compensates for the -1.0 dB post-limiter ceiling trim (`outputTrimLinear`)
+    /// so quiet speech receives the spec's +5.0 dB net makeup gain while peaks stay capped at -1.0 dBFS.
+    private static let compressorMakeupGainDb: AudioUnitParameterValue = 6.0
 
     private static let limiterAttackSeconds: AudioUnitParameterValue = 0.007
     private static let limiterDecaySeconds: AudioUnitParameterValue = 0.050

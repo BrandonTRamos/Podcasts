@@ -17,12 +17,12 @@ private final class AtomicFlag: @unchecked Sendable {
 
 @MainActor
 private final class TransitionRecorder {
-    var events: [(generation: Int, isBoosted: Bool)] = []
+    var events: [SmartSpeedTransition] = []
     var allOnMainThread = true
 
-    func record(generation: Int, isBoosted: Bool) {
+    func record(_ transition: SmartSpeedTransition) {
         if !Thread.isMainThread { allOnMainThread = false }
-        events.append((generation, isBoosted))
+        events.append(transition)
     }
 }
 
@@ -101,7 +101,8 @@ final class AudioProcessingTapTests: XCTestCase {
         from url: URL,
         effects: AudioEffectsState,
         generation: Int = 0,
-        onSmartSpeedChange: (@Sendable (Int, Bool) -> Void)? = nil,
+        onSmartSpeedChange: (@Sendable (SmartSpeedTransition) -> Void)? = nil,
+        onPrepareFailure: (@Sendable (AudioProcessingTap.PrepareFailure) -> Void)? = nil,
         finalized: AtomicFlag
     ) async throws -> [Float] {
         let asset = AVURLAsset(url: url)
@@ -114,7 +115,8 @@ final class AudioProcessingTapTests: XCTestCase {
                 for: track,
                 effects: effects,
                 generation: generation,
-                onSmartSpeedChange: onSmartSpeedChange
+                onSmartSpeedChange: onSmartSpeedChange,
+                onPrepareFailure: onPrepareFailure
             ) {
                 finalized.set()
             }
@@ -163,11 +165,13 @@ final class AudioProcessingTapTests: XCTestCase {
         return 20.0 * log10(max(Double(rms), 1e-12))
     }
 
-    func testEffectsStateTracksAtomicFlagsAndResetGeneration() {
+    func testEffectsStateTracksAtomicFlagsSpeedBoundsAndResetGeneration() {
         let effects = AudioEffectsState()
         XCTAssertFalse(effects.voiceBoost)
         XCTAssertFalse(effects.smartSpeed)
         XCTAssertFalse(effects.hasAnyEffect)
+        XCTAssertEqual(effects.baseSpeed, 1.0, accuracy: 1e-5)
+        XCTAssertEqual(effects.maxAllowedSpeed, 3.0, accuracy: 1e-5)
 
         effects.voiceBoost = true
         XCTAssertTrue(effects.hasAnyEffect)
@@ -178,6 +182,18 @@ final class AudioProcessingTapTests: XCTestCase {
 
         effects.smartSpeed = false
         XCTAssertFalse(effects.hasAnyEffect)
+
+        effects.baseSpeed = 1.5
+        effects.maxAllowedSpeed = 2.0
+        XCTAssertEqual(effects.baseSpeed, 1.5, accuracy: 1e-5)
+        XCTAssertEqual(effects.maxAllowedSpeed, 2.0, accuracy: 1e-5)
+
+        // Non-finite or non-positive speed writes are ignored.
+        effects.baseSpeed = .nan
+        effects.baseSpeed = 0
+        effects.maxAllowedSpeed = -1
+        XCTAssertEqual(effects.baseSpeed, 1.5, accuracy: 1e-5)
+        XCTAssertEqual(effects.maxAllowedSpeed, 2.0, accuracy: 1e-5)
 
         let before = effects.resetGeneration
         effects.requestReset()
@@ -228,9 +244,11 @@ final class AudioProcessingTapTests: XCTestCase {
         let track = try XCTUnwrap(tracks.first)
         let finalized = AtomicFlag()
         try autoreleasepool {
-            let mix = try AudioProcessingTap.makeAudioMix(for: track, effects: effects) {
-                finalized.set()
-            }
+            let mix = try AudioProcessingTap.makeAudioMix(
+                for: track,
+                effects: effects,
+                onFinalize: { finalized.set() }
+            )
             XCTAssertEqual(mix.inputParameters.count, 1)
             XCTAssertNotNil(mix.inputParameters.first?.audioTapProcessor)
         }
@@ -272,9 +290,9 @@ final class AudioProcessingTapTests: XCTestCase {
             from: url,
             effects: smartSpeedEffects,
             generation: 42,
-            onSmartSpeedChange: { generation, isBoosted in
+            onSmartSpeedChange: { transition in
                 MainActor.assumeIsolated {
-                    recorder.record(generation: generation, isBoosted: isBoosted)
+                    recorder.record(transition)
                 }
             },
             finalized: smartSpeedFinalized
@@ -286,8 +304,15 @@ final class AudioProcessingTapTests: XCTestCase {
 
         let (allOnMainThread, events) = await MainActor.run { (recorder.allOnMainThread, recorder.events) }
         XCTAssertTrue(allOnMainThread, "Smart Speed transition callbacks must run on the main queue")
-        XCTAssertEqual(events.map(\.generation), [42, 42, 42, 42])
-        XCTAssertEqual(events.map(\.isBoosted), [true, false, true, false])
+        XCTAssertEqual(
+            events,
+            [
+                SmartSpeedTransition(generation: 42, isBoosted: true),
+                SmartSpeedTransition(generation: 42, isBoosted: false),
+                SmartSpeedTransition(generation: 42, isBoosted: true),
+                SmartSpeedTransition(generation: 42, isBoosted: false)
+            ]
+        )
     }
 
     func testTapEmitsNoSmartSpeedTransitionsWhenSmartSpeedIsDisabled() async throws {
@@ -304,9 +329,9 @@ final class AudioProcessingTapTests: XCTestCase {
             from: url,
             effects: effects,
             generation: 7,
-            onSmartSpeedChange: { generation, isBoosted in
+            onSmartSpeedChange: { transition in
                 MainActor.assumeIsolated {
-                    recorder.record(generation: generation, isBoosted: isBoosted)
+                    recorder.record(transition)
                 }
             },
             finalized: finalized
@@ -316,5 +341,39 @@ final class AudioProcessingTapTests: XCTestCase {
         let events = await MainActor.run { recorder.events }
         XCTAssertTrue(events.isEmpty, "Disabled Smart Speed must not emit transition callbacks")
         XCTAssertTrue(finalized.value)
+    }
+
+    func testTapEmitsNoSmartSpeedTransitionsWhenBaseSpeedMeetsOrExceedsCap() async throws {
+        let url = try writeSilenceAndSpeechCaf()
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        for (baseSpeed, maxAllowedSpeed) in [(Float(3.0), Float(3.0)), (Float(2.0), Float(2.0)), (Float(2.5), Float(2.0))] {
+            let recorder = await MainActor.run { TransitionRecorder() }
+            let finalized = AtomicFlag()
+            let effects = AudioEffectsState()
+            effects.smartSpeed = true
+            effects.baseSpeed = baseSpeed
+            effects.maxAllowedSpeed = maxAllowedSpeed
+
+            _ = try await readAudioSamples(
+                from: url,
+                effects: effects,
+                generation: 99,
+                onSmartSpeedChange: { transition in
+                    MainActor.assumeIsolated {
+                        recorder.record(transition)
+                    }
+                },
+                finalized: finalized
+            )
+            await drainMainQueue()
+
+            let events = await MainActor.run { recorder.events }
+            XCTAssertTrue(
+                events.isEmpty,
+                "Expected zero transitions when baseSpeed (\(baseSpeed)) >= maxAllowedSpeed (\(maxAllowedSpeed))"
+            )
+            XCTAssertTrue(finalized.value)
+        }
     }
 }
