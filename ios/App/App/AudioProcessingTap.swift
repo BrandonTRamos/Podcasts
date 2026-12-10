@@ -15,7 +15,6 @@ final class AudioEffectsState: @unchecked Sendable {
         set { voiceBoostFlag.store(newValue, ordering: .relaxed) }
     }
 
-    /// Placeholder flag ready for Ticket 02 (Smart Speed).
     var smartSpeed: Bool {
         get { smartSpeedFlag.load(ordering: .relaxed) }
         set { smartSpeedFlag.store(newValue, ordering: .relaxed) }
@@ -34,8 +33,8 @@ final class AudioEffectsState: @unchecked Sendable {
 }
 
 /// Builds an `AVAudioMix` backed by an `MTAudioProcessingTap` for an audio asset or track,
-/// with balanced `Unmanaged` context lifetime (`init` retains, `finalize` releases) and
-/// real-time-safe Voice Boost processing.
+/// with balanced `Unmanaged` context lifetime (`init` retains, `finalize` releases),
+/// real-time-safe Smart Speed silence detection, and Voice Boost processing.
 ///
 /// Compiles on both macOS (`AppTests`) and iOS (`App`) with zero UIKit, Capacitor,
 /// or `AVAudioSession` dependencies.
@@ -61,22 +60,37 @@ enum AudioProcessingTap {
     @concurrent static func makeAudioMix(
         for asset: AVAsset,
         effects: AudioEffectsState,
+        generation: Int = 0,
+        onSmartSpeedChange: (@Sendable (Int, Bool) -> Void)? = nil,
         onFinalize: (@Sendable () -> Void)? = nil
     ) async throws -> AVAudioMix {
         let tracks = try await asset.loadTracks(withMediaType: .audio)
         guard let track = tracks.first else {
             throw FailureReason.noAudioTrack
         }
-        return try makeAudioMix(for: track, effects: effects, onFinalize: onFinalize)
+        return try makeAudioMix(
+            for: track,
+            effects: effects,
+            generation: generation,
+            onSmartSpeedChange: onSmartSpeedChange,
+            onFinalize: onFinalize
+        )
     }
 
     /// Synchronously builds an `AVAudioMix` with an `MTAudioProcessingTap` attached to `track`.
     static func makeAudioMix(
         for track: AVAssetTrack,
         effects: AudioEffectsState,
+        generation: Int = 0,
+        onSmartSpeedChange: (@Sendable (Int, Bool) -> Void)? = nil,
         onFinalize: (@Sendable () -> Void)? = nil
     ) throws -> AVAudioMix {
-        let context = TapContext(effects: effects, onFinalize: onFinalize)
+        let context = TapContext(
+            effects: effects,
+            generation: generation,
+            onSmartSpeedChange: onSmartSpeedChange,
+            onFinalize: onFinalize
+        )
         var callbacks = MTAudioProcessingTapCallbacks(
             version: kMTAudioProcessingTapCallbacksVersion_0,
             clientInfo: Unmanaged.passUnretained(context).toOpaque(),
@@ -110,14 +124,27 @@ enum AudioProcessingTap {
 
 private final class TapContext {
     let effects: AudioEffectsState
+    let generation: Int
     let voiceBoost = VoiceBoostProcessor()
+    var smartSpeed = SmartSpeedController()
+    var sampleRate: Double = 0
+    var isNonInterleavedFloat = false
     var lastResetGeneration: UInt64
     var wasVoiceBoostEnabled = false
+    var wasSmartSpeedEnabled = false
+    let onSmartSpeedChange: (@Sendable (Int, Bool) -> Void)?
     let onFinalize: (@Sendable () -> Void)?
 
-    init(effects: AudioEffectsState, onFinalize: (@Sendable () -> Void)?) {
+    init(
+        effects: AudioEffectsState,
+        generation: Int,
+        onSmartSpeedChange: (@Sendable (Int, Bool) -> Void)?,
+        onFinalize: (@Sendable () -> Void)?
+    ) {
         self.effects = effects
+        self.generation = generation
         self.lastResetGeneration = effects.resetGeneration
+        self.onSmartSpeedChange = onSmartSpeedChange
         self.onFinalize = onFinalize
     }
 
@@ -147,23 +174,34 @@ private let tapPrepareCallback: MTAudioProcessingTapPrepareCallback = { tap, max
         (format.mFormatFlags & kAudioFormatFlagIsFloat) != 0 &&
         (format.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0 &&
         format.mBitsPerChannel == 32
-    guard isNonInterleavedFloat, maxFrames > 0, format.mChannelsPerFrame > 0 else {
+    guard isNonInterleavedFloat, maxFrames > 0, format.mChannelsPerFrame > 0,
+          format.mSampleRate.isFinite, format.mSampleRate > 0 else {
+        context.isNonInterleavedFloat = false
+        context.sampleRate = 0
         context.voiceBoost.tearDown()
+        context.smartSpeed.reset()
         return
     }
+    context.isNonInterleavedFloat = true
+    context.sampleRate = format.mSampleRate
     try? context.voiceBoost.prepare(
         sampleRate: format.mSampleRate,
         channelCount: format.mChannelsPerFrame,
         maxFrames: UInt32(maxFrames)
     )
+    context.smartSpeed.reset()
     context.lastResetGeneration = context.effects.resetGeneration
     context.wasVoiceBoostEnabled = context.effects.voiceBoost
+    context.wasSmartSpeedEnabled = context.effects.smartSpeed
 }
 
 private let tapUnprepareCallback: MTAudioProcessingTapUnprepareCallback = { tap in
     let storage = MTAudioProcessingTapGetStorage(tap)
     let context = Unmanaged<TapContext>.fromOpaque(storage).takeUnretainedValue()
+    context.isNonInterleavedFloat = false
+    context.sampleRate = 0
     context.voiceBoost.tearDown()
+    context.smartSpeed.reset()
 }
 
 private let tapProcessCallback: MTAudioProcessingTapProcessCallback = {
@@ -185,13 +223,50 @@ private let tapProcessCallback: MTAudioProcessingTapProcessCallback = {
     let context = Unmanaged<TapContext>.fromOpaque(storage).takeUnretainedValue()
 
     let voiceBoostOn = context.effects.voiceBoost
+    let smartSpeedOn = context.effects.smartSpeed
     let resetGen = context.effects.resetGeneration
     let isDiscontinuity = ((flags | flagsOut.pointee) & kMTAudioProcessingTapFlag_StartOfStream) != 0
-    if isDiscontinuity || resetGen != context.lastResetGeneration || (voiceBoostOn && !context.wasVoiceBoostEnabled) {
+    let resetRequested = resetGen != context.lastResetGeneration
+    if resetRequested {
         context.lastResetGeneration = resetGen
+    }
+
+    if isDiscontinuity || resetRequested || (voiceBoostOn && !context.wasVoiceBoostEnabled) {
         context.voiceBoost.reset()
     }
     context.wasVoiceBoostEnabled = voiceBoostOn
+
+    let wasSmartSpeedBoosted = context.smartSpeed.isBoosted
+    if isDiscontinuity || resetRequested || !smartSpeedOn || (smartSpeedOn && !context.wasSmartSpeedEnabled) {
+        context.smartSpeed.reset()
+        if isDiscontinuity, !resetRequested, smartSpeedOn, wasSmartSpeedBoosted,
+           let handler = context.onSmartSpeedChange {
+            let generation = context.generation
+            let effects = context.effects
+            DispatchQueue.main.async {
+                guard effects.resetGeneration == resetGen else { return }
+                handler(generation, false)
+            }
+        }
+    }
+    context.wasSmartSpeedEnabled = smartSpeedOn
+
+    // Measure Smart Speed RMS on raw decoded PCM frames before Voice Boost runs so Voice Boost
+    // makeup gain does not shift silence detection thresholds.
+    if smartSpeedOn, context.isNonInterleavedFloat, context.sampleRate > 0 {
+        if let isBoosted = context.smartSpeed.process(
+            bufferList: bufferListInOut,
+            frameCount: UInt32(frames),
+            sampleRate: context.sampleRate
+        ), let handler = context.onSmartSpeedChange {
+            let generation = context.generation
+            let effects = context.effects
+            DispatchQueue.main.async {
+                guard effects.resetGeneration == resetGen else { return }
+                handler(generation, isBoosted)
+            }
+        }
+    }
 
     if voiceBoostOn {
         context.voiceBoost.process(

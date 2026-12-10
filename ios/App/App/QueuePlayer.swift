@@ -160,9 +160,12 @@ final class QueuePlayer {
     /// How many episodes have been loaded, for each to have a number of its own.
     private var loads = 0
     /// Monotonic token incremented whenever `loaded?.file` is assigned, replaced, or cleared, so async
-    /// `AVAudioMix` attachment never applies stale results across episode switches, download swaps, or retries.
+    /// `AVAudioMix` attachment and Smart Speed callbacks never apply stale results across episode switches,
+    /// download swaps, or retries.
     private var fileGeneration = 0
     private let audioEffects = AudioEffectsState()
+    /// Whether Smart Speed is currently boosting `player.rate` above the listener's base `speed`.
+    private var isSmartSpeedBoosted = false
     private var queue = UpcomingQueue<Item>()
     /// How many finished and taken episodes have been stored since the app started, for JavaScript to tell that there
     /// is a new one.
@@ -259,7 +262,7 @@ final class QueuePlayer {
         log.loaded(item.id, at: now)
         loads += 1
         fileGeneration += 1
-        audioEffects.requestReset()
+        resetSmartSpeed(restoreRate: false)
         loaded = Loaded(
             item: item, number: loads, since: now, source: EpisodeSource(stream: item.url),
             place: Place(at: position.isFinite ? max(position, 0) : 0)
@@ -334,6 +337,7 @@ final class QueuePlayer {
     /// started it again.
     private func halt(by what: StaticString, at: Date = Date()) {
         cancelRetry()
+        resetSmartSpeed(restoreRate: false)
         // Known to have been stopped, so a failure just after it is not one while it played.
         loaded?.pausedItself = nil
         // By the rate too, in case the player has started by itself.
@@ -388,6 +392,8 @@ final class QueuePlayer {
         guard wanted.isFinite else { return }
         speed = min(max(wanted, Self.speeds.lowerBound), Self.speeds.upperBound)
         player.defaultRate = speed
+        isSmartSpeedBoosted = false
+        audioEffects.requestReset()
         // Giving a paused player a rate would play it.
         if loaded?.isTold == true, player.rate != 0 { player.rate = speed }
         changed()
@@ -401,20 +407,25 @@ final class QueuePlayer {
     }
 
     func setAudioEffects(voiceBoost: Bool, smartSpeed: Bool) {
-        let changedFlags = audioEffects.voiceBoost != voiceBoost || audioEffects.smartSpeed != smartSpeed
+        let wasSmartSpeed = audioEffects.smartSpeed
+        let changedFlags = audioEffects.voiceBoost != voiceBoost || wasSmartSpeed != smartSpeed
         audioEffects.voiceBoost = voiceBoost
         audioEffects.smartSpeed = smartSpeed
         if changedFlags {
             record("audio effects", ["voiceBoost": .flag(voiceBoost), "smartSpeed": .flag(smartSpeed)])
+        }
+        if !smartSpeed && (wasSmartSpeed || isSmartSpeedBoosted) {
+            resetSmartSpeed()
         }
         if audioEffects.hasAnyEffect {
             if let file = loaded?.file, file.status == .readyToPlay {
                 attachAudioMixIfNeeded(to: file)
             }
         } else {
+            fileGeneration += 1
             loaded?.file?.audioMix = nil
             loaded?.audioMixRequestedForGeneration = nil
-            audioEffects.requestReset()
+            resetSmartSpeed()
         }
     }
 
@@ -620,7 +631,7 @@ final class QueuePlayer {
         fileObservations = fetched.observations
         let isAtStart = position == 0 && fetched.position == 0
         fileGeneration += 1
-        audioEffects.requestReset()
+        resetSmartSpeed(restoreRate: false)
         loaded?.source = fetched.source
         loaded?.file = fetched.file
         loaded?.audioMixRequestedForGeneration = nil
@@ -695,7 +706,7 @@ final class QueuePlayer {
         // At the start, there is nowhere to move to first.
         let isInPlace = position == 0
         fileGeneration += 1
-        audioEffects.requestReset()
+        resetSmartSpeed(restoreRate: false)
         loaded?.file = file
         loaded?.audioMixRequestedForGeneration = nil
         loaded?.isInPlace = isInPlace
@@ -727,7 +738,7 @@ final class QueuePlayer {
         fileObservations = []
         ahead = nil
         fileGeneration += 1
-        audioEffects.requestReset()
+        resetSmartSpeed(restoreRate: false)
         loaded?.place.lostFile()
         loaded?.isTold = false
         loaded?.wasMovedAhead = false
@@ -741,6 +752,7 @@ final class QueuePlayer {
 
     /// Stops the player where it is, keeping the file.
     private func stopFile() {
+        resetSmartSpeed(restoreRate: false)
         // First, so that the player pausing is known to have been asked for.
         loaded?.isTold = false
         player.pause()
@@ -757,6 +769,7 @@ final class QueuePlayer {
             outputLost(at: Date())
             return
         }
+        isSmartSpeedBoosted = false
         self.loaded?.isTold = true
         player.defaultRate = speed
         player.play()
@@ -768,7 +781,7 @@ final class QueuePlayer {
     /// say when it has, may end the app (docs/iphone/native-audio.md).
     private func move(to seconds: Double, fit: Place.Fit = .unknown) {
         loaded?.isAtEnd = false
-        audioEffects.requestReset()
+        resetSmartSpeed()
         guard let move = loaded?.place.move(to: seconds, fit: fit) else { return }
         guard let file = loaded?.file, file.status == .readyToPlay else {
             // Whatever it was about to play is not from here.
@@ -894,14 +907,62 @@ final class QueuePlayer {
         loaded?.audioMixRequestedForGeneration = generation
         let asset = file.asset
         let effects = audioEffects
+        let onSmartSpeedChange: @Sendable (Int, Bool) -> Void = { [weak self] callbackGeneration, isBoosted in
+            MainActor.assumeIsolated {
+                self?.smartSpeedChanged(generation: callbackGeneration, isBoosted: isBoosted)
+            }
+        }
         Task { [weak self] in
             let result: Result<AVAudioMix, Error>
             do {
-                result = .success(try await AudioProcessingTap.makeAudioMix(for: asset, effects: effects))
+                result = .success(try await AudioProcessingTap.makeAudioMix(
+                    for: asset,
+                    effects: effects,
+                    generation: generation,
+                    onSmartSpeedChange: onSmartSpeedChange
+                ))
             } catch {
                 result = .failure(error)
             }
             self?.audioMixBuilt(result, for: file, generation: generation, from: from)
+        }
+    }
+
+    /// Clears any active Smart Speed boost and asks the audio processing tap to reset its DSP/silence state.
+    /// When `restoreRate` is true and playback is active, returns `player.rate` immediately to the base `speed`.
+    private func resetSmartSpeed(restoreRate: Bool = true) {
+        let wasBoosted = isSmartSpeedBoosted
+        isSmartSpeedBoosted = false
+        audioEffects.requestReset()
+        if restoreRate, wasBoosted, loaded?.isTold == true, player.rate != 0 {
+            player.rate = speed
+        }
+    }
+
+    /// Applies a Smart Speed silence/speech transition dispatched from the audio tap on the main queue.
+    /// Never sets a non-zero rate on a paused, stopped, seeking, or interrupted player, and never mutates
+    /// the listener's base `speed` or `player.defaultRate`.
+    private func smartSpeedChanged(generation: Int, isBoosted: Bool) {
+        guard generation == fileGeneration,
+              audioEffects.smartSpeed,
+              let loaded,
+              let file = loaded.file,
+              player.currentItem === file,
+              loaded.isWanted,
+              loaded.isTold,
+              status == .playing,
+              player.rate != 0,
+              !loaded.place.isMoving,
+              !interruptions.isWaiting else { return }
+
+        isSmartSpeedBoosted = isBoosted
+        let desiredRate = SmartSpeedController.effectiveRate(
+            baseSpeed: speed,
+            isBoosted: isBoosted,
+            canPlayFastForward: file.canPlayFastForward
+        )
+        if player.rate != desiredRate {
+            player.rate = desiredRate
         }
     }
 
@@ -1484,7 +1545,7 @@ final class QueuePlayer {
         return NowPlaying(
             title: loaded.item.title, podcast: loaded.item.podcast, position: position,
             fileDuration: loaded.duration, feedDuration: loaded.item.duration, speed: Double(speed),
-            rate: status == .playing ? Double(player.rate) : 0
+            rate: status == .playing ? Double(speed) : 0
         )
     }
 

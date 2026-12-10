@@ -95,3 +95,22 @@ export function storeVoiceBoost(enabled: boolean) {
     // Storage can be unavailable; the choice then lasts until the app closes.
   }
 }
+
+const SMART_SPEED_KEY = 'tincan.smartSpeed'
+
+/** Whether Smart Speed was last turned on on this device, defaulting to off. */
+export function storedSmartSpeed(): boolean {
+  try {
+    return localStorage.getItem(SMART_SPEED_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
+
+export function storeSmartSpeed(enabled: boolean) {
+  try {
+    localStorage.setItem(SMART_SPEED_KEY, String(enabled))
+  } catch {
+    // Storage can be unavailable; the choice then lasts until the app closes.
+  }
+}
