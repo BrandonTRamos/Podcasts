@@ -9,9 +9,10 @@ import Foundation
 struct SmartSpeedTransition: Equatable, Sendable {
     let generation: Int
     let isBoosted: Bool
-    /// Seconds on the item's timeline at which the transition takes effect: the end of the buffer that
-    /// completed the silence debounce when entering boost, or the start of the buffer in which speech
-    /// returned when leaving it. `nil` means the time is unknown and the transition applies at once.
+    /// Seconds on the item's timeline at which the transition takes effect: `silenceDebounceSeconds` into
+    /// a silence confirmed long enough (`silenceConfirmSeconds`) when entering boost, or the start of the
+    /// buffer in which speech returned when leaving it. `nil` means the time is unknown and the transition
+    /// applies at once.
     let mediaTime: Double?
 
     init(generation: Int, isBoosted: Bool, mediaTime: Double? = nil) {
@@ -31,19 +32,28 @@ struct SmartSpeedController {
     static let silenceThresholdDb: Double = -40.0
     /// Speech exit threshold in dBFS (strictly above this snaps immediately back to base speed).
     static let speechThresholdDb: Double = -35.0
-    /// Sustained silence duration required before entering boost (220 ms).
+    /// How far into a silence a boost starts (220 ms). The silence must last `silenceConfirmSeconds` to be boosted.
     static let silenceDebounceSeconds: Double = 0.220
     /// Re-entry cooldown enforced after speech returns (150 ms) to suppress chatter on breathy speech.
     static let cooldownSeconds: Double = 0.150
     /// Boost multiplier applied to the listener's base speed during sustained silence.
     static let boostMultiplier: Float = 1.8
-    /// Maximum playback speed when the item supports fast-forward (`canPlayFastForward == true`).
-    static let standardMaxSpeed: Float = 3.0
-    /// Maximum playback speed when the item does not support fast-forward (`canPlayFastForward == false`).
-    static let restrictedMaxSpeed: Float = 2.0
+    /// The highest boosted rate, whatever the item's `canPlayFastForward` says: Apple promises 1x to 2x for every
+    /// item (`docs/iphone/native-audio.md`, "Speed"), and going above it on each silence may cost more.
+    static let maxBoostedSpeed: Float = 2.0
+    /// A boost that raises the rate by less than this ratio is not worth two rate changes.
+    static let minimumBoostRatio: Float = 1.25
+    /// Real seconds before speech that a boost is left, so the rate change, and any gap it causes, falls in the
+    /// silence. The main-queue hop and the rate change itself take time.
+    static let unboostLeadWallSeconds: Double = 0.15
+    /// The shortest boost, in real seconds, worth two rate changes.
+    static let minimumBoostWallSeconds: Double = 0.15
 
     /// Tolerance to prevent IEEE-754 addition drift from missing exact boundary durations (e.g. `11 * 0.020`).
     private static let timeEpsilon: Double = 1e-9
+    /// Tolerance so that a ratio of exactly `minimumBoostRatio` counts, as `Float` rounding makes 2.0 / 1.6
+    /// come out a little under 1.25.
+    private static let ratioEpsilon: Float = 1e-4
 
     /// Whether Smart Speed is currently boosting through sustained silence.
     private(set) var isBoosted = false
@@ -52,35 +62,43 @@ struct SmartSpeedController {
 
     init() {}
 
-    /// Maximum allowed playback speed for an item based on its AVFoundation fast-forward capability.
-    static func maxAllowedSpeed(canPlayFastForward: Bool) -> Float {
-        canPlayFastForward ? standardMaxSpeed : restrictedMaxSpeed
+    /// The boosted rate for `baseSpeed`: `baseSpeed * boostMultiplier`, at most `maxBoostedSpeed`. Returns
+    /// `baseSpeed` unchanged when that is not at least `minimumBoostRatio` times it, as no boost is then made.
+    static func boostedRate(baseSpeed: Float) -> Float {
+        guard baseSpeed.isFinite, baseSpeed > 0 else { return baseSpeed }
+        let boosted = min(baseSpeed * boostMultiplier, maxBoostedSpeed)
+        guard boosted / baseSpeed + ratioEpsilon >= minimumBoostRatio else { return baseSpeed }
+        return boosted
     }
 
-    /// Computes the boosted rate for `baseSpeed`, clamped to `maxAllowedSpeed`.
-    /// If `baseSpeed` is already at or above `maxAllowedSpeed`, returns `baseSpeed` unchanged.
-    static func boostedRate(baseSpeed: Float, maxAllowedSpeed: Float) -> Float {
-        guard baseSpeed.isFinite, baseSpeed > 0, maxAllowedSpeed.isFinite, maxAllowedSpeed > 0 else {
-            return baseSpeed
-        }
-        guard baseSpeed < maxAllowedSpeed else {
-            return baseSpeed
-        }
-        return min(baseSpeed * boostMultiplier, maxAllowedSpeed)
+    /// Computes the desired playback rate given `baseSpeed` and whether boost is active.
+    static func effectiveRate(baseSpeed: Float, isBoosted: Bool) -> Float {
+        isBoosted ? boostedRate(baseSpeed: baseSpeed) : baseSpeed
     }
 
-    /// Computes the desired playback rate given `baseSpeed`, whether boost is active, and `maxAllowedSpeed`.
-    static func effectiveRate(baseSpeed: Float, isBoosted: Bool, maxAllowedSpeed: Float) -> Float {
-        isBoosted ? boostedRate(baseSpeed: baseSpeed, maxAllowedSpeed: maxAllowedSpeed) : baseSpeed
+    /// How early "leave boost" is due, in seconds of media: `unboostLeadWallSeconds` played at the boosted rate.
+    static func unboostLeadSeconds(baseSpeed: Float) -> Double {
+        unboostLeadWallSeconds * Double(boostedRate(baseSpeed: baseSpeed))
     }
 
-    /// Computes the desired playback rate given `baseSpeed`, whether boost is active, and `canPlayFastForward`.
-    static func effectiveRate(baseSpeed: Float, isBoosted: Bool, canPlayFastForward: Bool) -> Float {
-        effectiveRate(
-            baseSpeed: baseSpeed,
-            isBoosted: isBoosted,
-            maxAllowedSpeed: maxAllowedSpeed(canPlayFastForward: canPlayFastForward)
-        )
+    /// The shortest boost, in seconds of media: `minimumBoostWallSeconds` played at the boosted rate.
+    static func minimumBoostSpanSeconds(baseSpeed: Float) -> Double {
+        minimumBoostWallSeconds * Double(boostedRate(baseSpeed: baseSpeed))
+    }
+
+    /// Continuous silence needed before entering boost, in seconds of media. The boost starts `silenceDebounceSeconds`
+    /// into the silence, and is left `unboostLeadSeconds` before it ends, so a silence this long boosts for at least
+    /// `minimumBoostSpanSeconds`. 0.82 s at 2x.
+    static func silenceConfirmSeconds(baseSpeed: Float) -> Double {
+        silenceDebounceSeconds
+            + unboostLeadSeconds(baseSpeed: baseSpeed)
+            + minimumBoostSpanSeconds(baseSpeed: baseSpeed)
+    }
+
+    /// How long before the end of the last buffer processed a boost just entered takes effect: `silenceDebounceSeconds`
+    /// into the silence. The tap reads ahead of the playhead, so the boost can still start there.
+    var boostBackdateSeconds: Double {
+        max(0, silenceDuration - Self.silenceDebounceSeconds)
     }
 
     /// Computes RMS amplitude in dBFS for a contiguous float sample buffer via `vDSP` with zero allocations.
@@ -125,8 +143,9 @@ struct SmartSpeedController {
     }
 
     /// Advances the silence/speech state machine by one audio buffer of `duration` seconds at `dbfs`.
+    /// Enters boost only after `silenceConfirmSeconds(baseSpeed:)` of continuous silence.
     /// Returns the new `isBoosted` state ONLY when it transitions; returns `nil` when unchanged.
-    mutating func process(dbfs: Double, duration: Double) -> Bool? {
+    mutating func process(dbfs: Double, duration: Double, baseSpeed: Float) -> Bool? {
         guard duration.isFinite, duration > 0 else { return nil }
 
         let isSpeech = dbfs.isNaN || dbfs > Self.speechThresholdDb
@@ -155,7 +174,7 @@ struct SmartSpeedController {
                 cooldownRemaining = 0
             }
             silenceDuration += effectiveSilence
-            if silenceDuration + Self.timeEpsilon >= Self.silenceDebounceSeconds {
+            if silenceDuration + Self.timeEpsilon >= Self.silenceConfirmSeconds(baseSpeed: baseSpeed) {
                 isBoosted = true
                 return true
             }
@@ -176,70 +195,43 @@ struct SmartSpeedController {
     mutating func process(
         bufferList: UnsafeMutablePointer<AudioBufferList>,
         frameCount: UInt32,
-        sampleRate: Double
+        sampleRate: Double,
+        baseSpeed: Float
     ) -> Bool? {
         guard frameCount > 0, sampleRate.isFinite, sampleRate > 0 else { return nil }
         let dbfs = Self.rmsDb(bufferList: bufferList, frameCount: frameCount)
         let duration = Double(frameCount) / sampleRate
-        return process(dbfs: dbfs, duration: duration)
+        return process(dbfs: dbfs, duration: duration, baseSpeed: baseSpeed)
     }
 
     /// Advances the state machine and returns the new `isBoosted` state ONLY when the desired
     /// effective playback rate actually changes; returns `nil` when unchanged (including when
-    /// `baseSpeed >= maxAllowedSpeed`).
-    mutating func processTransition(
-        dbfs: Double,
-        duration: Double,
-        baseSpeed: Float,
-        maxAllowedSpeed: Float
-    ) -> Bool? {
-        let previousRate = targetRate(baseSpeed: baseSpeed, maxAllowedSpeed: maxAllowedSpeed)
-        guard let nextBoosted = process(dbfs: dbfs, duration: duration) else { return nil }
-        let nextRate = targetRate(baseSpeed: baseSpeed, maxAllowedSpeed: maxAllowedSpeed)
+    /// no boost is worth making at `baseSpeed`).
+    mutating func processTransition(dbfs: Double, duration: Double, baseSpeed: Float) -> Bool? {
+        let previousRate = targetRate(baseSpeed: baseSpeed)
+        guard let nextBoosted = process(dbfs: dbfs, duration: duration, baseSpeed: baseSpeed) else { return nil }
+        let nextRate = targetRate(baseSpeed: baseSpeed)
         return nextRate != previousRate ? nextBoosted : nil
     }
 
     /// Measures RMS amplitude of `bufferList` via `vDSP`, advances the silence/speech state machine,
     /// and returns the new `isBoosted` state ONLY when the desired effective playback rate actually changes.
-    /// Returns `nil` when unchanged, including when `baseSpeed >= maxAllowedSpeed`.
+    /// Returns `nil` when unchanged, including when no boost is worth making at `baseSpeed`.
     mutating func processTransition(
         bufferList: UnsafeMutablePointer<AudioBufferList>,
         frameCount: UInt32,
         sampleRate: Double,
-        baseSpeed: Float,
-        maxAllowedSpeed: Float
+        baseSpeed: Float
     ) -> Bool? {
         guard frameCount > 0, sampleRate.isFinite, sampleRate > 0 else { return nil }
         let dbfs = Self.rmsDb(bufferList: bufferList, frameCount: frameCount)
         let duration = Double(frameCount) / sampleRate
-        return processTransition(
-            dbfs: dbfs,
-            duration: duration,
-            baseSpeed: baseSpeed,
-            maxAllowedSpeed: maxAllowedSpeed
-        )
+        return processTransition(dbfs: dbfs, duration: duration, baseSpeed: baseSpeed)
     }
 
-    /// Advances the state machine and returns the new effective playback rate ONLY when the desired
-    /// effective rate actually changes; returns `nil` if unchanged (including when `baseSpeed >= maxAllowedSpeed`).
-    mutating func process(
-        dbfs: Double,
-        duration: Double,
-        baseSpeed: Float,
-        maxAllowedSpeed: Float
-    ) -> Float? {
-        guard processTransition(
-            dbfs: dbfs,
-            duration: duration,
-            baseSpeed: baseSpeed,
-            maxAllowedSpeed: maxAllowedSpeed
-        ) != nil else { return nil }
-        return targetRate(baseSpeed: baseSpeed, maxAllowedSpeed: maxAllowedSpeed)
-    }
-
-    /// Returns the current target playback rate for `baseSpeed` and `maxAllowedSpeed`.
-    func targetRate(baseSpeed: Float, maxAllowedSpeed: Float) -> Float {
-        Self.effectiveRate(baseSpeed: baseSpeed, isBoosted: isBoosted, maxAllowedSpeed: maxAllowedSpeed)
+    /// Returns the current target playback rate for `baseSpeed`.
+    func targetRate(baseSpeed: Float) -> Float {
+        Self.effectiveRate(baseSpeed: baseSpeed, isBoosted: isBoosted)
     }
 
     /// Immediately clears boosted state, silence debounce accumulator, and post-speech cooldown.
@@ -249,12 +241,14 @@ struct SmartSpeedController {
         cooldownRemaining = 0
     }
 
-    /// Clears the silence debounce accumulator and post-speech cooldown but keeps `isBoosted`.
+    /// Takes `isBoosted` as given, and clears the silence debounce accumulator and post-speech cooldown.
     ///
     /// Used on an audio discontinuity (`kMTAudioProcessingTapFlag_StartOfStream`), such as the one a
-    /// `player.rate` change causes: the tap re-reads from the playhead, and if that is still silence the
-    /// boost holds, while speech there ends it through the normal state machine.
-    mutating func resetDebounce() {
+    /// `player.rate` change causes, and when the tap is prepared again. The tap then reads again from the
+    /// playhead, where the state it had read ahead to need not hold: the player's own state does. Silence
+    /// there keeps a boost, and speech there ends it through the normal state machine.
+    mutating func adopt(isBoosted: Bool) {
+        self.isBoosted = isBoosted
         silenceDuration = 0
         cooldownRemaining = 0
     }
@@ -265,6 +259,10 @@ struct SmartSpeedController {
 ///
 /// Compiles on both macOS (`AppTests`) and iOS (`App`) so every guard branch is unit tested.
 enum SmartSpeedRatePolicy {
+    /// Seconds of a stream that must be loaded past the playhead before a boost. A higher rate on a stream with
+    /// little loaded can make the player wait for more, which is heard as the audio cutting out.
+    static let minimumBufferedSeconds: Double = 10
+
     /// Snapshot of `QueuePlayer`'s state needed to decide whether and how to apply a Smart Speed transition.
     struct Context: Equatable, Sendable {
         let currentGeneration: Int
@@ -275,9 +273,21 @@ enum SmartSpeedRatePolicy {
         let status: PlaybackStatus
         let currentRate: Float
         let baseSpeed: Float
-        let canPlayFastForward: Bool
+        /// How far past the playhead the tap has analysed, in seconds; not a number if unknown.
+        let lookAheadSeconds: Double
+        /// How much is loaded past the playhead, in seconds: `infinity` for a stored copy.
+        let bufferedSeconds: Double
         let isMoving: Bool
         let isInterrupted: Bool
+    }
+
+    /// Why an "enter boost" that could otherwise be applied was not, for the log (`SmartSpeedStats`).
+    enum Refusal: Equatable, Sendable {
+        /// The tap had not analysed far enough past the playhead (the un-boost lead plus the shortest boost) for the
+        /// boost to last the shortest span and still be left in time.
+        case lookAhead
+        /// A stream had less than `minimumBufferedSeconds` loaded.
+        case buffer
     }
 
     /// Result of evaluating a `SmartSpeedTransition` against the current playback state.
@@ -286,13 +296,23 @@ enum SmartSpeedRatePolicy {
         let nextBoosted: Bool?
         /// Rate to assign to `player.rate` (`nil` leaves `player.rate` untouched).
         let rateToApply: Float?
+        /// Set when a boost was refused for look-ahead or buffer only.
+        let refused: Refusal?
+
+        init(nextBoosted: Bool?, rateToApply: Float?, refused: Refusal? = nil) {
+            self.nextBoosted = nextBoosted
+            self.rateToApply = rateToApply
+            self.refused = refused
+        }
     }
 
     /// Evaluates a Smart Speed transition dispatched from `AudioProcessingTap`.
     ///
     /// - Entering boost (`isBoosted == true`) applies only during active, uninterrupted, non-seeking
     ///   playback (`smartSpeedEnabled && isWanted && isTold && status == .playing && currentRate != 0
-    ///   && !isMoving && !isInterrupted`) and only when `boostedRate > baseSpeed`.
+    ///   && !isMoving && !isInterrupted`), only when `boostedRate > baseSpeed`, only when the tap has
+    ///   analysed at least the un-boost lead plus the shortest boost past the playhead, and only when at least
+    ///   `minimumBufferedSeconds` are loaded.
     /// - Leaving boost (`isBoosted == false`, speech snap-back) always clears `isSmartSpeedBoosted`
     ///   for a matching generation and restores `baseSpeed` whenever `isTold && currentRate != 0
     ///   && !isInterrupted` (even if `status` was momentarily `.waiting`), never setting a non-zero
@@ -312,13 +332,21 @@ enum SmartSpeedRatePolicy {
                   !context.isInterrupted else {
                 return Decision(nextBoosted: nil, rateToApply: nil)
             }
-            let boostedRate = SmartSpeedController.effectiveRate(
-                baseSpeed: context.baseSpeed,
-                isBoosted: true,
-                canPlayFastForward: context.canPlayFastForward
-            )
+            let boostedRate = SmartSpeedController.boostedRate(baseSpeed: context.baseSpeed)
             guard boostedRate > context.baseSpeed else {
                 return Decision(nextBoosted: nil, rateToApply: nil)
+            }
+            // Applied late, at once as reported, an "enter" is known silent only up to how far the tap has analysed.
+            // That must be past the playhead by the lead plus the shortest boost, for the boost to last that long
+            // and still be left before the speech. One applied on time is covered by the tap's confirm time, and
+            // the tap is then at least that far ahead anyway.
+            let needed = SmartSpeedController.unboostLeadSeconds(baseSpeed: context.baseSpeed)
+                + SmartSpeedController.minimumBoostSpanSeconds(baseSpeed: context.baseSpeed)
+            guard context.lookAheadSeconds >= needed else {
+                return Decision(nextBoosted: nil, rateToApply: nil, refused: .lookAhead)
+            }
+            guard context.bufferedSeconds >= minimumBufferedSeconds else {
+                return Decision(nextBoosted: nil, rateToApply: nil, refused: .buffer)
             }
             let rateToApply = context.currentRate != boostedRate ? boostedRate : nil
             return Decision(nextBoosted: true, rateToApply: rateToApply)

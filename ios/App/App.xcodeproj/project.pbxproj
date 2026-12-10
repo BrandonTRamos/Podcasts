@@ -105,6 +105,9 @@
 		C260383FD289305382DF012A /* SmartSpeedSchedule.swift in Sources */ = {isa = PBXBuildFile; fileRef = A213109AA19D72487B798357 /* SmartSpeedSchedule.swift */; };
 		42249C82E7A55DF0B4EA1A92 /* SmartSpeedSchedule.swift in Sources */ = {isa = PBXBuildFile; fileRef = A213109AA19D72487B798357 /* SmartSpeedSchedule.swift */; };
 		B0350B61A731EED36D94A91D /* SmartSpeedScheduleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1CBC68DA6BF59ECB9E8882D /* SmartSpeedScheduleTests.swift */; };
+		C79D0B70490CDD861D580EF4 /* SmartSpeedStats.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6E2018E98A95FADAA01D0F5 /* SmartSpeedStats.swift */; };
+		0102BE254A9F54607CE97336 /* SmartSpeedStats.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6E2018E98A95FADAA01D0F5 /* SmartSpeedStats.swift */; };
+		1D02A0419D18925BA9C0AA9B /* SmartSpeedStatsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60BB0F7ACDCCC9C05215DF1D /* SmartSpeedStatsTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -183,6 +186,8 @@
 		9C4D1E82B5F74A60D3C5E7F4 /* SmartSpeedControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartSpeedControllerTests.swift; sourceTree = "<group>"; };
 		A213109AA19D72487B798357 /* SmartSpeedSchedule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartSpeedSchedule.swift; sourceTree = "<group>"; };
 		B1CBC68DA6BF59ECB9E8882D /* SmartSpeedScheduleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartSpeedScheduleTests.swift; sourceTree = "<group>"; };
+		E6E2018E98A95FADAA01D0F5 /* SmartSpeedStats.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartSpeedStats.swift; sourceTree = "<group>"; };
+		60BB0F7ACDCCC9C05215DF1D /* SmartSpeedStatsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartSpeedStatsTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -266,6 +271,7 @@
 				0A54EFB66135799F06D2E59E /* AudioProcessingTap.swift */,
 				6B7A4E91C20D385F19A4B2E1 /* SmartSpeedController.swift */,
 				A213109AA19D72487B798357 /* SmartSpeedSchedule.swift */,
+				E6E2018E98A95FADAA01D0F5 /* SmartSpeedStats.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -298,6 +304,7 @@
 				72CF25C09F2AA2E636BCDC24 /* AudioProcessingTapTests.swift */,
 				9C4D1E82B5F74A60D3C5E7F4 /* SmartSpeedControllerTests.swift */,
 				B1CBC68DA6BF59ECB9E8882D /* SmartSpeedScheduleTests.swift */,
+				60BB0F7ACDCCC9C05215DF1D /* SmartSpeedStatsTests.swift */,
 			);
 			path = AppTests;
 			sourceTree = "<group>";
@@ -439,6 +446,7 @@
 				2C1D5368478AF75F3EF22970 /* AudioProcessingTap.swift in Sources */,
 				3D8C5F12A4E76B90C1D3E5A2 /* SmartSpeedController.swift in Sources */,
 				C260383FD289305382DF012A /* SmartSpeedSchedule.swift in Sources */,
+				C79D0B70490CDD861D580EF4 /* SmartSpeedStats.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -497,6 +505,8 @@
 				4E6F2A93C7D85B10F4A6D8E5 /* SmartSpeedControllerTests.swift in Sources */,
 				42249C82E7A55DF0B4EA1A92 /* SmartSpeedSchedule.swift in Sources */,
 				B0350B61A731EED36D94A91D /* SmartSpeedScheduleTests.swift in Sources */,
+				0102BE254A9F54607CE97336 /* SmartSpeedStats.swift in Sources */,
+				1D02A0419D18925BA9C0AA9B /* SmartSpeedStatsTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -19,6 +19,7 @@ final class SmartSpeedScheduleTests: XCTestCase {
 
     func testTransitionsAreHandedOutInMediaTimeOrderAndNothingBeforeTheirTime() {
         var schedule = SmartSpeedSchedule()
+        schedule.unboostLeadSeconds = 0.05
         schedule.add(enter(10.0))
         schedule.add(leave(11.0))
         schedule.add(enter(12.0))
@@ -28,7 +29,7 @@ final class SmartSpeedScheduleTests: XCTestCase {
         XCTAssertEqual(schedule.takeDue(at: 10.0), enter(10.0))
         XCTAssertNil(schedule.takeDue(at: 10.5))
 
-        XCTAssertEqual(schedule.nextDueTime!, 11.0 - SmartSpeedSchedule.unboostLeadSeconds, accuracy: 1e-9)
+        XCTAssertEqual(schedule.nextDueTime!, 11.0 - 0.05, accuracy: 1e-9)
         XCTAssertEqual(schedule.takeDue(at: 11.0), leave(11.0))
         XCTAssertEqual(schedule.nextDueTime, 12.0)
         XCTAssertEqual(schedule.takeDue(at: 12.5), enter(12.0))
@@ -123,78 +124,58 @@ final class SmartSpeedScheduleTests: XCTestCase {
 
     func testLeavingBoostIsDueTheLeadEarlyAndEnteringExactlyOnTime() {
         var schedule = SmartSpeedSchedule()
+        // 0.15 s of real time at 2x.
+        schedule.unboostLeadSeconds = SmartSpeedController.unboostLeadSeconds(baseSpeed: 1.15)
+        XCTAssertEqual(schedule.unboostLeadSeconds, 0.30, accuracy: 1e-6)
+
         schedule.add(enter(10.0))
-        XCTAssertNil(schedule.takeDue(at: 10.0 - SmartSpeedSchedule.unboostLeadSeconds))
+        XCTAssertEqual(schedule.nextDueTime, 10.0)
+        XCTAssertNil(schedule.takeDue(at: 9.999))
         XCTAssertEqual(schedule.takeDue(at: 10.0), enter(10.0))
 
         schedule.add(leave(12.0))
-        XCTAssertNil(schedule.takeDue(at: 11.9))
-        XCTAssertEqual(schedule.takeDue(at: 11.951), leave(12.0))
+        XCTAssertEqual(schedule.nextDueTime!, 11.70, accuracy: 1e-6)
+        XCTAssertNil(schedule.takeDue(at: 11.69))
+        XCTAssertEqual(schedule.takeDue(at: 11.701), leave(12.0))
     }
 
-    func testShortBoostStillPendingIsCancelledWithItsLeave() {
+    func testLeadIsZeroUntilSetAndWhenNotAFiniteNumberOfAtLeastZero() {
+        for lead in [Double.nan, .infinity, -.infinity, -0.3] {
+            var schedule = SmartSpeedSchedule()
+            schedule.unboostLeadSeconds = lead
+            schedule.add(leave(12.0))
+            XCTAssertEqual(schedule.nextDueTime, 12.0)
+        }
         var schedule = SmartSpeedSchedule()
-        schedule.add(enter(10.0))
-        schedule.add(leave(10.29))
+        schedule.add(leave(12.0))
+        XCTAssertNil(schedule.takeDue(at: 11.99))
+        XCTAssertEqual(schedule.takeDue(at: 12.0), leave(12.0))
+    }
 
+    func testLeaveDueBeforeItsEnterWaitsForItAndThenEndsTheBoostAtOnce() {
+        var schedule = SmartSpeedSchedule()
+        schedule.unboostLeadSeconds = 0.3
+        schedule.add(enter(10.0))
+        schedule.add(leave(10.2))
+
+        // Due at 9.9, but never ahead of the earlier enter, so nothing is boosted.
+        XCTAssertNil(schedule.takeDue(at: 9.95))
+        XCTAssertEqual(schedule.takeDue(at: 10.0), leave(10.2))
         XCTAssertTrue(schedule.isEmpty)
-        XCTAssertNil(schedule.nextDueTime)
-        XCTAssertNil(schedule.takeDue(at: 20.0))
     }
 
-    func testShortBoostCancellationKeepsEarlierPendingTransitions() {
+    func testEveryReportedBoostIsKeptHoweverShort() {
         var schedule = SmartSpeedSchedule()
         schedule.add(enter(10.0))
-        schedule.add(leave(11.0))
-        schedule.add(enter(12.0))
-        schedule.add(leave(12.1))
-
-        XCTAssertEqual(schedule.takeDue(at: 10.0), enter(10.0))
-        XCTAssertEqual(schedule.takeDue(at: 20.0), leave(11.0))
-        XCTAssertTrue(schedule.isEmpty)
-    }
-
-    func testBoostOfAtLeastTheMinimumSpanIsKept() {
-        var schedule = SmartSpeedSchedule()
-        schedule.add(enter(10.0))
-        schedule.add(leave(10.0 + SmartSpeedSchedule.minimumBoostSpanSeconds))
-
-        XCTAssertEqual(schedule.takeDue(at: 10.0), enter(10.0))
-        XCTAssertEqual(schedule.takeDue(at: 10.3), leave(10.0 + SmartSpeedSchedule.minimumBoostSpanSeconds))
-    }
-
-    func testShortBoostAlreadyTakenAsDueIsNotCancelled() {
-        var schedule = SmartSpeedSchedule()
-        schedule.add(enter(10.0))
-        XCTAssertEqual(schedule.takeDue(at: 10.0), enter(10.0))
-
         schedule.add(leave(10.1))
-        XCTAssertFalse(schedule.isEmpty)
+
+        XCTAssertEqual(schedule.takeDue(at: 10.0), enter(10.0))
         XCTAssertEqual(schedule.takeDue(at: 10.1), leave(10.1))
     }
 
-    func testEnterReportedAgainWhileBoostedDoesNotCancelTheLeave() {
+    func testClearDropsEverythingPendingButKeepsTheLead() {
         var schedule = SmartSpeedSchedule()
-        schedule.add(enter(10.0))
-        XCTAssertEqual(schedule.takeDue(at: 10.0), enter(10.0))
-
-        // After a flush the tap reports the boost again, then speech just after it.
-        schedule.add(enter(10.2))
-        schedule.add(leave(10.3))
-        XCTAssertEqual(schedule.takeDue(at: 20.0), leave(10.3))
-    }
-
-    func testShortBoostWithUnknownStartIsNotCancelled() {
-        var schedule = SmartSpeedSchedule()
-        schedule.add(enter(nil))
-        schedule.add(leave(0.1))
-
-        XCTAssertEqual(schedule.takeDue(at: 0.0), enter(nil))
-        XCTAssertEqual(schedule.takeDue(at: 0.1), leave(0.1))
-    }
-
-    func testClearDropsEverythingPendingAndTheTakenState() {
-        var schedule = SmartSpeedSchedule()
+        schedule.unboostLeadSeconds = 0.3
         schedule.add(enter(10.0))
         XCTAssertEqual(schedule.takeDue(at: 10.0), enter(10.0))
         schedule.add(leave(11.0))
@@ -205,9 +186,7 @@ final class SmartSpeedScheduleTests: XCTestCase {
         XCTAssertNil(schedule.nextDueTime)
         XCTAssertNil(schedule.takeDue(at: 100.0))
 
-        // Not boosted any more, so a short boost is cancelled again.
-        schedule.add(enter(20.0))
-        schedule.add(leave(20.1))
-        XCTAssertTrue(schedule.isEmpty)
+        schedule.add(leave(20.0))
+        XCTAssertEqual(schedule.nextDueTime!, 19.7, accuracy: 1e-9)
     }
 }

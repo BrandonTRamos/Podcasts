@@ -81,53 +81,103 @@ final class SmartSpeedControllerTests: XCTestCase {
         XCTAssertEqual(badDb, 0.0)
     }
 
-    func testShortSilenceBelowDebounceDoesNotBoost() {
+    /// Continuous silence needed to boost at 1x: 220 ms, plus 0.15 s of real time at 1.8x twice (lead and span).
+    private let confirmAt1x = SmartSpeedController.silenceConfirmSeconds(baseSpeed: 1.0)
+
+    /// How many 20 ms buffers reach `confirmAt1x`.
+    private var buffersToConfirm: Int { Int((confirmAt1x / 0.020).rounded(.up)) }
+
+    func testBoostedRateIsCappedAt2xAndOnlyMadeWhenWorthIt() {
+        XCTAssertEqual(SmartSpeedController.boostedRate(baseSpeed: 0.5), 0.9, accuracy: 1e-5)
+        XCTAssertEqual(SmartSpeedController.boostedRate(baseSpeed: 1.0), 1.8, accuracy: 1e-5)
+        // 1.15 * 1.8 = 2.07, above the 2x that Apple promises for every item.
+        XCTAssertEqual(SmartSpeedController.boostedRate(baseSpeed: 1.15), 2.0, accuracy: 1e-5)
+        XCTAssertEqual(SmartSpeedController.boostedRate(baseSpeed: 1.5), 2.0, accuracy: 1e-5)
+        // 2.0 / 1.6 is exactly the minimum ratio, though `Float` rounding puts it a little under 1.25.
+        XCTAssertEqual(SmartSpeedController.boostedRate(baseSpeed: 1.6), 2.0, accuracy: 1e-5)
+        // 2.0 / 1.65 is less than 1.25: not worth two rate changes.
+        XCTAssertEqual(SmartSpeedController.boostedRate(baseSpeed: 1.65), 1.65, accuracy: 1e-5)
+        XCTAssertEqual(SmartSpeedController.boostedRate(baseSpeed: 2.0), 2.0, accuracy: 1e-5)
+        // Base speed already above the cap must never slow down during silence.
+        XCTAssertEqual(SmartSpeedController.boostedRate(baseSpeed: 2.5), 2.5, accuracy: 1e-5)
+        XCTAssertEqual(SmartSpeedController.boostedRate(baseSpeed: 3.0), 3.0, accuracy: 1e-5)
+
+        XCTAssertEqual(SmartSpeedController.effectiveRate(baseSpeed: 1.15, isBoosted: true), 2.0, accuracy: 1e-5)
+        XCTAssertEqual(SmartSpeedController.effectiveRate(baseSpeed: 1.15, isBoosted: false), 1.15, accuracy: 1e-5)
+    }
+
+    func testLeadSpanAndConfirmTimeAreRealTimeAtTheBoostedRate() {
+        // At 2x (from 1.15x): 0.15 s of real time is 0.30 s of media.
+        XCTAssertEqual(SmartSpeedController.unboostLeadSeconds(baseSpeed: 1.15), 0.30, accuracy: 1e-6)
+        XCTAssertEqual(SmartSpeedController.minimumBoostSpanSeconds(baseSpeed: 1.15), 0.30, accuracy: 1e-6)
+        XCTAssertEqual(SmartSpeedController.silenceConfirmSeconds(baseSpeed: 1.15), 0.82, accuracy: 1e-6)
+        // At 1.8x (from 1x).
+        XCTAssertEqual(SmartSpeedController.unboostLeadSeconds(baseSpeed: 1.0), 0.27, accuracy: 1e-6)
+        XCTAssertEqual(SmartSpeedController.minimumBoostSpanSeconds(baseSpeed: 1.0), 0.27, accuracy: 1e-6)
+        XCTAssertEqual(confirmAt1x, 0.76, accuracy: 1e-6)
+    }
+
+    func testSilenceShorterThanTheConfirmTimeDoesNotBoost() {
         var controller = SmartSpeedController()
 
-        // 200 ms of silence (< 220 ms debounce) must not trigger boost.
-        for _ in 0..<10 {
-            XCTAssertNil(controller.process(dbfs: -50.0, duration: 0.020, baseSpeed: 1.0, maxAllowedSpeed: 3.0))
+        // One buffer short of the confirm time must not trigger boost.
+        for _ in 0..<(buffersToConfirm - 1) {
+            XCTAssertNil(controller.processTransition(dbfs: -50.0, duration: 0.020, baseSpeed: 1.0))
             XCTAssertFalse(controller.isBoosted)
         }
 
-        // Speech breaks consecutive silence, resetting the debounce accumulator.
-        XCTAssertNil(controller.process(dbfs: -20.0, duration: 0.020, baseSpeed: 1.0, maxAllowedSpeed: 3.0))
+        // Speech breaks consecutive silence, resetting the accumulator.
+        XCTAssertNil(controller.processTransition(dbfs: -20.0, duration: 0.020, baseSpeed: 1.0))
 
-        // Another 200 ms of silence still stays unboosted.
-        for _ in 0..<10 {
-            XCTAssertNil(controller.process(dbfs: -50.0, duration: 0.020, baseSpeed: 1.0, maxAllowedSpeed: 3.0))
+        // The same again still stays unboosted.
+        for _ in 0..<(buffersToConfirm - 1) {
+            XCTAssertNil(controller.processTransition(dbfs: -50.0, duration: 0.020, baseSpeed: 1.0))
             XCTAssertFalse(controller.isBoosted)
         }
     }
 
-    func testSustainedSilenceBoostsOnceAndSpeechSnapsBackImmediately() {
+    func testConfirmedSilenceBoostsOnceBackdatedToTheDebounceAndSpeechSnapsBackImmediately() {
         var controller = SmartSpeedController()
 
-        // 10 * 20 ms = 200 ms: not yet boosted.
-        for _ in 0..<10 {
-            XCTAssertNil(controller.process(dbfs: -45.0, duration: 0.020, baseSpeed: 1.0, maxAllowedSpeed: 3.0))
+        for _ in 0..<(buffersToConfirm - 1) {
+            XCTAssertNil(controller.processTransition(dbfs: -45.0, duration: 0.020, baseSpeed: 1.0))
         }
         XCTAssertFalse(controller.isBoosted)
 
-        // 11th 20 ms buffer hits 220 ms: emits boosted rate 1.8x exactly once.
-        let boosted = controller.process(dbfs: -45.0, duration: 0.020, baseSpeed: 1.0, maxAllowedSpeed: 3.0)
-        XCTAssertEqual(boosted ?? 0, 1.8, accuracy: 1e-5)
+        // The buffer that reaches the confirm time boosts exactly once, to 1.8x.
+        XCTAssertEqual(controller.processTransition(dbfs: -45.0, duration: 0.020, baseSpeed: 1.0), true)
         XCTAssertTrue(controller.isBoosted)
+        XCTAssertEqual(controller.targetRate(baseSpeed: 1.0), 1.8, accuracy: 1e-5)
+        // It takes effect 220 ms into the silence, which began this long before the end of the buffer.
+        let silence = Double(buffersToConfirm) * 0.020
+        XCTAssertEqual(
+            controller.boostBackdateSeconds,
+            silence - SmartSpeedController.silenceDebounceSeconds,
+            accuracy: 1e-9
+        )
 
-        // Additional silence emits no redundant transitions.
+        // Additional silence emits no redundant transitions, and does not move the boost's start.
         for _ in 0..<5 {
-            XCTAssertNil(controller.process(dbfs: -60.0, duration: 0.020, baseSpeed: 1.0, maxAllowedSpeed: 3.0))
+            XCTAssertNil(controller.processTransition(dbfs: -60.0, duration: 0.020, baseSpeed: 1.0))
             XCTAssertTrue(controller.isBoosted)
         }
 
         // First speech buffer (> -35 dBFS) snaps back immediately (0 ms delay).
-        let returned = controller.process(dbfs: -30.0, duration: 0.020, baseSpeed: 1.0, maxAllowedSpeed: 3.0)
-        XCTAssertEqual(returned ?? 0, 1.0, accuracy: 1e-5)
+        XCTAssertEqual(controller.processTransition(dbfs: -30.0, duration: 0.020, baseSpeed: 1.0), false)
         XCTAssertFalse(controller.isBoosted)
+        XCTAssertEqual(controller.targetRate(baseSpeed: 1.0), 1.0, accuracy: 1e-5)
 
         // Continued speech emits no redundant transitions.
-        XCTAssertNil(controller.process(dbfs: -18.0, duration: 0.020, baseSpeed: 1.0, maxAllowedSpeed: 3.0))
+        XCTAssertNil(controller.processTransition(dbfs: -18.0, duration: 0.020, baseSpeed: 1.0))
         XCTAssertFalse(controller.isBoosted)
+    }
+
+    func testConfirmTimeFollowsTheBaseSpeed() {
+        // At 1.15x the boost is 2x, so 0.82 s of silence is needed.
+        var controller = SmartSpeedController()
+        XCTAssertNil(controller.process(dbfs: -50.0, duration: 0.81, baseSpeed: 1.15))
+        XCTAssertEqual(controller.process(dbfs: -50.0, duration: 0.01, baseSpeed: 1.15), true)
+        XCTAssertEqual(controller.boostBackdateSeconds, 0.82 - 0.22, accuracy: 1e-6)
     }
 
     func testHysteresisBetweenMinus40AndMinus35PreventsFlapping() {
@@ -136,27 +186,27 @@ final class SmartSpeedControllerTests: XCTestCase {
         // While not boosted, room tone in [-40, -35] dBFS never triggers boost.
         for level in [-39.5, -36.0, -40.0, -35.0, -38.0, -37.0] {
             for _ in 0..<4 {
-                XCTAssertNil(controller.process(dbfs: level, duration: 0.050, baseSpeed: 1.0, maxAllowedSpeed: 3.0))
+                XCTAssertNil(controller.process(dbfs: level, duration: 0.250, baseSpeed: 1.0))
                 XCTAssertFalse(controller.isBoosted)
             }
         }
 
         // Enter boost via sustained silence below -40 dBFS.
-        XCTAssertEqual(controller.process(dbfs: -45.0, duration: 0.250), true)
+        XCTAssertEqual(controller.process(dbfs: -45.0, duration: confirmAt1x, baseSpeed: 1.0), true)
         XCTAssertTrue(controller.isBoosted)
 
         // While boosted, room tone in [-40, -35] dBFS stays boosted without flapping.
         for level in [-39.0, -36.0, -35.0, -38.5, -40.0] {
-            XCTAssertNil(controller.process(dbfs: level, duration: 0.050))
+            XCTAssertNil(controller.process(dbfs: level, duration: 0.050, baseSpeed: 1.0))
             XCTAssertTrue(controller.isBoosted)
         }
 
         // Rising above -35 dBFS exits immediately.
-        XCTAssertEqual(controller.process(dbfs: -34.9, duration: 0.020), false)
+        XCTAssertEqual(controller.process(dbfs: -34.9, duration: 0.020, baseSpeed: 1.0), false)
         XCTAssertFalse(controller.isBoosted)
 
         // Dropping right back into [-40, -35] stays unboosted.
-        XCTAssertNil(controller.process(dbfs: -38.0, duration: 0.300))
+        XCTAssertNil(controller.process(dbfs: -38.0, duration: 1.0, baseSpeed: 1.0))
         XCTAssertFalse(controller.isBoosted)
     }
 
@@ -164,118 +214,95 @@ final class SmartSpeedControllerTests: XCTestCase {
         var controller = SmartSpeedController()
 
         // Enter boost, then snap back on a short speech onset.
-        XCTAssertEqual(controller.process(dbfs: -50.0, duration: 0.250), true)
-        XCTAssertEqual(controller.process(dbfs: -20.0, duration: 0.020), false)
+        XCTAssertEqual(controller.process(dbfs: -50.0, duration: confirmAt1x, baseSpeed: 1.0), true)
+        XCTAssertEqual(controller.process(dbfs: -20.0, duration: 0.020, baseSpeed: 1.0), false)
 
-        // 220 ms of silence right after speech return must NOT re-boost yet (150 ms consumed by cooldown, only 70 ms silence).
-        for _ in 0..<11 {
-            XCTAssertNil(controller.process(dbfs: -50.0, duration: 0.020))
-            XCTAssertFalse(controller.isBoosted)
-        }
+        // The first 150 ms of silence after speech returns is cooldown, and does not count.
+        XCTAssertNil(controller.process(dbfs: -50.0, duration: 0.150, baseSpeed: 1.0))
+        XCTAssertNil(controller.process(dbfs: -50.0, duration: confirmAt1x - 0.010, baseSpeed: 1.0))
+        XCTAssertFalse(controller.isBoosted)
+        XCTAssertEqual(controller.process(dbfs: -50.0, duration: 0.010, baseSpeed: 1.0), true)
 
-        // Another 140 ms (total 360 ms: 150 ms cooldown + 210 ms silence) still stays unboosted.
-        for _ in 0..<7 {
-            XCTAssertNil(controller.process(dbfs: -50.0, duration: 0.020))
-            XCTAssertFalse(controller.isBoosted)
-        }
-
-        // Next 20 ms reaches 150 ms cooldown + 230 ms silence -> boosts again.
-        XCTAssertEqual(controller.process(dbfs: -50.0, duration: 0.020), true)
-        XCTAssertTrue(controller.isBoosted)
+        // Cooldown straddling a buffer: 150 ms of it, then the rest counts as silence.
+        XCTAssertEqual(controller.process(dbfs: -20.0, duration: 0.020, baseSpeed: 1.0), false)
+        XCTAssertNil(controller.process(dbfs: -50.0, duration: 0.150 + confirmAt1x - 0.010, baseSpeed: 1.0))
+        XCTAssertEqual(controller.process(dbfs: -50.0, duration: 0.010, baseSpeed: 1.0), true)
 
         // When normal speech lasts >= 150 ms after speech return, cooldown expires during speech,
-        // so the subsequent pause boosts after the standard 220 ms debounce.
-        XCTAssertEqual(controller.process(dbfs: -20.0, duration: 0.020), false)
+        // so the next pause boosts after the confirm time alone.
+        XCTAssertEqual(controller.process(dbfs: -20.0, duration: 0.020, baseSpeed: 1.0), false)
         for _ in 0..<8 {
-            XCTAssertNil(controller.process(dbfs: -20.0, duration: 0.020)) // 160 ms of speech
+            XCTAssertNil(controller.process(dbfs: -20.0, duration: 0.020, baseSpeed: 1.0)) // 160 ms of speech
         }
-        for _ in 0..<10 {
-            XCTAssertNil(controller.process(dbfs: -50.0, duration: 0.020)) // 200 ms of silence
-        }
-        XCTAssertEqual(controller.process(dbfs: -50.0, duration: 0.020), true) // 220 ms of silence
+        XCTAssertNil(controller.process(dbfs: -50.0, duration: confirmAt1x - 0.010, baseSpeed: 1.0))
+        XCTAssertEqual(controller.process(dbfs: -50.0, duration: 0.010, baseSpeed: 1.0), true)
     }
 
-    func testSpeedCapsAndBaseSpeedChangesAreHonored() {
-        // Standard cap (canPlayFastForward == true -> 3.0x).
-        XCTAssertEqual(SmartSpeedController.maxAllowedSpeed(canPlayFastForward: true), 3.0, accuracy: 1e-5)
-        XCTAssertEqual(SmartSpeedController.effectiveRate(baseSpeed: 0.5, isBoosted: true, canPlayFastForward: true), 0.9, accuracy: 1e-5)
-        XCTAssertEqual(SmartSpeedController.effectiveRate(baseSpeed: 1.0, isBoosted: true, canPlayFastForward: true), 1.8, accuracy: 1e-5)
-        XCTAssertEqual(SmartSpeedController.effectiveRate(baseSpeed: 1.5, isBoosted: true, canPlayFastForward: true), 2.7, accuracy: 1e-5)
-        XCTAssertEqual(SmartSpeedController.effectiveRate(baseSpeed: 2.0, isBoosted: true, canPlayFastForward: true), 3.0, accuracy: 1e-5)
-        XCTAssertEqual(SmartSpeedController.effectiveRate(baseSpeed: 3.0, isBoosted: true, canPlayFastForward: true), 3.0, accuracy: 1e-5)
-
-        // Restricted cap (canPlayFastForward == false -> 2.0x).
-        XCTAssertEqual(SmartSpeedController.maxAllowedSpeed(canPlayFastForward: false), 2.0, accuracy: 1e-5)
-        XCTAssertEqual(SmartSpeedController.effectiveRate(baseSpeed: 1.0, isBoosted: true, canPlayFastForward: false), 1.8, accuracy: 1e-5)
-        XCTAssertEqual(SmartSpeedController.effectiveRate(baseSpeed: 1.5, isBoosted: true, canPlayFastForward: false), 2.0, accuracy: 1e-5)
-        XCTAssertEqual(SmartSpeedController.effectiveRate(baseSpeed: 2.0, isBoosted: true, canPlayFastForward: false), 2.0, accuracy: 1e-5)
-        // Base speed already above restricted cap must never slow down during silence.
-        XCTAssertEqual(SmartSpeedController.effectiveRate(baseSpeed: 2.5, isBoosted: true, canPlayFastForward: false), 2.5, accuracy: 1e-5)
-
-        // When base speed already meets cap, no effective rate transition is emitted on silence or speech.
-        var capped = SmartSpeedController()
-        XCTAssertNil(capped.process(dbfs: -55.0, duration: 0.300, baseSpeed: 3.0, maxAllowedSpeed: 3.0))
-        XCTAssertNil(capped.process(dbfs: -20.0, duration: 0.050, baseSpeed: 3.0, maxAllowedSpeed: 3.0))
-
-        var restrictedCapped = SmartSpeedController()
-        XCTAssertNil(restrictedCapped.process(dbfs: -55.0, duration: 0.300, baseSpeed: 2.0, maxAllowedSpeed: 2.0))
-        XCTAssertNil(restrictedCapped.process(dbfs: -20.0, duration: 0.050, baseSpeed: 2.0, maxAllowedSpeed: 2.0))
+    func testNoTransitionWhenNoBoostIsWorthMaking() {
+        // When the boost would not raise the rate by at least 1.25 times, no transition is emitted on
+        // silence or speech.
+        for baseSpeed: Float in [1.65, 2.0, 2.5, 3.0] {
+            var controller = SmartSpeedController()
+            XCTAssertNil(controller.processTransition(dbfs: -55.0, duration: 2.0, baseSpeed: baseSpeed))
+            XCTAssertNil(controller.processTransition(dbfs: -20.0, duration: 0.050, baseSpeed: baseSpeed))
+        }
 
         // Recalculating target rate after base speed changes updates boosted and normal rates cleanly.
         var controller = SmartSpeedController()
-        XCTAssertEqual(controller.targetRate(baseSpeed: 1.0, maxAllowedSpeed: 3.0), 1.0, accuracy: 1e-5)
-        XCTAssertEqual(controller.process(dbfs: -55.0, duration: 0.250), true)
-        XCTAssertEqual(controller.targetRate(baseSpeed: 1.0, maxAllowedSpeed: 3.0), 1.8, accuracy: 1e-5)
-        XCTAssertEqual(controller.targetRate(baseSpeed: 1.5, maxAllowedSpeed: 3.0), 2.7, accuracy: 1e-5)
-        XCTAssertEqual(controller.targetRate(baseSpeed: 2.0, maxAllowedSpeed: 3.0), 3.0, accuracy: 1e-5)
-        XCTAssertEqual(controller.targetRate(baseSpeed: 1.5, maxAllowedSpeed: 2.0), 2.0, accuracy: 1e-5)
+        XCTAssertEqual(controller.targetRate(baseSpeed: 1.0), 1.0, accuracy: 1e-5)
+        XCTAssertEqual(controller.process(dbfs: -55.0, duration: 1.0, baseSpeed: 1.0), true)
+        XCTAssertEqual(controller.targetRate(baseSpeed: 1.0), 1.8, accuracy: 1e-5)
+        XCTAssertEqual(controller.targetRate(baseSpeed: 1.5), 2.0, accuracy: 1e-5)
+        XCTAssertEqual(controller.targetRate(baseSpeed: 1.65), 1.65, accuracy: 1e-5)
     }
 
     func testResetClearsBoostedStateSilenceAccumulatorAndCooldown() {
         var controller = SmartSpeedController()
 
         // Partial silence before reset must not carry over.
-        XCTAssertNil(controller.process(dbfs: -50.0, duration: 0.200))
+        XCTAssertNil(controller.process(dbfs: -50.0, duration: confirmAt1x - 0.010, baseSpeed: 1.0))
         controller.reset()
         XCTAssertFalse(controller.isBoosted)
-        XCTAssertNil(controller.process(dbfs: -50.0, duration: 0.100))
+        XCTAssertNil(controller.process(dbfs: -50.0, duration: 0.100, baseSpeed: 1.0))
         XCTAssertFalse(controller.isBoosted)
 
         // Boosted state is cleared immediately by reset.
-        XCTAssertEqual(controller.process(dbfs: -50.0, duration: 0.150), true)
+        XCTAssertEqual(controller.process(dbfs: -50.0, duration: confirmAt1x, baseSpeed: 1.0), true)
         XCTAssertTrue(controller.isBoosted)
         controller.reset()
         XCTAssertFalse(controller.isBoosted)
 
-        // Cooldown is cleared by reset so silence after reset boosts in the standard 220 ms.
-        XCTAssertEqual(controller.process(dbfs: -50.0, duration: 0.250), true)
-        XCTAssertEqual(controller.process(dbfs: -20.0, duration: 0.020), false) // starts 150 ms cooldown
+        // Cooldown is cleared by reset so silence after reset boosts after the confirm time alone.
+        XCTAssertEqual(controller.process(dbfs: -50.0, duration: confirmAt1x, baseSpeed: 1.0), true)
+        XCTAssertEqual(controller.process(dbfs: -20.0, duration: 0.020, baseSpeed: 1.0), false) // starts cooldown
         controller.reset()
-        XCTAssertEqual(controller.process(dbfs: -50.0, duration: 0.220), true)
+        XCTAssertEqual(controller.process(dbfs: -50.0, duration: confirmAt1x, baseSpeed: 1.0), true)
     }
 
-    func testResetDebounceKeepsBoostedStateButClearsSilenceAccumulatorAndCooldown() {
+    func testAdoptTakesThePlayersStateAndClearsSilenceAccumulatorAndCooldown() {
         var controller = SmartSpeedController()
 
-        // Partial silence before resetDebounce must not carry over.
-        XCTAssertNil(controller.process(dbfs: -50.0, duration: 0.200))
-        controller.resetDebounce()
-        XCTAssertFalse(controller.isBoosted)
-        XCTAssertNil(controller.process(dbfs: -50.0, duration: 0.100))
-        XCTAssertFalse(controller.isBoosted)
-        XCTAssertEqual(controller.process(dbfs: -50.0, duration: 0.120), true) // 220 ms since resetDebounce
-
-        // Boosted state survives resetDebounce: more silence emits nothing, speech still ends the boost.
-        controller.resetDebounce()
+        // Read ahead past a boost's end, the tap is not boosted, but the player at the playhead still is.
+        // Taking the player's state, speech that follows still ends the boost, even after a short silence.
+        XCTAssertNil(controller.process(dbfs: -50.0, duration: 0.300, baseSpeed: 1.0))
+        controller.adopt(isBoosted: true)
         XCTAssertTrue(controller.isBoosted)
-        XCTAssertNil(controller.process(dbfs: -50.0, duration: 0.100))
-        XCTAssertTrue(controller.isBoosted)
-        XCTAssertEqual(controller.process(dbfs: -20.0, duration: 0.020), false) // starts 150 ms cooldown
+        XCTAssertNil(controller.processTransition(dbfs: -50.0, duration: 0.100, baseSpeed: 1.0))
+        XCTAssertEqual(controller.processTransition(dbfs: -20.0, duration: 0.020, baseSpeed: 1.0), false)
         XCTAssertFalse(controller.isBoosted)
 
-        // Cooldown is cleared by resetDebounce so silence after it boosts in the standard 220 ms.
-        controller.resetDebounce()
-        XCTAssertEqual(controller.process(dbfs: -50.0, duration: 0.220), true)
+        // Read ahead into a boost the player has not reached: the tap is boosted, the player not. Taking its
+        // state, a silence must be confirmed again before a boost is reported.
+        XCTAssertEqual(controller.process(dbfs: -50.0, duration: 0.150 + confirmAt1x, baseSpeed: 1.0), true)
+        controller.adopt(isBoosted: false)
+        XCTAssertFalse(controller.isBoosted)
+        XCTAssertNil(controller.processTransition(dbfs: -50.0, duration: confirmAt1x - 0.010, baseSpeed: 1.0))
+        XCTAssertEqual(controller.processTransition(dbfs: -50.0, duration: 0.010, baseSpeed: 1.0), true)
+
+        // Cooldown is cleared by adopt, so silence after it boosts after the confirm time alone.
+        XCTAssertEqual(controller.process(dbfs: -20.0, duration: 0.020, baseSpeed: 1.0), false) // starts cooldown
+        controller.adopt(isBoosted: false)
+        XCTAssertEqual(controller.process(dbfs: -50.0, duration: confirmAt1x, baseSpeed: 1.0), true)
     }
 
     func testTransitionMediaTimeDefaultsToUnknown() {
@@ -297,10 +324,10 @@ final class SmartSpeedControllerTests: XCTestCase {
         let speechBlock = sineWave(frequencyHz: 1000, dbfs: -20.0, frames: blockFrames)
 
         var transitions: [Bool] = []
-        // 15 silent blocks (~320 ms) -> single true transition once >= 220 ms elapsed.
-        for _ in 0..<15 {
+        // 45 silent blocks (~960 ms) -> single true transition once the confirm time (760 ms at 1x) has elapsed.
+        for _ in 0..<45 {
             let change = withAudioBufferList(channels: [silentBlock]) { list, count in
-                controller.process(bufferList: list, frameCount: count, sampleRate: sampleRate)
+                controller.process(bufferList: list, frameCount: count, sampleRate: sampleRate, baseSpeed: 1.0)
             }
             if let change { transitions.append(change) }
         }
@@ -309,22 +336,21 @@ final class SmartSpeedControllerTests: XCTestCase {
 
         // First speech block -> single immediate false transition.
         let speechChange = withAudioBufferList(channels: [speechBlock]) { list, count in
-            controller.process(bufferList: list, frameCount: count, sampleRate: sampleRate)
+            controller.process(bufferList: list, frameCount: count, sampleRate: sampleRate, baseSpeed: 1.0)
         }
         XCTAssertEqual(speechChange, false)
         XCTAssertFalse(controller.isBoosted)
 
-        // Rate-aware PCM overload emits zero transitions when baseSpeed >= maxAllowedSpeed.
+        // Rate-aware PCM overload emits zero transitions when no boost is worth making.
         var cappedController = SmartSpeedController()
         var cappedTransitions: [Bool] = []
-        for _ in 0..<15 {
+        for _ in 0..<45 {
             let change = withAudioBufferList(channels: [silentBlock]) { list, count in
                 cappedController.processTransition(
                     bufferList: list,
                     frameCount: count,
                     sampleRate: sampleRate,
-                    baseSpeed: 2.0,
-                    maxAllowedSpeed: 2.0
+                    baseSpeed: 2.0
                 )
             }
             if let change { cappedTransitions.append(change) }
@@ -334,8 +360,7 @@ final class SmartSpeedControllerTests: XCTestCase {
                 bufferList: list,
                 frameCount: count,
                 sampleRate: sampleRate,
-                baseSpeed: 2.0,
-                maxAllowedSpeed: 2.0
+                baseSpeed: 2.0
             )
         }
         if let cappedSpeech { cappedTransitions.append(cappedSpeech) }
@@ -353,7 +378,8 @@ final class SmartSpeedControllerTests: XCTestCase {
         status: PlaybackStatus = .playing,
         currentRate: Float = 1.0,
         baseSpeed: Float = 1.0,
-        canPlayFastForward: Bool = true,
+        lookAheadSeconds: Double = 1.0,
+        bufferedSeconds: Double = .infinity,
         isMoving: Bool = false,
         isInterrupted: Bool = false
     ) -> SmartSpeedRatePolicy.Context {
@@ -366,7 +392,8 @@ final class SmartSpeedControllerTests: XCTestCase {
             status: status,
             currentRate: currentRate,
             baseSpeed: baseSpeed,
-            canPlayFastForward: canPlayFastForward,
+            lookAheadSeconds: lookAheadSeconds,
+            bufferedSeconds: bufferedSeconds,
             isMoving: isMoving,
             isInterrupted: isInterrupted
         )
@@ -394,38 +421,43 @@ final class SmartSpeedControllerTests: XCTestCase {
         )
     }
 
-    func testRatePolicyGuardsBoostEntryAndRespectsFastForwardCaps() {
+    func testRatePolicyGuardsBoostEntryAndCapsTheBoostAt2x() {
         let boost = SmartSpeedTransition(generation: 5, isBoosted: true)
 
-        // Active playback boosts to 1.8x (3.0x cap) and 2.7x at 1.5x base speed.
+        // Active playback boosts to 1.8x at 1x, and to the 2x cap at 1.15x and 1.5x.
         XCTAssertEqual(
             SmartSpeedRatePolicy.decide(transition: boost, context: makePolicyContext(currentRate: 1.0, baseSpeed: 1.0)),
             SmartSpeedRatePolicy.Decision(nextBoosted: true, rateToApply: 1.8)
         )
-        let decision15 = SmartSpeedRatePolicy.decide(
-            transition: boost,
-            context: makePolicyContext(currentRate: 1.5, baseSpeed: 1.5, canPlayFastForward: true)
-        )
-        XCTAssertEqual(decision15.nextBoosted, true)
-        XCTAssertEqual(decision15.rateToApply ?? 0, 2.7, accuracy: 0.001)
         XCTAssertEqual(
-            SmartSpeedRatePolicy.decide(transition: boost, context: makePolicyContext(currentRate: 2.0, baseSpeed: 2.0, canPlayFastForward: true)),
-            SmartSpeedRatePolicy.Decision(nextBoosted: true, rateToApply: 3.0)
-        )
-
-        // Restricted fast-forward cap clamps to 2.0x and suppresses boost when baseSpeed >= 2.0x.
-        XCTAssertEqual(
-            SmartSpeedRatePolicy.decide(transition: boost, context: makePolicyContext(currentRate: 1.5, baseSpeed: 1.5, canPlayFastForward: false)),
+            SmartSpeedRatePolicy.decide(transition: boost, context: makePolicyContext(currentRate: 1.15, baseSpeed: 1.15)),
             SmartSpeedRatePolicy.Decision(nextBoosted: true, rateToApply: 2.0)
         )
         XCTAssertEqual(
-            SmartSpeedRatePolicy.decide(transition: boost, context: makePolicyContext(currentRate: 2.0, baseSpeed: 2.0, canPlayFastForward: false)),
-            SmartSpeedRatePolicy.Decision(nextBoosted: nil, rateToApply: nil)
+            SmartSpeedRatePolicy.decide(transition: boost, context: makePolicyContext(currentRate: 1.5, baseSpeed: 1.5)),
+            SmartSpeedRatePolicy.Decision(nextBoosted: true, rateToApply: 2.0)
         )
+
+        // Already boosted: nothing to write.
         XCTAssertEqual(
-            SmartSpeedRatePolicy.decide(transition: boost, context: makePolicyContext(currentRate: 3.0, baseSpeed: 3.0, canPlayFastForward: true)),
-            SmartSpeedRatePolicy.Decision(nextBoosted: nil, rateToApply: nil)
+            SmartSpeedRatePolicy.decide(transition: boost, context: makePolicyContext(currentRate: 2.0, baseSpeed: 1.15)),
+            SmartSpeedRatePolicy.Decision(nextBoosted: true, rateToApply: nil)
         )
+
+        XCTAssertEqual(
+            SmartSpeedRatePolicy.decide(transition: boost, context: makePolicyContext(currentRate: 1.6, baseSpeed: 1.6)),
+            SmartSpeedRatePolicy.Decision(nextBoosted: true, rateToApply: 2.0)
+        )
+
+        // No boost where it would not raise the rate by at least 1.25 times.
+        for baseSpeed: Float in [1.65, 2.0, 3.0] {
+            XCTAssertEqual(
+                SmartSpeedRatePolicy.decide(
+                    transition: boost, context: makePolicyContext(currentRate: baseSpeed, baseSpeed: baseSpeed)
+                ),
+                SmartSpeedRatePolicy.Decision(nextBoosted: nil, rateToApply: nil)
+            )
+        }
 
         // Every guard condition blocks boost entry and never applies a non-zero rate when paused/stopped.
         let blockedContexts = [
@@ -445,6 +477,64 @@ final class SmartSpeedControllerTests: XCTestCase {
                 SmartSpeedRatePolicy.Decision(nextBoosted: nil, rateToApply: nil)
             )
         }
+    }
+
+    func testRatePolicyRefusesBoostWithoutLookAheadForTheLeadAndTheShortestBoost() {
+        let boost = SmartSpeedTransition(generation: 5, isBoosted: true)
+        // At 1.15x the boost is 2x: the lead and the shortest boost are 0.30 s of media each.
+        let needed = SmartSpeedController.unboostLeadSeconds(baseSpeed: 1.15)
+            + SmartSpeedController.minimumBoostSpanSeconds(baseSpeed: 1.15)
+        XCTAssertEqual(needed, 0.60, accuracy: 1e-6)
+        for lookAhead in [needed, needed + 0.001, 1.0] {
+            XCTAssertEqual(
+                SmartSpeedRatePolicy.decide(
+                    transition: boost,
+                    context: makePolicyContext(currentRate: 1.15, baseSpeed: 1.15, lookAheadSeconds: lookAhead)
+                ),
+                SmartSpeedRatePolicy.Decision(nextBoosted: true, rateToApply: 2.0),
+                "look-ahead \(lookAhead)"
+            )
+        }
+        // The lead alone is not enough.
+        let lead = SmartSpeedController.unboostLeadSeconds(baseSpeed: 1.15)
+        for lookAhead in [needed - 0.001, lead, 0, -1, .nan, -.infinity] {
+            XCTAssertEqual(
+                SmartSpeedRatePolicy.decide(
+                    transition: boost,
+                    context: makePolicyContext(currentRate: 1.15, baseSpeed: 1.15, lookAheadSeconds: lookAhead)
+                ),
+                SmartSpeedRatePolicy.Decision(nextBoosted: nil, rateToApply: nil, refused: .lookAhead),
+                "look-ahead \(lookAhead)"
+            )
+        }
+    }
+
+    func testRatePolicyRefusesBoostOnAStreamWithLittleLoaded() {
+        let boost = SmartSpeedTransition(generation: 5, isBoosted: true)
+        XCTAssertEqual(
+            SmartSpeedRatePolicy.decide(
+                transition: boost,
+                context: makePolicyContext(bufferedSeconds: SmartSpeedRatePolicy.minimumBufferedSeconds)
+            ),
+            SmartSpeedRatePolicy.Decision(nextBoosted: true, rateToApply: 1.8)
+        )
+        for buffered in [9.9, 0, .nan] {
+            XCTAssertEqual(
+                SmartSpeedRatePolicy.decide(transition: boost, context: makePolicyContext(bufferedSeconds: buffered)),
+                SmartSpeedRatePolicy.Decision(nextBoosted: nil, rateToApply: nil, refused: .buffer),
+                "buffered \(buffered)"
+            )
+        }
+
+        // Neither guard holds back the end of a boost.
+        let snapBack = SmartSpeedTransition(generation: 5, isBoosted: false)
+        XCTAssertEqual(
+            SmartSpeedRatePolicy.decide(
+                transition: snapBack,
+                context: makePolicyContext(currentRate: 1.8, lookAheadSeconds: .nan, bufferedSeconds: 0)
+            ),
+            SmartSpeedRatePolicy.Decision(nextBoosted: false, rateToApply: 1.0)
+        )
     }
 
     func testRatePolicySnapBackRestoresBaseRateOnStallAndNeverStartsPausedOrInterruptedPlayer() {

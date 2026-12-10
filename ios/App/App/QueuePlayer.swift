@@ -169,8 +169,16 @@ final class QueuePlayer {
     /// download swaps, or retries.
     private var fileGeneration = 0
     private let audioEffects = AudioEffectsState()
-    /// Whether Smart Speed is currently boosting `player.rate` above the listener's base `speed`.
-    private var isSmartSpeedBoosted = false
+    /// Whether Smart Speed is currently boosting `player.rate` above the listener's base `speed`. Shared with the tap
+    /// as it changes, before any `player.rate` change: the tap takes it after the discontinuity that one can cause.
+    private var isSmartSpeedBoosted = false {
+        didSet {
+            audioEffects.isPlayerBoosted = isSmartSpeedBoosted
+            smartSpeedStats.boosting(isSmartSpeedBoosted, at: Date())
+        }
+    }
+    /// What Smart Speed has done since its last line in the log (`recordSmartSpeed`).
+    private var smartSpeedStats = SmartSpeedStats()
     /// Smart Speed transitions reported by the tap, which runs ahead of the playhead, until the playhead reaches them.
     private var smartSpeedSchedule = SmartSpeedSchedule()
     /// Fires as the playhead reaches the next of them. Kept with the player that made it, which can be made again,
@@ -262,6 +270,7 @@ final class QueuePlayer {
             record("replaced")
         }
         events.stopped()
+        recordSmartSpeed()
         let now = Date()
         left = nil
         if let loaded, let file = loaded.file, !loaded.isAtEnd {
@@ -464,6 +473,7 @@ final class QueuePlayer {
         interruptions.forget()
         cancelRetry()
         removeFile()
+        recordSmartSpeed()
         loaded = nil
         // Nothing more is to be stored for it: what is stored may be about to be forgotten.
         left = nil
@@ -845,9 +855,6 @@ final class QueuePlayer {
             record("ready", at: at, [
                 "above2x": .flag(file.canPlayFastForward), "below1x": .flag(file.canPlaySlowForward)
             ])
-            audioEffects.maxAllowedSpeed = SmartSpeedController.maxAllowedSpeed(
-                canPlayFastForward: file.canPlayFastForward
-            )
             durationChanged(file)
             putInPlace()
             readChapters(of: file)
@@ -907,9 +914,6 @@ final class QueuePlayer {
         let generation = fileGeneration
         guard loaded?.audioMixRequestedForGeneration != generation else { return }
         audioEffects.baseSpeed = speed
-        audioEffects.maxAllowedSpeed = SmartSpeedController.maxAllowedSpeed(
-            canPlayFastForward: file.canPlayFastForward
-        )
         let isCopy = loaded?.source.isCopy == true
         let from: LogValue = isCopy ? "stored" : "stream"
         loaded?.audioMixRequestedForGeneration = generation
@@ -948,7 +952,6 @@ final class QueuePlayer {
         fileGeneration += 1
         if detachFromFile { loaded?.file?.audioMix = nil }
         loaded?.audioMixRequestedForGeneration = nil
-        audioEffects.maxAllowedSpeed = SmartSpeedController.standardMaxSpeed
         clearSmartSpeed()
     }
 
@@ -984,6 +987,7 @@ final class QueuePlayer {
         guard transition.generation == fileGeneration, currentFile != nil, player.currentItem === currentFile else {
             return
         }
+        smartSpeedSchedule.unboostLeadSeconds = SmartSpeedController.unboostLeadSeconds(baseSpeed: speed)
         smartSpeedSchedule.add(transition)
         applyDueSmartSpeed()
     }
@@ -1023,6 +1027,11 @@ final class QueuePlayer {
     private func applySmartSpeed(_ transition: SmartSpeedTransition) {
         let currentFile = loaded?.file
         let hasCurrentItem = currentFile != nil && player.currentItem === currentFile
+        let seconds = playerSeconds
+        // A stored copy is all there.
+        let bufferedSeconds = loaded?.source.isCopy == true
+            ? Double.infinity
+            : currentFile.map { self.buffered($0) } ?? 0
         let context = SmartSpeedRatePolicy.Context(
             currentGeneration: fileGeneration,
             hasCurrentItem: hasCurrentItem,
@@ -1032,16 +1041,26 @@ final class QueuePlayer {
             status: status,
             currentRate: player.rate,
             baseSpeed: speed,
-            canPlayFastForward: currentFile?.canPlayFastForward ?? false,
+            lookAheadSeconds: audioEffects.analysedThrough - seconds,
+            bufferedSeconds: bufferedSeconds,
             isMoving: loaded?.place.isMoving == true,
             isInterrupted: interruptions.isWaiting
         )
+        let wasBoosted = isSmartSpeedBoosted
         let decision = SmartSpeedRatePolicy.decide(transition: transition, context: context)
+        if let refusal = decision.refused {
+            smartSpeedStats.refused(refusal)
+        }
+        // Before the rate changes, as the tap takes it after the discontinuity that can cause.
         if let nextBoosted = decision.nextBoosted {
             isSmartSpeedBoosted = nextBoosted
         }
         if let rate = decision.rateToApply {
             player.rate = rate
+            if transition.isBoosted { smartSpeedStats.boosted() }
+        }
+        if !transition.isBoosted, wasBoosted, let mediaTime = transition.mediaTime {
+            smartSpeedStats.left(lateBy: seconds - mediaTime)
         }
     }
 
@@ -1182,6 +1201,7 @@ final class QueuePlayer {
         events.stopped()
         let playsNext = isToPlayOn(after: at)
         stopFile()
+        recordSmartSpeed(at: at)
         loaded?.isWanted = false
         loaded?.isAtEnd = true
         // Its place is stored with its end, and not by itself.
@@ -1396,6 +1416,7 @@ final class QueuePlayer {
             record("playing", at: at, details + session.details)
         case .paused:
             record("paused", at: at, ["by": .word(loaded?.stoppedBy ?? "unknown")])
+            recordSmartSpeed(at: at)
         case .stalled:
             let buffered: LogValue = loaded?.file.map { LogValue.seconds(self.buffered($0)) } ?? "unknown"
             record("stalled", at: at, [
@@ -1420,7 +1441,33 @@ final class QueuePlayer {
         record(events.played(to: position, at: now), at: now)
         if let nowPlaying { lockScreen.played(to: nowPlaying) }
         fetchAhead()
+        checkSmartSpeed(at: seconds)
         tellOfChange()
+    }
+
+    /// Makes sure, as it plays, that a Smart Speed boost can end, and notes how far ahead of the playhead the tap
+    /// reads (`SmartSpeedStats`).
+    private func checkSmartSpeed(at seconds: Double) {
+        let ahead = audioEffects.analysedThrough - seconds
+        if audioEffects.smartSpeed { smartSpeedStats.sampled(lookAhead: ahead) }
+        // The tap is not analysing what plays, so nothing would report the speech that ends the boost.
+        if isSmartSpeedBoosted, !(ahead >= 0) {
+            smartSpeedStats.watchdogEnded()
+            resetSmartSpeedToBaseRate()
+            return
+        }
+        // A boundary observer that never fires must not leave a transition unapplied.
+        if let next = smartSpeedSchedule.nextDueTime, next <= seconds {
+            applyDueSmartSpeed()
+        }
+    }
+
+    /// One line for what Smart Speed did since the last, if it did anything, as a stretch of playing ends.
+    private func recordSmartSpeed(at: Date = Date()) {
+        guard let details = smartSpeedStats.take(
+            at: at, rereads: audioEffects.rereads, prepares: audioEffects.prepares
+        ) else { return }
+        record("smart speed", at: at, details)
     }
 
     private func observeFiles() {

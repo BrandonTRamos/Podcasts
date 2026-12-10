@@ -3,13 +3,16 @@ import Foundation
 import MediaToolbox
 import Synchronization
 
-/// Lock-free effect toggles, playback speed bounds, and reset token shared between the main actor
+/// Lock-free effect toggles, base speed, Smart Speed state, and reset token shared between the main actor
 /// (`QueuePlayer`) and Core Audio's real-time `MTAudioProcessingTap` render thread.
 final class AudioEffectsState: @unchecked Sendable {
     private let voiceBoostFlag = Atomic<Bool>(false)
     private let smartSpeedFlag = Atomic<Bool>(false)
     private let baseSpeedBits = Atomic<UInt32>(Float(1.0).bitPattern)
-    private let maxAllowedSpeedBits = Atomic<UInt32>(SmartSpeedController.standardMaxSpeed.bitPattern)
+    private let playerBoostedFlag = Atomic<Bool>(false)
+    private let analysedThroughBits = Atomic<UInt64>(Double.nan.bitPattern)
+    private let rereadCounter = Atomic<UInt64>(0)
+    private let prepareCounter = Atomic<UInt64>(0)
     private let resetGenerationCounter = Atomic<UInt64>(0)
 
     var voiceBoost: Bool {
@@ -30,18 +33,39 @@ final class AudioEffectsState: @unchecked Sendable {
         }
     }
 
-    var maxAllowedSpeed: Float {
-        get { Float(bitPattern: maxAllowedSpeedBits.load(ordering: .relaxed)) }
-        set {
-            guard newValue.isFinite, newValue > 0 else { return }
-            maxAllowedSpeedBits.store(newValue.bitPattern, ordering: .relaxed)
-        }
+    /// Whether `QueuePlayer` has Smart Speed boosting `player.rate` now. Written before the rate changes, as the tap
+    /// takes it after the discontinuity that a rate change can cause.
+    var isPlayerBoosted: Bool {
+        get { playerBoostedFlag.load(ordering: .relaxed) }
+        set { playerBoostedFlag.store(newValue, ordering: .relaxed) }
     }
+
+    /// Seconds on the item's timeline that the tap has analysed for Smart Speed up to: the end of its last buffer.
+    /// Not a number when that buffer's time was unusable, or since a reset was requested.
+    var analysedThrough: Double {
+        get { Double(bitPattern: analysedThroughBits.load(ordering: .relaxed)) }
+        set { analysedThroughBits.store(newValue.bitPattern, ordering: .relaxed) }
+    }
+
+    /// How many buffers the tap has been given flagged `kMTAudioProcessingTapFlag_StartOfStream` with Smart Speed on.
+    var rereads: UInt64 { rereadCounter.load(ordering: .relaxed) }
+
+    /// How many times the tap has been prepared with Smart Speed on.
+    var prepares: UInt64 { prepareCounter.load(ordering: .relaxed) }
 
     var hasAnyEffect: Bool { voiceBoost || smartSpeed }
 
+    func countReread() {
+        _ = rereadCounter.wrappingAdd(1, ordering: .relaxed)
+    }
+
+    func countPrepare() {
+        _ = prepareCounter.wrappingAdd(1, ordering: .relaxed)
+    }
+
     /// Signals the render thread to clear stateful DSP filters on its next buffer without locking.
     func requestReset() {
+        analysedThrough = .nan
         _ = resetGenerationCounter.wrappingAdd(1, ordering: .relaxed)
     }
 
@@ -184,6 +208,13 @@ private final class TapContext {
         lastReportedBoosted = false
     }
 
+    /// Takes the player's Smart Speed state where the tap reads from now, in place of the state it had read ahead to.
+    func adoptPlayerSmartSpeed() {
+        let isBoosted = effects.isPlayerBoosted
+        smartSpeed.adopt(isBoosted: isBoosted)
+        lastReportedBoosted = isBoosted
+    }
+
     func reportPrepareFailureOnce(_ reason: AudioProcessingTap.PrepareFailureReason) {
         guard !didReportPrepareFailure, let handler = onPrepareFailure else { return }
         didReportPrepareFailure = true
@@ -227,6 +258,7 @@ private let tapFinalizeCallback: MTAudioProcessingTapFinalizeCallback = { tap in
 private let tapPrepareCallback: MTAudioProcessingTapPrepareCallback = { tap, maxFrames, processingFormat in
     let storage = MTAudioProcessingTapGetStorage(tap)
     let context = Unmanaged<TapContext>.fromOpaque(storage).takeUnretainedValue()
+    if context.effects.smartSpeed { context.effects.countPrepare() }
     let format = processingFormat.pointee
     let isNonInterleavedFloat =
         format.mFormatID == kAudioFormatLinearPCM &&
@@ -261,8 +293,8 @@ private let tapPrepareCallback: MTAudioProcessingTapPrepareCallback = { tap, max
     } catch {
         context.reportPrepareFailureOnce(.unsupportedFormat)
     }
-    context.smartSpeed.reset()
-    context.lastReportedBoosted = false
+    // Prepared again, the tap reads from the playhead, where the player may be boosted.
+    context.adoptPlayerSmartSpeed()
     context.lastResetGeneration = context.effects.resetGeneration
     context.wasVoiceBoostEnabled = context.effects.voiceBoost
     context.wasSmartSpeedEnabled = context.effects.smartSpeed
@@ -310,39 +342,51 @@ private let tapProcessCallback: MTAudioProcessingTapProcessCallback = {
         context.lastResetGeneration = resetGen
     }
 
-    if isDiscontinuity || resetRequested || (voiceBoostOn && !context.wasVoiceBoostEnabled) {
+    // Not on a discontinuity alone: each Smart Speed rate change is believed to cause one, and resetting the
+    // EQ, compressor and limiter there would throw their state away twice per boosted silence, the second time
+    // just before speech. Every seek, pause, start, speed or file change requests a reset already.
+    if resetRequested || (voiceBoostOn && !context.wasVoiceBoostEnabled) {
         context.voiceBoost.reset()
     }
     context.wasVoiceBoostEnabled = voiceBoostOn
 
+    if isDiscontinuity, smartSpeedOn { context.effects.countReread() }
     if resetRequested || !smartSpeedOn || !context.wasSmartSpeedEnabled {
         // `QueuePlayer` asked for a reset, or Smart Speed is off or was just switched on: start clean.
         context.smartSpeed.reset()
         context.lastReportedBoosted = false
     } else if isDiscontinuity {
         // A discontinuity alone (for example after our own `player.rate` change) re-reads from the
-        // playhead. Keep the boost: silence there changes nothing, and speech there ends the boost
-        // through the state machine below. Resetting here would cascade into repeated rate changes.
-        context.smartSpeed.resetDebounce()
+        // playhead, where the state this had read ahead to need not hold. Take the player's: silence
+        // there keeps a boost, and speech there ends it through the state machine below. Resetting
+        // here would cascade into repeated rate changes, and keeping the look-ahead state could miss
+        // the speech that ends a boost.
+        context.adoptPlayerSmartSpeed()
     }
     context.wasSmartSpeedEnabled = smartSpeedOn
 
     // Measure Smart Speed RMS on raw decoded PCM frames before Voice Boost runs so Voice Boost
     // makeup gain does not shift silence detection thresholds.
     if smartSpeedOn, context.isNonInterleavedFloat, context.sampleRate > 0 {
+        // Published before any transition for this buffer, for `QueuePlayer` to tell how far ahead this reads.
+        var bufferEndSeconds = Double.nan
+        if let bufferStartSeconds {
+            bufferEndSeconds = bufferStartSeconds + Double(frames) / context.sampleRate
+        }
+        context.effects.analysedThrough = bufferEndSeconds
         if let isBoosted = context.smartSpeed.processTransition(
             bufferList: bufferListInOut,
             frameCount: UInt32(frames),
             sampleRate: context.sampleRate,
-            baseSpeed: context.effects.baseSpeed,
-            maxAllowedSpeed: context.effects.maxAllowedSpeed
+            baseSpeed: context.effects.baseSpeed
         ) {
-            // Entering boost takes effect at the end of the buffer that completed the silence debounce;
-            // leaving it takes effect at the start of the buffer in which speech returned.
+            // Entering boost takes effect `silenceDebounceSeconds` into the silence, which the state machine
+            // confirmed was long enough, so it may be behind this buffer; leaving it takes effect at the start
+            // of the buffer in which speech returned.
             var mediaTime: Double?
             if let bufferStartSeconds {
                 mediaTime = isBoosted
-                    ? bufferStartSeconds + Double(frames) / context.sampleRate
+                    ? bufferEndSeconds - context.smartSpeed.boostBackdateSeconds
                     : bufferStartSeconds
             }
             context.emitSmartSpeedTransition(
