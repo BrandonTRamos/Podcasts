@@ -487,6 +487,8 @@ export interface LoadedState {
   /** The playback rate: 1 is normal speed. */
   speed: number
   skip: SkipSeconds
+  /** Real-time native spoken-audio leveling and clarity processing. */
+  voiceBoost: boolean
   /**
    * The chapters held in the loaded file itself, once read: none until then,
    * and none if it holds none.
@@ -494,8 +496,8 @@ export interface LoadedState {
   embeddedChapters: Chapter[]
 }
 
-/** The speed and skips are the listener's choice for every episode, so they stay when none is loaded. */
-export type PlayerState = { episode: null; speed: number; skip: SkipSeconds } | LoadedState
+/** The speed, skips and audio effects are the listener's choice for every episode, so they stay when none is loaded. */
+export type PlayerState = { episode: null; speed: number; skip: SkipSeconds; voiceBoost: boolean } | LoadedState
 
 /** Which episode something is about. */
 export type EpisodeRef = Pick<PlayableEpisode, 'id' | 'podcastId'>
@@ -616,6 +618,8 @@ export interface Player {
   setSpeed(speed: number): void
   /** Makes this skip move by this many seconds from now on, next launch included. Ignores anything that is not a whole, positive number. */
   setSkip(direction: SkipDirection, seconds: number): void
+  /** Turns Voice Boost on or off for this and every later episode, starting now, next launch included. */
+  setVoiceBoost(enabled: boolean): void
   /**
    * A position for this episode was saved elsewhere (another device). The
    * player takes this only as a sign that the place may have changed: once it

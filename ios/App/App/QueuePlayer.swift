@@ -93,6 +93,8 @@ final class QueuePlayer {
         var chapters: [EmbeddedChapter] = []
         /// The file whose chapters were last asked for. Each is read once, but again if that failed.
         var chaptersFrom: URL?
+        /// The `fileGeneration` for which an audio processing tap mix was last requested.
+        var audioMixRequestedForGeneration: Int?
     }
 
     /// The next episode's file, which the player has after the loaded one's.
@@ -157,6 +159,10 @@ final class QueuePlayer {
     private var loaded: Loaded?
     /// How many episodes have been loaded, for each to have a number of its own.
     private var loads = 0
+    /// Monotonic token incremented whenever `loaded?.file` is assigned, replaced, or cleared, so async
+    /// `AVAudioMix` attachment never applies stale results across episode switches, download swaps, or retries.
+    private var fileGeneration = 0
+    private let audioEffects = AudioEffectsState()
     private var queue = UpcomingQueue<Item>()
     /// How many finished and taken episodes have been stored since the app started, for JavaScript to tell that there
     /// is a new one.
@@ -252,6 +258,8 @@ final class QueuePlayer {
         }
         log.loaded(item.id, at: now)
         loads += 1
+        fileGeneration += 1
+        audioEffects.requestReset()
         loaded = Loaded(
             item: item, number: loads, since: now, source: EpisodeSource(stream: item.url),
             place: Place(at: position.isFinite ? max(position, 0) : 0)
@@ -390,6 +398,24 @@ final class QueuePlayer {
         skips = (back, forward)
         lockScreen.setSkips(back: back, forward: forward)
         record("skips", ["back": .seconds(back), "forward": .seconds(forward)])
+    }
+
+    func setAudioEffects(voiceBoost: Bool, smartSpeed: Bool) {
+        let changedFlags = audioEffects.voiceBoost != voiceBoost || audioEffects.smartSpeed != smartSpeed
+        audioEffects.voiceBoost = voiceBoost
+        audioEffects.smartSpeed = smartSpeed
+        if changedFlags {
+            record("audio effects", ["voiceBoost": .flag(voiceBoost), "smartSpeed": .flag(smartSpeed)])
+        }
+        if audioEffects.hasAnyEffect {
+            if let file = loaded?.file, file.status == .readyToPlay {
+                attachAudioMixIfNeeded(to: file)
+            }
+        } else {
+            loaded?.file?.audioMix = nil
+            loaded?.audioMixRequestedForGeneration = nil
+            audioEffects.requestReset()
+        }
     }
 
     func seek(to seconds: Double) {
@@ -593,8 +619,11 @@ final class QueuePlayer {
         ahead = nil
         fileObservations = fetched.observations
         let isAtStart = position == 0 && fetched.position == 0
+        fileGeneration += 1
+        audioEffects.requestReset()
         loaded?.source = fetched.source
         loaded?.file = fetched.file
+        loaded?.audioMixRequestedForGeneration = nil
         loaded?.wasMovedAhead = true
         loaded?.isInPlace = isAtStart
         // It may have been ready for some time.
@@ -665,7 +694,10 @@ final class QueuePlayer {
         let file = makeFile(url)
         // At the start, there is nowhere to move to first.
         let isInPlace = position == 0
+        fileGeneration += 1
+        audioEffects.requestReset()
         loaded?.file = file
+        loaded?.audioMixRequestedForGeneration = nil
         loaded?.isInPlace = isInPlace
         fileObservations = observe(file)
         player.insert(file, after: nil)
@@ -694,11 +726,15 @@ final class QueuePlayer {
     private func removeFile() {
         fileObservations = []
         ahead = nil
+        fileGeneration += 1
+        audioEffects.requestReset()
         loaded?.place.lostFile()
         loaded?.isTold = false
         loaded?.wasMovedAhead = false
         loaded?.isInPlace = false
+        loaded?.file?.audioMix = nil
         loaded?.file = nil
+        loaded?.audioMixRequestedForGeneration = nil
         player.pause()
         player.removeAllItems()
     }
@@ -732,6 +768,7 @@ final class QueuePlayer {
     /// say when it has, may end the app (docs/iphone/native-audio.md).
     private func move(to seconds: Double, fit: Place.Fit = .unknown) {
         loaded?.isAtEnd = false
+        audioEffects.requestReset()
         guard let move = loaded?.place.move(to: seconds, fit: fit) else { return }
         guard let file = loaded?.file, file.status == .readyToPlay else {
             // Whatever it was about to play is not from here.
@@ -798,6 +835,7 @@ final class QueuePlayer {
             durationChanged(file)
             putInPlace()
             readChapters(of: file)
+            attachAudioMixIfNeeded(to: file)
             changed()
         case .failed:
             fileFailed(file.error, at: at)
@@ -842,6 +880,45 @@ final class QueuePlayer {
             record("chapters not read", ["error": .failure(Failure(error)), "from": from])
             // Read again if the file is loaded afresh.
             loaded?.chaptersFrom = nil
+        }
+    }
+
+    /// Attaches an `AVAudioMix` with an `MTAudioProcessingTap` off the main queue when any audio effect is active.
+    /// Leaves `audioMix` unset when all effects are off, and degrades silently to normal unprocessed playback if
+    /// the file's format does not support tap attachment (such as HLS).
+    private func attachAudioMixIfNeeded(to file: AVPlayerItem) {
+        guard audioEffects.hasAnyEffect, file.audioMix == nil else { return }
+        let generation = fileGeneration
+        guard loaded?.audioMixRequestedForGeneration != generation else { return }
+        let from: LogValue = loaded?.source.isCopy == true ? "stored" : "stream"
+        loaded?.audioMixRequestedForGeneration = generation
+        let asset = file.asset
+        let effects = audioEffects
+        Task { [weak self] in
+            let result: Result<AVAudioMix, Error>
+            do {
+                result = .success(try await AudioProcessingTap.makeAudioMix(for: asset, effects: effects))
+            } catch {
+                result = .failure(error)
+            }
+            self?.audioMixBuilt(result, for: file, generation: generation, from: from)
+        }
+    }
+
+    private func audioMixBuilt(
+        _ result: Result<AVAudioMix, Error>, for file: AVPlayerItem, generation: Int, from: LogValue
+    ) {
+        guard generation == fileGeneration, file === loaded?.file else { return }
+        switch result {
+        case .success(let mix):
+            guard audioEffects.hasAnyEffect else {
+                loaded?.audioMixRequestedForGeneration = nil
+                return
+            }
+            file.audioMix = mix
+        case .failure(let error):
+            let nsError: Error = (error as? AudioProcessingTap.FailureReason)?.logError ?? error
+            record("audio effects not attached", ["error": .failure(Failure(nsError)), "from": from])
         }
     }
 
