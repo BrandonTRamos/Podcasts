@@ -2,15 +2,29 @@ import Foundation
 
 /// What Smart Speed did over one stretch of playing, for one `smart speed` line in the playback log as it ends.
 ///
-/// Smart Speed's design rests on things not yet measured on a phone: how far ahead of the playhead the tap reads,
-/// and how often a rate change makes it read again. This counts them. How to read the line is in
-/// `docs/iphone/native-audio.md`.
+/// It counts what Smart Speed's design rests on: how far ahead of the playhead the tap reads, how often it reads
+/// again after a discontinuity, and what each of Smart Speed's own rate changes costs in real time. How to read the
+/// line is in `docs/iphone/native-audio.md`.
 ///
 /// Pure Swift with no AVFoundation, so it compiles on both macOS (`AppTests`) and iOS (`App`) and is unit tested.
 struct SmartSpeedStats {
     /// A look-ahead outside this, in seconds, is not the tap reading ahead of what plays: it is from before a move or
     /// a reset.
     static let lookAheadRange: ClosedRange<Double> = 0...60
+    /// A wait that begins this many real seconds or less after a Smart Speed rate change is put down to it.
+    static let waitAfterRateChangeSeconds: TimeInterval = 1
+    /// How long after a rate change a `played()` tick must come to measure what it cost, in real seconds.
+    static let gapSettleSeconds: TimeInterval = 0.4
+    /// Less real time than this since a rate change is too little to measure its cost by.
+    static let gapShortestSeconds: TimeInterval = 0.1
+
+    /// A Smart Speed rate change whose cost in real time is not yet measured.
+    private struct RateChange {
+        let at: Date
+        let playhead: Double
+        let rate: Double
+        let isBoost: Bool
+    }
 
     private var boosts = 0
     private var refusedAhead = 0
@@ -26,6 +40,16 @@ struct SmartSpeedStats {
     /// The tap's own counts when the last line was taken.
     private var rereadsTaken: UInt64 = 0
     private var preparesTaken: UInt64 = 0
+    private var waits = 0
+    private var waited = 0.0
+    private var gapIn = 0.0
+    private var gapOut = 0.0
+    private var gapWorst: Double?
+    /// When Smart Speed last changed the rate, for a wait just after it.
+    private var rateChangedAt: Date?
+    /// When a wait put down to a rate change began, until it plays again.
+    private var waitingSince: Date?
+    private var unmeasured: RateChange?
 
     init() {}
 
@@ -62,6 +86,57 @@ struct SmartSpeedStats {
         aheadMax = max(aheadMax ?? seconds, seconds)
     }
 
+    /// Smart Speed changed the rate to `rate`, with the playhead at `playhead`. Measures the one before, if it is not
+    /// measured yet.
+    mutating func rateChanged(at date: Date, playhead: Double, rate: Double, isBoost: Bool) {
+        measureGap(at: date, playhead: playhead)
+        rateChangedAt = date
+        unmeasured = RateChange(at: date, playhead: playhead, rate: rate, isBoost: isBoost)
+    }
+
+    /// It plays, with the playhead at `playhead`: measures what the last rate change cost, once it has had
+    /// `gapSettleSeconds` to settle.
+    mutating func played(at date: Date, playhead: Double) {
+        guard let change = unmeasured, date.timeIntervalSince(change.at) >= Self.gapSettleSeconds else { return }
+        measureGap(at: date, playhead: playhead)
+    }
+
+    /// Smart Speed was cleared (a pause, move, speed change, stall or file change): what happens next is not down to
+    /// its last rate change.
+    mutating func cancelRateChange() {
+        rateChangedAt = nil
+        unmeasured = nil
+    }
+
+    /// The player's `timeControlStatus` changed: it now waits to play, plays, or neither (paused).
+    mutating func statusChanged(isWaiting: Bool, isPlaying: Bool, at date: Date) {
+        if isWaiting {
+            guard waitingSince == nil, let changed = rateChangedAt else { return }
+            let after = date.timeIntervalSince(changed)
+            guard after >= 0, after <= Self.waitAfterRateChangeSeconds else { return }
+            waits += 1
+            waitingSince = date
+        } else if let since = waitingSince {
+            if isPlaying { waited += max(0, date.timeIntervalSince(since)) }
+            waitingSince = nil
+        }
+    }
+
+    /// The real time that the unmeasured rate change cost by `date`: the time elapsed, less the time the media
+    /// advanced would take at its rate. Signed, as the rate is not exact.
+    private mutating func measureGap(at date: Date, playhead: Double) {
+        guard let change = unmeasured else { return }
+        unmeasured = nil
+        let elapsed = date.timeIntervalSince(change.at)
+        let advanced = playhead - change.playhead
+        guard elapsed.isFinite, advanced.isFinite, change.rate.isFinite, change.rate > 0,
+              elapsed >= Self.gapShortestSeconds else { return }
+        let gap = elapsed - advanced / change.rate
+        guard gap.isFinite else { return }
+        if change.isBoost { gapIn += gap } else { gapOut += gap }
+        gapWorst = max(gapWorst ?? gap, gap)
+    }
+
     /// Whether the player is boosted from now on, for the time spent boosted.
     mutating func boosting(_ isBoosted: Bool, at date: Date) {
         if isBoosted {
@@ -74,7 +149,7 @@ struct SmartSpeedStats {
 
     /// The line's details since the last was taken, given the tap's counts now, and starts counting again. `nil` if
     /// there is nothing to say: no count, and no look-ahead seen. Time boosted alone is not enough, as a boost always
-    /// counts in the stretch in which it began.
+    /// counts in the stretch in which it began, and nor are waits and gaps, which follow a boost.
     mutating func take(at date: Date, rereads: UInt64, prepares: UInt64) -> LogDetails? {
         if let since = boostedSince {
             boostedSeconds += max(0, date.timeIntervalSince(since))
@@ -95,7 +170,12 @@ struct SmartSpeedStats {
             "aheadMax": aheadMax.map { LogValue.number($0) } ?? "unknown",
             "boosted": .seconds(boostedSeconds),
             "rereads": .whole(newRereads),
-            "prepares": .whole(newPrepares)
+            "prepares": .whole(newPrepares),
+            "waits": .whole(waits),
+            "waited": .number(waited),
+            "gapIn": .number(gapIn),
+            "gapOut": .number(gapOut),
+            "gapWorst": gapWorst.map { LogValue.number($0) } ?? "unknown"
         ]
         let since = boostedSince
         self = SmartSpeedStats()

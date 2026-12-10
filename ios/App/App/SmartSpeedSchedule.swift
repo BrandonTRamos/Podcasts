@@ -3,9 +3,9 @@ import Foundation
 /// Smart Speed transitions reported by `AudioProcessingTap`, held until the playhead reaches their media time.
 ///
 /// The tap sees audio before it is heard, as the player renders ahead of the playhead. Applied as soon as it is
-/// reported, a boost would start while speech is still playing. Each `player.rate` change also flushes the audio
-/// pipeline, and the tap then reads again from the playhead, so it can report the same transitions again, or
-/// corrected ones. A newer report is the tap's newer knowledge: it replaces whatever was pending from its time on.
+/// reported, a boost would start while speech is still playing. After a discontinuity the tap can report the same
+/// transitions again, or corrected ones (a `player.rate` change was believed to cause one, but did not on the owner's
+/// iPhone). A newer report is the tap's newer knowledge: it replaces whatever was pending from its time on.
 ///
 /// Pure Swift with no AVFoundation, so it compiles on both macOS (`AppTests`) and iOS (`App`) and is unit tested.
 struct SmartSpeedSchedule: Sendable {
