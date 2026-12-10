@@ -65,14 +65,15 @@ final class AudioProcessingTapTests: XCTestCase {
             interleaved: false
         )
         // 1.20 s silence -> 0.50 s speech (-20 dBFS) -> 1.20 s silence -> 0.30 s speech (-20 dBFS)
-        // -> 0.50 s silence -> 0.30 s speech (-20 dBFS). At 1x a silence is boosted only once it has lasted
-        // 0.76 s (`silenceConfirmSeconds`), so the first two are, and the last is not.
+        // -> 0.30 s silence -> 0.30 s speech (-20 dBFS). At 1x a silence is boosted only once it has lasted
+        // 0.58 s (`silenceConfirmSeconds`), so the first two are, and the last is not, whatever buffers the
+        // reader chooses.
         let segments: [(frames: Int, isSpeech: Bool)] = [
             (57_600, false),
             (24_000, true),
             (57_600, false),
             (14_400, true),
-            (24_000, false),
+            (14_400, false),
             (14_400, true)
         ]
         let totalFrames = segments.reduce(0) { $0 + $1.frames }
@@ -327,7 +328,7 @@ final class AudioProcessingTapTests: XCTestCase {
         XCTAssertEqual(events.map(\.isBoosted), [true, false, true, false])
 
         // The tap says how far it has analysed, and that it was prepared with Smart Speed on.
-        let fileEnd = 4.0
+        let fileEnd = 3.8
         XCTAssertGreaterThanOrEqual(smartSpeedEffects.analysedThrough, fileEnd - 0.2)
         XCTAssertLessThanOrEqual(smartSpeedEffects.analysedThrough, fileEnd + 0.01)
         XCTAssertGreaterThanOrEqual(smartSpeedEffects.prepares, 1)
@@ -336,7 +337,7 @@ final class AudioProcessingTapTests: XCTestCase {
         // Each transition carries the media time at which it takes effect. Buffer sizes are chosen by
         // the reader, so allow up to one buffer of slack. Entering boost: 220 ms into the silence,
         // although it is reported only once the silence has lasted the confirm time, which would put it
-        // more than 0.5 s later (silence starts at 0.0 s and 1.7 s). Leaving boost: the start of the
+        // 0.36 s later (silence starts at 0.0 s and 1.7 s). Leaving boost: the start of the
         // buffer in which speech returned (speech starts at 1.2 s and 2.9 s).
         let bufferSlack = 0.2
         let boostEntries: [(index: Int, silenceStart: Double)] = [(0, 0.0), (2, 1.7)]
