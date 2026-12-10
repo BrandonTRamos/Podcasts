@@ -22,6 +22,7 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "adopt", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setSpeed", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setSkip", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setAudioEffects", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "stop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setQueue", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "next", returnType: CAPPluginReturnPromise),
@@ -149,6 +150,15 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         perform("setSkip", call) { $0.setSkips(back: back, forward: forward) }
+    }
+
+    @objc func setAudioEffects(_ call: CAPPluginCall) {
+        guard let voiceBoost = call.getBool("voiceBoost"),
+              let smartSpeed = call.getBool("smartSpeed") else {
+            call.reject("Audio effects need voiceBoost and smartSpeed booleans", "INVALID")
+            return
+        }
+        perform("setAudioEffects", call) { $0.setAudioEffects(voiceBoost: voiceBoost, smartSpeed: smartSpeed) }
     }
 
     @objc func stop(_ call: CAPPluginCall) {

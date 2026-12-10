@@ -76,3 +76,22 @@ export function storeSkip(skip: SkipSeconds) {
     // As with the speed, the skips then last until the app closes.
   }
 }
+
+const VOICE_BOOST_KEY = 'tincan.voiceBoost'
+
+/** Whether Voice Boost was last turned on on this device, defaulting to off. */
+export function storedVoiceBoost(): boolean {
+  try {
+    return localStorage.getItem(VOICE_BOOST_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
+
+export function storeVoiceBoost(enabled: boolean) {
+  try {
+    localStorage.setItem(VOICE_BOOST_KEY, String(enabled))
+  } catch {
+    // Storage can be unavailable; the choice then lasts until the app closes.
+  }
+}

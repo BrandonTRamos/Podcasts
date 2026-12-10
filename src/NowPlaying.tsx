@@ -167,36 +167,57 @@ export function NowPlayingScreen({
         <div className={speedOpen ? 'speed speed-open' : 'speed'}>
           <button
             type="button"
-            className="speed-value"
+            className={state.voiceBoost ? 'speed-value speed-effects-active' : 'speed-value'}
             onClick={() => setSpeedOpen((open) => !open)}
             aria-expanded={speedOpen}
             aria-controls="speed-controls"
-            aria-label={`Speed ${formatSpeed(state.speed)}. ${speedOpen ? 'Hide' : 'Change'} speed`}
+            aria-label={`Speed ${formatSpeed(state.speed)}${state.voiceBoost ? ', Voice Boost on' : ''}. ${speedOpen ? 'Hide' : 'Change'} speed`}
           >
             {formatSpeed(state.speed)}
           </button>
           {speedOpen && (
             <div id="speed-controls" className="speed-controls">
-              <input
-                type="range"
-                className="seek-bar speed-bar"
-                aria-label="Playback speed"
-                aria-valuetext={formatSpeed(state.speed)}
-                min={MIN_SPEED}
-                max={MAX_SPEED}
-                step={SPEED_STEP}
-                value={state.speed}
-                onChange={(e) => player.setSpeed(Number(e.target.value))}
-              />
-              <button
-                type="button"
-                className="speed-reset"
-                onClick={() => player.setSpeed(1)}
-                disabled={state.speed === 1}
-                aria-label="Reset to normal speed"
-              >
-                1×
-              </button>
+              <div className="speed-slider-row">
+                <input
+                  type="range"
+                  className="seek-bar speed-bar"
+                  aria-label="Playback speed"
+                  aria-valuetext={formatSpeed(state.speed)}
+                  min={MIN_SPEED}
+                  max={MAX_SPEED}
+                  step={SPEED_STEP}
+                  value={state.speed}
+                  onChange={(e) => player.setSpeed(Number(e.target.value))}
+                />
+                <button
+                  type="button"
+                  className="speed-reset"
+                  onClick={() => player.setSpeed(1)}
+                  disabled={state.speed === 1}
+                  aria-label="Reset to normal speed"
+                >
+                  1×
+                </button>
+              </div>
+              <div className="speed-effects">
+                <label className="speed-effect">
+                  <span className="speed-effect-copy">
+                    <span className="speed-effect-name">Voice Boost</span>
+                    <span id="voice-boost-hint" className="speed-effect-hint">
+                      Clearer, steadier voices
+                    </span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    className="switch"
+                    aria-label="Voice Boost"
+                    aria-describedby="voice-boost-hint"
+                    checked={state.voiceBoost}
+                    onChange={(e) => player.setVoiceBoost(e.target.checked)}
+                  />
+                </label>
+              </div>
             </div>
           )}
         </div>

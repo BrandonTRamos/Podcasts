@@ -2348,22 +2348,77 @@ button.chapter-row[aria-current='true'] {
 /* Open, speed gets a row of its own, full width, so each 0.05 step is wide enough to land on with a thumb. */
 .speed-open {
   flex: 1 1 100%;
+  flex-wrap: wrap;
 }
 
 /* A pill holding the value; tapping it shows or hides the slider. */
 .speed-value {
+  position: relative;
   min-width: 4rem;
   min-height: 2.5rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
+/* Compact corner indicator when Voice Boost (or Smart Speed) is active, without changing the button's numeric width. */
+.speed-effects-active::after {
+  content: '';
+  position: absolute;
+  top: 0.375rem;
+  right: 0.375rem;
+  width: 0.4375rem;
+  height: 0.4375rem;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
 .speed-controls {
   display: flex;
-  flex: 1;
+  flex-direction: column;
+  flex: 1 1 100%;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.speed-slider-row {
+  display: flex;
   align-items: center;
   gap: 0.75rem;
   min-width: 0;
+}
+
+.speed-effects {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-top: 0.25rem;
+  border-top: 1px solid var(--tray-line);
+}
+
+.speed-effect {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 2.5rem;
+  cursor: pointer;
+}
+
+.speed-effect-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.speed-effect-name {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.speed-effect-hint {
+  font-size: 0.8125rem;
+  color: var(--muted);
 }
 
 .speed-bar {
