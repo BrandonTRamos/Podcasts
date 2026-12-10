@@ -276,7 +276,7 @@ private let tapUnprepareCallback: MTAudioProcessingTapUnprepareCallback = { tap 
 
 private let tapProcessCallback: MTAudioProcessingTapProcessCallback = {
     tap, numberFrames, flags, bufferListInOut, numberFramesOut, flagsOut in
-    var timeRange = kCMTimeRangeInvalid
+    var timeRange = CMTimeRange.invalid
     let status = MTAudioProcessingTapGetSourceAudio(
         tap,
         numberFrames,
