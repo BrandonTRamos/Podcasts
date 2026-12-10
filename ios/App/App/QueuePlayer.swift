@@ -1067,8 +1067,9 @@ final class QueuePlayer {
             smartSpeedStats.rateChanged(at: now, playhead: seconds, rate: Double(rate), isBoost: transition.isBoosted)
             smartSpeedRateChangedAt = now
             if decision.playsImmediately {
-                // Setting `player.rate` may let the player stop to judge its buffering again, heard as a gap
-                // (unverified). Only while it really plays: one out of audio is not made to play.
+                // Setting `player.rate` may let the player stop to judge its buffering again, heard as a gap: with
+                // this, the owner's iPhone played smoothly (by ear; Apple doesn't say why). Only while it really
+                // plays: one out of audio is not made to play.
                 player.playImmediately(atRate: rate)
             } else {
                 player.rate = rate

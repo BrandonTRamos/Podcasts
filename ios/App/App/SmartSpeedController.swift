@@ -44,10 +44,12 @@ struct SmartSpeedController {
     /// A boost that raises the rate by less than this ratio is not worth two rate changes.
     static let minimumBoostRatio: Float = 1.25
     /// Real seconds before speech that a boost is left, so the rate change, and any gap it causes, falls in the
-    /// silence. The main-queue hop and the rate change itself take time.
-    static let unboostLeadWallSeconds: Double = 0.15
+    /// silence. The main-queue hop and the rate change itself take time. With this and `minimumBoostWallSeconds`
+    /// at 0.15 s, a boost applied late needed the tap 0.60 s of media ahead at 2x: exactly the least measured on the
+    /// owner's iPhone (0.60 to 1.03 s, build 33.1), so a longer listen would have refused boosts. 0.10 needs 0.40.
+    static let unboostLeadWallSeconds: Double = 0.10
     /// The shortest boost, in real seconds, worth two rate changes.
-    static let minimumBoostWallSeconds: Double = 0.15
+    static let minimumBoostWallSeconds: Double = 0.10
 
     /// Tolerance to prevent IEEE-754 addition drift from missing exact boundary durations (e.g. `11 * 0.020`).
     private static let timeEpsilon: Double = 1e-9
@@ -88,7 +90,7 @@ struct SmartSpeedController {
 
     /// Continuous silence needed before entering boost, in seconds of media. The boost starts `silenceDebounceSeconds`
     /// into the silence, and is left `unboostLeadSeconds` before it ends, so a silence this long boosts for at least
-    /// `minimumBoostSpanSeconds`. 0.82 s at 2x.
+    /// `minimumBoostSpanSeconds`. 0.62 s at 2x, 0.58 s at 1.8x.
     static func silenceConfirmSeconds(baseSpeed: Float) -> Double {
         silenceDebounceSeconds
             + unboostLeadSeconds(baseSpeed: baseSpeed)
@@ -300,7 +302,8 @@ enum SmartSpeedRatePolicy {
         let refused: Refusal?
         /// Whether `rateToApply` is applied with `playImmediately(atRate:)` rather than by setting `player.rate`: only
         /// while the player really plays (`status == .playing`), so that a player out of audio is never made to play.
-        /// Setting `player.rate` while playing may let the player stop to judge its buffering again (unverified).
+        /// Setting `player.rate` while playing may let the player stop to judge its buffering again: not documented,
+        /// but the gap heard at pauses was gone by ear once this was used.
         let playsImmediately: Bool
 
         init(nextBoosted: Bool?, rateToApply: Float?, refused: Refusal? = nil, playsImmediately: Bool = false) {
