@@ -304,15 +304,28 @@ final class AudioProcessingTapTests: XCTestCase {
 
         let (allOnMainThread, events) = await MainActor.run { (recorder.allOnMainThread, recorder.events) }
         XCTAssertTrue(allOnMainThread, "Smart Speed transition callbacks must run on the main queue")
-        XCTAssertEqual(
-            events,
-            [
-                SmartSpeedTransition(generation: 42, isBoosted: true),
-                SmartSpeedTransition(generation: 42, isBoosted: false),
-                SmartSpeedTransition(generation: 42, isBoosted: true),
-                SmartSpeedTransition(generation: 42, isBoosted: false)
-            ]
-        )
+        XCTAssertEqual(events.map(\.generation), [42, 42, 42, 42])
+        XCTAssertEqual(events.map(\.isBoosted), [true, false, true, false])
+        guard events.count == 4 else { return }
+
+        // Each transition carries the media time at which it takes effect. Buffer sizes are chosen by
+        // the reader, so allow up to one buffer of slack. Entering boost: the end of the buffer that
+        // completed 220 ms of silence (silence starts at 0.0 s and 1.1 s). Leaving boost: the start of
+        // the buffer in which speech returned (speech starts at 0.6 s and 1.7 s).
+        let bufferSlack = 0.2
+        let boostEntries: [(index: Int, silenceStart: Double)] = [(0, 0.0), (2, 1.1)]
+        for (index, silenceStart) in boostEntries {
+            let mediaTime = try XCTUnwrap(events[index].mediaTime, "Boost entry \(index) must carry a media time")
+            let earliest = silenceStart + SmartSpeedController.silenceDebounceSeconds
+            XCTAssertGreaterThanOrEqual(mediaTime, earliest - 0.01, "Boost entry \(index) at \(mediaTime)")
+            XCTAssertLessThanOrEqual(mediaTime, earliest + bufferSlack, "Boost entry \(index) at \(mediaTime)")
+        }
+        let boostExits: [(index: Int, speechStart: Double)] = [(1, 0.6), (3, 1.7)]
+        for (index, speechStart) in boostExits {
+            let mediaTime = try XCTUnwrap(events[index].mediaTime, "Boost exit \(index) must carry a media time")
+            XCTAssertGreaterThanOrEqual(mediaTime, speechStart - bufferSlack, "Boost exit \(index) at \(mediaTime)")
+            XCTAssertLessThanOrEqual(mediaTime, speechStart + 0.01, "Boost exit \(index) at \(mediaTime)")
+        }
     }
 
     func testTapEmitsNoSmartSpeedTransitionsWhenSmartSpeedIsDisabled() async throws {
