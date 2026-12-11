@@ -136,7 +136,7 @@ export function NowPlayingScreen({
           <span>{duration === null ? '--:--' : formatClock(duration)}</span>
         </p>
       </div>
-      <div className="transport">
+      <div className="transport tray">
         <button
           type="button"
           className="icon-button"

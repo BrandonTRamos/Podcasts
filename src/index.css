@@ -2293,12 +2293,15 @@ button.chapter-title {
   font-variant-numeric: tabular-nums;
 }
 
+/* Play/pause and the skip buttons sit in a tray of their own, matching the seek bar above. */
 .transport {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 2.25rem;
   margin-top: 1.25rem;
+  margin-bottom: 0;
+  padding: 0.75rem 0.625rem;
 }
 
 .transport .icon-button {
@@ -2452,7 +2455,7 @@ button.chapter-row[aria-current='true'] {
   display: flex;
   flex-direction: column;
   margin-top: auto;
-  padding-top: 1.5rem;
+  padding-top: 1.25rem;
 }
 
 .now-playing-extras-row {
