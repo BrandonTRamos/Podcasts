@@ -58,7 +58,7 @@ protocol SampleBufferSink: AnyObject {
     func rebuild()
 }
 
-/// Builds and inspects canonical non-interleaved 32-bit float PCM `CMSampleBuffer`s with 16-byte alignment.
+/// Builds and inspects interleaved 32-bit float PCM `CMSampleBuffer`s for `AVSampleBufferAudioRenderer`.
 enum PCMSampleBufferBuilder {
     enum BuildError: Error, Equatable {
         case invalidInput
@@ -67,27 +67,45 @@ enum PCMSampleBufferBuilder {
 
     static func makeFormatDescription(for format: PCMFormat) throws -> CMAudioFormatDescription {
         guard format.isValid else { throw BuildError.invalidInput }
-        var asbd = format.float32NonInterleavedASBD
+        var asbd = format.float32InterleavedASBD
         var description: CMAudioFormatDescription?
-        let status = CMAudioFormatDescriptionCreate(
-            allocator: kCFAllocatorDefault,
-            asbd: &asbd,
-            layoutSize: 0,
-            layout: nil,
-            magicCookieSize: 0,
-            magicCookie: nil,
-            extensions: nil,
-            formatDescriptionOut: &description
-        )
+        let status: OSStatus
+        if format.channelCount == 1 || format.channelCount == 2 {
+            var layout = AudioChannelLayout()
+            layout.mChannelLayoutTag = format.channelCount == 1
+                ? kAudioChannelLayoutTag_Mono
+                : kAudioChannelLayoutTag_Stereo
+            status = CMAudioFormatDescriptionCreate(
+                allocator: kCFAllocatorDefault,
+                asbd: &asbd,
+                layoutSize: MemoryLayout<AudioChannelLayout>.size,
+                layout: &layout,
+                magicCookieSize: 0,
+                magicCookie: nil,
+                extensions: nil,
+                formatDescriptionOut: &description
+            )
+        } else {
+            status = CMAudioFormatDescriptionCreate(
+                allocator: kCFAllocatorDefault,
+                asbd: &asbd,
+                layoutSize: 0,
+                layout: nil,
+                magicCookieSize: 0,
+                magicCookie: nil,
+                extensions: nil,
+                formatDescriptionOut: &description
+            )
+        }
         guard status == noErr, let description else {
             throw BuildError.coreMediaFailure(status)
         }
         return description
     }
 
-    /// Packages a populated non-interleaved `AudioBufferList` into a data-ready `CMSampleBuffer`.
-    /// Core Media copies the sample bytes into a newly allocated 16-byte-aligned `CMBlockBuffer` owned by
-    /// the returned `CMSampleBuffer`, so callers may immediately reuse or free `bufferList`.
+    /// Packages a populated non-interleaved `AudioBufferList` into a data-ready interleaved Float32
+    /// `CMSampleBuffer` via `CMAudioSampleBufferCreateReadyWithPacketDescriptions`.
+    /// Core Media owns the newly allocated `CMBlockBuffer`, so callers may immediately reuse or free `bufferList`.
     static func makeSampleBuffer(
         bufferList: UnsafePointer<AudioBufferList>,
         frameCount: Int,
@@ -95,55 +113,31 @@ enum PCMSampleBufferBuilder {
         formatDescription: CMAudioFormatDescription? = nil,
         presentationTimeStamp: CMTime
     ) throws -> CMSampleBuffer {
-        guard format.isValid, frameCount > 0 else { throw BuildError.invalidInput }
-        let desc = try formatDescription ?? makeFormatDescription(for: format)
-        let timescale = CMTimeScale(max(1, Int32(format.sampleRate.rounded())))
-        var timing = CMSampleTimingInfo(
-            duration: CMTime(value: 1, timescale: timescale),
-            presentationTimeStamp: presentationTimeStamp,
-            decodeTimeStamp: .invalid
-        )
+        let channelCount = Int(format.channelCount)
+        guard format.isValid, frameCount > 0, channelCount > 0 else { throw BuildError.invalidInput }
 
-        var sampleBuffer: CMSampleBuffer?
-        let createStatus = CMSampleBufferCreate(
-            allocator: kCFAllocatorDefault,
-            dataBuffer: nil,
-            dataReady: false,
-            makeDataReadyCallback: nil,
-            refcon: nil,
-            formatDescription: desc,
-            sampleCount: CMItemCount(frameCount),
-            sampleTimingEntryCount: 1,
-            sampleTimingArray: &timing,
-            sampleSizeEntryCount: 0,
-            sampleSizeArray: nil,
-            sampleBufferOut: &sampleBuffer
-        )
-        guard createStatus == noErr, let sampleBuffer else {
-            throw BuildError.coreMediaFailure(createStatus)
-        }
-
-        let setStatus = CMSampleBufferSetDataBufferFromAudioBufferList(
-            sampleBuffer,
-            blockBufferAllocator: kCFAllocatorDefault,
-            blockBufferMemoryAllocator: kCFAllocatorDefault,
-            flags: kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment,
-            bufferList: bufferList
-        )
-        guard setStatus == noErr else {
-            throw BuildError.coreMediaFailure(setStatus)
-        }
-
-        if !CMSampleBufferDataIsReady(sampleBuffer) {
-            let readyStatus = CMSampleBufferSetDataReady(sampleBuffer)
-            guard readyStatus == noErr else {
-                throw BuildError.coreMediaFailure(readyStatus)
+        let abl = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: bufferList))
+        guard abl.count == channelCount else { throw BuildError.invalidInput }
+        let requiredBytes = frameCount * MemoryLayout<Float>.size
+        var channelPointers: [UnsafePointer<Float>] = []
+        channelPointers.reserveCapacity(channelCount)
+        for ch in 0..<channelCount {
+            guard let raw = abl[ch].mData, Int(abl[ch].mDataByteSize) >= requiredBytes else {
+                throw BuildError.invalidInput
             }
+            channelPointers.append(UnsafePointer(raw.assumingMemoryBound(to: Float.self)))
         }
-        return sampleBuffer
+
+        return try buildInterleavedSampleBuffer(
+            channelPointers: channelPointers,
+            frameCount: frameCount,
+            format: format,
+            formatDescription: formatDescription,
+            presentationTimeStamp: presentationTimeStamp
+        )
     }
 
-    /// Packages non-interleaved Float32 channel arrays into a data-ready `CMSampleBuffer`.
+    /// Packages non-interleaved Float32 channel arrays into a data-ready interleaved Float32 `CMSampleBuffer`.
     static func makeSampleBuffer(
         channels: [[Float]],
         format: PCMFormat,
@@ -158,35 +152,136 @@ enum PCMSampleBufferBuilder {
             throw BuildError.invalidInput
         }
 
-        let floatSize = MemoryLayout<Float>.size
-        let flat = UnsafeMutablePointer<Float>.allocate(capacity: channelCount * frameCount)
-        defer { flat.deallocate() }
-
-        let abl = AudioBufferList.allocate(maximumBuffers: channelCount)
-        defer { free(abl.unsafeMutablePointer) }
-
-        let byteSize = UInt32(frameCount * floatSize)
-        for ch in 0..<channelCount {
-            let dst = flat.advanced(by: ch * frameCount)
-            channels[ch].withUnsafeBufferPointer { src in
-                if let base = src.baseAddress {
-                    memcpy(dst, base, frameCount * floatSize)
+        let desc = try formatDescription ?? makeFormatDescription(for: format)
+        let blockBuffer = try makeInterleavedBlockBuffer(frameCount: frameCount, channelCount: channelCount) { dst in
+            if channelCount == 1 {
+                channels[0].withUnsafeBufferPointer { src in
+                    if let base = src.baseAddress {
+                        memcpy(dst, base, frameCount * MemoryLayout<Float>.size)
+                    }
+                }
+            } else if channelCount == 2 {
+                channels[0].withUnsafeBufferPointer { left in
+                    channels[1].withUnsafeBufferPointer { right in
+                        guard let l = left.baseAddress, let r = right.baseAddress else { return }
+                        for i in 0..<frameCount {
+                            dst[i * 2] = l[i]
+                            dst[i * 2 + 1] = r[i]
+                        }
+                    }
+                }
+            } else {
+                for ch in 0..<channelCount {
+                    channels[ch].withUnsafeBufferPointer { src in
+                        guard let base = src.baseAddress else { return }
+                        for i in 0..<frameCount {
+                            dst[i * channelCount + ch] = base[i]
+                        }
+                    }
                 }
             }
-            abl[ch] = AudioBuffer(
-                mNumberChannels: 1,
-                mDataByteSize: byteSize,
-                mData: UnsafeMutableRawPointer(dst)
-            )
         }
-
-        return try makeSampleBuffer(
-            bufferList: UnsafePointer(abl.unsafeMutablePointer),
+        return try createAudioSampleBuffer(
+            blockBuffer: blockBuffer,
+            formatDescription: desc,
             frameCount: frameCount,
-            format: format,
-            formatDescription: formatDescription,
             presentationTimeStamp: presentationTimeStamp
         )
+    }
+
+    private static func buildInterleavedSampleBuffer(
+        channelPointers: [UnsafePointer<Float>],
+        frameCount: Int,
+        format: PCMFormat,
+        formatDescription: CMAudioFormatDescription?,
+        presentationTimeStamp: CMTime
+    ) throws -> CMSampleBuffer {
+        let channelCount = channelPointers.count
+        let desc = try formatDescription ?? makeFormatDescription(for: format)
+        let blockBuffer = try makeInterleavedBlockBuffer(frameCount: frameCount, channelCount: channelCount) { dst in
+            if channelCount == 1 {
+                memcpy(dst, channelPointers[0], frameCount * MemoryLayout<Float>.size)
+            } else if channelCount == 2 {
+                let l = channelPointers[0]
+                let r = channelPointers[1]
+                for i in 0..<frameCount {
+                    dst[i * 2] = l[i]
+                    dst[i * 2 + 1] = r[i]
+                }
+            } else {
+                for ch in 0..<channelCount {
+                    let src = channelPointers[ch]
+                    for i in 0..<frameCount {
+                        dst[i * channelCount + ch] = src[i]
+                    }
+                }
+            }
+        }
+        return try createAudioSampleBuffer(
+            blockBuffer: blockBuffer,
+            formatDescription: desc,
+            frameCount: frameCount,
+            presentationTimeStamp: presentationTimeStamp
+        )
+    }
+
+    private static func makeInterleavedBlockBuffer(
+        frameCount: Int,
+        channelCount: Int,
+        populate: (UnsafeMutablePointer<Float>) -> Void
+    ) throws -> CMBlockBuffer {
+        let byteLength = frameCount * channelCount * MemoryLayout<Float>.size
+        var blockBuffer: CMBlockBuffer?
+        let createStatus = CMBlockBufferCreateWithMemoryBlock(
+            allocator: kCFAllocatorDefault,
+            memoryBlock: nil,
+            blockLength: byteLength,
+            blockAllocator: nil,
+            customBlockSource: nil,
+            offsetToData: 0,
+            dataLength: byteLength,
+            flags: kCMBlockBufferAssureMemoryNowFlag,
+            blockBufferOut: &blockBuffer
+        )
+        guard createStatus == kCMBlockBufferNoErr, let blockBuffer else {
+            throw BuildError.coreMediaFailure(createStatus)
+        }
+        var dataPointer: UnsafeMutablePointer<CChar>?
+        let ptrStatus = CMBlockBufferGetDataPointer(
+            blockBuffer,
+            atOffset: 0,
+            lengthAtOffsetOut: nil,
+            totalLengthOut: nil,
+            dataPointerOut: &dataPointer
+        )
+        guard ptrStatus == kCMBlockBufferNoErr, let dataPointer else {
+            throw BuildError.coreMediaFailure(ptrStatus)
+        }
+        let floatPointer = UnsafeMutableRawPointer(dataPointer).assumingMemoryBound(to: Float.self)
+        populate(floatPointer)
+        return blockBuffer
+    }
+
+    private static func createAudioSampleBuffer(
+        blockBuffer: CMBlockBuffer,
+        formatDescription: CMAudioFormatDescription,
+        frameCount: Int,
+        presentationTimeStamp: CMTime
+    ) throws -> CMSampleBuffer {
+        var sampleBuffer: CMSampleBuffer?
+        let status = CMAudioSampleBufferCreateReadyWithPacketDescriptions(
+            allocator: kCFAllocatorDefault,
+            dataBuffer: blockBuffer,
+            formatDescription: formatDescription,
+            sampleCount: CMItemCount(frameCount),
+            presentationTimeStamp: presentationTimeStamp,
+            packetDescriptions: nil,
+            sampleBufferOut: &sampleBuffer
+        )
+        guard status == noErr, let sampleBuffer else {
+            throw BuildError.coreMediaFailure(status)
+        }
+        return sampleBuffer
     }
 
     /// Extracts non-interleaved Float32 channel arrays from a `CMSampleBuffer` (used by unit tests to verify
@@ -347,6 +442,9 @@ final class AVSampleBufferSink: SampleBufferSink {
     func enqueue(_ sampleBuffer: CMSampleBuffer) {
         let audio = lock.withLock { renderer }
         audio.enqueue(sampleBuffer)
+        if audio.status == .failed {
+            onFailure?(audio.error)
+        }
     }
 
     func requestMediaDataWhenReady(on queue: DispatchQueue, using block: @escaping @Sendable () -> Void) {

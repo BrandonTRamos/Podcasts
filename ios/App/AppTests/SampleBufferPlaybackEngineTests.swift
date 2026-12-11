@@ -267,7 +267,7 @@ final class SampleBufferPlaybackEngineTests: XCTestCase {
 
     // MARK: - CMSampleBuffer builder round-trip
 
-    func testSampleBufferBuilderRoundTripsStereoNonInterleavedFloat32() throws {
+    func testSampleBufferBuilderRoundTripsStereoInterleavedFloat32WithValidSampleSizes() throws {
         let format = PCMFormat(sampleRate: 48_000, channelCount: 2)
         let left: [Float] = (0..<512).map { Float(sin(Double($0) * 0.1)) * 0.5 }
         let right: [Float] = (0..<512).map { Float(cos(Double($0) * 0.2)) * 0.25 }
@@ -280,7 +280,15 @@ final class SampleBufferPlaybackEngineTests: XCTestCase {
         )
         XCTAssertTrue(CMSampleBufferDataIsReady(sbuf))
         XCTAssertEqual(CMSampleBufferGetNumSamples(sbuf), 512)
+        XCTAssertEqual(CMSampleBufferGetTotalSampleSize(sbuf), 512 * 8)
+        XCTAssertEqual(CMSampleBufferGetSampleSize(sbuf, at: 0), 8)
         XCTAssertEqual(CMSampleBufferGetPresentationTimeStamp(sbuf), pts)
+
+        let formatDesc = try XCTUnwrap(CMSampleBufferGetFormatDescription(sbuf))
+        let asbd = try XCTUnwrap(CMAudioFormatDescriptionGetStreamBasicDescription(formatDesc)).pointee
+        XCTAssertEqual(asbd.mFormatFlags & kAudioFormatFlagIsNonInterleaved, 0)
+        XCTAssertEqual(asbd.mBytesPerFrame, 8)
+        XCTAssertEqual(asbd.mBytesPerPacket, 8)
 
         let extracted = try XCTUnwrap(PCMSampleBufferBuilder.extractChannels(from: sbuf))
         XCTAssertEqual(extracted.count, 2)
@@ -767,6 +775,61 @@ final class SampleBufferPlaybackEngineTests: XCTestCase {
         XCTAssertTrue(componentDetails.text.contains("why=component-not-found"))
         XCTAssertTrue(componentDetails.text.contains("component=1234"))
         XCTAssertFalse(componentDetails.text.contains("other"))
+    }
+
+    func testLiveAVSampleBufferAudioRendererAcceptsInterleavedMonoAndStereoPCM() throws {
+        // Regression test for build 38.1 silence: `PCMSampleBufferBuilder` must emit interleaved Float32
+        // `CMSampleBuffer`s via `CMAudioSampleBufferCreateReadyWithPacketDescriptions` with valid sample sizes
+        // (`totalSampleSize == frames * 4 * channels`, `sampleSize(at: 0) == 4 * channels`) rather than
+        // non-interleaved `CMSampleBufferCreate` buffers that report `totalSampleSize == 0` (`-12735`).
+        let sampleRate = 44_100.0
+        let frameCount = 4096
+
+        var left = [Float](repeating: 0, count: frameCount)
+        var right = [Float](repeating: 0, count: frameCount)
+        for i in 0..<frameCount {
+            let v = Float(sin(2.0 * Double.pi * 440.0 * Double(i) / sampleRate)) * 0.25
+            left[i] = v
+            right[i] = -v
+        }
+
+        // Verify both `bufferList:` (production `enqueueBlock` path) and `channels:` overloads for mono & stereo.
+        let scratch = PCMScratchBuffer()
+        defer { scratch.release() }
+
+        for (channels, label) in [([left], "mono"), ([left, right], "stereo")] {
+            let format = PCMFormat(sampleRate: sampleRate, channelCount: UInt32(channels.count))
+            let expectedFrameBytes = 4 * channels.count
+            let expectedTotalBytes = frameCount * expectedFrameBytes
+            let desc = try PCMSampleBufferBuilder.makeFormatDescription(for: format)
+
+            let abl = try XCTUnwrap(scratch.load(channels: channels, frameCount: frameCount))
+            let sbuf = try PCMSampleBufferBuilder.makeSampleBuffer(
+                bufferList: UnsafePointer(abl),
+                frameCount: frameCount,
+                format: format,
+                formatDescription: desc,
+                presentationTimeStamp: CMTime(value: 0, timescale: 44_100)
+            )
+            XCTAssertTrue(CMSampleBufferDataIsReady(sbuf), "\(label) must be dataReady")
+            XCTAssertEqual(CMSampleBufferGetNumSamples(sbuf), frameCount, "\(label) frame count")
+            XCTAssertEqual(CMSampleBufferGetTotalSampleSize(sbuf), expectedTotalBytes, "\(label) total sample size")
+            XCTAssertEqual(CMSampleBufferGetSampleSize(sbuf, at: 0), expectedFrameBytes, "\(label) per-frame size")
+
+            let extracted = try XCTUnwrap(PCMSampleBufferBuilder.extractChannels(from: sbuf))
+            XCTAssertEqual(extracted, channels, "\(label) round-trip samples")
+
+            let sink = AVSampleBufferSink()
+            sink.prepare(for: format)
+            sink.setRate(0, time: .zero)
+            sink.enqueue(sbuf)
+            sink.setRate(1.15, time: .zero)
+            Thread.sleep(forTimeInterval: 0.1)
+            XCTAssertNotEqual(sink.status, .failed, "\(label) live AVSampleBufferAudioRenderer failed: \(String(describing: sink.error))")
+            XCTAssertNil(sink.error, "\(label) live AVSampleBufferAudioRenderer error")
+            sink.setRate(0, time: .invalid)
+            sink.flush()
+        }
     }
 }
 
