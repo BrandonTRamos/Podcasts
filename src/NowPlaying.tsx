@@ -90,11 +90,12 @@ export function NowPlayingScreen({
   return (
     <main className="now-playing">
       <nav>
-        <button type="button" className="icon-button" onClick={onClose} aria-label="Close now playing">
-          <ChevronDownIcon size={26} />
+        <button type="button" className="icon-button now-playing-close" onClick={onClose} aria-label="Close now playing">
+          <ChevronDownIcon size={22} />
         </button>
-        <button type="button" className="icon-button" onClick={onOpenShowNotes} aria-label="Show notes">
-          <InfoIcon size={26} />
+        <button type="button" className="now-playing-notes" onClick={onOpenShowNotes}>
+          <InfoIcon size={18} />
+          Show notes
         </button>
       </nav>
       <header className="now-playing-header tray">
@@ -107,59 +108,129 @@ export function NowPlayingScreen({
         </div>
       </header>
       {failed && <FailedMessage />}
-      <div className="seek tray">
-        {chapters.length > 0 && (
-          <ChapterSteps
-            chapters={chapters}
-            position={position}
-            disabled={failed}
-            onSeek={player.seekTo}
-            onOpenList={() => setChapterListOpen(true)}
-            listButton={chapterListButton}
-          />
-        )}
-        <input
-          type="range"
-          className="seek-bar"
-          style={chapterMarks(chapters, duration)}
-          aria-label="Seek"
-          aria-valuetext={`${formatClock(position)} of ${duration === null ? 'unknown length' : formatClock(duration)}`}
-          min={0}
-          max={duration ?? 0}
-          step={1}
-          value={Math.min(position, duration ?? 0)}
-          disabled={failed || duration === null}
-          onChange={(e) => player.seekTo(Number(e.target.value))}
-        />
-        <p className="seek-times">
-          <span>{formatClock(position)}</span>
-          <span>{duration === null ? '--:--' : formatClock(duration)}</span>
-        </p>
-      </div>
-      <div className="transport tray">
-        <button
-          type="button"
-          className="icon-button"
-          {...holdBack}
-          onClick={player.skipBack}
-          disabled={failed}
-          aria-label={`Skip back ${state.skip.back} seconds`}
-          aria-description="Hold to change how far it skips"
-        >
-          <SkipBackIcon size={34} seconds={state.skip.back} />
-        </button>
-        <PlayPauseButton state={state} player={player} iconSize={32} />
-        <button
-          type="button"
-          className="icon-button"
-          {...holdForward}
-          onClick={player.skipForward}
-          disabled={failed}
-          aria-label={`Skip forward ${state.skip.forward} seconds`}
-          aria-description="Hold to change how far it skips"
-        >
-          <SkipForwardIcon size={34} seconds={state.skip.forward} />
-        </button>
+      <div className="now-playing-deck tray">
+        <div className="now-playing-card">
+          <div className="seek">
+            {chapters.length > 0 && (
+              <ChapterSteps
+                chapters={chapters}
+                position={position}
+                disabled={failed}
+                onSeek={player.seekTo}
+                onOpenList={() => setChapterListOpen(true)}
+                listButton={chapterListButton}
+              />
+            )}
+            <input
+              type="range"
+              className="seek-bar"
+              style={seekBarStyle(chapters, duration, position)}
+              aria-label="Seek"
+              aria-valuetext={`${formatClock(position)} of ${duration === null ? 'unknown length' : formatClock(duration)}`}
+              min={0}
+              max={duration ?? 0}
+              step={1}
+              value={Math.min(position, duration ?? 0)}
+              disabled={failed || duration === null}
+              onChange={(e) => player.seekTo(Number(e.target.value))}
+            />
+            <p className="seek-times">
+              <span>{formatClock(position)}</span>
+              <span>{duration === null ? '--:--' : formatClock(duration)}</span>
+            </p>
+          </div>
+          <div className="transport">
+            <button
+              type="button"
+              className="icon-button"
+              {...holdBack}
+              onClick={player.skipBack}
+              disabled={failed}
+              aria-label={`Skip back ${state.skip.back} seconds`}
+              aria-description="Hold to change how far it skips"
+            >
+              <SkipBackIcon size={32} seconds={state.skip.back} />
+            </button>
+            <PlayPauseButton state={state} player={player} iconSize={30} />
+            <button
+              type="button"
+              className="icon-button"
+              {...holdForward}
+              onClick={player.skipForward}
+              disabled={failed}
+              aria-label={`Skip forward ${state.skip.forward} seconds`}
+              aria-description="Hold to change how far it skips"
+            >
+              <SkipForwardIcon size={32} seconds={state.skip.forward} />
+            </button>
+          </div>
+        </div>
+        <div className="now-playing-extras">
+          <div className="now-playing-extras-row">
+            <button
+              type="button"
+              className={hasActiveEffects ? 'speed-value speed-effects-active' : 'speed-value'}
+              onClick={() => setSpeedOpen((open) => !open)}
+              aria-expanded={speedOpen}
+              aria-controls="speed-controls"
+              aria-label={`Speed ${formatSpeed(state.speed)}${hasActiveEffects ? `, ${activeEffects.join(' and ')} on` : ''}. ${speedOpen ? 'Hide' : 'Change'} speed`}
+            >
+              {formatSpeed(state.speed)}
+            </button>
+            <button type="button" onClick={onOpenQueue}>
+              <QueueIcon size={18} />
+              Queue
+            </button>
+          </div>
+          <Collapsible open={speedOpen} id="speed-controls" className="speed-drawer">
+            <div className="speed-controls">
+              <div className="speed-slider-row">
+                <input
+                  type="range"
+                  className="seek-bar speed-bar"
+                  style={rangeProgress(state.speed, MIN_SPEED, MAX_SPEED)}
+                  aria-label="Playback speed"
+                  aria-valuetext={formatSpeed(state.speed)}
+                  min={MIN_SPEED}
+                  max={MAX_SPEED}
+                  step={SPEED_STEP}
+                  value={state.speed}
+                  onChange={(e) => player.setSpeed(Number(e.target.value))}
+                />
+                <button
+                  type="button"
+                  className="speed-reset"
+                  onClick={() => player.setSpeed(1)}
+                  disabled={state.speed === 1}
+                  aria-label="Reset to normal speed"
+                >
+                  1×
+                </button>
+              </div>
+              <div className="speed-effects">
+                {audioEffects.map((effect) => (
+                  <label key={effect.id} className="speed-effect">
+                    <span className="speed-effect-copy">
+                      <span className="speed-effect-name">{effect.name}</span>
+                      <span id={effect.id} className="speed-effect-hint">
+                        {effect.hint}
+                      </span>
+                    </span>
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      className="switch"
+                      aria-label={effect.name}
+                      aria-describedby={effect.id}
+                      checked={effect.enabled}
+                      onChange={(e) => effect.onChange(e.target.checked)}
+                    />
+                  </label>
+                ))}
+              </div>
+            </div>
+          </Collapsible>
+        </div>
       </div>
       {chapterListPresence && (
         <AnimatedOverlay phase={chapterListPresence.phase} className="modal-overlay">
@@ -189,71 +260,6 @@ export function NowPlayingScreen({
           />
         </AnimatedOverlay>
       )}
-      <div className="now-playing-extras">
-        <div className="now-playing-extras-row">
-          <button
-            type="button"
-            className={hasActiveEffects ? 'speed-value speed-effects-active' : 'speed-value'}
-            onClick={() => setSpeedOpen((open) => !open)}
-            aria-expanded={speedOpen}
-            aria-controls="speed-controls"
-            aria-label={`Speed ${formatSpeed(state.speed)}${hasActiveEffects ? `, ${activeEffects.join(' and ')} on` : ''}. ${speedOpen ? 'Hide' : 'Change'} speed`}
-          >
-            {formatSpeed(state.speed)}
-          </button>
-          <button type="button" onClick={onOpenQueue}>
-            <QueueIcon size={18} />
-            Queue
-          </button>
-        </div>
-        <Collapsible open={speedOpen} id="speed-controls" className="speed-drawer">
-          <div className="speed-controls">
-            <div className="speed-slider-row">
-              <input
-                type="range"
-                className="seek-bar speed-bar"
-                aria-label="Playback speed"
-                aria-valuetext={formatSpeed(state.speed)}
-                min={MIN_SPEED}
-                max={MAX_SPEED}
-                step={SPEED_STEP}
-                value={state.speed}
-                onChange={(e) => player.setSpeed(Number(e.target.value))}
-              />
-              <button
-                type="button"
-                className="speed-reset"
-                onClick={() => player.setSpeed(1)}
-                disabled={state.speed === 1}
-                aria-label="Reset to normal speed"
-              >
-                1×
-              </button>
-            </div>
-            <div className="speed-effects">
-              {audioEffects.map((effect) => (
-                <label key={effect.id} className="speed-effect">
-                  <span className="speed-effect-copy">
-                    <span className="speed-effect-name">{effect.name}</span>
-                    <span id={effect.id} className="speed-effect-hint">
-                      {effect.hint}
-                    </span>
-                  </span>
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    className="switch"
-                    aria-label={effect.name}
-                    aria-describedby={effect.id}
-                    checked={effect.enabled}
-                    onChange={(e) => effect.onChange(e.target.checked)}
-                  />
-                </label>
-              ))}
-            </div>
-          </div>
-        </Collapsible>
-      </div>
     </main>
   )
 }
@@ -340,12 +346,19 @@ function ChapterSteps({ chapters, position, disabled, onSeek, onOpenList, listBu
   )
 }
 
+/** Where the thumb's centre sits along a range input, so WebKit draws the elapsed fill up to it. */
+function rangeProgress(value: number, min: number, max: number): CSSProperties {
+  if (max <= min) return { '--progress': '0%' } as CSSProperties
+  const ratio = Math.min(1, Math.max(0, (value - min) / (max - min)))
+  return { '--progress': `calc(0.5rem + (100% - 1rem) * ${ratio})` } as CSSProperties
+}
+
 /**
  * A notch in the seek bar's track where each chapter after the first starts,
  * under where the thumb's centre sits at that time. Drawn as gradients the
  * track's own CSS layers over its colour.
  */
-function chapterMarks(chapters: Chapter[], duration: number | null): CSSProperties | undefined {
+function chapterMarks(chapters: Chapter[], duration: number | null): string | undefined {
   if (!duration || chapters.length === 0) return undefined
   const marks = chapters
     .filter((chapter) => chapter.start > 0)
@@ -353,7 +366,16 @@ function chapterMarks(chapters: Chapter[], duration: number | null): CSSProperti
       const at = `(0.5rem + (100% - 1rem) * ${chapter.start / duration})`
       return `linear-gradient(to right, transparent calc(${at} - 1px), var(--mark) 0 calc(${at} + 1px), transparent 0)`
     })
-  return marks.length > 0 ? ({ '--chapter-marks': marks.join(', ') } as CSSProperties) : undefined
+  return marks.length > 0 ? marks.join(', ') : undefined
+}
+
+/** Elapsed fill and chapter notches layered onto the seek bar's track. */
+function seekBarStyle(chapters: Chapter[], duration: number | null, position: number): CSSProperties {
+  const marks = chapterMarks(chapters, duration)
+  return {
+    ...rangeProgress(Math.min(position, duration ?? 0), 0, duration ?? 0),
+    ...(marks ? { '--chapter-marks': marks } : undefined),
+  } as CSSProperties
 }
 
 /**
