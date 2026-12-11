@@ -616,10 +616,13 @@ private final class DecodeWorker: @unchecked Sendable {
             return
         }
 
-        isSynchronizerPlaying = true
-        sink.setRate(baseSpeed, time: .invalid)
-        armRefillTimerIfNeeded(generation: generation, epoch: activeEpoch)
-        onStatusChanged?(generation, .playing, false, false, Date())
+        guard !isSynchronizerPlaying else { return }
+        if nextRenderFrame > 0 || reachedSourceEOF {
+            isSynchronizerPlaying = true
+            sink.setRate(baseSpeed, time: .invalid)
+            armRefillTimerIfNeeded(generation: generation, epoch: activeEpoch)
+            onStatusChanged?(generation, .playing, false, false, Date())
+        }
     }
 
     func pause() {
@@ -673,7 +676,7 @@ private final class DecodeWorker: @unchecked Sendable {
                 if eofPendingOnPlay {
                     eofPendingOnPlay = false
                     emitEOF(generation: generation, epoch: epoch, finalRenderEnd: CMTime(value: nextRenderFrame, timescale: renderTimescale))
-                } else if !isWaitingForSource || enqueuedAheadSeconds() > 0.05 {
+                } else if !isSynchronizerPlaying && nextRenderFrame > 0 && (!isWaitingForSource || enqueuedAheadSeconds() > 0.05) {
                     isSynchronizerPlaying = true
                     sink.setRate(baseSpeed, time: zero)
                     armRefillTimerIfNeeded(generation: generation, epoch: epoch)
@@ -840,7 +843,7 @@ private final class DecodeWorker: @unchecked Sendable {
             if eofPendingOnPlay {
                 eofPendingOnPlay = false
                 emitEOF(generation: generation, epoch: epoch, finalRenderEnd: CMTime(value: nextRenderFrame, timescale: renderTimescale))
-            } else if !isWaitingForSource || enqueuedAheadSeconds() > 0.05 {
+            } else if !isSynchronizerPlaying && nextRenderFrame > 0 && (!isWaitingForSource || enqueuedAheadSeconds() > 0.05) {
                 isSynchronizerPlaying = true
                 sink.setRate(baseSpeed, time: zero)
                 armRefillTimerIfNeeded(generation: generation, epoch: epoch)
@@ -956,6 +959,13 @@ private final class DecodeWorker: @unchecked Sendable {
                 armRefillTimerIfNeeded(generation: generation, epoch: epoch)
             }
         }
+
+        if isPlayingWanted && !isSynchronizerPlaying && !isWaitingForSource && !hasEmittedEOF && nextRenderFrame > 0 {
+            isSynchronizerPlaying = true
+            sink.setRate(baseSpeed, time: .invalid)
+            armRefillTimerIfNeeded(generation: generation, epoch: epoch)
+            onStatusChanged?(generation, .playing, false, false, Date())
+        }
     }
 
     private func enqueueBlock(
@@ -1042,8 +1052,8 @@ private final class DecodeWorker: @unchecked Sendable {
         } else {
             recoveryMediaTime = shared.mediaTime(forRenderTime: sink.currentTime.seconds)
         }
-        onLog?("renderer flushed", Date(), ["t": .seconds(recoveryMediaTime)])
         reanchorAndRefill(atMediaTime: recoveryMediaTime)
+        onLog?("renderer flushed", Date(), ["t": .seconds(recoveryMediaTime)])
     }
 
     private func reanchorAndRefill(atMediaTime mediaTime: Double) {
@@ -1077,7 +1087,7 @@ private final class DecodeWorker: @unchecked Sendable {
                 if eofPendingOnPlay {
                     eofPendingOnPlay = false
                     emitEOF(generation: generation, epoch: epoch, finalRenderEnd: CMTime(value: nextRenderFrame, timescale: renderTimescale))
-                } else if !isWaitingForSource || enqueuedAheadSeconds() > 0.05 {
+                } else if !isSynchronizerPlaying && nextRenderFrame > 0 && (!isWaitingForSource || enqueuedAheadSeconds() > 0.05) {
                     isSynchronizerPlaying = true
                     sink.setRate(baseSpeed, time: zero)
                     armRefillTimerIfNeeded(generation: generation, epoch: epoch)

@@ -43,11 +43,16 @@ private final class FakeSampleBufferSink: SampleBufferSink, @unchecked Sendable 
     private var periodicObservers: [PeriodicObserver] = []
     private var boundaryObservers: [BoundaryObserver] = []
 
-    private(set) var preparedFormats: [PCMFormat] = []
-    private(set) var enqueuedBuffers: [CMSampleBuffer] = []
-    private(set) var rateChanges: [RateChange] = []
-    private(set) var flushCount: Int = 0
-    private(set) var rebuildCount: Int = 0
+    private var _preparedFormats: [PCMFormat] = []
+    private var _enqueuedBuffers: [CMSampleBuffer] = []
+    private var _rateChanges: [RateChange] = []
+    private var _flushCount: Int = 0
+    private var _rebuildCount: Int = 0
+
+    var preparedFormats: [PCMFormat] { lock.withLock { _preparedFormats } }
+    var rateChanges: [RateChange] { lock.withLock { _rateChanges } }
+    var flushCount: Int { lock.withLock { _flushCount } }
+    var rebuildCount: Int { lock.withLock { _rebuildCount } }
 
     var currentTime: CMTime { lock.withLock { _currentTime } }
     var rate: Float { lock.withLock { _rate } }
@@ -67,13 +72,13 @@ private final class FakeSampleBufferSink: SampleBufferSink, @unchecked Sendable 
 
     func prepare(for format: PCMFormat) {
         lock.withLock {
-            preparedFormats.append(format)
+            _preparedFormats.append(format)
         }
     }
 
     func enqueue(_ sampleBuffer: CMSampleBuffer) {
         lock.withLock {
-            enqueuedBuffers.append(sampleBuffer)
+            _enqueuedBuffers.append(sampleBuffer)
         }
     }
 
@@ -94,8 +99,8 @@ private final class FakeSampleBufferSink: SampleBufferSink, @unchecked Sendable 
 
     func flush() {
         lock.withLock {
-            flushCount += 1
-            enqueuedBuffers.removeAll()
+            _flushCount += 1
+            _enqueuedBuffers.removeAll()
         }
     }
 
@@ -105,7 +110,7 @@ private final class FakeSampleBufferSink: SampleBufferSink, @unchecked Sendable 
             if time.isValid {
                 _currentTime = time
             }
-            rateChanges.append(RateChange(rate: rate, time: time))
+            _rateChanges.append(RateChange(rate: rate, time: time))
         }
     }
 
@@ -143,12 +148,12 @@ private final class FakeSampleBufferSink: SampleBufferSink, @unchecked Sendable 
 
     func rebuild() {
         lock.withLock {
-            rebuildCount += 1
+            _rebuildCount += 1
             _rate = 0
             _currentTime = .zero
             _status = .rendering
             _error = nil
-            enqueuedBuffers.removeAll()
+            _enqueuedBuffers.removeAll()
             periodicObservers.removeAll()
             boundaryObservers.removeAll()
             pullQueue = nil
@@ -160,7 +165,7 @@ private final class FakeSampleBufferSink: SampleBufferSink, @unchecked Sendable 
 
     var totalEnqueuedFrames: Int {
         lock.withLock {
-            enqueuedBuffers.reduce(0) { $0 + CMSampleBufferGetNumSamples($1) }
+            _enqueuedBuffers.reduce(0) { $0 + CMSampleBufferGetNumSamples($1) }
         }
     }
 
@@ -169,7 +174,7 @@ private final class FakeSampleBufferSink: SampleBufferSink, @unchecked Sendable 
     }
 
     func snapshotEnqueuedBuffers() -> [CMSampleBuffer] {
-        lock.withLock { enqueuedBuffers }
+        lock.withLock { _enqueuedBuffers }
     }
 
     func snapshotEnqueuedChannels() -> [[Float]] {
@@ -221,7 +226,7 @@ private final class FakeSampleBufferSink: SampleBufferSink, @unchecked Sendable 
     func simulateAutomaticFlush(at renderSeconds: Double, timescale: CMTimeScale = 48_000) {
         let flushTime = CMTime(seconds: renderSeconds, preferredTimescale: timescale)
         let handler = lock.withLock { () -> (@Sendable (CMTime) -> Void)? in
-            enqueuedBuffers.removeAll()
+            _enqueuedBuffers.removeAll()
             return _onAutomaticFlush
         }
         handler?(flushTime)
@@ -511,12 +516,13 @@ final class SampleBufferPlaybackEngineTests: XCTestCase {
         // with boosted audio immediately.
         let flushesBeforeToggle = sink.flushCount
         engine.setAudioEffects(PlaybackEngineEffects(voiceBoost: true, smartSpeed: true))
-        try await waitUntil { sink.flushCount > flushesBeforeToggle && sink.totalEnqueuedFrames > 0 }
+        try await waitUntil { sink.flushCount > flushesBeforeToggle && sink.latestBoundaryTime != nil && sink.rate == 1.0 }
         XCTAssertEqual(engine.currentTime, beforePause, accuracy: 0.05)
         XCTAssertEqual(sink.rate, 1.0, "Live Voice Boost toggle while playing must keep playing")
         let postToggleSamples = sink.snapshotEnqueuedChannels()[0]
         // First ~0.70 s after 2.30 s is still speech burst 2 (2.30..3.00 s) and should now be boosted above -26 dBFS.
         let sampleCount = min(24_000, postToggleSamples.count)
+        XCTAssertGreaterThan(sampleCount, 4800)
         XCTAssertGreaterThan(rmsDb(Array(postToggleSamples[4800..<sampleCount])), -26.0)
 
         // Seek backward to 0.20 s -> clears timeline, flushes, lands cleanly at 0.20 s.
@@ -572,7 +578,12 @@ final class SampleBufferPlaybackEngineTests: XCTestCase {
         // Simulate iOS automatic flush at render time 1.22 s (e.g. Bluetooth route switch).
         let flushesBefore = sink.flushCount
         sink.simulateAutomaticFlush(at: 1.22, timescale: 48_000)
-        try await waitUntil { sink.flushCount > flushesBefore && sink.totalEnqueuedFrames > 0 }
+        try await waitUntil {
+            sink.flushCount > flushesBefore
+                && sink.latestBoundaryTime != nil
+                && sink.rate == 1.0
+                && logWhats.contains("renderer flushed")
+        }
 
         XCTAssertEqual(engine.currentTime, 2.50, accuracy: 0.02, "Auto-flush must re-enqueue from exact mapped mediaTime")
         XCTAssertEqual(sink.rate, 1.0, "Auto-flush while playing must resume playing seamlessly")
@@ -582,9 +593,18 @@ final class SampleBufferPlaybackEngineTests: XCTestCase {
         engine.pause()
         try await waitUntil { sink.rate == 0 }
         let flushesWhilePaused = sink.flushCount
+        let rateChangesAfterPause = sink.rateChanges.count
         sink.simulateAutomaticFlush(at: 0.0, timescale: 48_000)
-        try await waitUntil { sink.flushCount > flushesWhilePaused && sink.totalEnqueuedFrames > 0 }
+        try await waitUntil {
+            sink.flushCount > flushesWhilePaused
+                && sink.latestBoundaryTime != nil
+                && logWhats.count >= 2
+        }
         XCTAssertEqual(sink.rate, 0, "Auto-flush while paused must never start playback")
+        XCTAssertTrue(
+            sink.rateChanges.dropFirst(rateChangesAfterPause).allSatisfy { $0.rate == 0 },
+            "Auto-flush while paused must never apply a non-zero playback rate"
+        )
 
         let summary = try XCTUnwrap(engine.takeStretchSummary(at: Date()))
         XCTAssertEqual(summary.autoFlushes, 2)
