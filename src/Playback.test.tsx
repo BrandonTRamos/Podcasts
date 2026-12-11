@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { LONG_PRESS_MS } from './longPress'
-import { PLAY_ON_GRACE_MS } from './playerSettings'
+import { MAX_SPEED, MIN_SPEED, PLAY_ON_GRACE_MS } from './playerSettings'
 import { fakeAuth, type FakeDataApi, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { failFile, loadLength, playback, playTo } from './test/nativePlayback'
 import { openLibrary } from './test/ui'
@@ -339,6 +339,22 @@ describe('the mini player and now playing', () => {
     expect(miniPlayer()).toHaveTextContent(first.title)
     expect(miniPlayer().querySelector('img')).toHaveAttribute('src', show.artworkUrl)
     expect(within(miniPlayer()).getByRole('button', { name: 'Pause' })).toBeInTheDocument()
+  })
+
+  it('tracks elapsed fill on the seek and speed sliders', async () => {
+    const { native, user } = await renderShowOnIphone()
+    await user.click(screen.getByRole('button', { name: first.title }))
+    await playTo(native, 678, 2712)
+    await openNowPlaying(user, first.title)
+
+    expect(screen.getByRole('slider', { name: 'Seek' }).style.getPropertyValue('--progress')).toBe(
+      'calc(0.5rem + (100% - 1rem) * 0.25)',
+    )
+
+    await user.click(screen.getByRole('button', { name: /Change speed/ }))
+    expect(screen.getByRole('slider', { name: 'Playback speed' }).style.getPropertyValue('--progress')).toBe(
+      `calc(0.5rem + (100% - 1rem) * ${(1 - MIN_SPEED) / (MAX_SPEED - MIN_SPEED)})`,
+    )
   })
 })
 
