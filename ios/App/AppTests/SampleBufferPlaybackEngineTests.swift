@@ -1,0 +1,784 @@
+import Accelerate
+import AVFoundation
+import CoreMedia
+import Foundation
+import XCTest
+
+/// Deterministic in-memory `SampleBufferSink` for testing the full `SampleBufferPlaybackEngine` end-to-end on macOS
+/// without hardware audio output. Captures every enqueued `CMSampleBuffer`, rate/time/flush/format/rebuild call,
+/// and supports advancing a synthetic render clock to trigger periodic ticks, pull callbacks, and exact EOF boundaries.
+private final class FakeSampleBufferSink: SampleBufferSink, @unchecked Sendable {
+    struct RateChange: Equatable {
+        let rate: Float
+        let time: CMTime
+    }
+
+    private struct PeriodicObserver {
+        let id: UUID
+        let interval: CMTime
+        let queue: DispatchQueue
+        let block: @Sendable (CMTime) -> Void
+    }
+
+    private struct BoundaryObserver {
+        let id: UUID
+        let time: CMTime
+        let queue: DispatchQueue
+        let block: @Sendable () -> Void
+        var fired: Bool = false
+    }
+
+    private let lock = NSLock()
+    private var _currentTime: CMTime = .zero
+    private var _rate: Float = 0
+    private var _isReadyForMoreMediaData: Bool = true
+    private var _status: SampleBufferSinkStatus = .rendering
+    private var _error: Error?
+
+    private var _onAutomaticFlush: (@Sendable (CMTime) -> Void)?
+    private var _onFailure: (@Sendable (Error?) -> Void)?
+
+    private var pullQueue: DispatchQueue?
+    private var pullBlock: (@Sendable () -> Void)?
+    private var periodicObservers: [PeriodicObserver] = []
+    private var boundaryObservers: [BoundaryObserver] = []
+
+    private var _preparedFormats: [PCMFormat] = []
+    private var _enqueuedBuffers: [CMSampleBuffer] = []
+    private var _rateChanges: [RateChange] = []
+    private var _flushCount: Int = 0
+    private var _rebuildCount: Int = 0
+
+    var preparedFormats: [PCMFormat] { lock.withLock { _preparedFormats } }
+    var rateChanges: [RateChange] { lock.withLock { _rateChanges } }
+    var flushCount: Int { lock.withLock { _flushCount } }
+    var rebuildCount: Int { lock.withLock { _rebuildCount } }
+
+    var currentTime: CMTime { lock.withLock { _currentTime } }
+    var rate: Float { lock.withLock { _rate } }
+    var isReadyForMoreMediaData: Bool { lock.withLock { _isReadyForMoreMediaData } }
+    var status: SampleBufferSinkStatus { lock.withLock { _status } }
+    var error: Error? { lock.withLock { _error } }
+
+    var onAutomaticFlush: (@Sendable (CMTime) -> Void)? {
+        get { lock.withLock { _onAutomaticFlush } }
+        set { lock.withLock { _onAutomaticFlush = newValue } }
+    }
+
+    var onFailure: (@Sendable (Error?) -> Void)? {
+        get { lock.withLock { _onFailure } }
+        set { lock.withLock { _onFailure = newValue } }
+    }
+
+    func prepare(for format: PCMFormat) {
+        lock.withLock {
+            _preparedFormats.append(format)
+        }
+    }
+
+    func enqueue(_ sampleBuffer: CMSampleBuffer) {
+        lock.withLock {
+            _enqueuedBuffers.append(sampleBuffer)
+        }
+    }
+
+    func requestMediaDataWhenReady(on queue: DispatchQueue, using block: @escaping @Sendable () -> Void) {
+        lock.withLock {
+            pullQueue = queue
+            pullBlock = block
+        }
+        queue.async { block() }
+    }
+
+    func stopRequestingMediaData() {
+        lock.withLock {
+            pullQueue = nil
+            pullBlock = nil
+        }
+    }
+
+    func flush() {
+        lock.withLock {
+            _flushCount += 1
+            _enqueuedBuffers.removeAll()
+        }
+    }
+
+    func setRate(_ rate: Float, time: CMTime) {
+        lock.withLock {
+            _rate = rate
+            if time.isValid {
+                _currentTime = time
+            }
+            _rateChanges.append(RateChange(rate: rate, time: time))
+        }
+    }
+
+    func addPeriodicTimeObserver(
+        forInterval interval: CMTime,
+        queue: DispatchQueue,
+        using block: @escaping @Sendable (CMTime) -> Void
+    ) -> Any {
+        let id = UUID()
+        lock.withLock {
+            periodicObservers.append(PeriodicObserver(id: id, interval: interval, queue: queue, block: block))
+        }
+        return id
+    }
+
+    func addBoundaryTimeObserver(
+        forTime time: CMTime,
+        queue: DispatchQueue,
+        using block: @escaping @Sendable () -> Void
+    ) -> Any {
+        let id = UUID()
+        lock.withLock {
+            boundaryObservers.append(BoundaryObserver(id: id, time: time, queue: queue, block: block))
+        }
+        return id
+    }
+
+    func removeTimeObserver(_ token: Any) {
+        guard let id = token as? UUID else { return }
+        lock.withLock {
+            periodicObservers.removeAll { $0.id == id }
+            boundaryObservers.removeAll { $0.id == id }
+        }
+    }
+
+    func rebuild() {
+        lock.withLock {
+            _rebuildCount += 1
+            _rate = 0
+            _currentTime = .zero
+            _status = .rendering
+            _error = nil
+            _enqueuedBuffers.removeAll()
+            periodicObservers.removeAll()
+            boundaryObservers.removeAll()
+            pullQueue = nil
+            pullBlock = nil
+        }
+    }
+
+    // MARK: - Test drivers
+
+    var totalEnqueuedFrames: Int {
+        lock.withLock {
+            _enqueuedBuffers.reduce(0) { $0 + CMSampleBufferGetNumSamples($1) }
+        }
+    }
+
+    var latestBoundaryTime: CMTime? {
+        lock.withLock { boundaryObservers.last?.time }
+    }
+
+    func snapshotEnqueuedBuffers() -> [CMSampleBuffer] {
+        lock.withLock { _enqueuedBuffers }
+    }
+
+    func snapshotEnqueuedChannels() -> [[Float]] {
+        let buffers = snapshotEnqueuedBuffers()
+        var combined: [[Float]] = []
+        for sbuf in buffers {
+            guard let channels = PCMSampleBufferBuilder.extractChannels(from: sbuf) else { continue }
+            if combined.isEmpty {
+                combined = channels
+            } else if combined.count == channels.count {
+                for ch in 0..<channels.count {
+                    combined[ch].append(contentsOf: channels[ch])
+                }
+            }
+        }
+        return combined
+    }
+
+    /// Advances the synthetic render clock to `renderSeconds`, triggers pull callbacks (simulating buffer drain),
+    /// fires periodic observers, and fires any crossed boundary observers.
+    func advanceClock(to renderSeconds: Double, timescale: CMTimeScale = 44_100) {
+        let target = CMTime(seconds: renderSeconds, preferredTimescale: timescale)
+        let (periodic, boundaries, pull): ([PeriodicObserver], [BoundaryObserver], (DispatchQueue, @Sendable () -> Void)?) = lock.withLock {
+            _currentTime = target
+            var crossed: [BoundaryObserver] = []
+            for idx in boundaryObservers.indices {
+                if !boundaryObservers[idx].fired && CMTimeCompare(target, boundaryObservers[idx].time) >= 0 {
+                    boundaryObservers[idx].fired = true
+                    crossed.append(boundaryObservers[idx])
+                }
+            }
+            var pullPair: (DispatchQueue, @Sendable () -> Void)? = nil
+            if let q = pullQueue, let b = pullBlock {
+                pullPair = (q, b)
+            }
+            return (periodicObservers, crossed, pullPair)
+        }
+        for obs in periodic {
+            obs.queue.async { obs.block(target) }
+        }
+        if let (q, b) = pull {
+            q.async { b() }
+        }
+        for obs in boundaries {
+            obs.queue.async { obs.block() }
+        }
+    }
+
+    func simulateAutomaticFlush(at renderSeconds: Double, timescale: CMTimeScale = 48_000) {
+        let flushTime = CMTime(seconds: renderSeconds, preferredTimescale: timescale)
+        let handler = lock.withLock { () -> (@Sendable (CMTime) -> Void)? in
+            _enqueuedBuffers.removeAll()
+            return _onAutomaticFlush
+        }
+        handler?(flushTime)
+    }
+
+    func simulateFailure(_ error: Error) {
+        let handler = lock.withLock { () -> (@Sendable (Error?) -> Void)? in
+            _status = .failed
+            _error = error
+            return _onFailure
+        }
+        handler?(error)
+    }
+}
+
+@MainActor
+final class SampleBufferPlaybackEngineTests: XCTestCase {
+    private func waitUntil(
+        timeout: TimeInterval = 3.0,
+        condition: @escaping @MainActor () -> Bool
+    ) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() {
+            if Date() >= deadline {
+                XCTFail("Timed out waiting for condition")
+                return
+            }
+            try await Task.sleep(nanoseconds: 15_000_000)
+        }
+    }
+
+    private func rmsDb(_ samples: [Float]) -> Double {
+        guard !samples.isEmpty else { return -.infinity }
+        var rms: Float = 0
+        vDSP_rmsqv(samples, 1, &rms, vDSP_Length(samples.count))
+        return 20.0 * log10(max(Double(rms), 1e-12))
+    }
+
+    // MARK: - CMSampleBuffer builder round-trip
+
+    func testSampleBufferBuilderRoundTripsStereoNonInterleavedFloat32() throws {
+        let format = PCMFormat(sampleRate: 48_000, channelCount: 2)
+        let left: [Float] = (0..<512).map { Float(sin(Double($0) * 0.1)) * 0.5 }
+        let right: [Float] = (0..<512).map { Float(cos(Double($0) * 0.2)) * 0.25 }
+        let pts = CMTime(value: 1024, timescale: 48_000)
+
+        let sbuf = try PCMSampleBufferBuilder.makeSampleBuffer(
+            channels: [left, right],
+            format: format,
+            presentationTimeStamp: pts
+        )
+        XCTAssertTrue(CMSampleBufferDataIsReady(sbuf))
+        XCTAssertEqual(CMSampleBufferGetNumSamples(sbuf), 512)
+        XCTAssertEqual(CMSampleBufferGetPresentationTimeStamp(sbuf), pts)
+
+        let extracted = try XCTUnwrap(PCMSampleBufferBuilder.extractChannels(from: sbuf))
+        XCTAssertEqual(extracted.count, 2)
+        XCTAssertEqual(extracted[0], left)
+        XCTAssertEqual(extracted[1], right)
+    }
+
+    // MARK: - End-to-end MP3 & M4A playback, trimming, exact timeline, and EOF
+
+    func testEndToEndMonoMP3TrimsSustainedSilencesMapsExactTimelineAndHitsEOF() async throws {
+        let url = try SyntheticAudioFixtures.writeMonoMP3()
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let sink = FakeSampleBufferSink()
+        // Use a large target buffer depth so the entire 4.5 s fixture decodes cleanly in one pass for deterministic inspection.
+        let engine = SampleBufferPlaybackEngine(sink: sink, targetBufferDepthSeconds: 10.0)
+
+        var readyInfo: PlaybackEngineReadyInfo?
+        var endedGenerations: [Int] = []
+        engine.callbacks.onReady = { _, info, _ in readyInfo = info }
+        engine.callbacks.onEnded = { gen, _ in endedGenerations.append(gen) }
+
+        engine.setBaseSpeed(1.0)
+        engine.setAudioEffects(PlaybackEngineEffects(voiceBoost: false, smartSpeed: true))
+        engine.load(source: PlaybackEngineSource(url: url, isCopy: true), at: 0, generation: 1)
+
+        try await waitUntil { readyInfo != nil && sink.latestBoundaryTime != nil }
+
+        let info = try XCTUnwrap(readyInfo)
+        XCTAssertTrue(info.isPositionedAtStart)
+        XCTAssertTrue(info.canPlayFastForward)
+        XCTAssertTrue(info.canPlaySlowForward)
+        XCTAssertEqual(try XCTUnwrap(info.duration), 4.5, accuracy: 0.15)
+        XCTAssertEqual(sink.preparedFormats, [PCMFormat(sampleRate: 44_100, channelCount: 1)])
+        XCTAssertEqual(engine.loadedURL, url)
+        XCTAssertNotNil(engine.chapterAsset)
+
+        // Verify monotonic presentation timestamps across all enqueued CMSampleBuffers.
+        let buffers = sink.snapshotEnqueuedBuffers()
+        XCTAssertGreaterThan(buffers.count, 1)
+        var expectedPTS: Int64 = 0
+        for sbuf in buffers {
+            let pts = CMSampleBufferGetPresentationTimeStamp(sbuf)
+            XCTAssertEqual(pts.value, expectedPTS)
+            expectedPTS += Int64(CMSampleBufferGetNumSamples(sbuf))
+        }
+
+        // Original MP3 is ~4.50 s with two sustained silences (1.50 s and 1.00 s -> ~2.06 s trimmed at 1.0x)
+        // and one short 0.14 s pause (untouched). Rendered duration should be ~2.44 s.
+        let finalBoundary = try XCTUnwrap(sink.latestBoundaryTime)
+        XCTAssertEqual(finalBoundary.value, expectedPTS)
+        XCTAssertEqual(finalBoundary.seconds, 2.44, accuracy: 0.15)
+
+        // Start playback at 1.0x and advance clock across cuts verifying exact zero-drift media timestamps.
+        engine.play(atRate: 1.0)
+        try await waitUntil { engine.transportStatus == .playing }
+        XCTAssertEqual(sink.rate, 1.0)
+
+        // Before first cut (0.25 s render == 0.25 s media).
+        sink.advanceClock(to: 0.25)
+        XCTAssertEqual(engine.currentTime, 0.25, accuracy: 0.05)
+
+        // After first cut (~1.28 s removed at ~1.34 s render -> render 1.50 s corresponds to ~2.78 s media in speech 3).
+        sink.advanceClock(to: 1.50)
+        XCTAssertEqual(engine.currentTime, 2.78, accuracy: 0.08)
+
+        // Advance to exact EOF boundary -> fires `onEnded` for generation 1!
+        sink.advanceClock(to: finalBoundary.seconds)
+        try await waitUntil { endedGenerations == [1] }
+        XCTAssertEqual(engine.transportStatus, .paused)
+        XCTAssertEqual(sink.rate, 0)
+
+        // Verify concise sanitized stretch summary stats.
+        let summary = try XCTUnwrap(engine.takeStretchSummary(at: Date()))
+        XCTAssertEqual(summary.engine, .sampleBuffer)
+        XCTAssertEqual(summary.cuts, 2)
+        XCTAssertEqual(summary.trimmedSeconds, 2.06, accuracy: 0.15)
+        XCTAssertEqual(summary.autoFlushes, 0)
+        XCTAssertEqual(summary.underruns, 0)
+        XCTAssertNil(engine.takeStretchSummary(at: Date()), "Taking summary must reset counters")
+    }
+
+    func testEndToEndStereoM4ATrimsAcrossBothChannelsAndHitsExactEOF() async throws {
+        let url = try SyntheticAudioFixtures.writeStereoM4A()
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let sink = FakeSampleBufferSink()
+        let engine = SampleBufferPlaybackEngine(sink: sink, targetBufferDepthSeconds: 10.0)
+
+        var ready = false
+        var ended = false
+        engine.callbacks.onReady = { _, _, _ in ready = true }
+        engine.callbacks.onEnded = { _, _ in ended = true }
+
+        engine.setBaseSpeed(1.5)
+        engine.setAudioEffects(PlaybackEngineEffects(voiceBoost: false, smartSpeed: true))
+        engine.load(source: PlaybackEngineSource(url: url, isCopy: true), at: 0, generation: 1)
+
+        try await waitUntil { ready && sink.latestBoundaryTime != nil }
+
+        XCTAssertEqual(sink.preparedFormats, [PCMFormat(sampleRate: 44_100, channelCount: 2)])
+        let rendered = sink.snapshotEnqueuedChannels()
+        XCTAssertEqual(rendered.count, 2)
+        XCTAssertEqual(rendered[0].count, rendered[1].count)
+        XCTAssertNotEqual(rendered[0], rendered[1], "Stereo L and R channels must remain distinct")
+
+        // At 1.5x, head = 0.30 s + 0.02 s guard = 0.32 s per cut -> trimmed ~ (1.50 - 0.32) + (1.00 - 0.32) = 1.86 s.
+        let summary = try XCTUnwrap(engine.takeStretchSummary(at: Date()))
+        XCTAssertEqual(summary.cuts, 2)
+        XCTAssertEqual(summary.trimmedSeconds, 1.86, accuracy: 0.15)
+
+        engine.play(atRate: 1.5)
+        try await waitUntil { engine.transportStatus == .playing }
+        XCTAssertEqual(sink.rate, 1.5)
+
+        let boundary = try XCTUnwrap(sink.latestBoundaryTime)
+        sink.advanceClock(to: boundary.seconds)
+        try await waitUntil { ended }
+    }
+
+    // MARK: - Voice Boost gain/limiting vs bit-identical bypass, plus smooth crossfades
+
+    func testVoiceBoostLiftsQuietSpeechAndBypassLeavesSpeechBitIdentical() async throws {
+        // 0.60 s quiet speech (-30 dBFS) -> 0.80 s silence -> 0.60 s quiet speech (-30 dBFS)
+        let url = try SyntheticAudioFixtures.writeCAF(
+            sampleRate: 48_000,
+            channelCount: 1,
+            segments: [
+                (0.60, -30.0, 2000.0),
+                (0.80, nil, 0.0),
+                (0.60, -30.0, 2000.0)
+            ]
+        )
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        // Read raw source samples for bit-identical bypass comparison.
+        let rawSource = LocalFilePCMSource(url: url)
+        _ = rawSource.open(at: 0)
+        var rawSpeech1: [Float] = []
+        while rawSpeech1.count < 28_800 {
+            if case .frames(let chunk) = rawSource.read(maxFrames: 4096) {
+                rawSpeech1.append(contentsOf: chunk.channels[0])
+            } else {
+                break
+            }
+        }
+        rawSource.close()
+        rawSpeech1 = Array(rawSpeech1.prefix(28_800))
+
+        // Run with Voice Boost OFF.
+        let bypassSink = FakeSampleBufferSink()
+        let bypassEngine = SampleBufferPlaybackEngine(sink: bypassSink, targetBufferDepthSeconds: 10.0)
+        var bypassReady = false
+        bypassEngine.callbacks.onReady = { _, _, _ in bypassReady = true }
+        bypassEngine.setAudioEffects(PlaybackEngineEffects(voiceBoost: false, smartSpeed: true))
+        bypassEngine.load(source: PlaybackEngineSource(url: url, isCopy: true), at: 0, generation: 1)
+        try await waitUntil { bypassReady && bypassSink.latestBoundaryTime != nil }
+
+        let bypassedSamples = bypassSink.snapshotEnqueuedChannels()[0]
+        XCTAssertEqual(
+            Array(bypassedSamples.prefix(28_800)),
+            rawSpeech1,
+            "Speech samples must be bit-identical when Voice Boost is OFF"
+        )
+
+        // Run with Voice Boost ON.
+        let boostSink = FakeSampleBufferSink()
+        let boostEngine = SampleBufferPlaybackEngine(sink: boostSink, targetBufferDepthSeconds: 10.0)
+        var boostReady = false
+        boostEngine.callbacks.onReady = { _, _, _ in boostReady = true }
+        boostEngine.setAudioEffects(PlaybackEngineEffects(voiceBoost: true, smartSpeed: true))
+        boostEngine.load(source: PlaybackEngineSource(url: url, isCopy: true), at: 0, generation: 1)
+        try await waitUntil { boostReady && boostSink.latestBoundaryTime != nil }
+
+        let boostedSamples = boostSink.snapshotEnqueuedChannels()[0]
+        XCTAssertEqual(boostedSamples.count, bypassedSamples.count)
+        XCTAssertTrue(boostedSamples.allSatisfy { $0.isFinite && abs($0) <= 1.0 })
+
+        // Compare steady-state RMS over the second half of speech burst 1 (frames 14_400..<28_800).
+        let bypassDb = rmsDb(Array(bypassedSamples[14_400..<28_800]))
+        let boostDb = rmsDb(Array(boostedSamples[14_400..<28_800]))
+        XCTAssertGreaterThan(boostDb - bypassDb, 3.0, "Voice Boost must lift quiet speech > +3 dB over bypass")
+    }
+
+    // MARK: - Pause/resume without replaying trimmed silence, seeks, and live Voice Boost toggle
+
+    func testPauseResumeSeekAndLiveVoiceBoostTogglePreserveExactPosition() async throws {
+        // 0.50 s speech -> 1.50 s silence (trimmed by 1.28 s) -> 1.00 s speech -> 1.50 s silence -> 1.00 s speech
+        let url = try SyntheticAudioFixtures.writeCAF(
+            sampleRate: 48_000,
+            channelCount: 1,
+            segments: [
+                (0.50, -30.0, 2000.0),
+                (1.50, nil, 0.0),
+                (1.00, -30.0, 2000.0),
+                (1.50, nil, 0.0),
+                (1.00, -30.0, 2000.0)
+            ]
+        )
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let sink = FakeSampleBufferSink()
+        let engine = SampleBufferPlaybackEngine(sink: sink, targetBufferDepthSeconds: 10.0)
+        var ready = false
+        engine.callbacks.onReady = { _, _, _ in ready = true }
+
+        engine.setBaseSpeed(1.0)
+        engine.setAudioEffects(PlaybackEngineEffects(voiceBoost: false, smartSpeed: true))
+        engine.load(source: PlaybackEngineSource(url: url, isCopy: true), at: 0, generation: 1)
+        try await waitUntil { ready && sink.latestBoundaryTime != nil }
+
+        engine.play(atRate: 1.0)
+        try await waitUntil { engine.transportStatus == .playing }
+
+        // Advance past cut 1: 0.50 s speech + 0.22 s kept silence + 0.30 s into speech 2 = 1.02 s render == 2.30 s media.
+        sink.advanceClock(to: 1.02, timescale: 48_000)
+        let beforePause = engine.currentTime
+        XCTAssertEqual(beforePause, 2.30, accuracy: 0.02)
+
+        // Pause -> position stays exact; flush is NOT called so trimmed silence is never replayed on resume.
+        let flushesBeforePause = sink.flushCount
+        engine.pause()
+        try await waitUntil { sink.rate == 0 }
+        XCTAssertEqual(sink.flushCount, flushesBeforePause)
+        XCTAssertEqual(engine.currentTime, beforePause, accuracy: 1e-4)
+
+        // Resume -> stays at exact heard sample (2.30 s), never rewinds into trimmed silence.
+        engine.play(atRate: 1.0)
+        try await waitUntil { sink.rate == 1.0 }
+        XCTAssertEqual(engine.currentTime, beforePause, accuracy: 1e-4)
+
+        // Live toggle Voice Boost ON mid-playback: flushes & re-enqueues from exact current mediaTime (~2.30 s)
+        // with boosted audio immediately.
+        let flushesBeforeToggle = sink.flushCount
+        engine.setAudioEffects(PlaybackEngineEffects(voiceBoost: true, smartSpeed: true))
+        try await waitUntil { sink.flushCount > flushesBeforeToggle && sink.latestBoundaryTime != nil && sink.rate == 1.0 }
+        XCTAssertEqual(engine.currentTime, beforePause, accuracy: 0.05)
+        XCTAssertEqual(sink.rate, 1.0, "Live Voice Boost toggle while playing must keep playing")
+        let postToggleSamples = sink.snapshotEnqueuedChannels()[0]
+        // First ~0.70 s after 2.30 s is still speech burst 2 (2.30..3.00 s) and should now be boosted above -26 dBFS.
+        let sampleCount = min(24_000, postToggleSamples.count)
+        XCTAssertGreaterThan(sampleCount, 4800)
+        XCTAssertGreaterThan(rmsDb(Array(postToggleSamples[4800..<sampleCount])), -26.0)
+
+        // Seek backward to 0.20 s -> clears timeline, flushes, lands cleanly at 0.20 s.
+        var seekFinished: Bool?
+        engine.seek(to: 0.20) { ok in seekFinished = ok }
+        try await waitUntil { seekFinished != nil }
+        XCTAssertEqual(seekFinished, true)
+        XCTAssertEqual(engine.currentTime, 0.20, accuracy: 0.02)
+        XCTAssertEqual(sink.rate, 1.0)
+
+        // Seek forward to 4.60 s (inside speech burst 3: 4.50..5.50 s).
+        seekFinished = nil
+        engine.seek(to: 4.60) { ok in seekFinished = ok }
+        try await waitUntil { seekFinished != nil }
+        XCTAssertEqual(seekFinished, true)
+        XCTAssertEqual(engine.currentTime, 4.60, accuracy: 0.02)
+    }
+
+    // MARK: - Automatic flush recovery, format changes across episodes, failure & media-services reset
+
+    func testAutomaticFlushRecoversFromMappedMediaTimeAndRespectsPausedState() async throws {
+        // 0.50 s speech -> 1.50 s silence (trimmed 1.28 s) -> 2.00 s speech
+        let url = try SyntheticAudioFixtures.writeCAF(
+            sampleRate: 48_000,
+            channelCount: 1,
+            segments: [
+                (0.50, -20.0, 1000.0),
+                (1.50, nil, 0.0),
+                (2.00, -20.0, 1200.0)
+            ]
+        )
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let sink = FakeSampleBufferSink()
+        let engine = SampleBufferPlaybackEngine(sink: sink, targetBufferDepthSeconds: 10.0)
+        var ready = false
+        var logWhats: [String] = []
+        engine.callbacks.onReady = { _, _, _ in ready = true }
+        engine.callbacks.onLog = { what, _, _ in logWhats.append("\(what)") }
+
+        engine.setBaseSpeed(1.0)
+        engine.setAudioEffects(PlaybackEngineEffects(voiceBoost: false, smartSpeed: true))
+        engine.load(source: PlaybackEngineSource(url: url, isCopy: true), at: 0, generation: 1)
+        try await waitUntil { ready && sink.latestBoundaryTime != nil }
+
+        engine.play(atRate: 1.0)
+        try await waitUntil { sink.rate == 1.0 }
+
+        // Render time 1.22 s corresponds to media time 2.50 s (0.50 + 0.22 + 0.50 render -> 2.00 + 0.50 media).
+        sink.advanceClock(to: 1.22, timescale: 48_000)
+        XCTAssertEqual(engine.currentTime, 2.50, accuracy: 0.02)
+
+        // Simulate iOS automatic flush at render time 1.22 s (e.g. Bluetooth route switch).
+        let flushesBefore = sink.flushCount
+        sink.simulateAutomaticFlush(at: 1.22, timescale: 48_000)
+        try await waitUntil {
+            sink.flushCount > flushesBefore
+                && sink.latestBoundaryTime != nil
+                && sink.rate == 1.0
+                && logWhats.contains("renderer flushed")
+        }
+
+        XCTAssertEqual(engine.currentTime, 2.50, accuracy: 0.02, "Auto-flush must re-enqueue from exact mapped mediaTime")
+        XCTAssertEqual(sink.rate, 1.0, "Auto-flush while playing must resume playing seamlessly")
+        XCTAssertTrue(logWhats.contains("renderer flushed"))
+
+        // Now pause and trigger another auto-flush: must stay paused!
+        engine.pause()
+        try await waitUntil { sink.rate == 0 }
+        let flushesWhilePaused = sink.flushCount
+        let rateChangesAfterPause = sink.rateChanges.count
+        sink.simulateAutomaticFlush(at: 0.0, timescale: 48_000)
+        try await waitUntil {
+            sink.flushCount > flushesWhilePaused
+                && sink.latestBoundaryTime != nil
+                && logWhats.count >= 2
+        }
+        XCTAssertEqual(sink.rate, 0, "Auto-flush while paused must never start playback")
+        XCTAssertTrue(
+            sink.rateChanges.dropFirst(rateChangesAfterPause).allSatisfy { $0.rate == 0 },
+            "Auto-flush while paused must never apply a non-zero playback rate"
+        )
+
+        let summary = try XCTUnwrap(engine.takeStretchSummary(at: Date()))
+        XCTAssertEqual(summary.autoFlushes, 2)
+    }
+
+    func testFormatTransitionAcrossConsecutiveEpisodesFailureAndMediaServicesReset() async throws {
+        let mp3URL = try SyntheticAudioFixtures.writeMonoMP3()
+        let cafURL = try SyntheticAudioFixtures.writeCAF(
+            sampleRate: 48_000,
+            channelCount: 2,
+            segments: [(0.50, -20.0, 1000.0), (0.80, nil, 0.0), (0.50, -20.0, 1200.0)]
+        )
+        defer {
+            try? FileManager.default.removeItem(at: mp3URL)
+            try? FileManager.default.removeItem(at: cafURL)
+        }
+
+        let sink = FakeSampleBufferSink()
+        let engine = SampleBufferPlaybackEngine(sink: sink, targetBufferDepthSeconds: 10.0)
+        var readyGenerations: [Int] = []
+        var failedGenerations: [Int] = []
+        engine.callbacks.onReady = { gen, _, _ in readyGenerations.append(gen) }
+        engine.callbacks.onFailed = { gen, _, _ in failedGenerations.append(gen) }
+
+        // Episode 1: 44.1 kHz mono MP3.
+        engine.load(source: PlaybackEngineSource(url: mp3URL, isCopy: true), at: 0, generation: 1)
+        try await waitUntil { readyGenerations == [1] }
+
+        // Episode 2: 48 kHz stereo CAF -> sink must receive prepare(for:) with the new format.
+        engine.load(source: PlaybackEngineSource(url: cafURL, isCopy: true), at: 0, generation: 2)
+        try await waitUntil { readyGenerations == [1, 2] }
+        XCTAssertEqual(
+            sink.preparedFormats,
+            [
+                PCMFormat(sampleRate: 44_100, channelCount: 1),
+                PCMFormat(sampleRate: 48_000, channelCount: 2)
+            ]
+        )
+
+        // Renderer failure surfaces cleanly through `onFailed`.
+        sink.simulateFailure(NSError(domain: "AVFoundationErrorDomain", code: -11819))
+        try await waitUntil { failedGenerations == [2] }
+        XCTAssertTrue(engine.hasFailedLoad)
+
+        // Media-services reset rebuilds sink cleanly and allows loading again.
+        engine.resetAfterMediaServicesReset()
+        try await waitUntil { sink.rebuildCount == 1 }
+        XCTAssertFalse(engine.hasLoadedMedia)
+
+        engine.load(source: PlaybackEngineSource(url: mp3URL, isCopy: true), at: 0, generation: 3)
+        try await waitUntil { readyGenerations == [1, 2, 3] }
+        XCTAssertEqual(sink.preparedFormats.last, PCMFormat(sampleRate: 44_100, channelCount: 1))
+    }
+
+    // MARK: - DualEngineCoordinator routing for Ticket 02 (.storedOnly) & speed range
+
+    func testSteadyRateAcrossFullSpeedRangeWithoutChangingRateOnSilence() async throws {
+        let url = try SyntheticAudioFixtures.writeCAF(
+            sampleRate: 48_000,
+            channelCount: 1,
+            segments: [
+                (0.40, -20.0, 1000.0),
+                (1.20, nil, 0.0),
+                (0.40, -20.0, 1200.0)
+            ]
+        )
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let sink = FakeSampleBufferSink()
+        let engine = SampleBufferPlaybackEngine(sink: sink, targetBufferDepthSeconds: 10.0)
+        var ready = false
+        engine.callbacks.onReady = { _, _, _ in ready = true }
+
+        engine.setBaseSpeed(0.5)
+        engine.setAudioEffects(PlaybackEngineEffects(voiceBoost: false, smartSpeed: true))
+        engine.load(source: PlaybackEngineSource(url: url, isCopy: true), at: 0, generation: 1)
+        try await waitUntil { ready }
+
+        engine.play(atRate: 0.5)
+        try await waitUntil { sink.rate == 0.5 }
+        engine.setBaseSpeed(2.0)
+        try await waitUntil { sink.rate == 2.0 }
+        engine.setBaseSpeed(3.0)
+        try await waitUntil { sink.rate == 3.0 }
+
+        // Rates applied while playing must only ever be the listener's chosen base speeds (never silence boosts).
+        let nonZeroRates = sink.rateChanges.map(\.rate).filter { $0 > 0 }
+        XCTAssertEqual(nonZeroRates, [0.5, 2.0, 3.0])
+    }
+
+    func testCoordinatorRoutesDownloadedCopyToSampleBufferEngineAndKeepsStreamsOnStandard() async throws {
+        let mp3URL = try SyntheticAudioFixtures.writeMonoMP3()
+        defer { try? FileManager.default.removeItem(at: mp3URL) }
+
+        let standard = StubStandardEngine()
+        let sink = FakeSampleBufferSink()
+        let custom = SampleBufferPlaybackEngine(sink: sink, targetBufferDepthSeconds: 10.0)
+        var customCreated = 0
+        let coordinator = DualEngineCoordinator(
+            standardEngine: standard,
+            makeCustomEngine: {
+                customCreated += 1
+                return custom
+            },
+            customEngineAvailability: { source in
+                source.isCopy ? .supported : .unavailable
+            }
+        )
+
+        var readyFromCustom = false
+        var fallbacksLogged = 0
+        coordinator.onFallbackLogged = { _, _ in fallbacksLogged += 1 }
+        coordinator.callbacks.onReady = { _, _, _ in readyFromCustom = true }
+
+        // Smart Speed ON + remote stream -> stays silently on standard engine (no custom creation, no fallback log).
+        _ = coordinator.setAudioEffects(PlaybackEngineEffects(voiceBoost: false, smartSpeed: true))
+        let streamResult = coordinator.load(
+            source: PlaybackEngineSource(url: URL(string: "https://cdn.example.com/ep.mp3")!, isCopy: false),
+            at: 0
+        )
+        XCTAssertEqual(streamResult.engine, .standard)
+        XCTAssertEqual(customCreated, 0)
+        XCTAssertEqual(fallbacksLogged, 0)
+
+        // Smart Speed ON + downloaded copy -> routes to real SampleBufferPlaybackEngine!
+        let copyResult = coordinator.load(
+            source: PlaybackEngineSource(url: mp3URL, isCopy: true),
+            at: 0
+        )
+        XCTAssertEqual(copyResult.engine, .sampleBuffer)
+        XCTAssertEqual(customCreated, 1)
+        try await waitUntil { readyFromCustom }
+        XCTAssertEqual(coordinator.activeKind, .sampleBuffer)
+        XCTAssertNotNil(coordinator.chapterAsset)
+    }
+}
+
+@MainActor
+private final class StubStandardEngine: PlaybackEngine {
+    let kind: PlaybackEngineKind = .standard
+    var callbacks = PlaybackEngineCallbacks()
+    var currentTime: Double = .nan
+    var duration: Double?
+    var bufferedSeconds: Double?
+    var transportStatus: PlaybackEngineTransportStatus = .paused
+    var isOutOfAudio: Bool = false
+    var isReady: Bool = false
+    var hasLoadedMedia: Bool = false
+    var hasFailedLoad: Bool = false
+    var isRateNonZero: Bool = false
+
+    func load(source: PlaybackEngineSource, at position: Double, generation: Int) {
+        currentTime = position
+        hasLoadedMedia = true
+    }
+    func play(atRate baseSpeed: Float) {
+        transportStatus = .playing
+        isRateNonZero = true
+    }
+    func pause() {
+        transportStatus = .paused
+        isRateNonZero = false
+    }
+    func seek(to seconds: Double, completion: @escaping @MainActor (Bool) -> Void) {
+        currentTime = seconds
+        completion(true)
+    }
+    func setBaseSpeed(_ baseSpeed: Float) {}
+    func setAudioEffects(_ effects: PlaybackEngineEffects) {}
+    func unload() {
+        hasLoadedMedia = false
+        currentTime = .nan
+        transportStatus = .paused
+        isRateNonZero = false
+    }
+    func resetAfterMediaServicesReset() { unload() }
+}

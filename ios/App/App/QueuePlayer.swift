@@ -144,8 +144,12 @@ final class QueuePlayer {
     )
     private lazy var coordinator = DualEngineCoordinator(
         standardEngine: standardEngine,
-        makeCustomEngine: { nil },
-        customEngineAvailability: { _ in .unavailable }
+        makeCustomEngine: { SampleBufferPlaybackEngine() },
+        customEngineAvailability: { source in
+            // Downloaded local copies use the sample-buffer PCM engine when Smart Speed is on;
+            // remote streams remain on `AVQueuePlayer` until progressive HTTP streaming is wired.
+            source.isCopy ? .supported : .unavailable
+        }
     )
     private let log: PlaybackLog
     private let changes: StoredChanges
