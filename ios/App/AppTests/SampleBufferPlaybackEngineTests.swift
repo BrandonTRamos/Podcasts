@@ -740,6 +740,34 @@ final class SampleBufferPlaybackEngineTests: XCTestCase {
         XCTAssertEqual(coordinator.activeKind, .sampleBuffer)
         XCTAssertNotNil(coordinator.chapterAsset)
     }
+
+    func testVoiceBoostPrepareFailureLogDetailsMapsProcessorErrorsWithoutGenericOther() {
+        let auDetails = SampleBufferPlaybackEngine.voiceBoostPrepareFailureLogDetails(
+            for: VoiceBoostProcessor.ProcessorError.audioUnitFailure(-10863),
+            from: "stream"
+        )
+        XCTAssertTrue(auDetails.text.contains("why=audio-unit"))
+        XCTAssertTrue(auDetails.text.contains("error=NSOSStatusErrorDomain -10863"))
+        XCTAssertTrue(auDetails.text.contains("from=stream"))
+        XCTAssertTrue(auDetails.text.contains("engine=sample-buffer"))
+        XCTAssertFalse(auDetails.text.contains("other"))
+
+        let formatDetails = SampleBufferPlaybackEngine.voiceBoostPrepareFailureLogDetails(
+            for: VoiceBoostProcessor.ProcessorError.invalidFormat,
+            from: "stored"
+        )
+        XCTAssertTrue(formatDetails.text.contains("why=unsupported-format"))
+        XCTAssertTrue(formatDetails.text.contains("from=stored"))
+        XCTAssertFalse(formatDetails.text.contains("other"))
+
+        let componentDetails = SampleBufferPlaybackEngine.voiceBoostPrepareFailureLogDetails(
+            for: VoiceBoostProcessor.ProcessorError.componentNotFound(1234),
+            from: "stream"
+        )
+        XCTAssertTrue(componentDetails.text.contains("why=component-not-found"))
+        XCTAssertTrue(componentDetails.text.contains("component=1234"))
+        XCTAssertFalse(componentDetails.text.contains("other"))
+    }
 }
 
 @MainActor

@@ -289,6 +289,7 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
     private var _contentType: String?
     private var _fallbackReason: PlaybackEngineFallbackReason?
     private var _terminalError: Error?
+    private var _rangeError: Error?
 
     private var _onBytesAvailable: (@Sendable () -> Void)?
     private var _onNetworkError: (@Sendable (Failure) -> Void)?
@@ -313,6 +314,12 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
     var isAtSequentialEOF: Bool { withLock { isSequentialEOF } }
     var activeCacheFileURL: URL? { withLock { cacheFileURL } }
     var totalCachedBytes: Int64 { withLock { cachedRanges.totalCachedBytes } }
+
+    /// True when `offset` is at or past the verified end of the stream (whether reached via the
+    /// sequential download, an open-ended Range request, or a known `Content-Length` / `Content-Range` total).
+    func isAtEndOfStream(offset: Int64) -> Bool {
+        withLock { isAtEndOfStreamLocked(offset: offset) }
+    }
 
     init(
         url: URL,
@@ -411,19 +418,25 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
         withLock { cachedRanges.availableLength(from: offset) }
     }
 
-    /// Non-blocking read from the local disk cache at `offset`. Never issues HTTP requests.
+    /// Non-blocking read from the local disk cache at `offset`.
+    /// If an uncached middle gap is reached while no HTTP task covers `offset` (e.g. after a forward Range seek
+    /// canceled the sequential stream followed by a backward seek into the cached prefix), launches an open-ended
+    /// `Range` request at `offset` (carrying `If-Range`) and returns `.waiting` instead of premature `.eof`.
     func readCached(at offset: Int64, maxLength: Int) -> ReadResult {
         guard offset >= 0, maxLength > 0 else { return .eof }
-        condition.lock()
-        defer { condition.unlock() }
+        var taskToCancel: (any HTTPByteTask)?
 
+        condition.lock()
         if isClosed {
+            condition.unlock()
             return .failure(URLError(.cancelled))
         }
         if let reason = _fallbackReason {
+            condition.unlock()
             return .fallback(reason)
         }
-        if let total = _totalLength, offset >= total {
+        if isAtEndOfStreamLocked(offset: offset) {
+            condition.unlock()
             return .eof
         }
 
@@ -432,30 +445,69 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
             let count = Int(min(Int64(maxLength), avail))
             do {
                 let data = try readDiskLocked(at: offset, count: count)
+                condition.unlock()
                 return data.isEmpty ? .eof : .bytes(data)
             } catch {
                 _terminalError = error
+                condition.unlock()
                 return .failure(error)
             }
         }
 
-        // Offset is not currently cached. Determine if we're at EOF, failed, or waiting on network.
+        // Offset is not currently cached. Determine if we're failed, waiting on an active task, or hitting a gap.
         if let error = _terminalError {
+            condition.unlock()
             return .failure(error)
         }
         if isRangeActive {
+            let endBound = rangeRequestedEnd ?? Int64.max
+            if offset >= rangeCursor && offset <= endBound {
+                condition.unlock()
+                return .waiting
+            }
+        }
+        if isSequentialActive && sequentialCursor <= offset {
+            condition.unlock()
             return .waiting
         }
-        if openEndedRangeHitEOF && offset >= rangeCursor {
+        guard isStarted else {
+            condition.unlock()
             return .eof
         }
-        if isSequentialEOF && offset >= sequentialCursor {
-            return .eof
-        }
-        if isSequentialActive {
+
+        // Uncached gap with no active task covering `offset` and NOT at true EOF:
+        // launch an open-ended Range request from `offset` (carrying `If-Range`) if the host supports ranges.
+        if _acceptsRanges {
+            rangeGeneration &+= 1
+            let gen = generation
+            let rGen = rangeGeneration
+            taskToCancel = rangeTask
+            rangeTask = nil
+            _rangeError = nil
+            isRangeActive = true
+            isRangeAccepted = false
+            rangeExpectedStart = offset
+            rangeRequestedEnd = nil
+            rangeCursor = offset
+            rangeCancelSequentialOnAccept = true
+            openEndedRangeHitEOF = false
+
+            let req = HTTPByteRequest(
+                url: _finalURL,
+                byteRange: HTTPByteRange(start: offset, end: nil),
+                ifRange: _validator,
+                acceptEncoding: "identity"
+            )
+            condition.unlock()
+
+            taskToCancel?.cancel()
+            launchRangeTask(req, generation: gen, rangeGeneration: rGen)
             return .waiting
         }
-        return .eof
+
+        _fallbackReason = .unsupportedRangeSeek
+        condition.unlock()
+        return .fallback(.unsupportedRangeSeek)
     }
 
     /// Prepares the byte cache for reading from `offset` (used on seeks).
@@ -480,7 +532,7 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
             condition.unlock()
             return .fallback(reason)
         }
-        if let total = _totalLength, clampedOffset >= total {
+        if isAtEndOfStreamLocked(offset: clampedOffset) {
             condition.unlock()
             return .eof
         }
@@ -510,6 +562,7 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
             let rGen = rangeGeneration
             taskToCancel = rangeTask
             rangeTask = nil
+            _rangeError = nil
             isRangeActive = true
             isRangeAccepted = false
             rangeExpectedStart = clampedOffset
@@ -551,6 +604,7 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
 
         condition.lock()
         let initialCancelCount = rangeCancelCounter
+        var observedRangeGen: UInt64?
 
         while true {
             if isClosed || rangeCancelCounter != initialCancelCount {
@@ -591,6 +645,11 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
                 condition.unlock()
                 return .failure(error)
             }
+            if observedRangeGen != nil, let rangeError = _rangeError {
+                _rangeError = nil
+                condition.unlock()
+                return .failure(rangeError)
+            }
 
             let neededOffset = offset + avail
             let isCoveredByActiveRange: Bool
@@ -601,7 +660,9 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
                 isCoveredByActiveRange = false
             }
 
-            if !isCoveredByActiveRange {
+            if isCoveredByActiveRange {
+                observedRangeGen = rangeGeneration
+            } else {
                 if _acceptsRanges {
                     let prefetchLen = max(targetCount - avail, Self.blockingPrefetchBytes)
                     let fetchEnd: Int64?
@@ -620,6 +681,7 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
                     let rGen = rangeGeneration
                     let previousRangeTask = rangeTask
                     rangeTask = nil
+                    _rangeError = nil
                     isRangeActive = true
                     isRangeAccepted = false
                     rangeExpectedStart = neededOffset
@@ -627,6 +689,7 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
                     rangeCursor = neededOffset
                     rangeCancelSequentialOnAccept = false
                     openEndedRangeHitEOF = false
+                    observedRangeGen = rGen
 
                     let req = HTTPByteRequest(
                         url: _finalURL,
@@ -664,6 +727,7 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
         rangeGeneration &+= 1
         taskToCancel = rangeTask
         rangeTask = nil
+        _rangeError = nil
         isRangeActive = false
         isRangeAccepted = false
         condition.broadcast()
@@ -690,6 +754,7 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
         isSequentialActive = false
         isRangeActive = false
         isRangeAccepted = false
+        _rangeError = nil
         condition.broadcast()
         condition.unlock()
 
@@ -720,6 +785,7 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
         isSequentialActive = false
         isRangeActive = false
         isRangeAccepted = false
+        _rangeError = nil
         handleToClose = fileHandle
         fileHandle = nil
         fileToDelete = cacheFileURL
@@ -933,6 +999,7 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
            contentRange.start == rangeExpectedStart,
            (_totalLength == nil || contentRange.totalLength == nil || contentRange.totalLength == _totalLength) {
             isRangeAccepted = true
+            _rangeError = nil
             rangeCursor = contentRange.start
             if _totalLength == nil, let total = contentRange.totalLength {
                 _totalLength = total
@@ -979,8 +1046,10 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
             notifyBytes = true
         } else {
             let code: URLError.Code = response.statusCode == 404 ? .fileDoesNotExist : .badServerResponse
+            let httpError = URLError(code)
+            _rangeError = httpError
             if !(isSequentialActive && sequentialCursor <= rejectedStart) {
-                _terminalError = URLError(code)
+                _terminalError = httpError
             }
             notifyBytes = true
         }
@@ -1042,6 +1111,7 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
         if let error {
             let urlErr = error as? URLError
             if urlErr?.code != .cancelled {
+                _rangeError = error
                 if !isSequentialActive {
                     _terminalError = error
                 }
@@ -1050,11 +1120,15 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
                     networkFailure = failure
                 }
             }
-        } else if wasAccepted && wasOpenEnded {
+        } else if !wasAccepted {
+            _rangeError = URLError(.badServerResponse)
+        } else if wasOpenEnded {
             openEndedRangeHitEOF = true
             if _totalLength == nil {
                 _totalLength = rangeCursor
             }
+        } else if rangeCursor <= rangeExpectedStart {
+            _rangeError = URLError(.badServerResponse)
         }
         notifyBytes = true
         condition.broadcast()
@@ -1087,6 +1161,19 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
     }
 
     // MARK: - Lock & callback helpers
+
+    private func isAtEndOfStreamLocked(offset: Int64) -> Bool {
+        if let total = _totalLength, offset >= total {
+            return true
+        }
+        if isSequentialEOF && offset >= sequentialCursor {
+            return true
+        }
+        if openEndedRangeHitEOF && offset >= rangeCursor {
+            return true
+        }
+        return false
+    }
 
     private func withLock<T>(_ body: () -> T) -> T {
         condition.lock()

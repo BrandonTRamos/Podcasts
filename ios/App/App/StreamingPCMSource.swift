@@ -40,9 +40,25 @@ final class StreamingPCMSource: PCMAudioSource {
     private(set) var duration: Double?
     private(set) var isReady: Bool = false
 
-    var onDataAvailable: (() -> Void)?
-    var onDurationUpdated: ((Double) -> Void)?
-    var onNetworkError: ((Failure) -> Void)?
+    private let callbackLock = NSLock()
+    private var _onDataAvailable: (() -> Void)?
+    private var _onDurationUpdated: ((Double) -> Void)?
+    private var _onNetworkError: ((Failure) -> Void)?
+
+    var onDataAvailable: (() -> Void)? {
+        get { callbackLock.withLock { _onDataAvailable } }
+        set { callbackLock.withLock { _onDataAvailable = newValue } }
+    }
+
+    var onDurationUpdated: ((Double) -> Void)? {
+        get { callbackLock.withLock { _onDurationUpdated } }
+        set { callbackLock.withLock { _onDurationUpdated = newValue } }
+    }
+
+    var onNetworkError: ((Failure) -> Void)? {
+        get { callbackLock.withLock { _onNetworkError } }
+        set { callbackLock.withLock { _onNetworkError = newValue } }
+    }
 
     private var mode: Mode = .opening
     private var requestedStartSeconds: Double = 0
@@ -84,10 +100,7 @@ final class StreamingPCMSource: PCMAudioSource {
 
     // MARK: - Shared non-interleaved Float32 output scratch storage
 
-    private var scratchStorage: UnsafeMutablePointer<Float>?
-    private var scratchCapacityFrames: Int = 0
-    private var scratchChannelCount: Int = 0
-    private var readBufferList: UnsafeMutableAudioBufferListPointer?
+    private let scratch = PCMScratchBuffer()
 
     init(
         url: URL,
@@ -126,10 +139,12 @@ final class StreamingPCMSource: PCMAudioSource {
         mode = .opening
 
         byteSource.onBytesAvailable = { [weak self] in
-            self?.onDataAvailable?()
+            let handler = self?.onDataAvailable
+            handler?()
         }
         byteSource.onNetworkError = { [weak self] failure in
-            self?.onNetworkError?(failure)
+            let handler = self?.onNetworkError
+            handler?(failure)
         }
         byteSource.start()
 
@@ -324,6 +339,10 @@ final class StreamingPCMSource: PCMAudioSource {
     }
 
     func cancelPendingIO() {
+        callbackLock.withLock {
+            _onDataAvailable = nil
+            _onNetworkError = nil
+        }
         byteSource.cancelAll()
     }
 
@@ -333,11 +352,16 @@ final class StreamingPCMSource: PCMAudioSource {
 
     func close() {
         isClosed = true
+        callbackLock.withLock {
+            _onDataAvailable = nil
+            _onDurationUpdated = nil
+            _onNetworkError = nil
+        }
         byteSource.close()
         closeAudioFileStreamOnly()
         closeAudioConverter()
         closeCallbackExtAudioFile()
-        releaseScratch()
+        scratch.release()
         format = nil
         duration = nil
         isReady = false
@@ -527,10 +551,7 @@ final class StreamingPCMSource: PCMAudioSource {
             return .failure(Self.osStatusError(kAudioFileNotOpenError))
         }
         let channels = Int(format.channelCount)
-        ensureScratchCapacity(frames: maxFrames, channels: channels)
-        guard let scratchStorage, let readBufferList else {
-            return .failure(Self.osStatusError(kAudio_ParamError))
-        }
+        scratch.ensureCapacity(frames: maxFrames, channels: channels)
 
         var iteration = 0
         while iteration < Self.maxDecodeIterations {
@@ -552,13 +573,8 @@ final class StreamingPCMSource: PCMAudioSource {
                 }
             }
 
-            let byteCount = UInt32(maxFrames * MemoryLayout<Float>.size)
-            for ch in 0..<channels {
-                readBufferList[ch] = AudioBuffer(
-                    mNumberChannels: 1,
-                    mDataByteSize: byteCount,
-                    mData: UnsafeMutableRawPointer(scratchStorage.advanced(by: ch * scratchCapacityFrames))
-                )
+            guard let bufferList = scratch.prepareBufferList(frames: maxFrames, channels: channels) else {
+                return .failure(Self.osStatusError(kAudio_ParamError))
             }
 
             var ioFrames = UInt32(maxFrames)
@@ -567,18 +583,14 @@ final class StreamingPCMSource: PCMAudioSource {
                 Self.converterInputProc,
                 Unmanaged.passUnretained(self).toOpaque(),
                 &ioFrames,
-                readBufferList.unsafeMutablePointer,
+                bufferList,
                 nil
             )
 
             if ioFrames > 0 {
                 let framesRead = Int(ioFrames)
                 let startFrame = currentMediaFrame
-                var channelArrays = Array(repeating: [Float](), count: channels)
-                for ch in 0..<channels {
-                    let base = scratchStorage.advanced(by: ch * scratchCapacityFrames)
-                    channelArrays[ch] = Array(UnsafeBufferPointer(start: base, count: framesRead))
-                }
+                let channelArrays = scratch.copyChannels(frameCount: framesRead, channelCount: channels)
                 currentMediaFrame += Int64(framesRead)
                 return .frames(PCMChunk(channels: channelArrays, mediaStartFrame: startFrame, format: format))
             }
@@ -625,8 +637,8 @@ final class StreamingPCMSource: PCMAudioSource {
                 nextParseNeedsDiscontinuity = false
                 parseByteOffset += Int64(chunk.count)
                 if status != noErr {
-                    // If we hit a parse error at/near EOF (e.g. trailing non-audio metadata), finish cleanly.
-                    if byteSource.isAtSequentialEOF, let total = byteSource.totalLength, parseByteOffset >= total {
+                    // If we hit a parse error at/near EOF (e.g. trailing ID3v1/non-audio metadata), finish cleanly.
+                    if byteSource.isAtEndOfStream(offset: parseByteOffset) {
                         return .eof
                     }
                     return .fallback(.decoderFailure)
@@ -822,25 +834,15 @@ final class StreamingPCMSource: PCMAudioSource {
             return .failure(Self.osStatusError(kAudioFileNotOpenError))
         }
         let channels = Int(format.channelCount)
-        ensureScratchCapacity(frames: maxFrames, channels: channels)
-        guard let scratchStorage, let readBufferList else {
+        guard let bufferList = scratch.prepareBufferList(frames: maxFrames, channels: channels) else {
             return .failure(Self.osStatusError(kAudio_ParamError))
         }
 
         callbackReadError = nil
         callbackFallbackReason = nil
 
-        let byteCount = UInt32(maxFrames * MemoryLayout<Float>.size)
-        for ch in 0..<channels {
-            readBufferList[ch] = AudioBuffer(
-                mNumberChannels: 1,
-                mDataByteSize: byteCount,
-                mData: UnsafeMutableRawPointer(scratchStorage.advanced(by: ch * scratchCapacityFrames))
-            )
-        }
-
         var ioFrames = UInt32(maxFrames)
-        let readStatus = ExtAudioFileRead(extRef, &ioFrames, readBufferList.unsafeMutablePointer)
+        let readStatus = ExtAudioFileRead(extRef, &ioFrames, bufferList)
         if readStatus != noErr {
             if let reason = callbackFallbackReason ?? byteSource.fallbackReason {
                 return .fallback(reason)
@@ -857,11 +859,7 @@ final class StreamingPCMSource: PCMAudioSource {
 
         let framesRead = Int(ioFrames)
         let startFrame = currentMediaFrame
-        var channelArrays = Array(repeating: [Float](), count: channels)
-        for ch in 0..<channels {
-            let base = scratchStorage.advanced(by: ch * scratchCapacityFrames)
-            channelArrays[ch] = Array(UnsafeBufferPointer(start: base, count: framesRead))
-        }
+        let channelArrays = scratch.copyChannels(frameCount: framesRead, channelCount: channels)
         currentMediaFrame += Int64(framesRead)
         return .frames(PCMChunk(channels: channelArrays, mediaStartFrame: startFrame, format: format))
     }
@@ -1067,6 +1065,10 @@ final class StreamingPCMSource: PCMAudioSource {
             actualCount.pointee = 0
             return noErr
         }
+        if callbackReadError != nil || callbackFallbackReason != nil {
+            actualCount.pointee = 0
+            return kAudioFileOperationNotSupportedError
+        }
 
         switch byteSource.readBlocking(at: position, count: Int(requestCount), timeout: callbackReadTimeout) {
         case .bytes(let data):
@@ -1182,7 +1184,8 @@ final class StreamingPCMSource: PCMAudioSource {
         let previous = duration
         duration = computed
         if notifyIfChanged, (previous == nil || abs(computed - (previous ?? 0)) > 0.25) {
-            onDurationUpdated?(computed)
+            let handler = onDurationUpdated
+            handler?(computed)
         }
     }
 
@@ -1209,34 +1212,6 @@ final class StreamingPCMSource: PCMAudioSource {
             alignment: MemoryLayout<UInt8>.alignment
         )
         converterInputCapacity = capacity
-    }
-
-    private func ensureScratchCapacity(frames: Int, channels: Int) {
-        if scratchStorage != nil, scratchCapacityFrames >= frames, scratchChannelCount == channels {
-            return
-        }
-        releaseScratch()
-        let total = frames * channels
-        let ptr = UnsafeMutablePointer<Float>.allocate(capacity: total)
-        ptr.initialize(repeating: 0, count: total)
-        scratchStorage = ptr
-        scratchCapacityFrames = frames
-        scratchChannelCount = channels
-        readBufferList = AudioBufferList.allocate(maximumBuffers: channels)
-    }
-
-    private func releaseScratch() {
-        if let scratchStorage {
-            scratchStorage.deinitialize(count: scratchCapacityFrames * scratchChannelCount)
-            scratchStorage.deallocate()
-            self.scratchStorage = nil
-        }
-        if let readBufferList {
-            free(readBufferList.unsafeMutablePointer)
-            self.readBufferList = nil
-        }
-        scratchCapacityFrames = 0
-        scratchChannelCount = 0
     }
 
     private static func fileTypeHint(contentType: String?, url: URL) -> AudioFileTypeID {

@@ -28,10 +28,7 @@ final class LocalFilePCMSource: PCMAudioSource {
     private var isAtEOF: Bool = false
 
     /// Reusable non-interleaved scratch memory and `AudioBufferList` owned strictly on the decode queue.
-    private var scratchStorage: UnsafeMutablePointer<Float>?
-    private var scratchCapacityFrames: Int = 0
-    private var scratchChannelCount: Int = 0
-    private var readBufferList: UnsafeMutableAudioBufferListPointer?
+    private let scratch = PCMScratchBuffer()
 
     init(url: URL) {
         self.url = url
@@ -163,22 +160,12 @@ final class LocalFilePCMSource: PCMAudioSource {
         let requestedFrames = max(maxFrames, 1)
         let channels = Int(format.channelCount)
 
-        ensureScratchCapacity(frames: requestedFrames, channels: channels)
-        guard let scratchStorage, let readBufferList else {
+        guard let bufferList = scratch.prepareBufferList(frames: requestedFrames, channels: channels) else {
             return .failure(Self.osStatusError(kAudio_ParamError))
         }
 
-        let byteCount = UInt32(requestedFrames * MemoryLayout<Float>.size)
-        for ch in 0..<channels {
-            readBufferList[ch] = AudioBuffer(
-                mNumberChannels: 1,
-                mDataByteSize: byteCount,
-                mData: UnsafeMutableRawPointer(scratchStorage.advanced(by: ch * scratchCapacityFrames))
-            )
-        }
-
         var ioFrames = UInt32(requestedFrames)
-        let readStatus = ExtAudioFileRead(fileRef, &ioFrames, readBufferList.unsafeMutablePointer)
+        let readStatus = ExtAudioFileRead(fileRef, &ioFrames, bufferList)
         guard readStatus == noErr else {
             return .failure(Self.osStatusError(readStatus))
         }
@@ -189,11 +176,7 @@ final class LocalFilePCMSource: PCMAudioSource {
 
         let framesRead = Int(ioFrames)
         let startFrame = currentMediaFrame
-        var channelArrays = Array(repeating: [Float](), count: channels)
-        for ch in 0..<channels {
-            let base = scratchStorage.advanced(by: ch * scratchCapacityFrames)
-            channelArrays[ch] = Array(UnsafeBufferPointer(start: base, count: framesRead))
-        }
+        let channelArrays = scratch.copyChannels(frameCount: framesRead, channelCount: channels)
         currentMediaFrame += Int64(framesRead)
         return .frames(PCMChunk(channels: channelArrays, mediaStartFrame: startFrame, format: format))
     }
@@ -209,7 +192,7 @@ final class LocalFilePCMSource: PCMAudioSource {
             _ = ExtAudioFileDispose(fileRef)
             extAudioFile = nil
         }
-        releaseScratch()
+        scratch.release()
         format = nil
         duration = nil
         isReady = false
@@ -219,34 +202,6 @@ final class LocalFilePCMSource: PCMAudioSource {
     }
 
     // MARK: - Helpers
-
-    private func ensureScratchCapacity(frames: Int, channels: Int) {
-        if scratchStorage != nil, scratchCapacityFrames >= frames, scratchChannelCount == channels {
-            return
-        }
-        releaseScratch()
-        let total = frames * channels
-        let ptr = UnsafeMutablePointer<Float>.allocate(capacity: total)
-        ptr.initialize(repeating: 0, count: total)
-        scratchStorage = ptr
-        scratchCapacityFrames = frames
-        scratchChannelCount = channels
-        readBufferList = AudioBufferList.allocate(maximumBuffers: channels)
-    }
-
-    private func releaseScratch() {
-        if let scratchStorage {
-            scratchStorage.deinitialize(count: scratchCapacityFrames * scratchChannelCount)
-            scratchStorage.deallocate()
-            self.scratchStorage = nil
-        }
-        if let readBufferList {
-            free(readBufferList.unsafeMutablePointer)
-            self.readBufferList = nil
-        }
-        scratchCapacityFrames = 0
-        scratchChannelCount = 0
-    }
 
     private static func osStatusError(_ status: OSStatus) -> NSError {
         NSError(domain: NSOSStatusErrorDomain, code: Int(status))

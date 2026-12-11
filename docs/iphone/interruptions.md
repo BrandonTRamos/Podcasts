@@ -61,7 +61,7 @@ Each is written with its time, and the session's own lines also have `output` an
 | `session inactive by=iOS\|app\|unknown why=N` | The new notification. `why` is iOS's reason, as a number, if it gave one |
 | `iOS on resuming says=resume\|stay-paused\|unknown` | The recommendation |
 | `interruption type=1` or `type=0`, `options=N`, `why=N` | The older notification: 1 is the beginning, and 0 the end. Options of 1 is to resume |
-| `rate changed why=…` | Why the player says that its rate changed. It can come first. With `after=smart-speed`, it came just after Smart Speed's own rate change, and each such reason is written once a run (`native-audio.md`) |
+| `rate changed why=…` | Why the player says that its rate changed. It can come first |
 | `interrupted number=N new=… carry-on=…` | What was made of a beginning. `new=false` joined one already open. `carry-on` is `if-iOS-says`, or why not |
 | `carrying on number=N after=S` | Told to resume, S seconds after it began. `session activated` or `session not activated` follows, and `playing` only once it plays |
 | `not carrying on number=N why=…` | iOS said that it is over, and it stays paused. If `why` is `no-interruption`, none was open, and `number` is the last one |

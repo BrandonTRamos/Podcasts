@@ -35,6 +35,7 @@ private final class StreamingTestSampleBufferSink: SampleBufferSink, @unchecked 
     private var boundaryObservers: [BoundaryObserver] = []
     private var _enqueuedBuffers: [CMSampleBuffer] = []
     private var _preparedFormats: [PCMFormat] = []
+    private var _flushCount: Int = 0
 
     var currentTime: CMTime { lock.withLock { _currentTime } }
     var rate: Float { lock.withLock { _rate } }
@@ -42,6 +43,7 @@ private final class StreamingTestSampleBufferSink: SampleBufferSink, @unchecked 
     var status: SampleBufferSinkStatus { lock.withLock { _status } }
     var error: Error? { lock.withLock { _error } }
     var preparedFormats: [PCMFormat] { lock.withLock { _preparedFormats } }
+    var flushCount: Int { lock.withLock { _flushCount } }
 
     var onAutomaticFlush: (@Sendable (CMTime) -> Void)? {
         get { lock.withLock { _onAutomaticFlush } }
@@ -107,7 +109,10 @@ private final class StreamingTestSampleBufferSink: SampleBufferSink, @unchecked 
     }
 
     func flush() {
-        lock.withLock { _enqueuedBuffers.removeAll() }
+        lock.withLock {
+            _flushCount += 1
+            _enqueuedBuffers.removeAll()
+        }
     }
 
     func setRate(_ rate: Float, time: CMTime) {
@@ -291,6 +296,17 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
 
     private func cacheFileNames() -> [String] {
         (try? FileManager.default.contentsOfDirectory(atPath: tempCacheDir.path)) ?? []
+    }
+
+    private func rmsDb(_ samples: [Float]) -> Double {
+        guard !samples.isEmpty else { return -.infinity }
+        var sumSq = 0.0
+        for s in samples {
+            let d = Double(s)
+            sumSq += d * d
+        }
+        let rms = sqrt(sumSq / Double(samples.count))
+        return 20.0 * log10(max(rms, 1e-12))
     }
 
     // MARK: - 1. Fast chunked startup before full download
@@ -1171,5 +1187,517 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
 
         coordinator.unload()
         try await waitUntil { self.cacheFileNames().isEmpty }
+    }
+
+    // MARK: - 11. Code review regression tests
+
+    func testForwardRangeSeekThenBackwardSeekIntoCachedPrefixPlaysAcrossMiddleGapToTrueEOF() async throws {
+        let mp3Data = try SyntheticAudioFixtures.cbr96kMP3Data()
+        let transport = ScriptedHTTPByteTransport()
+        let sink = StreamingTestSampleBufferSink()
+        let engine = makeEngine(sink: sink, transport: transport, targetBufferDepthSeconds: 10.0)
+        defer { engine.unload() }
+
+        let streamURL = URL(string: "https://cdn.example.com/episodes/middle-gap.mp3")!
+        let initialSliceSize = 36 * 1024
+
+        transport.onStart = { task in
+            if let byteRange = task.request.byteRange {
+                let start = Int(byteRange.start)
+                let end = byteRange.end.map { min(Int($0), mp3Data.count - 1) } ?? (mp3Data.count - 1)
+                let slice = mp3Data.subdata(in: start..<(end + 1))
+                task.sendResponse(HTTPByteResponse(
+                    statusCode: 206,
+                    finalURL: streamURL,
+                    contentLength: Int64(slice.count),
+                    contentRange: HTTPContentRange(start: Int64(start), end: Int64(end), totalLength: Int64(mp3Data.count)),
+                    acceptsRanges: true,
+                    contentType: "audio/mpeg",
+                    eTag: "\"gap-etag\""
+                ))
+                task.sendData(slice)
+                task.finish()
+            } else {
+                // Deliver only the first 36 KB (~3.0 s) and leave sequential open.
+                task.sendResponse(HTTPByteResponse(
+                    statusCode: 200,
+                    finalURL: streamURL,
+                    contentLength: Int64(mp3Data.count),
+                    acceptsRanges: true,
+                    contentType: "audio/mpeg",
+                    eTag: "\"gap-etag\""
+                ))
+                task.sendData(mp3Data.subdata(in: 0..<initialSliceSize))
+            }
+        }
+
+        var ready = false
+        var ended = false
+        engine.callbacks.onReady = { _, _, _ in ready = true }
+        engine.callbacks.onEnded = { _, _ in ended = true }
+
+        engine.setBaseSpeed(1.0)
+        engine.setAudioEffects(PlaybackEngineEffects(voiceBoost: false, smartSpeed: true))
+        engine.load(source: PlaybackEngineSource(url: streamURL, isCopy: false), at: 0, generation: 1)
+        engine.play(atRate: 1.0)
+
+        try await waitUntil { ready && engine.transportStatus == .playing && sink.totalEnqueuedFrames > 0 }
+
+        // 1. Seek forward to 4.9 s -> 206 cancels sequential, leaving ~3.0..4.9 s uncached!
+        var seek1Done = false
+        engine.seek(to: 4.9) { ok in seek1Done = ok }
+        try await waitUntil { seek1Done && transport.requests.count == 2 && sink.latestBoundaryTime != nil }
+
+        // 2. Seek backward into cached prefix (0.5 s) -> must cross the uncached middle gap via Range
+        //    and play continuously all the way to true EOF (NOT premature EOF at 36 KB)!
+        var seek2Done = false
+        engine.seek(to: 0.5) { ok in seek2Done = ok }
+        try await waitUntil { seek2Done && transport.requests.count == 3 && sink.latestBoundaryTime != nil }
+
+        let gapRangeReq = transport.requests[2]
+        XCTAssertEqual(gapRangeReq.byteRange, HTTPByteRange(start: Int64(initialSliceSize), end: nil))
+        XCTAssertEqual(gapRangeReq.ifRange, "\"gap-etag\"")
+
+        let fullBoundary = try XCTUnwrap(sink.latestBoundaryTime)
+        // Remaining 5.5 s of media with ~2.26 s trimmed -> ~3.24 s rendered (premature EOF at 3.0 s would be ~1.2 s).
+        XCTAssertGreaterThan(fullBoundary.seconds, 2.5)
+        XCTAssertEqual(fullBoundary.seconds, 3.24, accuracy: 0.35)
+
+        sink.advanceClock(to: fullBoundary.seconds + 0.05)
+        try await waitUntil { ended }
+    }
+
+    func testNonOptimizedM4ATailRangeFailureFailsOrFallsBackPromptlyWithoutTimeoutLoop() async throws {
+        let m4aData = try SyntheticAudioFixtures.nonOptimizedM4AData()
+        let initialSliceSize = 36 * 1024
+
+        // Case A: HTTP 500 error on tail Range while sequential stays open -> fast fallback to standard engine (< 2 s).
+        do {
+            let transport = ScriptedHTTPByteTransport()
+            let sink = StreamingTestSampleBufferSink()
+            let custom = makeEngine(sink: sink, transport: transport, targetBufferDepthSeconds: 1.5)
+            let standard = StubStreamingStandardEngine()
+            let coordinator = DualEngineCoordinator(
+                standardEngine: standard,
+                makeCustomEngine: { custom },
+                customEngineAvailability: { _ in .supported }
+            )
+            defer { coordinator.unload() }
+
+            let streamURL = URL(string: "https://cdn.example.com/episodes/moov-range-500.m4a")!
+            transport.onStart = { task in
+                if task.request.byteRange != nil {
+                    task.sendResponse(HTTPByteResponse(statusCode: 500, finalURL: streamURL))
+                } else {
+                    task.sendResponse(HTTPByteResponse(
+                        statusCode: 200,
+                        finalURL: streamURL,
+                        contentLength: Int64(m4aData.count),
+                        acceptsRanges: true,
+                        contentType: "audio/mp4"
+                    ))
+                    task.sendData(m4aData.subdata(in: 0..<initialSliceSize))
+                }
+            }
+
+            var fallbackLogs: [LogDetails] = []
+            coordinator.onFallbackLogged = { details, _ in fallbackLogs.append(details) }
+
+            let startedAt = Date()
+            _ = coordinator.setAudioEffects(PlaybackEngineEffects(voiceBoost: false, smartSpeed: true))
+            _ = coordinator.load(source: PlaybackEngineSource(url: streamURL, isCopy: false), at: 0)
+            coordinator.play(atRate: 1.0)
+
+            try await waitUntil(timeout: 3.0) { coordinator.activeKind == .standard }
+            let elapsed = Date().timeIntervalSince(startedAt)
+
+            XCTAssertLessThan(elapsed, 2.0, "Non-optimized M4A Range 500 must fall back immediately, not loop for 15 s")
+            let rangeRequests = transport.requests.filter { $0.byteRange != nil }
+            XCTAssertEqual(rangeRequests.count, 1)
+            XCTAssertEqual(fallbackLogs.count, 1)
+            XCTAssertTrue(fallbackLogs[0].text.contains("reason=non-optimized-container"))
+        }
+
+        // Case B: Network error on tail Range while sequential stays open -> fast engine failure (< 2 s, 1 Range attempt).
+        do {
+            let transport = ScriptedHTTPByteTransport()
+            let sink = StreamingTestSampleBufferSink()
+            let engine = makeEngine(sink: sink, transport: transport, targetBufferDepthSeconds: 1.5)
+            defer { engine.unload() }
+
+            let streamURL = URL(string: "https://cdn.example.com/episodes/moov-range-neterr.m4a")!
+            transport.onStart = { task in
+                if task.request.byteRange != nil {
+                    task.finish(error: URLError(.networkConnectionLost))
+                } else {
+                    task.sendResponse(HTTPByteResponse(
+                        statusCode: 200,
+                        finalURL: streamURL,
+                        contentLength: Int64(m4aData.count),
+                        acceptsRanges: true,
+                        contentType: "audio/mp4"
+                    ))
+                    task.sendData(m4aData.subdata(in: 0..<initialSliceSize))
+                }
+            }
+
+            var failedError: Error?
+            engine.callbacks.onFailed = { _, error, _ in failedError = error }
+
+            let startedAt = Date()
+            engine.setAudioEffects(PlaybackEngineEffects(voiceBoost: false, smartSpeed: true))
+            engine.load(source: PlaybackEngineSource(url: streamURL, isCopy: false), at: 0, generation: 1)
+            engine.play(atRate: 1.0)
+
+            try await waitUntil(timeout: 3.0) { failedError != nil }
+            let elapsed = Date().timeIntervalSince(startedAt)
+
+            XCTAssertLessThan(elapsed, 2.0, "Non-optimized M4A Range network error must fail fast, not loop for 15 s")
+            let rangeRequests = transport.requests.filter { $0.byteRange != nil }
+            XCTAssertEqual(rangeRequests.count, 1)
+            XCTAssertTrue(Failure(failedError).isNetwork)
+        }
+    }
+
+    func testForwardRangeSeekWithTrailingID3v1TagFinishesAtEOFWithoutFallback() async throws {
+        var mp3WithID3v1 = try SyntheticAudioFixtures.cbr96kMP3Data()
+        // Append a 128-byte ID3v1 tag (`TAG` + 125 bytes of metadata/padding).
+        var id3v1 = Data("TAG".utf8)
+        id3v1.append(Data("Episode Title".utf8))
+        id3v1.append(Data(repeating: 0x00, count: 128 - id3v1.count))
+        XCTAssertEqual(id3v1.count, 128)
+        mp3WithID3v1.append(id3v1)
+
+        let transport = ScriptedHTTPByteTransport()
+        let sink = StreamingTestSampleBufferSink()
+        let custom = makeEngine(sink: sink, transport: transport, targetBufferDepthSeconds: 10.0)
+        let standard = StubStreamingStandardEngine()
+        let coordinator = DualEngineCoordinator(
+            standardEngine: standard,
+            makeCustomEngine: { custom },
+            customEngineAvailability: { _ in .supported }
+        )
+        defer { coordinator.unload() }
+
+        let streamURL = URL(string: "https://cdn.example.com/episodes/trailing-id3v1.mp3")!
+        let initialSliceSize = 36 * 1024
+
+        transport.onStart = { task in
+            if let byteRange = task.request.byteRange {
+                let start = Int(byteRange.start)
+                let slice = mp3WithID3v1.subdata(in: start..<mp3WithID3v1.count)
+                task.sendResponse(HTTPByteResponse(
+                    statusCode: 206,
+                    finalURL: streamURL,
+                    contentLength: Int64(slice.count),
+                    contentRange: HTTPContentRange(start: Int64(start), end: Int64(mp3WithID3v1.count - 1), totalLength: Int64(mp3WithID3v1.count)),
+                    acceptsRanges: true,
+                    contentType: "audio/mpeg",
+                    eTag: "\"id3v1-etag\""
+                ))
+                task.sendData(slice)
+                task.finish()
+            } else {
+                task.sendResponse(HTTPByteResponse(
+                    statusCode: 200,
+                    finalURL: streamURL,
+                    contentLength: Int64(mp3WithID3v1.count),
+                    acceptsRanges: true,
+                    contentType: "audio/mpeg",
+                    eTag: "\"id3v1-etag\""
+                ))
+                task.sendData(mp3WithID3v1.subdata(in: 0..<initialSliceSize))
+            }
+        }
+
+        var ready = false
+        var ended = false
+        var fallbackLogs: [LogDetails] = []
+        coordinator.callbacks.onReady = { _, _, _ in ready = true }
+        coordinator.callbacks.onEnded = { _, _ in ended = true }
+        coordinator.onFallbackLogged = { details, _ in fallbackLogs.append(details) }
+
+        _ = coordinator.setAudioEffects(PlaybackEngineEffects(voiceBoost: false, smartSpeed: true))
+        _ = coordinator.load(source: PlaybackEngineSource(url: streamURL, isCopy: false), at: 0)
+        coordinator.play(atRate: 1.0)
+        try await waitUntil { ready && custom.transportStatus == .playing }
+
+        // Forward Range seek cancels sequential (`isAtSequentialEOF == false`) and streams to EOF + trailing ID3v1 tag.
+        var seekDone = false
+        coordinator.seek(to: 4.7) { ok in seekDone = ok }
+        try await waitUntil { seekDone && transport.requests.count == 2 && sink.latestBoundaryTime != nil }
+
+        XCTAssertEqual(coordinator.activeKind, .sampleBuffer)
+        XCTAssertTrue(fallbackLogs.isEmpty)
+
+        let boundary = try XCTUnwrap(sink.latestBoundaryTime)
+        XCTAssertEqual(boundary.seconds, 1.3, accuracy: 0.35)
+        sink.advanceClock(to: boundary.seconds + 0.05)
+        try await waitUntil { ended }
+        XCTAssertEqual(coordinator.activeKind, .sampleBuffer)
+    }
+
+    func testLiveVoiceBoostToggleOnNonRangeStreamDoesNotSeekOrFallbackAndAppliesToSubsequentChunks() async throws {
+        let mp3Data = try SyntheticAudioFixtures.cbr96kMP3Data()
+        let streamURL = URL(string: "https://cdn.example.com/episodes/no-range-voiceboost.mp3")!
+        let initialSliceSize = 36 * 1024
+
+        // 1. Capture baseline bypass samples (Voice Boost OFF throughout).
+        let bypassTail: [Float]
+        do {
+            let transport = ScriptedHTTPByteTransport()
+            let sink = StreamingTestSampleBufferSink()
+            let engine = makeEngine(sink: sink, transport: transport, targetBufferDepthSeconds: 0.75)
+            defer { engine.unload() }
+
+            transport.onStart = { task in
+                task.sendResponse(HTTPByteResponse(
+                    statusCode: 200,
+                    finalURL: streamURL,
+                    contentLength: Int64(mp3Data.count),
+                    acceptsRanges: false,
+                    contentType: "audio/mpeg"
+                ))
+                task.sendData(mp3Data)
+                task.finish()
+            }
+
+            var ready = false
+            engine.callbacks.onReady = { _, _, _ in ready = true }
+            engine.setBaseSpeed(1.0)
+            engine.setAudioEffects(PlaybackEngineEffects(voiceBoost: false, smartSpeed: true))
+            engine.load(source: PlaybackEngineSource(url: streamURL, isCopy: false), at: 0, generation: 1)
+            engine.play(atRate: 1.0)
+            try await waitUntil { ready && engine.transportStatus == .playing }
+
+            var cursor = 0.0
+            while sink.latestBoundaryTime == nil && cursor < 6.0 {
+                cursor += 0.5
+                sink.advanceClock(to: cursor)
+                try await Task.sleep(nanoseconds: 25_000_000)
+            }
+            try await waitUntil { sink.latestBoundaryTime != nil }
+            let allBypass = sink.snapshotEnqueuedChannels()[0]
+            XCTAssertGreaterThan(allBypass.count, 44_100)
+            bypassTail = Array(allBypass.suffix(22_050))
+        }
+
+        // 2. Run on a non-Range stream, start with Voice Boost OFF, toggle ON mid-stream ->
+        //    must NOT flush, seek, issue any extra HTTP request, or fall back, and must boost subsequent chunks!
+        let transport = ScriptedHTTPByteTransport()
+        let sink = StreamingTestSampleBufferSink()
+        let custom = makeEngine(sink: sink, transport: transport, targetBufferDepthSeconds: 0.75)
+        let standard = StubStreamingStandardEngine()
+        let coordinator = DualEngineCoordinator(
+            standardEngine: standard,
+            makeCustomEngine: { custom },
+            customEngineAvailability: { _ in .supported }
+        )
+        defer { coordinator.unload() }
+
+        var ready = false
+        var ended = false
+        var fallbackLogs: [LogDetails] = []
+        coordinator.callbacks.onReady = { _, _, _ in ready = true }
+        coordinator.callbacks.onEnded = { _, _ in ended = true }
+        coordinator.onFallbackLogged = { details, _ in fallbackLogs.append(details) }
+
+        _ = coordinator.setAudioEffects(PlaybackEngineEffects(voiceBoost: false, smartSpeed: true))
+        _ = coordinator.load(source: PlaybackEngineSource(url: streamURL, isCopy: false), at: 0)
+        coordinator.play(atRate: 1.0)
+
+        try await waitUntil { transport.tasks.count == 1 }
+        let seqTask = transport.tasks[0]
+        transport.dispatch {
+            seqTask.sendResponse(HTTPByteResponse(
+                statusCode: 200,
+                finalURL: streamURL,
+                contentLength: Int64(mp3Data.count),
+                acceptsRanges: false,
+                contentType: "audio/mpeg"
+            ))
+            seqTask.sendData(mp3Data.subdata(in: 0..<initialSliceSize))
+        }
+
+        try await waitUntil { ready && custom.transportStatus == .playing && sink.totalEnqueuedFrames > 0 }
+        let flushesBeforeToggle = sink.flushCount
+
+        // Toggle Voice Boost ON live mid-stream.
+        let updateResult = coordinator.setAudioEffects(PlaybackEngineEffects(voiceBoost: true, smartSpeed: true))
+        XCTAssertEqual(updateResult, .updatedInPlace(engine: .sampleBuffer))
+
+        // Deliver the remaining bytes and advance clock so subsequent chunks are decoded with Voice Boost ON.
+        transport.dispatch {
+            seqTask.sendData(mp3Data.subdata(in: initialSliceSize..<mp3Data.count))
+            seqTask.finish()
+        }
+
+        var cursor = 0.0
+        while sink.latestBoundaryTime == nil && cursor < 6.0 {
+            cursor += 0.5
+            sink.advanceClock(to: cursor)
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        try await waitUntil { sink.latestBoundaryTime != nil }
+
+        XCTAssertEqual(coordinator.activeKind, .sampleBuffer)
+        XCTAssertTrue(fallbackLogs.isEmpty)
+        XCTAssertEqual(sink.flushCount, flushesBeforeToggle, "Live Voice Boost toggle on stream must not flush or seek")
+        XCTAssertEqual(transport.requests.count, 1, "Live Voice Boost toggle on stream must not issue extra requests")
+        XCTAssertEqual(custom.transportStatus, .playing)
+
+        let allToggled = sink.snapshotEnqueuedChannels()[0]
+        XCTAssertGreaterThan(allToggled.count, 44_100)
+        let boostedTail = Array(allToggled.suffix(22_050))
+        XCTAssertTrue(boostedTail.allSatisfy { $0.isFinite && abs($0) <= 1.0 })
+        XCTAssertNotEqual(boostedTail, bypassTail)
+        XCTAssertGreaterThan(
+            rmsDb(boostedTail),
+            rmsDb(bypassTail) + 1.0,
+            "Voice Boost must be applied to subsequent decoded stream chunks"
+        )
+
+        let boundary = try XCTUnwrap(sink.latestBoundaryTime)
+        sink.advanceClock(to: boundary.seconds + 0.05)
+        try await waitUntil { ended }
+    }
+
+    func testForwardSeekIntoUnbufferedStreamReportsWaitingThenResumesPlayingWhenRangeArrives() async throws {
+        let mp3Data = try SyntheticAudioFixtures.cbr96kMP3Data()
+        let transport = ScriptedHTTPByteTransport()
+        let sink = StreamingTestSampleBufferSink()
+        let engine = makeEngine(sink: sink, transport: transport, targetBufferDepthSeconds: 10.0)
+        defer { engine.unload() }
+
+        let streamURL = URL(string: "https://cdn.example.com/episodes/seek-waiting.mp3")!
+        let initialSliceSize = 36 * 1024
+
+        var ready = false
+        var ended = false
+        var observedStatuses: [PlaybackEngineTransportStatus] = []
+        engine.callbacks.onReady = { _, _, _ in ready = true }
+        engine.callbacks.onEnded = { _, _ in ended = true }
+        engine.callbacks.onStatusChanged = { _, status, _, _, _ in
+            observedStatuses.append(status)
+        }
+
+        engine.setBaseSpeed(1.0)
+        engine.setAudioEffects(PlaybackEngineEffects(voiceBoost: false, smartSpeed: true))
+        engine.load(source: PlaybackEngineSource(url: streamURL, isCopy: false), at: 0, generation: 1)
+        engine.play(atRate: 1.0)
+
+        try await waitUntil { transport.tasks.count == 1 }
+        let seqTask = transport.tasks[0]
+        transport.dispatch {
+            seqTask.sendResponse(HTTPByteResponse(
+                statusCode: 200,
+                finalURL: streamURL,
+                contentLength: Int64(mp3Data.count),
+                acceptsRanges: true,
+                contentType: "audio/mpeg",
+                eTag: "\"wait-v1\""
+            ))
+            seqTask.sendData(mp3Data.subdata(in: 0..<initialSliceSize))
+        }
+
+        try await waitUntil { ready && engine.transportStatus == .playing }
+        observedStatuses.removeAll()
+
+        // Seek forward into unbuffered bytes while holding the Range response -> MUST report `.waiting`!
+        var seekDone = false
+        engine.seek(to: 4.7) { ok in seekDone = ok }
+
+        try await waitUntil {
+            seekDone && transport.tasks.count == 2 && engine.transportStatus == .waiting && engine.isOutOfAudio
+        }
+        XCTAssertEqual(sink.rate, 0)
+        XCTAssertTrue(observedStatuses.contains(.waiting))
+
+        // Now deliver 206 + Range bytes -> MUST resume `.playing` cleanly and reach EOF!
+        let rangeTask = transport.tasks[1]
+        let start = Int(try XCTUnwrap(rangeTask.request.byteRange?.start))
+        let slice = mp3Data.subdata(in: start..<mp3Data.count)
+        transport.dispatch {
+            rangeTask.sendResponse(HTTPByteResponse(
+                statusCode: 206,
+                finalURL: streamURL,
+                contentLength: Int64(slice.count),
+                contentRange: HTTPContentRange(start: Int64(start), end: Int64(mp3Data.count - 1), totalLength: Int64(mp3Data.count)),
+                acceptsRanges: true,
+                contentType: "audio/mpeg",
+                eTag: "\"wait-v1\""
+            ))
+            rangeTask.sendData(slice)
+            rangeTask.finish()
+        }
+
+        try await waitUntil { engine.transportStatus == .playing && sink.latestBoundaryTime != nil }
+        XCTAssertEqual(sink.rate, 1.0)
+
+        let boundary = try XCTUnwrap(sink.latestBoundaryTime)
+        sink.advanceClock(to: boundary.seconds + 0.05)
+        try await waitUntil { ended }
+    }
+
+    func testStreamCacheFileDeletedAutomaticallyOnEpisodeFinishAndSupportsSeekAndReplayAfterEnd() async throws {
+        let mp3Data = try SyntheticAudioFixtures.cbr96kMP3Data()
+        let transport = ScriptedHTTPByteTransport()
+        let sink = StreamingTestSampleBufferSink()
+        let engine = makeEngine(sink: sink, transport: transport, targetBufferDepthSeconds: 10.0)
+        defer { engine.unload() }
+
+        let streamURL = URL(string: "https://cdn.example.com/episodes/eof-cleanup.mp3")!
+        transport.onStart = { task in
+            task.sendResponse(HTTPByteResponse(
+                statusCode: 200,
+                finalURL: streamURL,
+                contentLength: Int64(mp3Data.count),
+                acceptsRanges: true,
+                contentType: "audio/mpeg",
+                eTag: "\"eof-v1\""
+            ))
+            task.sendData(mp3Data)
+            task.finish()
+        }
+
+        var readyCount = 0
+        var endedGenerations: [Int] = []
+        engine.callbacks.onReady = { _, _, _ in readyCount += 1 }
+        engine.callbacks.onEnded = { gen, _ in endedGenerations.append(gen) }
+
+        engine.setBaseSpeed(1.0)
+        engine.setAudioEffects(PlaybackEngineEffects(voiceBoost: false, smartSpeed: true))
+        engine.load(source: PlaybackEngineSource(url: streamURL, isCopy: false), at: 0, generation: 1)
+        engine.play(atRate: 1.0)
+
+        try await waitUntil { readyCount == 1 && engine.transportStatus == .playing && sink.latestBoundaryTime != nil }
+        XCTAssertEqual(cacheFileNames().count, 1)
+
+        // Advance to EOF -> `onEnded` fires AND temporary stream cache file is deleted automatically
+        // WITHOUT calling `unload()` or switching episodes!
+        let firstBoundary = try XCTUnwrap(sink.latestBoundaryTime)
+        sink.advanceClock(to: firstBoundary.seconds + 0.05)
+        try await waitUntil { endedGenerations == [1] }
+
+        XCTAssertTrue(cacheFileNames().isEmpty, "Finished stream temp cache file must be deleted automatically on EOF")
+        XCTAssertTrue(engine.hasLoadedMedia, "Finished episode remains loaded for replay/seek")
+        XCTAssertTrue(engine.isReady)
+        XCTAssertEqual(engine.loadedURL, streamURL)
+
+        // Seek back to 1.0 s and replay the finished episode -> transparently reopens fresh stream and plays to EOF!
+        var seekDone = false
+        engine.seek(to: 1.0) { ok in seekDone = ok }
+        engine.play(atRate: 1.0)
+
+        try await waitUntil {
+            seekDone && transport.requests.count == 2 && engine.transportStatus == .playing && sink.latestBoundaryTime != nil
+        }
+        XCTAssertEqual(readyCount, 1, "Reopening after EOF must not emit a duplicate onReady callback")
+        XCTAssertEqual(engine.currentTime, 1.0, accuracy: 0.25)
+
+        let secondBoundary = try XCTUnwrap(sink.latestBoundaryTime)
+        sink.advanceClock(to: secondBoundary.seconds + 0.05)
+        try await waitUntil { endedGenerations == [1, 1] }
+        XCTAssertTrue(cacheFileNames().isEmpty, "Replayed stream temp cache file must also be deleted on EOF")
     }
 }

@@ -541,4 +541,189 @@ final class ProgressiveHTTPByteSourceTests: XCTestCase {
             XCTFail("Expected network failure past cached prefix")
         }
     }
+
+    // MARK: - Regression tests: gap fetch after forward+backward seek, isAtEndOfStream, readBlocking fast-fail
+
+    func testBackwardSeekIntoCachedPrefixAfterForwardRangeSeekFetchesMiddleGapToTrueEOF() throws {
+        let payload = Data((0..<16_384).map { UInt8(($0 * 13 + 5) % 251) })
+        let transport = ScriptedHTTPByteTransport()
+        let url = URL(string: "https://cdn.example.com/gap-test.mp3")!
+        let source = ProgressiveHTTPByteSource(url: url, transport: transport, cacheDirectory: tempCacheDir)
+        defer { source.close() }
+
+        source.start()
+        let seqTask = transport.tasks[0]
+        seqTask.sendResponse(HTTPByteResponse(
+            statusCode: 200,
+            finalURL: url,
+            contentLength: Int64(payload.count),
+            acceptsRanges: true,
+            contentType: "audio/mpeg",
+            eTag: "\"gap-v1\""
+        ))
+        seqTask.sendData(payload.subdata(in: 0..<4096))
+
+        // 1. Forward Range seek to 12,000 -> 206 cancels sequential, leaving 4096..<12000 uncached!
+        XCTAssertEqual(source.prepareForRead(at: 12_000), .rangeRequested)
+        XCTAssertEqual(transport.tasks.count, 2)
+        let firstRange = transport.tasks[1]
+        firstRange.sendResponse(HTTPByteResponse(
+            statusCode: 206,
+            finalURL: url,
+            contentLength: Int64(payload.count - 12_000),
+            contentRange: HTTPContentRange(start: 12_000, end: Int64(payload.count - 1), totalLength: Int64(payload.count)),
+            acceptsRanges: true,
+            contentType: "audio/mpeg",
+            eTag: "\"gap-v1\""
+        ))
+        XCTAssertTrue(seqTask.isCancelled)
+        firstRange.sendData(payload.subdata(in: 12_000..<payload.count))
+        firstRange.finish()
+
+        // Open-ended Range reached true EOF even though `isAtSequentialEOF` is false.
+        XCTAssertFalse(source.isAtSequentialEOF)
+        XCTAssertTrue(source.isAtEndOfStream(offset: Int64(payload.count)))
+        XCTAssertFalse(source.isAtEndOfStream(offset: 4096))
+
+        // 2. Seek backward into cached prefix (offset 1000) -> zero extra HTTP requests at seek time.
+        XCTAssertEqual(source.prepareForRead(at: 1000), .cached)
+        XCTAssertEqual(transport.tasks.count, 2)
+
+        // Read through the end of the cached prefix.
+        if case .bytes(let prefix) = source.readCached(at: 1000, maxLength: 4096) {
+            XCTAssertEqual(prefix, payload.subdata(in: 1000..<4096))
+        } else {
+            XCTFail("Expected cached prefix bytes 1000..<4096")
+        }
+
+        // 3. Reading at 4096 hits the uncached middle gap -> MUST launch an open-ended Range request
+        //    and return `.waiting` (NEVER premature `.eof`)!
+        if case .waiting = source.readCached(at: 4096, maxLength: 4096) {
+            // Expected
+        } else {
+            XCTFail("Expected .waiting when crossing uncached middle gap at 4096")
+        }
+        XCTAssertEqual(transport.tasks.count, 3)
+        let gapRange = transport.tasks[2]
+        XCTAssertEqual(gapRange.request.byteRange, HTTPByteRange(start: 4096, end: nil))
+        XCTAssertEqual(gapRange.request.ifRange, "\"gap-v1\"")
+
+        // Calling readCached again while gap fetch is in flight must not spawn duplicate Range tasks.
+        if case .waiting = source.readCached(at: 4096, maxLength: 4096) {
+            // Expected
+        } else {
+            XCTFail("Expected .waiting while gap Range request is active")
+        }
+        XCTAssertEqual(transport.tasks.count, 3)
+
+        // Deliver the gap bytes -> read continuously across the gap and into the tail to true EOF!
+        gapRange.sendResponse(HTTPByteResponse(
+            statusCode: 206,
+            finalURL: url,
+            contentLength: Int64(payload.count - 4096),
+            contentRange: HTTPContentRange(start: 4096, end: Int64(payload.count - 1), totalLength: Int64(payload.count)),
+            acceptsRanges: true,
+            contentType: "audio/mpeg",
+            eTag: "\"gap-v1\""
+        ))
+        gapRange.sendData(payload.subdata(in: 4096..<12_000))
+
+        var collected = Data()
+        var cursor: Int64 = 4096
+        while cursor < Int64(payload.count) {
+            switch source.readCached(at: cursor, maxLength: 2048) {
+            case .bytes(let chunk):
+                collected.append(chunk)
+                cursor += Int64(chunk.count)
+            default:
+                XCTFail("Expected contiguous bytes at offset \(cursor)")
+                return
+            }
+        }
+        XCTAssertEqual(collected, payload.subdata(in: 4096..<payload.count))
+
+        if case .eof = source.readCached(at: Int64(payload.count), maxLength: 1024) {
+            // Expected true EOF
+        } else {
+            XCTFail("Expected .eof at true end of payload")
+        }
+    }
+
+    func testReadBlockingFailsFastOnRangeErrorWhileSequentialRemainsActive() {
+        let url = URL(string: "https://cdn.example.com/moov-eof.m4a")!
+
+        // Case A: Network error on tail Range request while sequential is still open.
+        do {
+            let transport = ScriptedHTTPByteTransport()
+            let source = ProgressiveHTTPByteSource(url: url, transport: transport, cacheDirectory: tempCacheDir)
+            defer { source.close() }
+
+            transport.onStart = { task in
+                if task.request.byteRange != nil {
+                    task.finish(error: URLError(.networkConnectionLost))
+                }
+            }
+
+            source.start()
+            let seqTask = transport.tasks[0]
+            seqTask.sendResponse(HTTPByteResponse(
+                statusCode: 200,
+                finalURL: url,
+                contentLength: 65_536,
+                acceptsRanges: true,
+                contentType: "audio/mp4"
+            ))
+            seqTask.sendData(Data(repeating: 0x11, count: 4096))
+
+            let start = Date()
+            let result = source.readBlocking(at: 50_000, count: 1024, timeout: 10.0)
+            let elapsed = Date().timeIntervalSince(start)
+
+            XCTAssertLessThan(elapsed, 1.5, "readBlocking must fail fast instead of tight-looping until timeout")
+            let rangeRequests = transport.requests.filter { $0.byteRange != nil }
+            XCTAssertEqual(rangeRequests.count, 1, "Must not tight-loop retrying failing Range requests")
+            if case .failure(let error) = result {
+                XCTAssertEqual((error as? URLError)?.code, .networkConnectionLost)
+            } else {
+                XCTFail("Expected .failure(networkConnectionLost)")
+            }
+        }
+
+        // Case B: HTTP 500 error on tail Range request while sequential is still open.
+        do {
+            let transport = ScriptedHTTPByteTransport()
+            let source = ProgressiveHTTPByteSource(url: url, transport: transport, cacheDirectory: tempCacheDir)
+            defer { source.close() }
+
+            transport.onStart = { task in
+                if task.request.byteRange != nil {
+                    task.sendResponse(HTTPByteResponse(statusCode: 500, finalURL: url))
+                }
+            }
+
+            source.start()
+            let seqTask = transport.tasks[0]
+            seqTask.sendResponse(HTTPByteResponse(
+                statusCode: 200,
+                finalURL: url,
+                contentLength: 65_536,
+                acceptsRanges: true,
+                contentType: "audio/mp4"
+            ))
+            seqTask.sendData(Data(repeating: 0x22, count: 4096))
+
+            let start = Date()
+            let result = source.readBlocking(at: 50_000, count: 1024, timeout: 10.0)
+            let elapsed = Date().timeIntervalSince(start)
+
+            XCTAssertLessThan(elapsed, 1.5, "readBlocking must fail fast on HTTP 500 Range response")
+            let rangeRequests = transport.requests.filter { $0.byteRange != nil }
+            XCTAssertEqual(rangeRequests.count, 1)
+            if case .failure(let error) = result {
+                XCTAssertEqual((error as? URLError)?.code, .badServerResponse)
+            } else {
+                XCTFail("Expected .failure(badServerResponse)")
+            }
+        }
+    }
 }

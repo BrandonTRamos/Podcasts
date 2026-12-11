@@ -1,4 +1,6 @@
 import AudioToolbox
+import AVFoundation
+import CoreAudioTypes
 import Foundation
 
 /// Canonical linear PCM audio format used throughout the sample-buffer playback pipeline
@@ -127,3 +129,99 @@ extension PCMAudioSource {
 
 /// Factory that constructs a `PCMAudioSource` for a given `PlaybackEngineSource` on the decode queue.
 typealias PCMAudioSourceFactory = @Sendable (PlaybackEngineSource) -> any PCMAudioSource
+
+/// Reusable non-interleaved 32-bit float PCM scratch storage and `AudioBufferList` view
+/// owned strictly by a single serial decode queue (never shared across threads).
+final class PCMScratchBuffer {
+    private var storage: UnsafeMutablePointer<Float>?
+    private var capacityFrames: Int = 0
+    private var channelCount: Int = 0
+    private var bufferList: UnsafeMutableAudioBufferListPointer?
+
+    deinit {
+        release()
+    }
+
+    func ensureCapacity(frames: Int, channels: Int) {
+        guard frames > 0, channels > 0 else { return }
+        if storage != nil, capacityFrames >= frames, channelCount == channels {
+            return
+        }
+        release()
+        let total = frames * channels
+        let ptr = UnsafeMutablePointer<Float>.allocate(capacity: total)
+        ptr.initialize(repeating: 0, count: total)
+        storage = ptr
+        capacityFrames = frames
+        channelCount = channels
+        bufferList = AudioBufferList.allocate(maximumBuffers: channels)
+    }
+
+    /// Configures `bufferList` pointers for `frames` samples across `channels` non-interleaved channels.
+    func prepareBufferList(frames: Int, channels: Int) -> UnsafeMutablePointer<AudioBufferList>? {
+        ensureCapacity(frames: frames, channels: channels)
+        guard let storage, let bufferList else { return nil }
+        let byteCount = UInt32(frames * MemoryLayout<Float>.size)
+        for ch in 0..<channels {
+            bufferList[ch] = AudioBuffer(
+                mNumberChannels: 1,
+                mDataByteSize: byteCount,
+                mData: UnsafeMutableRawPointer(storage.advanced(by: ch * capacityFrames))
+            )
+        }
+        return bufferList.unsafeMutablePointer
+    }
+
+    /// Copies `frameCount` samples per channel from `sourceChannels` into scratch memory and configures `bufferList`.
+    func load(channels sourceChannels: [[Float]], frameCount: Int) -> UnsafeMutablePointer<AudioBufferList>? {
+        let channels = sourceChannels.count
+        guard channels > 0, frameCount > 0 else { return nil }
+        ensureCapacity(frames: frameCount, channels: channels)
+        guard let storage, let bufferList else { return nil }
+        let floatSize = MemoryLayout<Float>.size
+        let byteSize = UInt32(frameCount * floatSize)
+        for ch in 0..<channels {
+            let dst = storage.advanced(by: ch * capacityFrames)
+            let available = min(frameCount, sourceChannels[ch].count)
+            sourceChannels[ch].withUnsafeBufferPointer { src in
+                if let base = src.baseAddress, available > 0 {
+                    memcpy(dst, base, available * floatSize)
+                }
+            }
+            if available < frameCount {
+                memset(dst.advanced(by: available), 0, (frameCount - available) * floatSize)
+            }
+            bufferList[ch] = AudioBuffer(
+                mNumberChannels: 1,
+                mDataByteSize: byteSize,
+                mData: UnsafeMutableRawPointer(dst)
+            )
+        }
+        return bufferList.unsafeMutablePointer
+    }
+
+    /// Copies `frameCount` samples per channel out of scratch memory into Swift arrays.
+    func copyChannels(frameCount: Int, channelCount channels: Int) -> [[Float]] {
+        guard let storage, frameCount > 0, channels > 0 else { return [] }
+        var result = Array(repeating: [Float](), count: channels)
+        for ch in 0..<channels {
+            let base = storage.advanced(by: ch * capacityFrames)
+            result[ch] = Array(UnsafeBufferPointer(start: base, count: frameCount))
+        }
+        return result
+    }
+
+    func release() {
+        if let storage {
+            storage.deinitialize(count: capacityFrames * channelCount)
+            storage.deallocate()
+            self.storage = nil
+        }
+        if let bufferList {
+            free(bufferList.unsafeMutablePointer)
+            self.bufferList = nil
+        }
+        capacityFrames = 0
+        channelCount = 0
+    }
+}

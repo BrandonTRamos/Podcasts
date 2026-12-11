@@ -233,24 +233,32 @@ final class URLSessionHTTPByteTransport: NSObject, HTTPByteTransport, URLSession
         label: "com.tincan.audio.http-byte-transport",
         qos: .userInitiated
     )
-    private lazy var session: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        config.urlCache = nil
-        config.httpShouldSetCookies = false
-        config.waitsForConnectivity = false
-        config.timeoutIntervalForRequest = 30
-        config.timeoutIntervalForResource = 4 * 3600
-        let opQueue = OperationQueue()
-        opQueue.maxConcurrentOperationCount = 1
-        opQueue.underlyingQueue = delegateDispatchQueue
-        return URLSession(configuration: config, delegate: self, delegateQueue: opQueue)
-    }()
-
+    private var _session: URLSession?
     private var activeTasks: [Int: ActiveTask] = [:]
 
     override init() {
         super.init()
+    }
+
+    private func resolvedSession() -> URLSession {
+        lock.withLock {
+            if let existing = _session {
+                return existing
+            }
+            let config = URLSessionConfiguration.ephemeral
+            config.requestCachePolicy = .reloadIgnoringLocalCacheData
+            config.urlCache = nil
+            config.httpShouldSetCookies = false
+            config.waitsForConnectivity = false
+            config.timeoutIntervalForRequest = 30
+            config.timeoutIntervalForResource = 4 * 3600
+            let opQueue = OperationQueue()
+            opQueue.maxConcurrentOperationCount = 1
+            opQueue.underlyingQueue = delegateDispatchQueue
+            let created = URLSession(configuration: config, delegate: self, delegateQueue: opQueue)
+            _session = created
+            return created
+        }
     }
 
     func start(_ request: HTTPByteRequest, callbacks: HTTPByteTaskCallbacks) -> any HTTPByteTask {
@@ -271,7 +279,7 @@ final class URLSessionHTTPByteTransport: NSObject, HTTPByteTransport, URLSession
             }
         }
 
-        let dataTask = session.dataTask(with: urlRequest)
+        let dataTask = resolvedSession().dataTask(with: urlRequest)
         lock.withLock {
             activeTasks[dataTask.taskIdentifier] = ActiveTask(
                 originalRequest: request,

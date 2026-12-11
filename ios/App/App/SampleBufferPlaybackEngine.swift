@@ -95,6 +95,35 @@ final class SampleBufferPlaybackEngine: PlaybackEngine {
         return StreamingPCMSource(url: source.url)
     }
 
+    /// Maps `VoiceBoostProcessor.ProcessorError` to sanitized log details matching `AVQueuePlaybackEngine`.
+    nonisolated static func voiceBoostPrepareFailureLogDetails(
+        for error: Error,
+        from: LogValue
+    ) -> LogDetails {
+        if let processorError = error as? VoiceBoostProcessor.ProcessorError {
+            switch processorError {
+            case .invalidFormat:
+                return ["why": "unsupported-format", "from": from, "engine": "sample-buffer"]
+            case .componentNotFound(let subType):
+                return [
+                    "why": "component-not-found",
+                    "component": .whole(Int(subType)),
+                    "from": from,
+                    "engine": "sample-buffer"
+                ]
+            case .audioUnitFailure(let status):
+                let osError = NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+                return [
+                    "why": "audio-unit",
+                    "error": .failure(Failure(osError)),
+                    "from": from,
+                    "engine": "sample-buffer"
+                ]
+            }
+        }
+        return ["error": .failure(Failure(error)), "from": from, "engine": "sample-buffer"]
+    }
+
     // MARK: - PlaybackEngine commands
 
     func load(source: PlaybackEngineSource, at position: Double, generation: Int) {
@@ -462,6 +491,9 @@ private final class DecodeWorker: @unchecked Sendable {
     private let periodicIntervalSeconds: Double
 
     private var source: (any PCMAudioSource)?
+    private var loadedEngineSource: PlaybackEngineSource?
+    private var isLocalFile: Bool = false
+    private var suppressNextReadyCallback: Bool = false
     private var trimmer: LookaheadSilenceTrimmer?
     private let voiceBoost = VoiceBoostProcessor()
     private var isVoiceBoostPrepared: Bool = false
@@ -491,10 +523,7 @@ private final class DecodeWorker: @unchecked Sendable {
     private var refillTimer: DispatchSourceTimer?
 
     /// Reusable non-interleaved Float32 scratch storage and `AudioBufferList` owned strictly on `queue`.
-    private var scratchStorage: UnsafeMutablePointer<Float>?
-    private var scratchCapacityFrames: Int = 0
-    private var scratchChannelCount: Int = 0
-    private var scratchBufferList: UnsafeMutableAudioBufferListPointer?
+    private let scratch = PCMScratchBuffer()
 
     // Worker-to-engine callbacks (invoked from `queue`, hopped to `@MainActor` by `SampleBufferPlaybackEngine`).
     var onReady: ((Int, PlaybackEngineReadyInfo, Date) -> Void)?
@@ -536,7 +565,7 @@ private final class DecodeWorker: @unchecked Sendable {
     }
 
     deinit {
-        releaseScratch()
+        scratch.release()
     }
 
     // MARK: - Commands (all called strictly on `queue`)
@@ -557,6 +586,9 @@ private final class DecodeWorker: @unchecked Sendable {
         voiceBoostEnabled = effects.voiceBoost
         smartSpeedEnabled = effects.smartSpeed
         pendingStartSeconds = position
+        loadedEngineSource = engineSource
+        isLocalFile = engineSource.isCopy || engineSource.url.isFileURL
+        suppressNextReadyCallback = false
 
         let newSource = sourceFactory(engineSource)
         self.source = newSource
@@ -592,6 +624,12 @@ private final class DecodeWorker: @unchecked Sendable {
         }
         isPlayingWanted = true
         shared.recordPlayed()
+
+        if source == nil, hasEmittedEOF, loadedEngineSource != nil {
+            let epoch = shared.beginEpoch(anchorMediaTime: 0)
+            reopenSourceAfterEOF(at: 0, generation: generation, epoch: epoch, completion: nil)
+            return
+        }
 
         guard isSourceReady else {
             onStatusChanged?(generation, .waiting, isWaitingForSource, false, Date())
@@ -643,7 +681,30 @@ private final class DecodeWorker: @unchecked Sendable {
         epoch: UInt64,
         completion: @escaping @Sendable (Bool) -> Void
     ) {
-        guard generation == activeGeneration, let source, isSourceReady, currentFormat != nil else {
+        guard generation == activeGeneration, currentFormat != nil else {
+            completion(false)
+            return
+        }
+        if source == nil {
+            guard hasEmittedEOF, loadedEngineSource != nil else {
+                completion(false)
+                return
+            }
+            reopenSourceAfterEOF(at: targetSeconds, generation: generation, epoch: epoch, completion: completion)
+            return
+        }
+        if !isSourceReady {
+            guard suppressNextReadyCallback else {
+                completion(false)
+                return
+            }
+            activeEpoch = epoch
+            pendingStartSeconds = targetSeconds
+            shared.updateAnchor(targetSeconds, ifEpoch: epoch)
+            completion(true)
+            return
+        }
+        guard let source else {
             completion(false)
             return
         }
@@ -681,6 +742,8 @@ private final class DecodeWorker: @unchecked Sendable {
                     sink.setRate(baseSpeed, time: zero)
                     armRefillTimerIfNeeded(generation: generation, epoch: epoch)
                     onStatusChanged?(generation, .playing, false, false, Date())
+                } else if isWaitingForSource && !isSynchronizerPlaying {
+                    onStatusChanged?(generation, .waiting, true, false, Date())
                 }
             }
             completion(true)
@@ -722,11 +785,17 @@ private final class DecodeWorker: @unchecked Sendable {
         smartSpeedEnabled = effects.smartSpeed
         guard voiceBoostChanged, isSourceReady, source != nil, currentFormat != nil else { return }
 
-        // Flush and re-enqueue from exact current media time so live Voice Boost toggles take effect immediately
-        // without waiting for buffered audio to drain or losing the listener's exact position.
-        let currentRenderSeconds = sink.currentTime.seconds
-        let exactMediaTime = shared.mediaTime(forRenderTime: currentRenderSeconds)
-        reanchorAndRefill(atMediaTime: exactMediaTime)
+        if isLocalFile {
+            // For local files, flush and re-enqueue from exact current media time via frame-accurate
+            // ExtAudioFileSeek so live Voice Boost toggles take effect immediately.
+            let currentRenderSeconds = sink.currentTime.seconds
+            let exactMediaTime = shared.mediaTime(forRenderTime: currentRenderSeconds)
+            reanchorAndRefill(atMediaTime: exactMediaTime)
+        } else {
+            // For remote streams, reset Voice Boost DSP state and apply live to subsequent decoded chunks
+            // within the shallow buffer without issuing a seek (avoids VBR jumps & non-Range fallbacks).
+            voiceBoost.reset()
+        }
     }
 
     func unload(epoch: UInt64) {
@@ -755,7 +824,7 @@ private final class DecodeWorker: @unchecked Sendable {
         sink.onFailure = nil
         voiceBoost.tearDown()
         isVoiceBoostPrepared = false
-        releaseScratch()
+        scratch.release()
     }
 
     // MARK: - Pipeline setup & pump loop
@@ -814,11 +883,11 @@ private final class DecodeWorker: @unchecked Sendable {
             startRequestingMediaDataIfNeeded(generation: generation, epoch: activeEpoch)
             pumpBuffers(generation: generation, epoch: activeEpoch)
         }
-        if wasWaiting, isPlayingWanted, !isSynchronizerPlaying, !isWaitingForSource, !hasEmittedEOF {
+        if wasWaiting, isPlayingWanted, !isSynchronizerPlaying, !hasEmittedEOF {
             if eofPendingOnPlay {
                 eofPendingOnPlay = false
                 emitEOF(generation: generation, epoch: activeEpoch, finalRenderEnd: CMTime(value: nextRenderFrame, timescale: renderTimescale))
-            } else if nextRenderFrame > 0 {
+            } else if nextRenderFrame > 0 && (!isWaitingForSource || enqueuedAheadSeconds() > 0.05) {
                 isSynchronizerPlaying = true
                 sink.setRate(baseSpeed, time: .invalid)
                 armRefillTimerIfNeeded(generation: generation, epoch: activeEpoch)
@@ -853,13 +922,19 @@ private final class DecodeWorker: @unchecked Sendable {
         startRequestingMediaDataIfNeeded(generation: generation, epoch: epoch)
         pumpBuffers(generation: generation, epoch: epoch)
 
-        let readyInfo = PlaybackEngineReadyInfo(
-            duration: duration,
-            canPlayFastForward: true,
-            canPlaySlowForward: true,
-            isPositionedAtStart: true
-        )
-        onReady?(generation, readyInfo, Date())
+        let shouldEmitReady = !suppressNextReadyCallback
+        suppressNextReadyCallback = false
+        if shouldEmitReady {
+            let readyInfo = PlaybackEngineReadyInfo(
+                duration: duration,
+                canPlayFastForward: true,
+                canPlaySlowForward: true,
+                isPositionedAtStart: true
+            )
+            onReady?(generation, readyInfo, Date())
+        } else if let duration, duration.isFinite, duration > 0 {
+            onDurationChanged?(generation, duration)
+        }
 
         // If `play(atRate:)` arrived before the source became ready (e.g. start at 0 or async stream), start now.
         if isPlayingWanted && !hasEmittedEOF {
@@ -894,7 +969,12 @@ private final class DecodeWorker: @unchecked Sendable {
                 isVoiceBoostPrepared = true
             } catch {
                 isVoiceBoostPrepared = false
-                onLog?("audio effects not prepared", Date(), ["error": .failure(Failure(error)), "engine": "sample-buffer"])
+                let from: LogValue = isLocalFile ? "stored" : "stream"
+                onLog?(
+                    "audio effects not prepared",
+                    Date(),
+                    SampleBufferPlaybackEngine.voiceBoostPrepareFailureLogDetails(for: error, from: from)
+                )
             }
         } else {
             trimmer?.setBaseSpeed(baseSpeed)
@@ -985,7 +1065,7 @@ private final class DecodeWorker: @unchecked Sendable {
             }
         }
 
-        if isPlayingWanted && !isSynchronizerPlaying && !isWaitingForSource && !hasEmittedEOF && nextRenderFrame > 0 {
+        if isPlayingWanted && !isSynchronizerPlaying && !hasEmittedEOF && nextRenderFrame > 0 && (!isWaitingForSource || enqueuedAheadSeconds() > 0.05) {
             isSynchronizerPlaying = true
             sink.setRate(baseSpeed, time: .invalid)
             armRefillTimerIfNeeded(generation: generation, epoch: epoch)
@@ -1007,29 +1087,11 @@ private final class DecodeWorker: @unchecked Sendable {
         let frameCount = block.frameCount
         guard frameCount > 0 else { return }
 
-        let channelCount = Int(format.channelCount)
-        let floatSize = MemoryLayout<Float>.size
-        ensureScratchCapacity(frames: frameCount, channels: channelCount)
-        guard let scratchStorage, let scratchBufferList else { return }
-
-        let byteSize = UInt32(frameCount * floatSize)
-        for ch in 0..<channelCount {
-            let dst = scratchStorage.advanced(by: ch * scratchCapacityFrames)
-            block.channels[ch].withUnsafeBufferPointer { src in
-                if let base = src.baseAddress {
-                    memcpy(dst, base, frameCount * floatSize)
-                }
-            }
-            scratchBufferList[ch] = AudioBuffer(
-                mNumberChannels: 1,
-                mDataByteSize: byteSize,
-                mData: UnsafeMutableRawPointer(dst)
-            )
-        }
+        guard let bufferList = scratch.load(channels: block.channels, frameCount: frameCount) else { return }
 
         if voiceBoostEnabled && isVoiceBoostPrepared {
             voiceBoost.process(
-                bufferList: scratchBufferList.unsafeMutablePointer,
+                bufferList: bufferList,
                 frameCount: UInt32(frameCount),
                 enabled: true
             )
@@ -1038,7 +1100,7 @@ private final class DecodeWorker: @unchecked Sendable {
         let pts = CMTime(value: nextRenderFrame, timescale: renderTimescale)
         do {
             let sampleBuffer = try PCMSampleBufferBuilder.makeSampleBuffer(
-                bufferList: UnsafePointer(scratchBufferList.unsafeMutablePointer),
+                bufferList: UnsafePointer(bufferList),
                 frameCount: frameCount,
                 format: format,
                 formatDescription: formatDescription,
@@ -1116,6 +1178,9 @@ private final class DecodeWorker: @unchecked Sendable {
                     isSynchronizerPlaying = true
                     sink.setRate(baseSpeed, time: zero)
                     armRefillTimerIfNeeded(generation: generation, epoch: epoch)
+                    onStatusChanged?(generation, .playing, false, false, Date())
+                } else if isWaitingForSource && !isSynchronizerPlaying {
+                    onStatusChanged?(generation, .waiting, true, false, Date())
                 }
             }
         case .pending(let targetSeconds):
@@ -1213,7 +1278,85 @@ private final class DecodeWorker: @unchecked Sendable {
         cancelRefillTimer()
         removeBoundaryObserver()
         sink.setRate(0, time: finalRenderEnd)
+        releaseFinishedStreamSourceIfNeeded()
         onEnded?(generation, Date())
+    }
+
+    /// Closes and deletes the finished remote stream's temporary cache file immediately on EOF
+    /// while preserving `loadedEngineSource` so subsequent replay or backward seek can reopen cleanly.
+    private func releaseFinishedStreamSourceIfNeeded() {
+        guard !isLocalFile, let finishedSource = source else { return }
+        shared.setActiveSource(nil)
+        finishedSource.onDataAvailable = nil
+        finishedSource.onDurationUpdated = nil
+        finishedSource.onNetworkError = nil
+        finishedSource.close()
+        source = nil
+        shared.setBufferedSeconds(0)
+    }
+
+    private func reopenSourceAfterEOF(
+        at targetSeconds: Double,
+        generation: Int,
+        epoch: UInt64,
+        completion: (@Sendable (Bool) -> Void)?
+    ) {
+        guard let engineSource = loadedEngineSource else {
+            completion?(false)
+            return
+        }
+        activeEpoch = epoch
+        cancelRefillTimer()
+        removeBoundaryObserver()
+        stopRequestingMediaDataIfNeeded()
+        sink.setRate(0, time: .invalid)
+        sink.flush()
+        isSynchronizerPlaying = false
+        reachedSourceEOF = false
+        isWaitingForSource = false
+        hasEmittedEOF = false
+        eofPendingOnPlay = false
+        nextRenderFrame = 0
+        trimmer?.reset()
+        voiceBoost.reset()
+
+        let zero = CMTime(value: 0, timescale: renderTimescale)
+        sink.setRate(0, time: zero)
+        shared.updateAnchor(targetSeconds, ifEpoch: epoch)
+
+        let newSource = sourceFactory(engineSource)
+        self.source = newSource
+        shared.setActiveSource(newSource)
+        attachSourceCallbacks(to: newSource, generation: generation)
+        pendingStartSeconds = targetSeconds
+        suppressNextReadyCallback = true
+
+        switch newSource.open(at: targetSeconds) {
+        case .ready(let format, let duration, let actualStart):
+            completeSourceReady(
+                format: format,
+                duration: duration,
+                actualStartSeconds: actualStart,
+                generation: generation,
+                epoch: epoch
+            )
+            completion?(true)
+        case .pending:
+            isSourceReady = false
+            isWaitingForSource = true
+            if isPlayingWanted {
+                onStatusChanged?(generation, .waiting, true, false, Date())
+            }
+            completion?(true)
+        case .fallback(let reason):
+            stopPlaybackAndFlush(clearSource: true)
+            onFallbackToStandard?(generation, reason, Date())
+            completion?(false)
+        case .failure(let error):
+            stopPlaybackAndFlush(clearSource: true)
+            onFailed?(generation, error, Date())
+            completion?(false)
+        }
     }
 
     private func removeBoundaryObserver() {
@@ -1288,6 +1431,9 @@ private final class DecodeWorker: @unchecked Sendable {
             source?.onNetworkError = nil
             source?.close()
             source = nil
+            loadedEngineSource = nil
+            isLocalFile = false
+            suppressNextReadyCallback = false
             shared.setBufferedSeconds(nil)
         }
     }
@@ -1298,35 +1444,5 @@ private final class DecodeWorker: @unchecked Sendable {
         let currentSeconds = current.isFinite ? max(current, 0) : 0
         let enqueuedSeconds = Double(nextRenderFrame) / format.sampleRate
         return max(enqueuedSeconds - currentSeconds, 0)
-    }
-
-    // MARK: - Scratch memory
-
-    private func ensureScratchCapacity(frames: Int, channels: Int) {
-        if scratchStorage != nil, scratchCapacityFrames >= frames, scratchChannelCount == channels {
-            return
-        }
-        releaseScratch()
-        let total = frames * channels
-        let ptr = UnsafeMutablePointer<Float>.allocate(capacity: total)
-        ptr.initialize(repeating: 0, count: total)
-        scratchStorage = ptr
-        scratchCapacityFrames = frames
-        scratchChannelCount = channels
-        scratchBufferList = AudioBufferList.allocate(maximumBuffers: channels)
-    }
-
-    private func releaseScratch() {
-        if let scratchStorage {
-            scratchStorage.deinitialize(count: scratchCapacityFrames * scratchChannelCount)
-            scratchStorage.deallocate()
-            self.scratchStorage = nil
-        }
-        if let scratchBufferList {
-            free(scratchBufferList.unsafeMutablePointer)
-            self.scratchBufferList = nil
-        }
-        scratchCapacityFrames = 0
-        scratchChannelCount = 0
     }
 }
