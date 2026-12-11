@@ -96,14 +96,33 @@ protocol PCMAudioSource: AnyObject {
 
     /// Opens the source positioned at `seconds`. Must be called on the decode queue.
     func open(at seconds: Double) -> PCMSourceOpenResult
+    /// Advances an asynchronous `.pending` open when new data arrives. Must be called on the decode queue.
+    func pollOpen(requestedStartSeconds: Double) -> PCMSourceOpenResult
     /// Seeks the source to `seconds`. Must be called on the decode queue.
     func seek(to seconds: Double) -> PCMSourceSeekResult
     /// Pulls up to `maxFrames` decoded PCM frames. Must be called on the decode queue.
     func read(maxFrames: Int) -> PCMSourceReadResult
     /// Seconds of source audio currently available past `mediaSeconds`, or `nil` if unknown.
     func bufferedSeconds(from mediaSeconds: Double) -> Double?
+    /// Thread-safely aborts any in-flight asynchronous network/blocking I/O immediately (called before
+    /// episode switch, unload, or teardown so decode-queue waits unblock without delay).
+    func cancelPendingIO()
+    /// Thread-safely aborts any in-flight range/seek I/O before a newer seek runs.
+    func cancelPendingSeekIO()
     /// Cancels in-flight work and releases underlying decoder/network resources. Safe to call repeatedly.
     func close()
+}
+
+extension PCMAudioSource {
+    func pollOpen(requestedStartSeconds: Double) -> PCMSourceOpenResult {
+        if isReady, let format {
+            return .ready(format: format, duration: duration, actualStartSeconds: requestedStartSeconds)
+        }
+        return .pending
+    }
+
+    func cancelPendingIO() {}
+    func cancelPendingSeekIO() {}
 }
 
 /// Factory that constructs a `PCMAudioSource` for a given `PlaybackEngineSource` on the decode queue.

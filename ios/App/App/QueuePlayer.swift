@@ -146,9 +146,12 @@ final class QueuePlayer {
         standardEngine: standardEngine,
         makeCustomEngine: { SampleBufferPlaybackEngine() },
         customEngineAvailability: { source in
-            // Downloaded local copies use the sample-buffer PCM engine when Smart Speed is on;
-            // remote streams remain on `AVQueuePlayer` until progressive HTTP streaming is wired.
-            source.isCopy ? .supported : .unavailable
+            // Downloaded local copies and remote streams (including Preview episodes) use the
+            // sample-buffer PCM engine when Smart Speed is on; HLS playlists fall back silently to `AVQueuePlayer`.
+            if !source.isCopy && PlaybackEngineSupport.isHLSURL(source.url) {
+                return .unsupported(.hlsStream)
+            }
+            return .supported
         }
     )
     private let log: PlaybackLog

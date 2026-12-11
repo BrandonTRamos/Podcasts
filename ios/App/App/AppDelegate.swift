@@ -9,6 +9,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         PlaybackLog.shared.start()
         crashReports.start()
         Downloader.shared.start()
+        StreamCacheStorage.cleanAllOnLaunch()
         return true
     }
 
