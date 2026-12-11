@@ -218,6 +218,24 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
         case eof
         case fallback(PlaybackEngineFallbackReason)
         case failure(Error)
+
+        static func == (lhs: RangePrepareResult, rhs: RangePrepareResult) -> Bool {
+            switch (lhs, rhs) {
+            case (.cached, .cached),
+                 (.rangeRequested, .rangeRequested),
+                 (.waitingForSequential, .waitingForSequential),
+                 (.eof, .eof):
+                return true
+            case (.fallback(let a), .fallback(let b)):
+                return a == b
+            case (.failure(let a), .failure(let b)):
+                let nsA = a as NSError
+                let nsB = b as NSError
+                return nsA.domain == nsB.domain && nsA.code == nsB.code
+            default:
+                return false
+            }
+        }
     }
 
     enum BlockingReadResult {
