@@ -91,14 +91,13 @@ struct PlaybackEnginePromotedPrefetch: Equatable, Sendable {
 }
 
 /// Concise sanitized summary emitted by an engine when a stretch of playing ends (pause, end, replace, or stop).
-struct PlaybackEngineStretchSummary: Equatable {
+struct PlaybackEngineStretchSummary: Equatable, Sendable {
     let engine: PlaybackEngineKind
     let trimmedSeconds: Double
     let cuts: Int
     let underruns: Int
     let autoFlushes: Int
     let fallbacks: Int
-    private let legacyDetails: LogDetails?
 
     init(
         engine: PlaybackEngineKind,
@@ -114,42 +113,10 @@ struct PlaybackEngineStretchSummary: Equatable {
         self.underruns = underruns
         self.autoFlushes = autoFlushes
         self.fallbacks = fallbacks
-        self.legacyDetails = nil
-    }
-
-    init(engine: PlaybackEngineKind, legacyDetails: LogDetails) {
-        self.engine = engine
-        self.trimmedSeconds = 0
-        self.cuts = 0
-        self.underruns = 0
-        self.autoFlushes = 0
-        self.fallbacks = 0
-        self.legacyDetails = legacyDetails
     }
 
     var logDetails: LogDetails {
-        if let legacyDetails { return legacyDetails }
-        var details: LogDetails = [
-            "engine": .word(engine.logWord),
-            "trimmed": .number(trimmedSeconds),
-            "cuts": .whole(cuts),
-            "underruns": .whole(underruns),
-            "autoFlushes": .whole(autoFlushes)
-        ]
-        if fallbacks > 0 {
-            details.add("fallbacks", .whole(fallbacks))
-        }
-        return details
-    }
-
-    static func == (lhs: PlaybackEngineStretchSummary, rhs: PlaybackEngineStretchSummary) -> Bool {
-        lhs.engine == rhs.engine
-            && lhs.trimmedSeconds == rhs.trimmedSeconds
-            && lhs.cuts == rhs.cuts
-            && lhs.underruns == rhs.underruns
-            && lhs.autoFlushes == rhs.autoFlushes
-            && lhs.fallbacks == rhs.fallbacks
-            && lhs.legacyDetails?.text == rhs.legacyDetails?.text
+        SmartSpeedStats.logDetails(for: self)
     }
 }
 

@@ -36,7 +36,7 @@ _Avoid_: Debug log, diagnostics
 Real-time native audio processing (rumble filtering, speech-presence EQ, dynamic range compression, and peak limiting) that makes quiet voices clearer and keeps volume consistent across speakers and shows.
 
 **Smart Speed**:
-Real-time native silence shortening that detects sustained silent gaps during playback, temporarily raises playback rate across the silence, and immediately returns to the listener's chosen speed when speech resumes.
+Real-time native silence shortening that detects sustained silent gaps in decoded audio and smoothly trims excess silence before playback, keeping speech at the listener's chosen speed with accurate episode timestamps.
 
 ### Chapters
 

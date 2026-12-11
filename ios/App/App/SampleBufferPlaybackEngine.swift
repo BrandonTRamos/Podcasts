@@ -328,11 +328,7 @@ private final class SharedState: @unchecked Sendable {
     private var _bufferedSeconds: Double?
     private var activeSource: (any PCMAudioSource)?
 
-    private var trimmedSeconds: Double = 0
-    private var cuts: Int = 0
-    private var underruns: Int = 0
-    private var autoFlushes: Int = 0
-    private var hasActivity: Bool = false
+    private var stats = SmartSpeedStats()
 
     var bufferedSeconds: Double? {
         lock.withLock { _bufferedSeconds }
@@ -422,51 +418,32 @@ private final class SharedState: @unchecked Sendable {
 
     func recordPlayed() {
         lock.withLock {
-            hasActivity = true
+            stats.recordPlayed(engine: .sampleBuffer)
         }
     }
 
     func recordTrim(trimmedFrames: Int64, sampleRate: Double, cuts: Int) {
         guard trimmedFrames > 0 || cuts > 0 else { return }
         lock.withLock {
-            if sampleRate.isFinite, sampleRate > 0 {
-                trimmedSeconds += Double(trimmedFrames) / sampleRate
-            }
-            self.cuts += cuts
-            hasActivity = true
+            stats.recordTrim(trimmedFrames: trimmedFrames, sampleRate: sampleRate, cuts: cuts)
         }
     }
 
     func recordUnderrun() {
         lock.withLock {
-            underruns += 1
-            hasActivity = true
+            stats.recordUnderrun()
         }
     }
 
     func recordAutoFlush() {
         lock.withLock {
-            autoFlushes += 1
-            hasActivity = true
+            stats.recordAutoFlush()
         }
     }
 
     func takeStretchSummary() -> PlaybackEngineStretchSummary? {
         lock.withLock {
-            guard hasActivity else { return nil }
-            let summary = PlaybackEngineStretchSummary(
-                engine: .sampleBuffer,
-                trimmedSeconds: trimmedSeconds,
-                cuts: cuts,
-                underruns: underruns,
-                autoFlushes: autoFlushes
-            )
-            trimmedSeconds = 0
-            cuts = 0
-            underruns = 0
-            autoFlushes = 0
-            hasActivity = false
-            return summary
+            stats.takeSummary(defaultEngine: .sampleBuffer)
         }
     }
 }
@@ -1101,7 +1078,7 @@ private final class DecodeWorker: @unchecked Sendable {
             recoveryMediaTime = shared.mediaTime(forRenderTime: sink.currentTime.seconds)
         }
         reanchorAndRefill(atMediaTime: recoveryMediaTime)
-        onLog?("renderer flushed", Date(), ["t": .seconds(recoveryMediaTime)])
+        onLog?("renderer flushed", Date(), ["at": .seconds(recoveryMediaTime)])
     }
 
     private func reanchorAndRefill(atMediaTime mediaTime: Double) {

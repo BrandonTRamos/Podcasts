@@ -2,211 +2,132 @@ import Foundation
 import XCTest
 
 final class SmartSpeedStatsTests: XCTestCase {
-    private let start = Date(timeIntervalSince1970: 1_000_000)
-
-    func testNothingToSayGivesNoLine() {
+    func testEmptyStretchProducesNoLine() {
         var stats = SmartSpeedStats()
-        XCTAssertNil(stats.take(at: start, tap: .init()))
+        XCTAssertNil(stats.takeSummary())
+        XCTAssertNil(stats.take())
+
+        // Zero, negative, or non-finite trim inputs do not manufacture an empty stretch line.
+        stats.recordTrim(trimmedFrames: 0, sampleRate: 48_000, cuts: 0)
+        stats.recordTrim(trimmedFrames: -100, sampleRate: 48_000, cuts: -1)
+        stats.recordTrim(seconds: 0, cuts: 0)
+        stats.recordTrim(seconds: .nan, cuts: 0)
+        stats.recordTrim(seconds: .infinity, cuts: 0)
+        stats.recordTrim(seconds: -2.0, cuts: -3)
+        XCTAssertNil(stats.take())
     }
 
-    func testCountsEverythingSinceTheLastLineThenStartsAgain() throws {
+    func testSampleBufferStretchFormatsAllFieldsAndResetsBetweenStretches() throws {
         var stats = SmartSpeedStats()
-        stats.boosting(true, at: start)
-        stats.boosted()
-        stats.boosting(false, at: start.addingTimeInterval(2.5))
-        stats.boosted()
-        stats.boosting(true, at: start.addingTimeInterval(4))
-        stats.boosting(false, at: start.addingTimeInterval(5))
-        stats.refused(.lookAhead)
-        stats.refused(.buffer)
-        stats.refused(.buffer)
-        stats.left(lateBy: 0.12)
-        stats.left(lateBy: 0.3)
-        // On time, or not a number: not late.
-        stats.left(lateBy: 0)
-        stats.left(lateBy: -0.1)
-        stats.left(lateBy: .nan)
-        stats.watchdogEnded()
-        stats.sampled(lookAhead: 0.4)
-        stats.sampled(lookAhead: 1.5)
-        stats.sampled(lookAhead: 0.9)
-        // Not the tap reading ahead of what plays.
-        for ignored in [Double.nan, .infinity, -0.2, 61] {
-            stats.sampled(lookAhead: ignored)
-        }
+        stats.recordPlayed(engine: .sampleBuffer)
+        // 48_000 frames @ 48 kHz = 1.00 s; 36_000 frames @ 48 kHz = 0.75 s -> 1.75 s total, 3 cuts.
+        stats.recordTrim(trimmedFrames: 48_000, sampleRate: 48_000, cuts: 1)
+        stats.recordTrim(trimmedFrames: 36_000, sampleRate: 48_000, cuts: 2)
+        stats.recordTrim(seconds: 0.50, cuts: 1)
+        stats.recordUnderrun()
+        stats.recordAutoFlush()
+        stats.recordAutoFlush()
 
-        let line = try XCTUnwrap(stats.take(at: start.addingTimeInterval(10), tap: .init(rereads: 3, prepares: 1)))
+        let summary = try XCTUnwrap(stats.takeSummary())
+        XCTAssertEqual(summary.engine, .sampleBuffer)
+        XCTAssertEqual(summary.trimmedSeconds, 2.25, accuracy: 1e-6)
+        XCTAssertEqual(summary.cuts, 4)
+        XCTAssertEqual(summary.underruns, 1)
+        XCTAssertEqual(summary.autoFlushes, 2)
+        XCTAssertEqual(summary.fallbacks, 0)
+        XCTAssertEqual(
+            summary.logDetails.text,
+            " engine=sample-buffer trimmed=2.25 cuts=4 underruns=1 flushes=2 fallbacks=0"
+        )
+
+        // Taking the summary resets counters so an idle stretch emits nothing.
+        XCTAssertNil(stats.takeSummary())
+        XCTAssertNil(stats.take())
+
+        // Next stretch starts cleanly from zero.
+        stats.recordPlayed(engine: .sampleBuffer)
+        stats.recordTrim(seconds: 0.40, cuts: 1)
+        let next = try XCTUnwrap(stats.take())
+        XCTAssertEqual(
+            next.text,
+            " engine=sample-buffer trimmed=0.40 cuts=1 underruns=0 flushes=0 fallbacks=0"
+        )
+    }
+
+    func testSampleBufferPlayWithoutSilenceCutsStillEmitsConciseSummary() throws {
+        var stats = SmartSpeedStats()
+        stats.recordPlayed(engine: .sampleBuffer)
+
+        let line = try XCTUnwrap(stats.take())
         XCTAssertEqual(
             line.text,
-            " boosts=2 refusedAhead=1 refusedBuffer=2 late=2 worstLate=0.30 watchdog=1 aheadMin=0.40 aheadMax=1.50"
-                + " boosted=3.5 rereads=3 prepares=1 waits=0 waited=0.00 gapIn=0.00 gapOut=0.00 gapWorst=unknown"
-                + " trims=0 trimmed=0.00 pulls=0 short=0 gaveUp=0 capped=0 drift=0.00 buffer=0 rewinds=0"
+            " engine=sample-buffer trimmed=0.00 cuts=0 underruns=0 flushes=0 fallbacks=0"
         )
-        XCTAssertNil(stats.take(at: start.addingTimeInterval(20), tap: .init(rereads: 3, prepares: 1)))
+        XCTAssertNil(stats.take())
     }
 
-    func testTapCountsAreDifferencesSinceTheLastLine() throws {
-        var stats = SmartSpeedStats()
-        _ = stats.take(at: start, tap: .init(rereads: 5, prepares: 2))
-
-        let line = try XCTUnwrap(stats.take(at: start, tap: .init(rereads: 7, prepares: 2)))
+    func testFallbackRecordsStandardEngineAndPreservesPriorStretchCounters() throws {
+        // Upfront fallback (e.g. HLS URL before sample-buffer playback starts).
+        var upfront = SmartSpeedStats()
+        upfront.recordFallback()
+        let upfrontLine = try XCTUnwrap(upfront.take())
         XCTAssertEqual(
-            line.text,
-            " boosts=0 refusedAhead=0 refusedBuffer=0 late=0 worstLate=0.00 watchdog=0 aheadMin=unknown"
-                + " aheadMax=unknown"
-                + " boosted=0.0 rereads=2 prepares=0 waits=0 waited=0.00 gapIn=0.00 gapOut=0.00 gapWorst=unknown"
-                + " trims=0 trimmed=0.00 pulls=0 short=0 gaveUp=0 capped=0 drift=0.00 buffer=0 rewinds=0"
+            upfrontLine.text,
+            " engine=standard trimmed=0.00 cuts=0 underruns=0 flushes=0 fallbacks=1"
+        )
+        XCTAssertNil(upfront.take())
+
+        // Mid-stream fallback after partial sample-buffer activity preserves prior counters.
+        var midStream = SmartSpeedStats()
+        let partial = PlaybackEngineStretchSummary(
+            engine: .sampleBuffer,
+            trimmedSeconds: 1.35,
+            cuts: 2,
+            underruns: 1,
+            autoFlushes: 1,
+            fallbacks: 0
+        )
+        midStream.merge(partial)
+        midStream.recordFallback()
+
+        let merged = try XCTUnwrap(midStream.takeSummary())
+        XCTAssertEqual(merged.engine, .standard)
+        XCTAssertEqual(merged.trimmedSeconds, 1.35, accuracy: 1e-6)
+        XCTAssertEqual(merged.cuts, 2)
+        XCTAssertEqual(merged.underruns, 1)
+        XCTAssertEqual(merged.autoFlushes, 1)
+        XCTAssertEqual(merged.fallbacks, 1)
+        XCTAssertEqual(
+            merged.logDetails.text,
+            " engine=standard trimmed=1.35 cuts=2 underruns=1 flushes=1 fallbacks=1"
         )
     }
 
-    func testAWatchdogEndAloneIsWorthALine() throws {
-        var stats = SmartSpeedStats()
-        stats.watchdogEnded()
-        let line = try XCTUnwrap(stats.take(at: start, tap: .init()))
-        XCTAssertTrue(line.text.contains(" watchdog=1 "), line.text)
-        XCTAssertNil(stats.take(at: start, tap: .init()))
-    }
-
-    func testALookAheadSampleAloneIsWorthALine() throws {
-        var stats = SmartSpeedStats()
-        stats.sampled(lookAhead: 0)
-        let line = try XCTUnwrap(stats.take(at: start, tap: .init()))
-        XCTAssertTrue(line.text.contains(" aheadMin=0.00 aheadMax=0.00 "), line.text)
-    }
-
-    func testABoostStillOnIsSplitBetweenLines() throws {
-        var stats = SmartSpeedStats()
-        stats.boosted()
-        stats.boosting(true, at: start)
-        let first = try XCTUnwrap(stats.take(at: start.addingTimeInterval(1), tap: .init()))
-        XCTAssertTrue(first.text.contains(" boosted=1.0 "), first.text)
-
-        // Boosted time alone is not a line.
-        stats.boosting(false, at: start.addingTimeInterval(3))
-        XCTAssertNil(stats.take(at: start.addingTimeInterval(4), tap: .init()))
-
-        stats.boosted()
-        stats.boosting(true, at: start.addingTimeInterval(5))
-        stats.boosting(true, at: start.addingTimeInterval(6))
-        stats.boosting(false, at: start.addingTimeInterval(7))
-        let second = try XCTUnwrap(stats.take(at: start.addingTimeInterval(8), tap: .init()))
-        XCTAssertTrue(second.text.contains(" boosts=1 "), second.text)
-        XCTAssertTrue(second.text.contains(" boosted=2.0 "), second.text)
-    }
-
-    /// Exact in a `Date`, unlike `start`, for times to two decimals.
-    private let zero = Date(timeIntervalSinceReferenceDate: 0)
-
-    private func at(_ seconds: TimeInterval) -> Date {
-        zero.addingTimeInterval(seconds)
-    }
-
-    func testWaitsAfterARateChangeAreCountedAndTimedUntilItPlays() throws {
-        var stats = SmartSpeedStats()
-        stats.boosted()
-        // With no rate change before it, a wait is not Smart Speed's.
-        stats.statusChanged(isWaiting: true, isPlaying: false, at: at(0))
-        stats.statusChanged(isWaiting: false, isPlaying: true, at: at(0.1))
-
-        stats.rateChanged(at: at(1), playhead: 10, rate: 2, isBoost: true)
-        stats.statusChanged(isWaiting: true, isPlaying: false, at: at(1.2))
-        stats.statusChanged(isWaiting: true, isPlaying: false, at: at(1.25))
-        stats.statusChanged(isWaiting: false, isPlaying: true, at: at(1.33))
-
-        // More than a second after the change.
-        stats.statusChanged(isWaiting: true, isPlaying: false, at: at(2.5))
-        stats.statusChanged(isWaiting: false, isPlaying: true, at: at(2.6))
-
-        // Counted, but paused before it played: not timed.
-        stats.rateChanged(at: at(3), playhead: 12, rate: 1.15, isBoost: false)
-        stats.statusChanged(isWaiting: true, isPlaying: false, at: at(3.5))
-        stats.statusChanged(isWaiting: false, isPlaying: false, at: at(4))
-
-        // Smart Speed was cleared since its change.
-        stats.rateChanged(at: at(5), playhead: 14, rate: 2, isBoost: true)
-        stats.cancelRateChange()
-        stats.statusChanged(isWaiting: true, isPlaying: false, at: at(5.1))
-        stats.statusChanged(isWaiting: false, isPlaying: true, at: at(5.2))
-
-        let line = try XCTUnwrap(stats.take(at: at(10), tap: .init()))
-        // The gaps are measured at each change too, but are not what this is about.
-        XCTAssertTrue(line.text.contains(" waits=2 waited=0.13 gapIn="), line.text)
-    }
-
-    func testEachRateChangeCostIsMeasuredAtTheNextChangeOrASettledTick() throws {
-        var stats = SmartSpeedStats()
-        stats.boosted()
-
-        // Into a boost at 2x: 0.5 s later the media has moved on 0.84 s, which takes 0.42 s at 2x.
-        stats.rateChanged(at: at(0), playhead: 10, rate: 2, isBoost: true)
-        stats.played(at: at(0.3), playhead: 10.5) // too soon to have settled
-        stats.played(at: at(0.5), playhead: 10.84)
-        stats.played(at: at(1.0), playhead: 11.8) // measured already
-
-        // Out of it at 1.15x, measured at the next change: 0.3 s for 0.3 s of media.
-        stats.rateChanged(at: at(1.0), playhead: 11.8, rate: 1.15, isBoost: false)
-        stats.rateChanged(at: at(1.3), playhead: 12.1, rate: 2, isBoost: true)
-        // Cleared before it was measured.
-        stats.cancelRateChange()
-        stats.played(at: at(2), playhead: 99)
-
-        // Too little time before the next change to measure by.
-        stats.rateChanged(at: at(2), playhead: 13, rate: 1.15, isBoost: false)
-        stats.rateChanged(at: at(2.05), playhead: 13.05, rate: 2, isBoost: true)
-        // On time to the hundredth: no cost.
-        stats.played(at: at(2.5), playhead: 13.95)
-        // Not a number: not measured.
-        stats.rateChanged(at: at(3), playhead: .nan, rate: 1.15, isBoost: false)
-        stats.played(at: at(3.5), playhead: 14)
-
-        let line = try XCTUnwrap(stats.take(at: at(10), tap: .init()))
-        XCTAssertTrue(line.text.contains(" waits=0 waited=0.00 gapIn=0.08 gapOut=0.04 gapWorst=0.08 "), line.text)
-    }
-
-    func testWaitsAndGapsAloneAreNotWorthALine() {
-        var stats = SmartSpeedStats()
-        stats.rateChanged(at: at(0), playhead: 10, rate: 2, isBoost: true)
-        stats.statusChanged(isWaiting: true, isPlaying: false, at: at(0.1))
-        stats.statusChanged(isWaiting: false, isPlaying: true, at: at(0.2))
-        stats.played(at: at(0.5), playhead: 10.6)
-        XCTAssertNil(stats.take(at: at(1), tap: .init()))
-    }
-
-    func testTrimmingCountsAreDifferencesSinceTheLastLineAndTheDriftIsAsItIsNow() throws {
-        var stats = SmartSpeedStats()
-        let before = SmartSpeedStats.TapCounts(
-            checks: 100, trims: 4, trimmedMicroseconds: 2_500_000, pulls: 9, shortPulls: 1, gaveUp: 0, capped: 2,
-            drift: 2.5, bufferFrames: 4096
+    func testLogDetailsSanitizesNonFiniteAndNegativeValues() {
+        let invalid = PlaybackEngineStretchSummary(
+            engine: .sampleBuffer,
+            trimmedSeconds: .nan,
+            cuts: -5,
+            underruns: -1,
+            autoFlushes: -2,
+            fallbacks: -3
         )
-        _ = stats.take(at: start, tap: before)
-
-        var now = before
-        now.checks = 300
-        now.trims = 7
-        now.trimmedMicroseconds = 4_250_000
-        now.pulls = 15
-        now.shortPulls = 9
-        now.gaveUp = 1
-        now.capped = 2
-        now.drift = 1.75
-        now.bufferFrames = 1024
-        now.rewinds = 2
-        let line = try XCTUnwrap(stats.take(at: start, tap: now))
-        XCTAssertTrue(
-            line.text.hasSuffix(" trims=3 trimmed=1.75 pulls=6 short=8 gaveUp=1 capped=0 drift=1.75 buffer=1024 rewinds=2"),
-            line.text
+        XCTAssertEqual(
+            invalid.logDetails.text,
+            " engine=sample-buffer trimmed=0.00 cuts=0 underruns=0 flushes=0 fallbacks=0"
         )
-        // Nothing since, though the drift is left: no line.
-        XCTAssertNil(stats.take(at: start, tap: now))
-    }
 
-    func testABufferGivenToTheTapAloneIsWorthALine() throws {
-        var stats = SmartSpeedStats()
-        let line = try XCTUnwrap(stats.take(at: start, tap: .init(checks: 1, bufferFrames: 2048)))
-        // Nothing trimmed is to be seen too.
-        XCTAssertTrue(
-            line.text.hasSuffix(" trims=0 trimmed=0.00 pulls=0 short=0 gaveUp=0 capped=0 drift=0.00 buffer=2048 rewinds=0"),
-            line.text
+        let negativeTrim = PlaybackEngineStretchSummary(
+            engine: .standard,
+            trimmedSeconds: -4.5,
+            cuts: 0,
+            underruns: 0,
+            autoFlushes: 0,
+            fallbacks: 1
+        )
+        XCTAssertEqual(
+            negativeTrim.logDetails.text,
+            " engine=standard trimmed=0.00 cuts=0 underruns=0 flushes=0 fallbacks=1"
         )
     }
 }
