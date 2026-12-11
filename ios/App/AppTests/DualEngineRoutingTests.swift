@@ -657,6 +657,109 @@ final class DualEngineRoutingTests: XCTestCase {
         XCTAssertTrue(failedGenerations.isEmpty)
         XCTAssertEqual(endedGenerations, [load1.generation])
     }
+
+    // MARK: - Coordinator: sanitized engine selection & stretch summary telemetry
+
+    func testEngineSelectionLogsOncePerLoadAndOnLiveHandoffWithoutURLs() {
+        let standard = FakePlaybackEngine(kind: .standard)
+        let custom = FakePlaybackEngine(kind: .sampleBuffer)
+        let coordinator = DualEngineCoordinator(
+            standardEngine: standard,
+            makeCustomEngine: { custom },
+            customEngineAvailability: { _ in .supported }
+        )
+
+        var selectedLogs: [String] = []
+        coordinator.onEngineSelected = { details, _ in selectedLogs.append(details.text) }
+
+        let streamSource = PlaybackEngineSource(url: streamURL, isCopy: false)
+        _ = coordinator.load(source: streamSource, at: 0, resetFallback: true, atDate: noon)
+        // Retrying the same load on the same engine must not spam selection logs.
+        _ = coordinator.load(source: streamSource, at: 0, resetFallback: false, atDate: noon.addingTimeInterval(2))
+
+        // Live toggle Smart Speed ON logs the transition to sample-buffer.
+        _ = coordinator.setAudioEffects(
+            PlaybackEngineEffects(voiceBoost: false, smartSpeed: true),
+            at: 10,
+            isWanted: true,
+            atDate: noon.addingTimeInterval(5)
+        )
+
+        // New load of stored copy logs once.
+        let copySource = PlaybackEngineSource(url: copyURL, isCopy: true)
+        _ = coordinator.load(source: copySource, at: 0, resetFallback: true, atDate: noon.addingTimeInterval(10))
+
+        XCTAssertEqual(selectedLogs, [
+            " engine=standard from=stream",
+            " engine=sample-buffer from=stream",
+            " engine=sample-buffer from=stored"
+        ])
+        for line in selectedLogs {
+            XCTAssertFalse(line.contains("example.com"))
+            XCTAssertFalse(line.contains("private-token"))
+            XCTAssertFalse(line.contains("/tmp/"))
+        }
+    }
+
+    func testStretchSummaryIncludesUpfrontAndMidStreamFallbacksAndSuppressesStandardOnlyStretches() throws {
+        // 1. Standard engine only (Smart Speed off) -> no stretch summary emitted.
+        do {
+            let standard = FakePlaybackEngine(kind: .standard)
+            let coordinator = DualEngineCoordinator(standardEngine: standard)
+            _ = coordinator.load(source: PlaybackEngineSource(url: streamURL, isCopy: false), at: 0, atDate: noon)
+            coordinator.play(atRate: 1.0)
+            XCTAssertNil(coordinator.takeStretchSummary(at: noon.addingTimeInterval(10)))
+        }
+
+        // 2. Upfront HLS fallback -> one summary line with engine=standard and fallbacks=1, then resets.
+        do {
+            let standard = FakePlaybackEngine(kind: .standard)
+            let coordinator = DualEngineCoordinator(
+                standardEngine: standard,
+                makeCustomEngine: { FakePlaybackEngine(kind: .sampleBuffer) },
+                customEngineAvailability: { source in
+                    PlaybackEngineSupport.isHLSURL(source.url) ? .unsupported(.hlsStream) : .supported
+                }
+            )
+            _ = coordinator.setAudioEffects(PlaybackEngineEffects(voiceBoost: false, smartSpeed: true), atDate: noon)
+            _ = coordinator.load(source: PlaybackEngineSource(url: hlsURL, isCopy: false), at: 0, atDate: noon)
+
+            let summary = try XCTUnwrap(coordinator.takeStretchSummary(at: noon.addingTimeInterval(30)))
+            XCTAssertEqual(
+                summary.logDetails.text,
+                " engine=standard trimmed=0.00 cuts=0 underruns=0 flushes=0 fallbacks=1"
+            )
+            XCTAssertNil(coordinator.takeStretchSummary(at: noon.addingTimeInterval(60)))
+        }
+
+        // 3. Mid-stream fallback merges prior sample-buffer stats with fallbacks=1 into one summary.
+        do {
+            let standard = FakePlaybackEngine(kind: .standard)
+            let custom = FakePlaybackEngine(kind: .sampleBuffer)
+            let coordinator = DualEngineCoordinator(
+                standardEngine: standard,
+                makeCustomEngine: { custom },
+                customEngineAvailability: { _ in .supported }
+            )
+            _ = coordinator.setAudioEffects(PlaybackEngineEffects(voiceBoost: false, smartSpeed: true), atDate: noon)
+            let loaded = coordinator.load(source: PlaybackEngineSource(url: streamURL, isCopy: false), at: 0, atDate: noon)
+            custom.pendingStretchSummary = PlaybackEngineStretchSummary(
+                engine: .sampleBuffer,
+                trimmedSeconds: 3.25,
+                cuts: 5,
+                underruns: 1,
+                autoFlushes: 1
+            )
+            custom.callbacks.onFallbackToStandard?(loaded.generation, .decoderFailure, noon.addingTimeInterval(20))
+
+            let summary = try XCTUnwrap(coordinator.takeStretchSummary(at: noon.addingTimeInterval(40)))
+            XCTAssertEqual(
+                summary.logDetails.text,
+                " engine=standard trimmed=3.25 cuts=5 underruns=1 flushes=1 fallbacks=1"
+            )
+            XCTAssertNil(coordinator.takeStretchSummary(at: noon.addingTimeInterval(50)))
+        }
+    }
 }
 
 // MARK: - Lightweight fake engine conformer

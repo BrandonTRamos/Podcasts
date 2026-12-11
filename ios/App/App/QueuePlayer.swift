@@ -27,7 +27,7 @@ import UIKit
 /// (`PlaybackEvents`), which playback engine runs and how live toggles or
 /// fallbacks hand off (`DualEngineRoutingPolicy`, `DualEngineCoordinator`), and
 /// how Voice Boost and Smart Speed shape audio (`VoiceBoostProcessor`,
-/// `SmartSpeedController`, `SmartSpeedSchedule`, `SmartSpeedRatePolicy`).
+/// `LookaheadSilenceTrimmer`, `RenderTimelineMap`, `SmartSpeedController`, `SmartSpeedStats`).
 ///
 /// **Every pause that the listener or iOS makes goes through `halt`**, which
 /// leaves the episode not wanted. What this does to the engine by itself
@@ -139,9 +139,7 @@ final class QueuePlayer {
     /// is stopped there, and would be told of it all at once when the app comes back.
     var onChange: (@MainActor () -> Void)?
 
-    private lazy var standardEngine = AVQueuePlaybackEngine(
-        isInterrupted: { [weak self] in self?.interruptions.isWaiting == true }
-    )
+    private lazy var standardEngine = AVQueuePlaybackEngine()
     private lazy var coordinator = DualEngineCoordinator(
         standardEngine: standardEngine,
         makeCustomEngine: { SampleBufferPlaybackEngine() },
@@ -1094,6 +1092,9 @@ final class QueuePlayer {
         coordinator.onEngineSwitched = { [weak self] handoff, at in
             self?.engineSwitched(handoff, at: at)
         }
+        coordinator.onEngineSelected = { [weak self] details, at in
+            self?.record("engine selected", at: at, details)
+        }
         coordinator.onFallbackLogged = { [weak self] details, at in
             self?.record("engine fallback", at: at, details)
         }
@@ -1419,7 +1420,7 @@ final class QueuePlayer {
         return NowPlaying(
             title: loaded.item.title, podcast: loaded.item.podcast, position: position,
             fileDuration: loaded.duration, feedDuration: loaded.item.duration, speed: Double(speed),
-            rate: SmartSpeedRatePolicy.lockScreenRate(status: status, baseSpeed: speed)
+            rate: SmartSpeedController.lockScreenRate(status: status, baseSpeed: speed)
         )
     }
 

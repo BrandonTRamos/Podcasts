@@ -2,11 +2,12 @@ import AVFoundation
 import Foundation
 
 /// Standard `PlaybackEngine` implementation wrapping Apple's `AVQueuePlayer`, `AVPlayerItem` prefetching,
-/// and `MTAudioProcessingTap` attachment for standalone Voice Boost (and legacy Smart Speed tap/rate handling
-/// until retired).
+/// and `MTAudioProcessingTap` attachment for standalone Voice Boost when Smart Speed is off (or after
+/// automatic fallback from the sample-buffer engine).
 ///
-/// Compiled in the iOS `App` target. Owns all `AVQueuePlayer` / `AVPlayerItem` KVO and notification observers
-/// so `QueuePlayer` stays completely decoupled from Apple's player classes.
+/// Attaches no `AVAudioMix` or processing tap whenever Voice Boost is off. Compiled in the iOS `App` target;
+/// owns all `AVQueuePlayer` / `AVPlayerItem` KVO and notification observers so `QueuePlayer` stays decoupled
+/// from Apple's player classes.
 @MainActor
 final class AVQueuePlaybackEngine: PlaybackEngine {
     private struct Prefetched {
@@ -18,8 +19,6 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
 
     /// How often to report periodic playback position while playing, in seconds of the episode.
     private static let positionSeconds = 0.5
-    /// A rate change the player reports this soon after one of Smart Speed's own, in seconds, is taken to be that one.
-    private static let smartSpeedRateWindow: TimeInterval = 0.5
     /// How many retired item generations to retain so a late `didPlayToEndTimeNotification` maps to its generation.
     private static let maxRetiredItems = 8
 
@@ -29,14 +28,12 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
     /// Made again if iOS restarts media services.
     private var player = AVQueuePlayer()
     private let observers = Observers()
-    private let isInterrupted: @MainActor () -> Bool
 
     private var currentItem: AVPlayerItem?
     private var currentSource: PlaybackEngineSource?
     private var currentGeneration: Int = 0
     private var hasReportedReady = false
     private var isTold = false
-    private var pendingSeeks = 0
     private var baseSpeed: Float = 1
     private var lastStatus = AVPlayer.TimeControlStatus.paused
 
@@ -46,27 +43,13 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
     private var prefetched: Prefetched?
     private var retiredItems: [(id: ObjectIdentifier, generation: Int)] = []
 
-    /// Monotonic token incremented whenever `currentItem` is assigned, replaced, or cleared, or when all audio
-    /// effects turn off, so async `AVAudioMix` attachment and Smart Speed callbacks never apply stale results.
+    /// Monotonic token incremented whenever `currentItem` is assigned, replaced, or cleared, or when Voice Boost
+    /// turns off, so async `AVAudioMix` attachment callbacks never apply stale results.
     private var tapGeneration = 0
     private var audioMixRequestedForGeneration: Int?
     private let audioEffects = AudioEffectsState()
-    /// Whether Smart Speed is currently boosting `player.rate` above the listener's base speed. Shared with the tap
-    /// as it changes, before any `player.rate` change: the tap takes it after a discontinuity.
-    private var isSmartSpeedBoosted = false {
-        didSet {
-            audioEffects.isPlayerBoosted = isSmartSpeedBoosted
-            smartSpeedStats.boosting(isSmartSpeedBoosted, at: Date())
-        }
-    }
-    private var smartSpeedStats = SmartSpeedStats()
-    private var smartSpeedRateChangedAt: Date?
-    private var smartSpeedRateReasons: Set<String> = []
-    private var smartSpeedSchedule = SmartSpeedSchedule()
-    private var smartSpeedWatch: (player: AVPlayer, token: Any)?
 
-    init(isInterrupted: @escaping @MainActor () -> Bool = { false }) {
-        self.isInterrupted = isInterrupted
+    init() {
         observePlayer()
         observeRate()
         observeFiles()
@@ -137,8 +120,7 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
 
     func play(atRate baseSpeed: Float) {
         self.baseSpeed = baseSpeed
-        audioEffects.baseSpeed = baseSpeed
-        clearSmartSpeed()
+        audioEffects.requestReset()
         isTold = true
         player.defaultRate = baseSpeed
         player.play()
@@ -147,14 +129,14 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
     }
 
     func pause() {
-        clearSmartSpeed()
+        audioEffects.requestReset()
         // First, so that the player pausing is known to have been asked for.
         isTold = false
         player.pause()
     }
 
     func seek(to seconds: Double, completion: @escaping @MainActor (Bool) -> Void) {
-        resetSmartSpeedToBaseRate()
+        audioEffects.requestReset()
         guard let file = currentItem, file.status == .readyToPlay else {
             if isTold {
                 isTold = false
@@ -163,19 +145,17 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
             completion(false)
             return
         }
-        pendingSeeks += 1
-        file.seek(to: CMTime(seconds: seconds, preferredTimescale: 1000)) { [weak self] finished in
+        file.seek(to: CMTime(seconds: seconds, preferredTimescale: 1000)) { finished in
             DispatchQueue.main.async {
-                self?.seekFinished(file: file, finished: finished, completion: completion)
+                completion(finished)
             }
         }
     }
 
     func setBaseSpeed(_ baseSpeed: Float) {
         self.baseSpeed = baseSpeed
-        audioEffects.baseSpeed = baseSpeed
         player.defaultRate = baseSpeed
-        clearSmartSpeed()
+        audioEffects.requestReset()
         // Giving a paused player a rate would play it.
         if isTold, player.rate != 0 {
             player.rate = baseSpeed
@@ -183,18 +163,12 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
     }
 
     func setAudioEffects(_ effects: PlaybackEngineEffects) {
-        let wasSmartSpeed = audioEffects.smartSpeed
         audioEffects.voiceBoost = effects.voiceBoost
-        audioEffects.smartSpeed = effects.smartSpeed
-        if !effects.smartSpeed && (wasSmartSpeed || isSmartSpeedBoosted) {
-            resetSmartSpeedToBaseRate()
-        }
-        if audioEffects.hasAnyEffect {
+        if effects.voiceBoost {
             if let file = currentItem, file.status == .readyToPlay {
                 attachAudioMixIfNeeded(to: file)
             }
         } else {
-            resetSmartSpeedToBaseRate()
             invalidateAudioMix(detachFromFile: true)
         }
     }
@@ -204,7 +178,6 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
             retire(file, generation: currentGeneration)
         }
         isTold = false
-        pendingSeeks = 0
         player.pause()
         invalidateAudioMix()
     }
@@ -217,7 +190,6 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
         prefetched = nil
         invalidateAudioMix(detachFromFile: true)
         isTold = false
-        pendingSeeks = 0
         hasReportedReady = false
         currentItem = nil
         currentSource = nil
@@ -234,11 +206,6 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
         }
         player = AVQueuePlayer()
         observePlayer()
-    }
-
-    func takeStretchSummary(at date: Date) -> PlaybackEngineStretchSummary? {
-        guard let details = smartSpeedStats.take(at: date, tap: audioEffects.tapCounts) else { return nil }
-        return PlaybackEngineStretchSummary(engine: .standard, legacyDetails: details)
     }
 
     // MARK: - Next-episode prefetching
@@ -285,7 +252,6 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
         currentSource = fetched.source
         currentGeneration = generation
         currentItem = fetched.file
-        pendingSeeks = 0
         if fetched.file.status == .readyToPlay {
             hasReportedReady = true
             attachAudioMixIfNeeded(to: fetched.file)
@@ -368,15 +334,6 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
             let reason = notification.userInfo?[AVPlayer.rateDidChangeReasonKey] as? String
             // The app's own changes have lines already. Of the rest, this can be the only sign.
             guard let reason, reason != AVPlayer.RateDidChangeReason.setRateCalled.rawValue else { return }
-            // Apple doesn't say which reason `playImmediately(atRate:)` gives. If it is another, Smart Speed's own
-            // changes would write a line each: the first with each reason is written, and says so.
-            if let changedAt = self.smartSpeedRateChangedAt,
-               (0..<Self.smartSpeedRateWindow).contains(at.timeIntervalSince(changedAt)),
-               reason != AVPlayer.RateDidChangeReason.audioSessionInterrupted.rawValue {
-                guard self.smartSpeedRateReasons.insert(reason).inserted else { return }
-                self.callbacks.onLog?("rate changed", at, ["why": .name(reason), "after": "smart-speed"])
-                return
-            }
             self.callbacks.onLog?("rate changed", at, ["why": .name(reason)])
             // It can come before the session's own notifications. Told of late, it can also be about an
             // interruption that playback has carried on after.
@@ -399,7 +356,6 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
         }
         observers.observe(AVPlayerItem.playbackStalledNotification) { [weak self] notification, at in
             guard let self, let file = notification.object as? AVPlayerItem, file === self.currentItem else { return }
-            self.resetSmartSpeedToBaseRate()
             self.callbacks.onStalled?(self.currentGeneration, at)
         }
         observers.observe(AVPlayerItem.newErrorLogEntryNotification) { [weak self] notification, at in
@@ -417,17 +373,6 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
         }
     }
 
-    private func seekFinished(
-        file: AVPlayerItem,
-        finished: Bool,
-        completion: @escaping @MainActor (Bool) -> Void
-    ) {
-        if file === currentItem, pendingSeeks > 0 {
-            pendingSeeks -= 1
-        }
-        completion(finished)
-    }
-
     /// Apple doesn't say whether its player can start again by itself after an interruption. Only `QueuePlayer`'s
     /// `startIfAble` starts it, so that nothing plays that isn't wanted.
     private func pauseIfStartedByItself() {
@@ -442,11 +387,6 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
         let status = player.timeControlStatus
         guard status != lastStatus else { return }
         lastStatus = status
-        smartSpeedStats.statusChanged(
-            isWaiting: status == .waitingToPlayAtSpecifiedRate,
-            isPlaying: status == .playing,
-            at: at
-        )
         let pausedItself = status == .paused && player.rate == 0 && isTold
         callbacks.onStatusChanged?(
             currentGeneration,
@@ -503,31 +443,23 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
 
     private func periodicTick() {
         guard isTold, player.timeControlStatus == .playing else { return }
-        let seconds = currentTime
-        callbacks.onPeriodicPosition?(currentGeneration, seconds)
-        checkSmartSpeed(at: seconds)
+        callbacks.onPeriodicPosition?(currentGeneration, currentTime)
     }
 
-    // MARK: - Audio processing tap & legacy Smart Speed rate modulation
+    // MARK: - Standalone Voice Boost processing tap
 
-    /// Attaches an `AVAudioMix` with an `MTAudioProcessingTap` off the main queue when any audio effect is active.
-    /// Leaves `audioMix` unset when all effects are off, and degrades silently to normal unprocessed playback if
-    /// the file's format does not support tap attachment (such as HLS).
+    /// Attaches an `AVAudioMix` with an `MTAudioProcessingTap` off the main queue ONLY when Voice Boost is on.
+    /// Leaves `audioMix` unset when Voice Boost is off (including when Smart Speed fell back on an unsupported
+    /// stream), and degrades silently to normal unprocessed playback if the asset exposes no compatible track.
     private func attachAudioMixIfNeeded(to file: AVPlayerItem) {
-        guard audioEffects.hasAnyEffect, file.audioMix == nil else { return }
+        guard audioEffects.voiceBoost, file.audioMix == nil else { return }
         let generation = tapGeneration
         guard audioMixRequestedForGeneration != generation else { return }
-        audioEffects.baseSpeed = baseSpeed
         let isCopy = currentSource?.isCopy == true
         let from: LogValue = isCopy ? "stored" : "stream"
         audioMixRequestedForGeneration = generation
         let asset = file.asset
         let effects = audioEffects
-        let onSmartSpeedChange: @Sendable (SmartSpeedTransition) -> Void = { [weak self] transition in
-            MainActor.assumeIsolated {
-                self?.smartSpeedChanged(transition)
-            }
-        }
         let onPrepareFailure: @Sendable (AudioProcessingTap.PrepareFailure) -> Void = { [weak self] failure in
             MainActor.assumeIsolated {
                 self?.audioTapPrepareFailed(failure, isCopy: isCopy)
@@ -540,7 +472,6 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
                     for: asset,
                     effects: effects,
                     generation: generation,
-                    onSmartSpeedChange: onSmartSpeedChange,
                     onPrepareFailure: onPrepareFailure
                 ))
             } catch {
@@ -550,132 +481,12 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
         }
     }
 
-    /// Invalidates any in-flight or attached audio processing tap for the current file generation
-    /// and clears Smart Speed state without altering `player.rate`.
+    /// Invalidates any in-flight or attached Voice Boost processing tap for the current file generation.
     private func invalidateAudioMix(detachFromFile: Bool = false) {
         tapGeneration += 1
         if detachFromFile { currentItem?.audioMix = nil }
         audioMixRequestedForGeneration = nil
-        clearSmartSpeed()
-    }
-
-    private func clearSmartSpeed() {
-        isSmartSpeedBoosted = false
-        smartSpeedStats.cancelRateChange()
-        smartSpeedSchedule.clear()
-        stopWatchingSmartSpeed()
         audioEffects.requestReset()
-    }
-
-    private func resetSmartSpeedToBaseRate() {
-        let wasBoosted = isSmartSpeedBoosted
-        clearSmartSpeed()
-        if let rate = SmartSpeedRatePolicy.rateOnReset(
-            wasBoosted: wasBoosted,
-            isTold: isTold,
-            currentRate: player.rate,
-            baseSpeed: baseSpeed,
-            isInterrupted: isInterrupted()
-        ) {
-            player.rate = rate
-        }
-    }
-
-    private func smartSpeedChanged(_ transition: SmartSpeedTransition) {
-        guard transition.generation == tapGeneration, let currentItem, player.currentItem === currentItem else {
-            return
-        }
-        smartSpeedSchedule.unboostLeadSeconds = SmartSpeedController.unboostLeadSeconds(baseSpeed: baseSpeed)
-        smartSpeedSchedule.add(transition)
-        applyDueSmartSpeed()
-    }
-
-    private func applyDueSmartSpeed(reached: Double = -.infinity) {
-        stopWatchingSmartSpeed()
-        let seconds = currentTime
-        guard !seconds.isNaN else { return }
-        if let transition = smartSpeedSchedule.takeDue(at: max(seconds, reached)) {
-            applySmartSpeed(transition)
-        }
-        guard let next = smartSpeedSchedule.nextDueTime else { return }
-        if next <= currentTime {
-            applyDueSmartSpeed(reached: next)
-            return
-        }
-        let watched: AVPlayer = player
-        let time = NSValue(time: CMTime(seconds: next, preferredTimescale: 1000))
-        let token = watched.addBoundaryTimeObserver(forTimes: [time], queue: .main) { [weak self] in
-            MainActor.assumeIsolated { self?.applyDueSmartSpeed(reached: next) }
-        }
-        smartSpeedWatch = (watched, token)
-    }
-
-    private func stopWatchingSmartSpeed() {
-        guard let smartSpeedWatch else { return }
-        smartSpeedWatch.player.removeTimeObserver(smartSpeedWatch.token)
-        self.smartSpeedWatch = nil
-    }
-
-    private func applySmartSpeed(_ transition: SmartSpeedTransition) {
-        let hasCurrentItem = currentItem != nil && player.currentItem === currentItem
-        let seconds = currentTime
-        // A stored copy is all there.
-        let bufferedSeconds = currentSource?.isCopy == true
-            ? Double.infinity
-            : currentItem.map { self.buffered($0) } ?? 0
-        let playbackStatus: PlaybackStatus = isTold
-            ? (player.timeControlStatus == .playing ? .playing : .waiting)
-            : .paused
-        let context = SmartSpeedRatePolicy.Context(
-            currentGeneration: tapGeneration,
-            hasCurrentItem: hasCurrentItem,
-            smartSpeedEnabled: audioEffects.smartSpeed,
-            isWanted: isTold,
-            isTold: isTold,
-            status: playbackStatus,
-            currentRate: player.rate,
-            baseSpeed: baseSpeed,
-            lookAheadSeconds: audioEffects.analysedThrough - seconds,
-            bufferedSeconds: bufferedSeconds,
-            isMoving: pendingSeeks > 0,
-            isInterrupted: isInterrupted()
-        )
-        let wasBoosted = isSmartSpeedBoosted
-        let decision = SmartSpeedRatePolicy.decide(transition: transition, context: context)
-        if let refusal = decision.refused {
-            smartSpeedStats.refused(refusal)
-        }
-        if let nextBoosted = decision.nextBoosted {
-            isSmartSpeedBoosted = nextBoosted
-        }
-        if let rate = decision.rateToApply {
-            let now = Date()
-            smartSpeedStats.rateChanged(at: now, playhead: seconds, rate: Double(rate), isBoost: transition.isBoosted)
-            smartSpeedRateChangedAt = now
-            if decision.playsImmediately {
-                player.playImmediately(atRate: rate)
-            } else {
-                player.rate = rate
-            }
-            if transition.isBoosted { smartSpeedStats.boosted() }
-        }
-        if !transition.isBoosted, wasBoosted, let mediaTime = transition.mediaTime {
-            smartSpeedStats.left(lateBy: seconds - mediaTime)
-        }
-    }
-
-    private func checkSmartSpeed(at seconds: Double) {
-        smartSpeedStats.played(at: Date(), playhead: seconds)
-        let ahead = audioEffects.analysedThrough - seconds
-        if audioEffects.smartSpeed { smartSpeedStats.sampled(lookAhead: ahead) }
-        if isSmartSpeedBoosted, !(ahead >= 0) {
-            smartSpeedStats.watchdogEnded()
-            resetSmartSpeedToBaseRate()
-            return
-        }
-        if let next = smartSpeedSchedule.nextDueTime, next <= seconds {
-            applyDueSmartSpeed()
-        }
     }
 
     private func audioTapPrepareFailed(_ failure: AudioProcessingTap.PrepareFailure, isCopy: Bool) {
@@ -703,7 +514,7 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
         guard generation == tapGeneration, file === currentItem else { return }
         switch result {
         case .success(let mix):
-            guard audioEffects.hasAnyEffect else {
+            guard audioEffects.voiceBoost else {
                 audioMixRequestedForGeneration = nil
                 return
             }

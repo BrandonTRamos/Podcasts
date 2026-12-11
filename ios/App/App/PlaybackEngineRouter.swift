@@ -106,11 +106,14 @@ final class DualEngineCoordinator {
     /// Tracks whether playback is currently intended across handoffs and fallbacks (never starts while paused).
     private(set) var isPlaybackIntended: Bool = false
     private var lastLoadPosition: Double = 0
+    private var stretchStats = SmartSpeedStats()
 
     /// Lifecycle callbacks forwarded from the active engine (with stale-generation filtering).
     var callbacks = PlaybackEngineCallbacks()
     /// Called whenever a live Smart Speed toggle or automatic fallback switches engines mid-episode.
     var onEngineSwitched: (@MainActor (_ handoff: PlaybackEngineHandoff, _ at: Date) -> Void)?
+    /// Called once per load (or live engine switch) with strictly sanitized engine selection details.
+    var onEngineSelected: (@MainActor (_ details: LogDetails, _ at: Date) -> Void)?
     /// Called once per load when an unsupported format or HLS stream falls back to the standard engine.
     /// Details contain strictly sanitized `StaticString`/`LogValue` entries with zero URLs.
     var onFallbackLogged: (@MainActor (_ details: LogDetails, _ at: Date) -> Void)?
@@ -146,6 +149,17 @@ final class DualEngineCoordinator {
     var isRateNonZero: Bool { activeEngine.isRateNonZero }
     var chapterAsset: AVAsset? { activeEngine.chapterAsset }
     var loadedURL: URL? { activeEngine.loadedURL }
+
+    /// Formats strictly sanitized playback log details for engine selection (never contains URLs).
+    static func selectionLogDetails(
+        engine: PlaybackEngineKind,
+        source: PlaybackEngineSource
+    ) -> LogDetails {
+        [
+            "engine": .word(engine.logWord),
+            "from": .word(source.fromWord)
+        ]
+    }
 
     /// Formats strictly sanitized playback log details for an engine fallback (never contains URLs).
     static func fallbackLogDetails(
@@ -190,7 +204,10 @@ final class DualEngineCoordinator {
             fallbackLockedForLoad = true
         }
         if let reason = decision.fallbackReason {
+            stretchStats.recordFallback()
             onFallbackLogged?(Self.fallbackLogDetails(reason: reason, source: source), date)
+        } else if resetFallback || outgoingKind != chosenKind {
+            onEngineSelected?(Self.selectionLogDetails(engine: chosenKind, source: source), date)
         }
         activeKind = chosenKind
         activeSource = source
@@ -250,6 +267,7 @@ final class DualEngineCoordinator {
             fallbackLockedForLoad = true
         }
         if let reason = decision.fallbackReason {
+            stretchStats.recordFallback()
             onFallbackLogged?(Self.fallbackLogDetails(reason: reason, source: source), date)
         }
         let targetKind = resolveTargetKind(for: decision.engine)
@@ -262,7 +280,10 @@ final class DualEngineCoordinator {
         let outgoingKind = activeKind
         let outgoingEngine = activeEngine
         if let summary = outgoingEngine.takeStretchSummary(at: date) {
-            callbacks.onStretchSummary?(summary, date)
+            stretchStats.merge(summary)
+        }
+        if let combined = stretchStats.takeSummary(defaultEngine: outgoingKind) {
+            callbacks.onStretchSummary?(combined, date)
         }
         outgoingEngine.pause()
         outgoingEngine.unload()
@@ -274,6 +295,7 @@ final class DualEngineCoordinator {
         incoming.setBaseSpeed(baseSpeed)
         incoming.setAudioEffects(newEffects)
         incoming.load(source: source, at: exactPosition, generation: currentGeneration)
+        onEngineSelected?(Self.selectionLogDetails(engine: targetKind, source: source), date)
         let handoff = PlaybackEngineHandoff(
             from: outgoingKind,
             to: targetKind,
@@ -328,7 +350,10 @@ final class DualEngineCoordinator {
     }
 
     func takeStretchSummary(at date: Date) -> PlaybackEngineStretchSummary? {
-        activeEngine.takeStretchSummary(at: date)
+        if let summary = activeEngine.takeStretchSummary(at: date) {
+            stretchStats.merge(summary)
+        }
+        return stretchStats.takeSummary(defaultEngine: activeKind)
     }
 
     func prefetchNext(source: PlaybackEngineSource, at position: Double, token: Int) -> Bool {
@@ -365,7 +390,10 @@ final class DualEngineCoordinator {
         }
         fallbackLockedForLoad = decision.locksFallback
         if let reason = decision.fallbackReason {
+            stretchStats.recordFallback()
             onFallbackLogged?(Self.fallbackLogDetails(reason: reason, source: source), date)
+        } else {
+            onEngineSelected?(Self.selectionLogDetails(engine: targetKind, source: source), date)
         }
         currentGeneration = nextGeneration
         activeSource = source
@@ -472,8 +500,9 @@ final class DualEngineCoordinator {
         let shouldResume = playbackIntentProvider?() ?? isPlaybackIntended
         onFallbackLogged?(Self.fallbackLogDetails(reason: reason, source: source), date)
         if let summary = customEngine?.takeStretchSummary(at: date) {
-            callbacks.onStretchSummary?(summary, date)
+            stretchStats.merge(summary)
         }
+        stretchStats.recordFallback()
         customEngine?.pause()
         customEngine?.unload()
         activeKind = .standard

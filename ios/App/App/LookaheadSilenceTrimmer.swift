@@ -1,4 +1,3 @@
-import Accelerate
 import Foundation
 
 /// A contiguous block of trimmed non-interleaved 32-bit float PCM output emitted by `LookaheadSilenceTrimmer`,
@@ -533,21 +532,7 @@ final class LookaheadSilenceTrimmer {
     // MARK: - vDSP RMS & buffer compaction
 
     private func windowRmsDb(offset: Int, count: Int) -> Double {
-        guard count > 0, channelCount > 0 else { return -.infinity }
-        var sumOfSquares = 0.0
-        for ch in 0..<channelCount {
-            let rms: Float = analysisChannels[ch].withUnsafeBufferPointer { buffer in
-                guard let base = buffer.baseAddress else { return 0 }
-                var value: Float = 0
-                vDSP_rmsqv(base.advanced(by: offset), 1, &value, vDSP_Length(count))
-                return value
-            }
-            guard rms.isFinite else { return 0.0 }
-            sumOfSquares += Double(rms) * Double(rms)
-        }
-        let combined = sqrt(sumOfSquares / Double(channelCount))
-        guard combined > 0 else { return -.infinity }
-        return 20.0 * log10(combined)
+        SmartSpeedController.rmsDb(channels: analysisChannels, offset: offset, count: count)
     }
 
     private func compactAnalysisIfNeeded() {
