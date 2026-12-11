@@ -134,6 +134,14 @@
 		E2B820099C4B4D208F2B0029 /* RenderTimelineMapTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2B820099C4B4D208F2B0009 /* RenderTimelineMapTests.swift */; };
 		E2B8200A9C4B4D208F2B002A /* LocalFilePCMSourceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2B8200A9C4B4D208F2B000A /* LocalFilePCMSourceTests.swift */; };
 		E2B8200B9C4B4D208F2B002B /* SampleBufferPlaybackEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2B8200B9C4B4D208F2B000B /* SampleBufferPlaybackEngineTests.swift */; };
+		E3C930019C4B4D208F3C0011 /* HTTPByteTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3C930019C4B4D208F3C0001 /* HTTPByteTransport.swift */; };
+		E3C930019C4B4D208F3C0021 /* HTTPByteTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3C930019C4B4D208F3C0001 /* HTTPByteTransport.swift */; };
+		E3C930029C4B4D208F3C0012 /* ProgressiveHTTPByteSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3C930029C4B4D208F3C0002 /* ProgressiveHTTPByteSource.swift */; };
+		E3C930029C4B4D208F3C0022 /* ProgressiveHTTPByteSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3C930029C4B4D208F3C0002 /* ProgressiveHTTPByteSource.swift */; };
+		E3C930039C4B4D208F3C0013 /* StreamingPCMSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3C930039C4B4D208F3C0003 /* StreamingPCMSource.swift */; };
+		E3C930039C4B4D208F3C0023 /* StreamingPCMSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3C930039C4B4D208F3C0003 /* StreamingPCMSource.swift */; };
+		E3C930049C4B4D208F3C0024 /* ProgressiveHTTPByteSourceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3C930049C4B4D208F3C0004 /* ProgressiveHTTPByteSourceTests.swift */; };
+		E3C930059C4B4D208F3C0025 /* StreamingSmartSpeedPipelineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3C930059C4B4D208F3C0005 /* StreamingSmartSpeedPipelineTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -231,6 +239,11 @@
 		E2B820099C4B4D208F2B0009 /* RenderTimelineMapTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenderTimelineMapTests.swift; sourceTree = "<group>"; };
 		E2B8200A9C4B4D208F2B000A /* LocalFilePCMSourceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalFilePCMSourceTests.swift; sourceTree = "<group>"; };
 		E2B8200B9C4B4D208F2B000B /* SampleBufferPlaybackEngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleBufferPlaybackEngineTests.swift; sourceTree = "<group>"; };
+		E3C930019C4B4D208F3C0001 /* HTTPByteTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTTPByteTransport.swift; sourceTree = "<group>"; };
+		E3C930029C4B4D208F3C0002 /* ProgressiveHTTPByteSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProgressiveHTTPByteSource.swift; sourceTree = "<group>"; };
+		E3C930039C4B4D208F3C0003 /* StreamingPCMSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamingPCMSource.swift; sourceTree = "<group>"; };
+		E3C930049C4B4D208F3C0004 /* ProgressiveHTTPByteSourceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProgressiveHTTPByteSourceTests.swift; sourceTree = "<group>"; };
+		E3C930059C4B4D208F3C0005 /* StreamingSmartSpeedPipelineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamingSmartSpeedPipelineTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -325,6 +338,9 @@
 				E2B820049C4B4D208F2B0004 /* LocalFilePCMSource.swift */,
 				E2B820059C4B4D208F2B0005 /* SampleBufferSink.swift */,
 				E2B820069C4B4D208F2B0006 /* SampleBufferPlaybackEngine.swift */,
+				E3C930019C4B4D208F3C0001 /* HTTPByteTransport.swift */,
+				E3C930029C4B4D208F3C0002 /* ProgressiveHTTPByteSource.swift */,
+				E3C930039C4B4D208F3C0003 /* StreamingPCMSource.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -365,6 +381,8 @@
 				E2B820099C4B4D208F2B0009 /* RenderTimelineMapTests.swift */,
 				E2B8200A9C4B4D208F2B000A /* LocalFilePCMSourceTests.swift */,
 				E2B8200B9C4B4D208F2B000B /* SampleBufferPlaybackEngineTests.swift */,
+				E3C930049C4B4D208F3C0004 /* ProgressiveHTTPByteSourceTests.swift */,
+				E3C930059C4B4D208F3C0005 /* StreamingSmartSpeedPipelineTests.swift */,
 			);
 			path = AppTests;
 			sourceTree = "<group>";
@@ -517,6 +535,9 @@
 				E2B820049C4B4D208F2B0014 /* LocalFilePCMSource.swift in Sources */,
 				E2B820059C4B4D208F2B0015 /* SampleBufferSink.swift in Sources */,
 				E2B820069C4B4D208F2B0016 /* SampleBufferPlaybackEngine.swift in Sources */,
+				E3C930019C4B4D208F3C0011 /* HTTPByteTransport.swift in Sources */,
+				E3C930029C4B4D208F3C0012 /* ProgressiveHTTPByteSource.swift in Sources */,
+				E3C930039C4B4D208F3C0013 /* StreamingPCMSource.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -593,6 +614,11 @@
 				E2B820099C4B4D208F2B0029 /* RenderTimelineMapTests.swift in Sources */,
 				E2B8200A9C4B4D208F2B002A /* LocalFilePCMSourceTests.swift in Sources */,
 				E2B8200B9C4B4D208F2B002B /* SampleBufferPlaybackEngineTests.swift in Sources */,
+				E3C930019C4B4D208F3C0021 /* HTTPByteTransport.swift in Sources */,
+				E3C930029C4B4D208F3C0022 /* ProgressiveHTTPByteSource.swift in Sources */,
+				E3C930039C4B4D208F3C0023 /* StreamingPCMSource.swift in Sources */,
+				E3C930049C4B4D208F3C0024 /* ProgressiveHTTPByteSourceTests.swift in Sources */,
+				E3C930059C4B4D208F3C0025 /* StreamingSmartSpeedPipelineTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

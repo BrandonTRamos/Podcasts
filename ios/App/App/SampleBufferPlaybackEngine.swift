@@ -79,25 +79,27 @@ final class SampleBufferPlaybackEngine: PlaybackEngine {
     }
 
     deinit {
+        shared.cancelActiveSourceIO()
         let worker = self.worker
         decodeQueue.async {
             worker.tearDown()
         }
     }
 
-    /// Default source factory: local downloaded files use `LocalFilePCMSource`; remote streams fall back
-    /// cleanly until Ticket 03 plugs in `StreamingPCMSource`.
+    /// Default source factory: local downloaded files use `LocalFilePCMSource`; remote `https` streams
+    /// use `StreamingPCMSource` backed by `ProgressiveHTTPByteSource`.
     nonisolated static let defaultSourceFactory: PCMAudioSourceFactory = { source in
-        if source.isCopy {
+        if source.isCopy || source.url.isFileURL {
             return LocalFilePCMSource(url: source.url)
         }
-        return UnsupportedStreamPCMSource()
+        return StreamingPCMSource(url: source.url)
     }
 
     // MARK: - PlaybackEngine commands
 
     func load(source: PlaybackEngineSource, at position: Double, generation: Int) {
         let start = position.isFinite ? max(position, 0) : 0
+        shared.cancelActiveSourceIO()
         currentSource = source
         currentGeneration = generation
         hasLoadedMedia = true
@@ -157,6 +159,7 @@ final class SampleBufferPlaybackEngine: PlaybackEngine {
             return
         }
         let target = seconds.isFinite ? max(seconds, 0) : 0
+        shared.cancelActiveSourceSeekIO()
         let generation = currentGeneration
         let epoch = shared.beginEpoch(anchorMediaTime: target)
         let worker = self.worker
@@ -192,6 +195,7 @@ final class SampleBufferPlaybackEngine: PlaybackEngine {
     }
 
     func unload() {
+        shared.cancelActiveSourceIO()
         currentSource = nil
         currentGeneration += 1
         hasLoadedMedia = false
@@ -210,6 +214,7 @@ final class SampleBufferPlaybackEngine: PlaybackEngine {
     }
 
     func resetAfterMediaServicesReset() {
+        shared.cancelActiveSourceIO()
         currentSource = nil
         currentGeneration += 1
         hasLoadedMedia = false
@@ -321,6 +326,7 @@ private final class SharedState: @unchecked Sendable {
     private var timelineMap = RenderTimelineMap()
     private var anchorMediaTime: Double = 0
     private var _bufferedSeconds: Double?
+    private var activeSource: (any PCMAudioSource)?
 
     private var trimmedSeconds: Double = 0
     private var cuts: Int = 0
@@ -330,6 +336,22 @@ private final class SharedState: @unchecked Sendable {
 
     var bufferedSeconds: Double? {
         lock.withLock { _bufferedSeconds }
+    }
+
+    func setActiveSource(_ source: (any PCMAudioSource)?) {
+        lock.withLock {
+            activeSource = source
+        }
+    }
+
+    func cancelActiveSourceIO() {
+        let source = lock.withLock { activeSource }
+        source?.cancelPendingIO()
+    }
+
+    func cancelActiveSourceSeekIO() {
+        let source = lock.withLock { activeSource }
+        source?.cancelPendingSeekIO()
     }
 
     func currentEpoch() -> UInt64 {
@@ -561,6 +583,7 @@ private final class DecodeWorker: @unchecked Sendable {
 
         let newSource = sourceFactory(engineSource)
         self.source = newSource
+        shared.setActiveSource(newSource)
         attachSourceCallbacks(to: newSource, generation: generation)
 
         switch newSource.open(at: position) {
@@ -762,30 +785,48 @@ private final class DecodeWorker: @unchecked Sendable {
 
     private func attachSourceCallbacks(to audioSource: any PCMAudioSource, generation: Int) {
         audioSource.onDataAvailable = { [weak self] in
-            guard let self, self.activeGeneration == generation else { return }
-            self.handleSourceDataAvailable(generation: generation)
+            guard let self else { return }
+            self.queue.async { [weak self] in
+                guard let self, self.activeGeneration == generation else { return }
+                self.handleSourceDataAvailable(generation: generation)
+            }
         }
         audioSource.onDurationUpdated = { [weak self] duration in
-            guard let self, self.activeGeneration == generation, duration.isFinite, duration > 0 else { return }
-            self.onDurationChanged?(generation, duration)
+            guard let self else { return }
+            self.queue.async { [weak self] in
+                guard let self, self.activeGeneration == generation, duration.isFinite, duration > 0 else { return }
+                self.onDurationChanged?(generation, duration)
+            }
         }
         audioSource.onNetworkError = { [weak self] failure in
-            guard let self, self.activeGeneration == generation else { return }
-            self.onNetworkError?(generation, failure, Date())
+            guard let self else { return }
+            self.queue.async { [weak self] in
+                guard let self, self.activeGeneration == generation else { return }
+                self.onNetworkError?(generation, failure, Date())
+            }
         }
     }
 
     private func handleSourceDataAvailable(generation: Int) {
         guard generation == activeGeneration, let source else { return }
         if !isSourceReady {
-            if source.isReady, let format = source.format {
+            switch source.pollOpen(requestedStartSeconds: pendingStartSeconds) {
+            case .ready(let format, let duration, let actualStart):
                 completeSourceReady(
                     format: format,
-                    duration: source.duration,
-                    actualStartSeconds: pendingStartSeconds,
+                    duration: duration,
+                    actualStartSeconds: actualStart,
                     generation: generation,
                     epoch: activeEpoch
                 )
+            case .pending:
+                break
+            case .fallback(let reason):
+                stopPlaybackAndFlush(clearSource: true)
+                onFallbackToStandard?(generation, reason, Date())
+            case .failure(let error):
+                stopPlaybackAndFlush(clearSource: true)
+                onFailed?(generation, error, Date())
             }
             return
         }
@@ -797,10 +838,15 @@ private final class DecodeWorker: @unchecked Sendable {
             pumpBuffers(generation: generation, epoch: activeEpoch)
         }
         if wasWaiting, isPlayingWanted, !isSynchronizerPlaying, !isWaitingForSource, !hasEmittedEOF {
-            isSynchronizerPlaying = true
-            sink.setRate(baseSpeed, time: .invalid)
-            armRefillTimerIfNeeded(generation: generation, epoch: activeEpoch)
-            onStatusChanged?(generation, .playing, false, false, Date())
+            if eofPendingOnPlay {
+                eofPendingOnPlay = false
+                emitEOF(generation: generation, epoch: activeEpoch, finalRenderEnd: CMTime(value: nextRenderFrame, timescale: renderTimescale))
+            } else if nextRenderFrame > 0 {
+                isSynchronizerPlaying = true
+                sink.setRate(baseSpeed, time: .invalid)
+                armRefillTimerIfNeeded(generation: generation, epoch: activeEpoch)
+                onStatusChanged?(generation, .playing, false, false, Date())
+            }
         }
     }
 
@@ -848,6 +894,8 @@ private final class DecodeWorker: @unchecked Sendable {
                 sink.setRate(baseSpeed, time: zero)
                 armRefillTimerIfNeeded(generation: generation, epoch: epoch)
                 onStatusChanged?(generation, .playing, false, false, Date())
+            } else if isWaitingForSource && !isSynchronizerPlaying {
+                onStatusChanged?(generation, .waiting, true, false, Date())
             }
         }
     }
@@ -1143,9 +1191,23 @@ private final class DecodeWorker: @unchecked Sendable {
         shared.setBufferedSeconds(source?.bufferedSeconds(from: mediaSeconds))
         shared.pruneTimeline(beforeRenderTime: renderSeconds, epoch: activeEpoch)
         onPeriodicPosition?(activeGeneration, mediaSeconds)
-        if !reachedSourceEOF && !isWaitingForSource {
-            pumpBuffers(generation: activeGeneration, epoch: activeEpoch)
+        if !reachedSourceEOF {
+            if isWaitingForSource {
+                checkUnderrunWhileWaiting(generation: activeGeneration)
+            } else {
+                pumpBuffers(generation: activeGeneration, epoch: activeEpoch)
+            }
         }
+    }
+
+    private func checkUnderrunWhileWaiting(generation: Int) {
+        guard isWaitingForSource, isSynchronizerPlaying, enqueuedAheadSeconds() <= 0.05 else { return }
+        shared.recordUnderrun()
+        isSynchronizerPlaying = false
+        sink.setRate(0, time: .invalid)
+        let now = Date()
+        onStatusChanged?(generation, .waiting, true, false, now)
+        onStalled?(generation, now)
     }
 
     private func scheduleEOFObserver(generation: Int, epoch: UInt64) {
@@ -1209,8 +1271,12 @@ private final class DecodeWorker: @unchecked Sendable {
             guard let self, self.activeGeneration == generation, self.activeEpoch == epoch, self.isSynchronizerPlaying else {
                 return
             }
-            if !self.reachedSourceEOF && !self.isWaitingForSource {
-                self.pumpBuffers(generation: generation, epoch: epoch)
+            if !self.reachedSourceEOF {
+                if self.isWaitingForSource {
+                    self.checkUnderrunWhileWaiting(generation: generation)
+                } else {
+                    self.pumpBuffers(generation: generation, epoch: epoch)
+                }
             }
         }
         timer.resume()
@@ -1239,6 +1305,7 @@ private final class DecodeWorker: @unchecked Sendable {
         trimmer?.reset()
         voiceBoost.reset()
         if clearSource {
+            shared.setActiveSource(nil)
             source?.onDataAvailable = nil
             source?.onDurationUpdated = nil
             source?.onNetworkError = nil
@@ -1285,21 +1352,4 @@ private final class DecodeWorker: @unchecked Sendable {
         scratchCapacityFrames = 0
         scratchChannelCount = 0
     }
-}
-
-/// Placeholder source used if a non-local stream reaches `SampleBufferPlaybackEngine` before Ticket 03 wires
-/// progressive HTTP streaming; immediately signals a clean fallback to the standard engine.
-private final class UnsupportedStreamPCMSource: PCMAudioSource {
-    var format: PCMFormat? { nil }
-    var duration: Double? { nil }
-    var isReady: Bool { false }
-    var onDataAvailable: (() -> Void)?
-    var onDurationUpdated: ((Double) -> Void)?
-    var onNetworkError: ((Failure) -> Void)?
-
-    func open(at seconds: Double) -> PCMSourceOpenResult { .fallback(.unsupportedFormat) }
-    func seek(to seconds: Double) -> PCMSourceSeekResult { .fallback(.unsupportedFormat) }
-    func read(maxFrames: Int) -> PCMSourceReadResult { .fallback(.unsupportedFormat) }
-    func bufferedSeconds(from mediaSeconds: Double) -> Double? { nil }
-    func close() {}
 }
