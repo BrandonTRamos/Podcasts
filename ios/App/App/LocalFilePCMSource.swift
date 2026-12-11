@@ -1,4 +1,5 @@
 import AudioToolbox
+import AVFoundation
 import CoreAudioTypes
 import Foundation
 

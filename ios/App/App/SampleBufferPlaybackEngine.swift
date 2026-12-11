@@ -14,9 +14,9 @@ import Foundation
 /// Compiles on both macOS (`AppTests`) and iOS (`App`) with zero `UIKit`, `Capacitor`, or `AVAudioSession` imports.
 @MainActor
 final class SampleBufferPlaybackEngine: PlaybackEngine {
-    static let defaultTargetBufferDepthSeconds: Double = 1.2
-    static let defaultPeriodicIntervalSeconds: Double = 0.5
-    static let readChunkFrames: Int = 4096
+    nonisolated static let defaultTargetBufferDepthSeconds: Double = 1.2
+    nonisolated static let defaultPeriodicIntervalSeconds: Double = 0.5
+    nonisolated static let readChunkFrames: Int = 4096
 
     let kind: PlaybackEngineKind = .sampleBuffer
     var callbacks = PlaybackEngineCallbacks()
@@ -87,7 +87,7 @@ final class SampleBufferPlaybackEngine: PlaybackEngine {
 
     /// Default source factory: local downloaded files use `LocalFilePCMSource`; remote streams fall back
     /// cleanly until Ticket 03 plugs in `StreamingPCMSource`.
-    static let defaultSourceFactory: PCMAudioSourceFactory = { source in
+    nonisolated static let defaultSourceFactory: PCMAudioSourceFactory = { source in
         if source.isCopy {
             return LocalFilePCMSource(url: source.url)
         }
