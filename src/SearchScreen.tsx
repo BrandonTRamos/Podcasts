@@ -118,7 +118,7 @@ export function SearchScreen({
       )}
       {found?.length === 0 && <p role="status">{words.empty}</p>}
       {found && found.length > 0 && (
-        <ul className="search-results tray" aria-label={words.results}>
+        <ul key={shown.number} className="search-results tray results-enter" aria-label={words.results}>
           {found.map((result) => (
             <SearchResult
               key={`${shown.number} ${result.feedUrl}`}

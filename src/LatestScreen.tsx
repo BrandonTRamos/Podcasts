@@ -3,8 +3,11 @@ import { type EpisodeActions, EpisodeRow } from './EpisodeRow'
 import { type LatestFilter, newEpisodeIds, newestFirst, passesFilter } from './episodes'
 import { StarIcon } from './Icons'
 import { type ListeningStore, useEpisodeStatesOfEach } from './listening'
+import { DirectionalView } from './Motion'
 import type { DataApi, Episode, Podcast } from './services'
 import type { LoadState } from './SignedInApp'
+
+const LATEST_FILTER_ORDER: readonly LatestFilter[] = ['all', 'unplayed', 'favorites', 'short']
 
 const emptyMessages: Record<Exclude<LatestFilter, 'all'>, string> = {
   unplayed: 'No unplayed episodes.',
@@ -83,26 +86,28 @@ export function LatestScreen({
     content = (
       <>
         {filters}
-        {shown.length === 0 && filter !== 'all' ? (
-          <p>{emptyMessages[filter]}</p>
-        ) : (
-          <ol className="episodes" aria-label="Latest episodes">
-            {shown.map((episode) => {
-              const podcast = podcastOf(episode.podcastId)
-              return (
-                <EpisodeRow
-                  key={episode.id}
-                  episode={episode}
-                  state={listening.get(episode.id)}
-                  isNew={fresh.has(episode.id)}
-                  podcastTitle={podcast?.title}
-                  artworkUrl={podcast?.artworkUrl ?? null}
-                  {...actions}
-                />
-              )
-            })}
-          </ol>
-        )}
+        <DirectionalView value={filter} order={LATEST_FILTER_ORDER}>
+          {shown.length === 0 && filter !== 'all' ? (
+            <p>{emptyMessages[filter]}</p>
+          ) : (
+            <ol className="episodes" aria-label="Latest episodes">
+              {shown.map((episode) => {
+                const podcast = podcastOf(episode.podcastId)
+                return (
+                  <EpisodeRow
+                    key={episode.id}
+                    episode={episode}
+                    state={listening.get(episode.id)}
+                    isNew={fresh.has(episode.id)}
+                    podcastTitle={podcast?.title}
+                    artworkUrl={podcast?.artworkUrl ?? null}
+                    {...actions}
+                  />
+                )
+              })}
+            </ol>
+          )}
+        </DirectionalView>
       </>
     )
   }

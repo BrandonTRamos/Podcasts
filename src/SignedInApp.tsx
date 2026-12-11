@@ -7,6 +7,7 @@ import { LatestScreen } from './LatestScreen'
 import { FAVORITES_SECTION, LibraryScreen, type LibraryView, type OpenSections } from './LibraryScreen'
 import { createListeningStore, resumePosition, useEpisodeStates } from './listening'
 import { readJson, writeJson } from './localCopy'
+import { type ScreenSnapshot, type ScreenTransition, screenTransition } from './motion'
 import { MiniPlayer, NowPlayingScreen } from './NowPlaying'
 import { useOnline } from './online'
 import { useOpmlImport } from './opmlImport'
@@ -509,6 +510,36 @@ export function SignedInApp({
 
   const showingNowPlaying = nowPlayingOpen && playerState.episode !== null
 
+  const screenKey = showingNowPlaying
+    ? 'now-playing'
+    : screen.name === 'podcast'
+      ? `podcast:${screen.podcastId}`
+      : screen.name === 'preview'
+        ? `preview:${screen.podcast.feedUrl}`
+        : screen.name === 'episode'
+          ? `episode:${screen.episode.id}`
+          : screen.name
+
+  const snapshot: ScreenSnapshot = {
+    nowPlayingOpen: showingNowPlaying,
+    screenName: screen.name,
+    tab,
+    fromNowPlaying: screen.name === 'episode' ? screen.fromNowPlaying : undefined,
+  }
+  const [nav, setNav] = useState<{ key: string; snapshot: ScreenSnapshot; transition: ScreenTransition }>({
+    key: screenKey,
+    snapshot,
+    transition: 'none',
+  })
+  if (screenKey !== nav.key) {
+    setNav({
+      key: screenKey,
+      snapshot,
+      transition: screenTransition(nav.snapshot, snapshot),
+    })
+  }
+  const returningFromNowPlaying = nav.transition === 'sheet-down'
+
   let content
   if (nowPlayingOpen && playerState.episode) {
     const loadedEpisode = playerState.episode
@@ -664,7 +695,15 @@ export function SignedInApp({
   }
 
   return (
-    <div className={showingNowPlaying ? undefined : playerState.episode ? 'with-tab-bar with-mini-player' : 'with-tab-bar'}>
+    <div
+      className={
+        showingNowPlaying
+          ? 'app-shell'
+          : playerState.episode
+            ? 'app-shell with-tab-bar with-mini-player'
+            : 'app-shell with-tab-bar'
+      }
+    >
       <PullToRefresh enabled={!showingNowPlaying && PULL_TO_REFRESH.has(screen.name)} onRefresh={refreshAll}>
         {!online && (
           <p className="connection-notice" role="status">
@@ -679,14 +718,20 @@ export function SignedInApp({
             </button>
           </section>
         )}
-        {content}
+        <div key={screenKey} className="screen-stage" data-transition={nav.transition}>
+          {content}
+        </div>
       </PullToRefresh>
       {/* At the top and foot of every screen but now playing, which has the full controls and a way out of its own. */}
       {!showingNowPlaying && (
-        <SettingsPill current={screen.name === 'settings'} onOpen={() => setScreen({ name: 'settings' })} />
+        <SettingsPill
+          current={screen.name === 'settings'}
+          returning={returningFromNowPlaying}
+          onOpen={() => setScreen({ name: 'settings' })}
+        />
       )}
       {!showingNowPlaying && (
-        <div className="bottom-bars">
+        <div className="bottom-bars" data-returning={returningFromNowPlaying || undefined}>
           {playerState.episode && <MiniPlayer state={playerState} player={player} onOpen={() => setNowPlayingOpen(true)} />}
           <TabBar current={tab} onSelect={(name) => setScreen(tabScreens[name])} />
         </div>

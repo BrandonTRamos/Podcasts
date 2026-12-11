@@ -1,14 +1,23 @@
 import { useState } from 'react'
 import { SettingsIcon } from './Icons'
+import { useSlidingPill } from './motion'
 import type { PlaybackLog } from './services'
 import { type Theme, THEMES } from './theme'
 
 const themeLabels: Record<Theme, string> = { system: 'System', light: 'Light', dark: 'Dark' }
 
 /** Floats at the top of every screen but now playing, as the tabs do at the foot, and leads to settings in one tap. */
-export function SettingsPill({ current, onOpen }: { current: boolean; onOpen: () => void }) {
+export function SettingsPill({
+  current,
+  returning = false,
+  onOpen,
+}: {
+  current: boolean
+  returning?: boolean
+  onOpen: () => void
+}) {
   return (
-    <div className="top-bars">
+    <div className="top-bars" data-returning={returning || undefined}>
       <button type="button" className="settings-pill" aria-current={current ? 'page' : undefined} onClick={onOpen}>
         <SettingsIcon size={18} />
         Settings
@@ -27,6 +36,7 @@ export function SettingsScreen({
   onChooseTheme: (theme: Theme) => void
   playbackLog: PlaybackLog
 }) {
+  const segmented = useSlidingPill<HTMLFieldSetElement>('label:has(:checked)', theme)
   return (
     <main className="settings">
       <div className="tray">
@@ -34,8 +44,9 @@ export function SettingsScreen({
       </div>
       <section className="tray" aria-labelledby="settings-appearance">
         <h2 id="settings-appearance">Appearance</h2>
-        <fieldset className="segmented">
+        <fieldset ref={segmented} className="segmented">
           <legend className="visually-hidden">Theme</legend>
+          <span className="segmented-pill" aria-hidden="true" />
           {THEMES.map((each) => (
             <label key={each}>
               <input

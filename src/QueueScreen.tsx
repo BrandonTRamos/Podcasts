@@ -1,8 +1,10 @@
+import { useLayoutEffect, useRef } from 'react'
 import { DownloadedBadge } from './DownloadControl'
 import { ShowNotesButton, UnavailableOffline } from './EpisodeRow'
 import { formatDuration } from './format'
 import { ArrowDownIcon, ArrowUpIcon } from './Icons'
 import type { ListeningStatus } from './listening'
+import { animates } from './motion'
 import type { Episode } from './services'
 
 /** The episodes lined up to play after the current one, in order, for reordering and removing. */
@@ -31,6 +33,46 @@ export function QueueScreen({
   /** Whether the episode can't play now: the device is offline and it is not downloaded. */
   unavailable: (episodeId: string) => boolean
 }) {
+  const listRef = useRef<HTMLOListElement>(null)
+  const positionsBefore = useRef<Map<string, number> | null>(null)
+
+  function snapshotPositions() {
+    const list = listRef.current
+    if (!list || !animates()) return
+    const map = new Map<string, number>()
+    for (const item of Array.from(list.querySelectorAll<HTMLLIElement>('li[data-queue-id]'))) {
+      map.set(item.dataset.queueId!, item.getBoundingClientRect().top)
+    }
+    positionsBefore.current = map
+  }
+
+  useLayoutEffect(() => {
+    const before = positionsBefore.current
+    positionsBefore.current = null
+    const list = listRef.current
+    if (!before || !list || !animates()) return
+    for (const item of Array.from(list.querySelectorAll<HTMLLIElement>('li[data-queue-id]'))) {
+      const prevTop = before.get(item.dataset.queueId!)
+      if (prevTop === undefined) continue
+      const delta = prevTop - item.getBoundingClientRect().top
+      if (Math.abs(delta) < 0.5) continue
+      item.animate([{ transform: `translateY(${delta}px)` }, { transform: 'none' }], {
+        duration: 220,
+        easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)',
+      })
+    }
+  }, [queue])
+
+  function moveEpisode(episodeId: string, index: number) {
+    snapshotPositions()
+    onMove(episodeId, index)
+  }
+
+  function removeEpisode(episodeId: string) {
+    snapshotPositions()
+    onRemove(episodeId)
+  }
+
   return (
     <main className="queue">
       <div className="tray">
@@ -39,11 +81,11 @@ export function QueueScreen({
         {queue.length === 0 ? (
           status === 'loading' ? <p>Loading…</p> : <p>Nothing queued.</p>
         ) : (
-          <ol className="queued" aria-label="Queued episodes">
+          <ol ref={listRef} className="queued" aria-label="Queued episodes">
             {queue.map((episode, index) => {
               const podcastTitle = podcastTitleOf(episode.podcastId)
               return (
-                <li key={episode.id}>
+                <li key={episode.id} data-queue-id={episode.id}>
                   <div className="queued-episode">
                     <h2>
                       <button type="button" className="plain" onClick={() => onPlay(episode)} disabled={unavailable(episode.id)}>
@@ -65,7 +107,7 @@ export function QueueScreen({
                     <button
                       type="button"
                       className="icon-button"
-                      onClick={() => onMove(episode.id, index - 1)}
+                      onClick={() => moveEpisode(episode.id, index - 1)}
                       disabled={index === 0}
                       aria-label="Move up"
                     >
@@ -74,13 +116,13 @@ export function QueueScreen({
                     <button
                       type="button"
                       className="icon-button"
-                      onClick={() => onMove(episode.id, index + 1)}
+                      onClick={() => moveEpisode(episode.id, index + 1)}
                       disabled={index === queue.length - 1}
                       aria-label="Move down"
                     >
                       <ArrowDownIcon />
                     </button>
-                    <button type="button" onClick={() => onRemove(episode.id)}>
+                    <button type="button" onClick={() => removeEpisode(episode.id)}>
                       Remove
                     </button>
                   </div>
