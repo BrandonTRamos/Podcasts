@@ -414,7 +414,7 @@ final class AVSampleBufferSink: SampleBufferSink {
 
     private func observeRenderer(_ audio: AVSampleBufferAudioRenderer) {
         let observer = NotificationCenter.default.addObserver(
-            forName: AVSampleBufferAudioRenderer.wasFlushedAutomaticallyNotification,
+            forName: .AVSampleBufferAudioRendererWasFlushedAutomatically,
             object: audio,
             queue: nil
         ) { [weak self] notification in
