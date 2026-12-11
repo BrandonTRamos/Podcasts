@@ -2,41 +2,40 @@ import AVFoundation
 import Network
 import UIKit
 
-/// Plays one episode at a time, streamed or stored on the phone, with Apple's
-/// queue player, and writes what happens in the playback log. It never waits for
-/// JavaScript: what must happen while the phone is locked happens here. So it
-/// stores the listener's place too, and each episode as it finishes or is
-/// taken from the queue, for JavaScript to take when it next runs.
+/// Plays one episode at a time, streamed or stored on the phone, through a
+/// `DualEngineCoordinator` (Apple's `AVQueuePlayer` by default, or the custom
+/// sample-buffer PCM engine when Smart Speed is on and supported), and writes
+/// what happens in the playback log. It never waits for JavaScript: what must
+/// happen while the phone is locked happens here. So it stores the listener's
+/// place too, and each episode as it finishes or is taken from the queue, for
+/// JavaScript to take when it next runs.
 ///
 /// It holds the upcoming queue, as JavaScript last gave it. When an episode
-/// ends, this moves on to the next one itself. Apple's player never does: it
-/// pauses at each end. By itself, it would drop a file that failed and play
-/// the one after it, start one with no check of where the sound goes, and
-/// change its file at a time of its own, when its position is no longer the
-/// old one's. So it changes its file only here, once it is stopped and the
-/// place of the episode left is settled. `startIfAble` starts the next one
-/// only once its file is where it is to start. The next file is fetched
-/// ahead, to be quicker to start. With nothing queued, an episode stays
-/// loaded at its end.
+/// ends, this moves on to the next one itself. Single-item audio transport sits
+/// behind `PlaybackEngine` (`AVQueuePlaybackEngine` for the standard path);
+/// `QueuePlayer` changes its episode only once playback is stopped and the
+/// place of the episode left is settled. `startIfAble` starts the next one only
+/// once its media is where it is to start. On the standard engine, the next
+/// file is fetched ahead to be quicker to start. With nothing queued, an
+/// episode stays loaded at its end.
 ///
 /// What can be told without Apple's audio classes is decided elsewhere, where
 /// it is unit tested: which episode is next, and what follows an end
-/// (`UpcomingQueue`), where the episode is (`Place`), and what to do when its
-/// file fails (`Recovery`, `Failure`), whether to carry on after something
-/// else has stopped it (`Interruptions`), which changes are worth a line in
-/// the log (`PlaybackEvents`), and how Voice Boost and Smart Speed shape audio
-/// and modulate playback rate (`VoiceBoostProcessor`, `SmartSpeedController`,
-/// `SmartSpeedSchedule`, `SmartSpeedRatePolicy`).
+/// (`UpcomingQueue`), where the episode is (`Place`), what to do when its file
+/// fails (`Recovery`, `Failure`), whether to carry on after something else has
+/// stopped it (`Interruptions`), which changes are worth a line in the log
+/// (`PlaybackEvents`), which playback engine runs and how live toggles or
+/// fallbacks hand off (`DualEngineRoutingPolicy`, `DualEngineCoordinator`), and
+/// how Voice Boost and Smart Speed shape audio (`VoiceBoostProcessor`,
+/// `SmartSpeedController`, `SmartSpeedSchedule`, `SmartSpeedRatePolicy`).
 ///
 /// **Every pause that the listener or iOS makes goes through `halt`**, which
-/// leaves the episode not wanted. What this does to the player by itself
+/// leaves the episode not wanted. What this does to the engine by itself
 /// doesn't: as it changes its file, moves one that isn't ready, comes to an
-/// end, gives up on a file that fails, temporarily raises and restores
-/// `player.rate` during sustained silence for Smart Speed (without changing
-/// `speed`, `player.defaultRate`, or whether the episode is wanted), and if
-/// the player starts by itself.
+/// end, gives up on a file that fails, hands off between engines, or stops a
+/// player that started by itself.
 ///
-/// **Only `startIfAble` starts the player, and never for an episode that isn't
+/// **Only `startIfAble` starts playback, and never for an episode that isn't
 /// wanted.** `start` makes one wanted. It is called by `play`, as the listener
 /// asked, by `carryOn`, as iOS said to, and after an end, if `isToPlayOn` says
 /// that nothing known has stopped it. The one other way is a file that fails
@@ -68,8 +67,10 @@ final class QueuePlayer {
         /// Tells this load of it from any other, even of the same episode.
         let number: Int
         let since: Date
-        /// Its file, or nil while there is none: it has failed, and not been loaded afresh since.
-        var file: AVPlayerItem?
+        /// Whether an engine currently holds loaded media for this episode (false after failure before retry).
+        var hasMedia = false
+        /// Monotonic generation token from `DualEngineCoordinator` for the currently active engine load.
+        var loadGeneration = 0
         /// The file was moved to where the episode was to start before the player had it.
         var wasMovedAhead = false
         /// The file may start: it is where the episode is.
@@ -80,7 +81,7 @@ final class QueuePlayer {
         var hasBeenReady = false
         /// It has been asked to play and not to pause since, whether or not it can yet.
         var isWanted = false
-        /// The player has been told to play the file. If it stops after that, nobody here asked it to.
+        /// The engine has been told to play the file. If it stops after that, nobody here asked it to.
         var isTold = false
         var isAtEnd = false
         var hasFailed = false
@@ -98,24 +99,22 @@ final class QueuePlayer {
         var chapters: [EmbeddedChapter] = []
         /// The file whose chapters were last asked for. Each is read once, but again if that failed.
         var chaptersFrom: URL?
-        /// The `fileGeneration` for which an audio processing tap mix was last requested.
-        var audioMixRequestedForGeneration: Int?
     }
 
-    /// The next episode's file, which the player has after the loaded one's.
+    /// The next episode's file, prefetched by the active engine after the loaded one.
     private struct Ahead {
         let item: Item
         /// Which of the episode's files it is.
         let source: EpisodeSource
-        let file: AVPlayerItem
+        /// Token matching the engine's prefetched item.
+        let token: Int
         /// Where the file was moved to, in seconds.
         let position: Double
-        let observations: [NSKeyValueObservation]
     }
 
     /// What was loaded before, in case it is only now heard that it had already ended.
     private struct Left {
-        weak var file: AVPlayerItem?
+        let generation: Int
         let item: Item
         let position: Double
         let place: Place
@@ -129,23 +128,25 @@ final class QueuePlayer {
     private static let tickSeconds = 10
     /// How often to store the place, in seconds: how much can be lost if the app is ended.
     private static let storeSeconds = 5
-    /// How often to look at the position while playing, in seconds of the episode.
-    private static let positionSeconds = 0.5
     /// The player can say that it has paused just before it says that its file has failed. A pause this short a
     /// time before a failure, in seconds, was part of it: the episode is still wanted.
     private static let pauseBeforeFailure: TimeInterval = 1
     /// A file moved ahead of time has to say that it is this close to where it is to start, in seconds. Otherwise it
     /// is moved again before it plays.
     private static let closeEnough = 0.5
-    /// A rate change the player reports this soon after one of Smart Speed's own, in seconds, is taken to be that one.
-    private static let smartSpeedRateWindow: TimeInterval = 0.5
 
     /// Called soon after the state changes, and as the position moves on, but never in the background: JavaScript
     /// is stopped there, and would be told of it all at once when the app comes back.
     var onChange: (@MainActor () -> Void)?
 
-    /// Made again if iOS restarts what plays audio.
-    private var player = AVQueuePlayer()
+    private lazy var standardEngine = AVQueuePlaybackEngine(
+        isInterrupted: { [weak self] in self?.interruptions.isWaiting == true }
+    )
+    private lazy var coordinator = DualEngineCoordinator(
+        standardEngine: standardEngine,
+        makeCustomEngine: { nil },
+        customEngineAvailability: { _ in .unavailable }
+    )
     private let log: PlaybackLog
     private let changes: StoredChanges
     private let downloads: Downloader
@@ -166,30 +167,7 @@ final class QueuePlayer {
     private var loaded: Loaded?
     /// How many episodes have been loaded, for each to have a number of its own.
     private var loads = 0
-    /// Monotonic token incremented whenever `loaded?.file` is assigned, replaced, or cleared, so async
-    /// `AVAudioMix` attachment and Smart Speed callbacks never apply stale results across episode switches,
-    /// download swaps, or retries.
-    private var fileGeneration = 0
-    private let audioEffects = AudioEffectsState()
-    /// Whether Smart Speed is currently boosting `player.rate` above the listener's base `speed`. Shared with the tap
-    /// as it changes, before any `player.rate` change: the tap takes it after a discontinuity.
-    private var isSmartSpeedBoosted = false {
-        didSet {
-            audioEffects.isPlayerBoosted = isSmartSpeedBoosted
-            smartSpeedStats.boosting(isSmartSpeedBoosted, at: Date())
-        }
-    }
-    /// What Smart Speed has done since its last line in the log (`recordSmartSpeed`).
-    private var smartSpeedStats = SmartSpeedStats()
-    /// When Smart Speed last changed the rate itself, and the reasons other than `setRateCalled` that the player has
-    /// given for one, each of which has had its line in the log (`observeRate`).
-    private var smartSpeedRateChangedAt: Date?
-    private var smartSpeedRateReasons: Set<String> = []
-    /// Smart Speed transitions reported by the tap, which runs ahead of the playhead, until the playhead reaches them.
-    private var smartSpeedSchedule = SmartSpeedSchedule()
-    /// Fires as the playhead reaches the next of them. Kept with the player that made it, which can be made again,
-    /// as only that one can remove it.
-    private var smartSpeedWatch: (player: AVPlayer, token: Any)?
+    private var nextAheadToken = 0
     private var queue = UpcomingQueue<Item>()
     /// How many finished and taken episodes have been stored since the app started, for JavaScript to tell that there
     /// is a new one.
@@ -204,10 +182,7 @@ final class QueuePlayer {
     private var skips = (back: 15.0, forward: 30.0)
     private var isOnline = true
     private var isInBackground = UIApplication.shared.applicationState == .background
-    private var lastStatus = AVPlayer.TimeControlStatus.paused
-    private var playerObservations: [NSKeyValueObservation] = []
-    private var fileObservations: [NSKeyValueObservation] = []
-    private var positionObserver: Any?
+    private var lastTransportStatus = PlaybackEngineTransportStatus.paused
     private var ticks: DispatchSourceTimer?
     private var storing: DispatchSourceTimer?
     /// Loads a failed file afresh when its wait runs out.
@@ -222,9 +197,7 @@ final class QueuePlayer {
         self.changes = changes
         self.downloads = downloads
         setUpSession()
-        observePlayer()
-        observeRate()
-        observeFiles()
+        observeCoordinator()
         observeApp()
         observeNetwork()
         startTicks()
@@ -261,10 +234,10 @@ final class QueuePlayer {
     }
 
     /// Puts this episode in place of the one loaded, paused, and with no file yet. The place of the one loaded is
-    /// stored first, while the player still has its file.
+    /// stored first, while the engine still has its file.
     private func replaceLoaded(with item: Item, at position: Double) {
         storePlace()
-        player.pause()
+        coordinator.pause()
         // Any wait is for that one's file.
         cancelRetry()
         stuck?.cancel()
@@ -276,17 +249,23 @@ final class QueuePlayer {
             record("replaced")
         }
         events.stopped()
-        recordSmartSpeed()
+        recordEngineSummary()
         let now = Date()
         left = nil
-        if let loaded, let file = loaded.file, !loaded.isAtEnd {
+        if let loaded, loaded.hasMedia, !loaded.isAtEnd {
             left = Left(
-                file: file, item: loaded.item, position: place, place: loaded.place, duration: loaded.duration, at: now
+                generation: loaded.loadGeneration,
+                item: loaded.item,
+                position: place,
+                place: loaded.place,
+                duration: loaded.duration,
+                at: now
             )
         }
         log.loaded(item.id, at: now)
         loads += 1
-        invalidateAudioMix()
+        coordinator.prepareForReplacement()
+        lastTransportStatus = .paused
         loaded = Loaded(
             item: item, number: loads, since: now, source: EpisodeSource(stream: item.url),
             place: Place(at: position.isFinite ? max(position, 0) : 0)
@@ -295,7 +274,7 @@ final class QueuePlayer {
 
     private func loadNewFile() {
         record("loading", ["from": storedCopy == nil ? "stream" : "stored"])
-        loadFile()
+        loadFile(resetFallback: true)
     }
 
     func play(by requester: StaticString) {
@@ -338,7 +317,7 @@ final class QueuePlayer {
             loaded?.recovery = Recovery()
         }
         if loaded?.isAtEnd == true { move(to: 0) }
-        if loaded?.file == nil || loaded?.file?.status == .failed { loadFile() }
+        if loaded?.hasMedia != true || coordinator.hasFailedLoad { loadFile(resetFallback: false) }
         // A stream that is playing is left to play on.
         if loaded?.isTold == false {
             changeToCopy()
@@ -361,14 +340,15 @@ final class QueuePlayer {
     /// started it again.
     private func halt(by what: StaticString, at: Date = Date()) {
         cancelRetry()
-        clearSmartSpeed()
         // Known to have been stopped, so a failure just after it is not one while it played.
         loaded?.pausedItself = nil
         // By the rate too, in case the player has started by itself.
-        if loaded?.isWanted == true || player.rate != 0 {
+        if loaded?.isWanted == true || coordinator.isRateNonZero {
             loaded?.stoppedBy = what
             loaded?.isWanted = false
             stopFile()
+        } else {
+            coordinator.pause()
         }
         storePlace()
         changed(at: at)
@@ -415,11 +395,7 @@ final class QueuePlayer {
     func setSpeed(_ wanted: Float) {
         guard wanted.isFinite else { return }
         speed = min(max(wanted, Self.speeds.lowerBound), Self.speeds.upperBound)
-        audioEffects.baseSpeed = speed
-        player.defaultRate = speed
-        clearSmartSpeed()
-        // Giving a paused player a rate would play it.
-        if loaded?.isTold == true, player.rate != 0 { player.rate = speed }
+        coordinator.setBaseSpeed(speed)
         changed()
     }
 
@@ -431,32 +407,21 @@ final class QueuePlayer {
     }
 
     func setAudioEffects(voiceBoost: Bool, smartSpeed: Bool) {
-        let wasSmartSpeed = audioEffects.smartSpeed
-        let changedFlags = audioEffects.voiceBoost != voiceBoost || wasSmartSpeed != smartSpeed
-        audioEffects.voiceBoost = voiceBoost
-        audioEffects.smartSpeed = smartSpeed
-        if changedFlags {
+        let previous = coordinator.effects
+        let next = PlaybackEngineEffects(voiceBoost: voiceBoost, smartSpeed: smartSpeed)
+        if previous != next {
             record("audio effects", ["voiceBoost": .flag(voiceBoost), "smartSpeed": .flag(smartSpeed)])
         }
-        if !smartSpeed && (wasSmartSpeed || isSmartSpeedBoosted) {
-            resetSmartSpeedToBaseRate()
-        }
-        if audioEffects.hasAnyEffect {
-            if let file = loaded?.file, file.status == .readyToPlay {
-                attachAudioMixIfNeeded(to: file)
-            }
-        } else {
-            resetSmartSpeedToBaseRate()
-            invalidateAudioMix(detachFromFile: true)
-        }
+        let exactPosition = position
+        let wasWanted = loaded?.isWanted == true
+        _ = coordinator.setAudioEffects(next, at: exactPosition, isWanted: wasWanted)
     }
 
     func seek(to seconds: Double) {
         guard loaded != nil, seconds.isFinite else { return }
         let place = max(seconds, 0)
-        let file = loaded?.file
         // Chosen in this file, it can be its end. Chosen before the file is ready, it can be past it.
-        let isInFile = file?.status == .readyToPlay && place <= (file?.duration.seconds ?? 0)
+        let isInFile = coordinator.isReady && (coordinator.duration.map { place <= $0 } ?? false)
         events.moved()
         move(to: place, fit: isInFile ? .known : .unknown)
         changed()
@@ -479,7 +444,7 @@ final class QueuePlayer {
         interruptions.forget()
         cancelRetry()
         removeFile()
-        recordSmartSpeed()
+        recordEngineSummary()
         loaded = nil
         // Nothing more is to be stored for it: what is stored may be about to be forgotten.
         left = nil
@@ -508,7 +473,7 @@ final class QueuePlayer {
         guard let loaded else { return .paused }
         if loaded.hasFailed { return .failed }
         guard loaded.isWanted else { return .paused }
-        return loaded.isTold && player.timeControlStatus == .playing ? .playing : .waiting
+        return loaded.isTold && coordinator.transportStatus == .playing ? .playing : .waiting
     }
 
     private var position: Double {
@@ -516,11 +481,11 @@ final class QueuePlayer {
         return loaded?.place.position(player: seconds) ?? 0
     }
 
-    /// Where the player says that the loaded episode's file is. Not a number if it has another file, or none, so that
-    /// another episode's position is never taken for this one's: `Place` then keeps to what it last had.
+    /// Where the active engine says that the loaded episode's file is. Not a number if it has another file, or none,
+    /// so that another episode's position is never taken for this one's: `Place` then keeps to what it last had.
     private var playerSeconds: Double {
-        guard let file = loaded?.file, player.currentItem === file else { return .nan }
-        return player.currentTime().seconds
+        guard loaded?.hasMedia == true else { return .nan }
+        return coordinator.currentTime
     }
 
     // MARK: - The queue
@@ -586,11 +551,11 @@ final class QueuePlayer {
         queue.left(item.id, at: 0)
     }
 
-    /// Has the player fetch the next episode's file as the loaded one nears its end. It doesn't change what plays.
+    /// Has the active engine fetch the next episode's file as the loaded one nears its end. It doesn't change what plays.
     private func fetchAhead() {
         // While it moves on, the next one has left the queue, but has yet to be loaded. Its file is still wanted.
         guard !isMovingOn else { return }
-        guard let loaded, let file = loaded.file, loaded.isTold, loaded.hasBeenReady, player.currentItem === file else {
+        guard let loaded, loaded.hasMedia, loaded.isTold, loaded.hasBeenReady, coordinator.hasLoadedMedia else {
             return
         }
         let next = queue.next(after: loaded.item.id)
@@ -599,31 +564,22 @@ final class QueuePlayer {
         guard ahead == nil, let entry = queue.ahead(
             of: loaded.item.id, position: position, length: loaded.duration, speed: Double(speed)
         ) else { return }
-        fetch(entry, from: EpisodeSource(stream: entry.item.url), after: file)
+        fetch(entry, from: EpisodeSource(stream: entry.item.url))
     }
 
-    private func fetch(_ entry: UpcomingQueue<Item>.Entry, from source: EpisodeSource, after file: AVPlayerItem) {
+    private func fetch(_ entry: UpcomingQueue<Item>.Entry, from source: EpisodeSource) {
         var source = source
         guard let url = source.choose(copy: storedCopy(of: entry.item)) else {
             // It fails when its turn comes, as any other does.
             queue.failedAhead(entry.item.id)
             return
         }
-        let new = makeFile(url)
-        guard player.canInsert(new, after: file) else { return }
         let start = entry.position.isFinite ? max(entry.position, 0) : 0
-        if start > 0 {
-            // Moved before the player has it, it starts from there, whether or not it is ready once it is the
-            // player's current file. With no completion handler, as it isn't ready (docs/iphone/listening-changes.md).
-            new.seek(
-                to: CMTime(seconds: start, preferredTimescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero,
-                completionHandler: nil
-            )
-        }
-        ahead = Ahead(
-            item: entry.item, source: source, file: new, position: start, observations: observe(new)
-        )
-        player.insert(new, after: file)
+        nextAheadToken += 1
+        let token = nextAheadToken
+        let engineSource = PlaybackEngineSource(url: url, isCopy: source.isCopy)
+        guard coordinator.prefetchNext(source: engineSource, at: start, token: token) else { return }
+        ahead = Ahead(item: entry.item, source: source, token: token, position: start)
         log.record("fetching ahead", about: .episode(entry.item.id), [
             "from": source.isCopy ? "stored" : "stream", "at": .seconds(start)
         ])
@@ -634,10 +590,9 @@ final class QueuePlayer {
     }
 
     private func removeFileAhead() {
-        guard let file = ahead?.file else { return }
+        guard ahead != nil else { return }
         ahead = nil
-        // Removing its current file would make it move on. It may have dropped this one already, if it failed.
-        if player.currentItem !== file, player.items().contains(file) { player.remove(file) }
+        coordinator.clearPrefetchedNext()
     }
 
     /// Makes the file fetched ahead the loaded episode's, if it is the one to play and hasn't failed. If not, it is to
@@ -645,48 +600,49 @@ final class QueuePlayer {
     private func takeFile(from fetched: Ahead?) -> Bool {
         // A stored copy can have come, or gone, since it was fetched.
         let copy = storedCopy
-        guard let fetched, ahead?.file === fetched.file, isSame(fetched.item, as: loaded?.item),
-              fetched.file.status != .failed, !fetched.source.shouldChange(to: copy),
+        guard let fetched, ahead?.token == fetched.token, isSame(fetched.item, as: loaded?.item),
+              let url = fetched.source.current, !fetched.source.shouldChange(to: copy),
               copy != nil || !fetched.source.isCopy else { return false }
-        player.advanceToNextItem()
-        guard player.currentItem === fetched.file else { return false }
+        let engineSource = PlaybackEngineSource(url: url, isCopy: fetched.source.isCopy)
+        let currentPosition = position
+        guard let promoted = coordinator.promotePrefetchedNext(
+            token: fetched.token,
+            source: engineSource,
+            at: currentPosition
+        ) else {
+            return false
+        }
         ahead = nil
-        fileObservations = fetched.observations
-        let isAtStart = position == 0 && fetched.position == 0
-        invalidateAudioMix()
+        let isAtStart = currentPosition == 0 && fetched.position == 0
         loaded?.source = fetched.source
-        loaded?.file = fetched.file
+        loaded?.hasMedia = true
+        loaded?.loadGeneration = promoted.generation
         loaded?.wasMovedAhead = true
         loaded?.isInPlace = isAtStart
+        lastTransportStatus = .paused
         // It may have been ready for some time.
-        if fetched.file.status == .readyToPlay { fileStatusChanged(fetched.file, at: Date()) }
+        if promoted.promoted.isReady, let info = promoted.promoted.readyInfo {
+            engineReady(generation: promoted.generation, info: info, at: Date())
+        }
         return true
     }
 
     /// The next episode's file failed before its turn. It hasn't been played, so it is neither finished nor passed
     /// over: its file is loaded afresh once it is its turn. It is fetched ahead again if its stream is still to be
     /// tried, or once the network is back.
-    private func fileAheadFailed(_ failed: Ahead, at: Date) {
+    private func fileAheadFailed(token: Int, error: Error?, at: Date) {
+        guard let failed = ahead, failed.token == token else { return }
         log.record("failed ahead", at: at, about: .episode(failed.item.id), [
-            "error": .failure(Failure(failed.file.error)), "online": .flag(isOnline)
+            "error": .failure(Failure(error)), "online": .flag(isOnline)
         ])
         removeFileAhead()
         var source = failed.source
-        if source.neverBecameReady(), let file = loaded?.file, player.currentItem === file,
+        if source.neverBecameReady(), loaded?.hasMedia == true, coordinator.hasLoadedMedia,
            let next = queue.next(after: loaded?.item.id), isSame(failed.item, as: next.item) {
-            fetch(next, from: source, after: file)
+            fetch(next, from: source)
         } else {
             queue.failedAhead(failed.item.id)
         }
-    }
-
-    /// Apple's player is said to drop a file that fails, and it could then play the one after it. That is a failure
-    /// of the loaded episode, and not its end.
-    private func currentFileChanged(at: Date) {
-        guard let ahead, player.currentItem === ahead.file, let file = loaded?.file else { return }
-        player.pause()
-        record("player moved on by itself, so paused", at: at)
-        fileFailed(file.error, at: at)
     }
 
     // MARK: - The file
@@ -705,15 +661,15 @@ final class QueuePlayer {
     @discardableResult
     private func changeToCopy() -> Bool {
         let copy = storedCopy
-        guard loaded?.file != nil, loaded?.source.shouldChange(to: copy) == true else { return false }
+        guard loaded?.hasMedia == true, loaded?.source.shouldChange(to: copy) == true else { return false }
         record("changing to the stored copy")
-        loadFile()
+        loadFile(resetFallback: true)
         return true
     }
 
     /// Loads the episode's file afresh, to start from where the episode is: its stored copy if it has one, and its
     /// stream otherwise.
-    private func loadFile() {
+    private func loadFile(resetFallback: Bool) {
         cancelRetry()
         removeFile()
         guard loaded != nil else { return }
@@ -723,108 +679,86 @@ final class QueuePlayer {
             fileFailed(URLError(.badURL), at: Date())
             return
         }
-        let file = makeFile(url)
+        let isCopy = loaded?.source.isCopy == true
+        let start = position
+        let result = coordinator.load(
+            source: PlaybackEngineSource(url: url, isCopy: isCopy),
+            at: start,
+            resetFallback: resetFallback
+        )
         // At the start, there is nowhere to move to first.
-        let isInPlace = position == 0
-        invalidateAudioMix()
-        loaded?.file = file
-        loaded?.isInPlace = isInPlace
-        fileObservations = observe(file)
-        player.insert(file, after: nil)
+        loaded?.hasMedia = true
+        loaded?.loadGeneration = result.generation
+        loaded?.isInPlace = start == 0
+        lastTransportStatus = .paused
     }
 
-    private func makeFile(_ url: URL) -> AVPlayerItem {
-        let file = AVPlayerItem(url: url)
-        // Keeps speech clear and at its own pitch, at any speed the app offers.
-        file.audioTimePitchAlgorithm = .timeDomain
-        return file
-    }
-
-    private func observe(_ file: AVPlayerItem) -> [NSKeyValueObservation] {
-        [
-            file.observe(\.status) { [weak self] file, _ in
-                let at = Date()
-                DispatchQueue.main.async { self?.fileStatusChanged(file, at: at) }
-            },
-            file.observe(\.duration) { [weak self] file, _ in
-                DispatchQueue.main.async { self?.durationChanged(file) }
-            }
-        ]
-    }
-
-    /// Stops the player and takes its files from it, keeping the place. Told of nothing more, they can't fail later.
+    /// Stops the active engine and releases its media, keeping the place. Told of nothing more, it can't fail later.
     private func removeFile() {
-        fileObservations = []
         ahead = nil
-        invalidateAudioMix(detachFromFile: true)
         loaded?.place.lostFile()
         loaded?.isTold = false
         loaded?.wasMovedAhead = false
         loaded?.isInPlace = false
-        loaded?.file = nil
-        player.pause()
-        player.removeAllItems()
+        loaded?.hasMedia = false
+        coordinator.unload()
+        lastTransportStatus = .paused
     }
 
-    /// Stops the player where it is, keeping the file.
+    /// Stops the active engine where it is, keeping the file.
     private func stopFile() {
-        clearSmartSpeed()
         // First, so that the player pausing is known to have been asked for.
         loaded?.isTold = false
-        player.pause()
+        coordinator.pause()
         let seconds = playerSeconds
         loaded?.place.stay(at: seconds)
     }
 
-    /// Starts the player if it is wanted, can start from the right place, and hasn't lost its output.
+    /// Starts the active engine if it is wanted, can start from the right place, and hasn't lost its output.
     private func startIfAble() {
-        guard let loaded, loaded.isWanted, loaded.file != nil, loaded.isInPlace, !loaded.place.isMoving,
+        guard let loaded, loaded.isWanted, loaded.hasMedia, loaded.isInPlace, !loaded.place.isMoving,
               !loaded.isTold else { return }
         // This can be some time after it was asked for, as when its file has failed and been loaded again.
         guard interruptions.mayStart(isOnPhone: session.isOnPhone) else {
             outputLost(at: Date())
             return
         }
-        clearSmartSpeed()
         self.loaded?.isTold = true
-        player.defaultRate = speed
-        player.play()
-        // Now, and not when told of it: the app may be suspended before then.
-        playerStatusChanged(at: Date())
+        coordinator.play(atRate: speed)
     }
 
     /// Moves the episode here. A file not ready for that is moved once it is: asking it to move before then, and to
     /// say when it has, may end the app (docs/iphone/native-audio.md).
     private func move(to seconds: Double, fit: Place.Fit = .unknown) {
         loaded?.isAtEnd = false
-        resetSmartSpeedToBaseRate()
         guard let move = loaded?.place.move(to: seconds, fit: fit) else { return }
-        guard let file = loaded?.file, file.status == .readyToPlay else {
+        guard loaded?.hasMedia == true, coordinator.isReady else {
             // Whatever it was about to play is not from here.
             if loaded?.isTold == true {
                 loaded?.isTold = false
-                player.pause()
+                coordinator.pause()
             }
             loaded?.isInPlace = false
             return
         }
-        file.seek(to: CMTime(seconds: seconds, preferredTimescale: 1000)) { [weak self] finished in
-            DispatchQueue.main.async { self?.moved(file, move, finished: finished) }
+        let generation = loaded?.loadGeneration
+        coordinator.seek(to: seconds) { [weak self] finished in
+            self?.moved(generation: generation, move, finished: finished)
         }
     }
 
     /// Moves a file that is ready to where the episode is, if it isn't there yet. A place from another file can be
     /// past this one's end. It is kept as it is until it is played: it is still the listener's place in the other,
     /// and moving it would be a listening change that nobody made.
-    private func putInPlace() {
-        guard let loaded, let file = loaded.file, file.status == .readyToPlay else { return }
+    private func putInPlace(isPositionedAtStart: Bool = false) {
+        guard let loaded, loaded.hasMedia, coordinator.isReady else { return }
         let place = position
         // One that this file is known to have is left alone, as its length can be a guess that is too short.
-        let fitting = loaded.place.fit == .known ? place : Place.fitting(place, length: file.duration.seconds)
+        let fitting = loaded.place.fit == .known ? place : Place.fitting(place, length: coordinator.duration ?? .nan)
         if fitting == place {
             guard !loaded.isInPlace else { return }
-            let isThere = abs(file.currentTime().seconds - place) <= Self.closeEnough
-            if loaded.wasMovedAhead, !loaded.place.isMoving, isThere {
+            let isThere = abs(coordinator.currentTime - place) <= Self.closeEnough
+            if (isPositionedAtStart || loaded.wasMovedAhead), !loaded.place.isMoving, isThere {
                 self.loaded?.isInPlace = true
                 startIfAble()
             } else {
@@ -839,50 +773,61 @@ final class QueuePlayer {
         }
     }
 
-    private func moved(_ file: AVPlayerItem, _ move: Int, finished: Bool) {
+    private func moved(generation: Int?, _ move: Int, finished: Bool) {
         // The file has been replaced, or another move is still to be made.
-        guard file === loaded?.file, loaded?.place.arrived(move) == true else { return }
+        guard generation == loaded?.loadGeneration, loaded?.place.arrived(move) == true else { return }
         record("moved", ["finished": .flag(finished)])
         loaded?.isInPlace = true
         startIfAble()
         changed()
     }
 
-    private func fileStatusChanged(_ file: AVPlayerItem, at: Date) {
-        if let ahead, file === ahead.file, file.status == .failed { fileAheadFailed(ahead, at: at) }
-        guard file === loaded?.file else { return }
-        switch file.status {
-        case .readyToPlay:
-            // One fetched ahead may have been ready already.
-            guard loaded?.hasBeenReady == false else { return }
-            loaded?.recovery.becameReady()
-            loaded?.hasBeenReady = true
-            // Without these, Apple promises only 1x to 2x.
-            record("ready", at: at, [
-                "above2x": .flag(file.canPlayFastForward), "below1x": .flag(file.canPlaySlowForward)
-            ])
-            durationChanged(file)
-            putInPlace()
-            readChapters(of: file)
-            attachAudioMixIfNeeded(to: file)
-            changed()
-        case .failed:
-            fileFailed(file.error, at: at)
-        default:
-            break
+    private func engineReady(generation: Int, info: PlaybackEngineReadyInfo, at: Date) {
+        guard generation == loaded?.loadGeneration, loaded?.hasBeenReady == false else { return }
+        loaded?.recovery.becameReady()
+        loaded?.hasBeenReady = true
+        // Without these, Apple promises only 1x to 2x.
+        record("ready", at: at, [
+            "above2x": .flag(info.canPlayFastForward), "below1x": .flag(info.canPlaySlowForward)
+        ])
+        if let duration = info.duration {
+            durationChanged(generation: generation, duration: duration)
         }
+        putInPlace(isPositionedAtStart: info.isPositionedAtStart)
+        readChapters()
+        changed()
+    }
+
+    /// Updates `loaded` transport tracking after a live Smart Speed toggle handoff or automatic engine fallback.
+    private func engineSwitched(_ handoff: PlaybackEngineHandoff, at: Date) {
+        guard loaded != nil else { return }
+        ahead = nil
+        loaded?.place.stay(at: handoff.position)
+        loaded?.place.lostFile()
+        loaded?.hasMedia = true
+        loaded?.loadGeneration = handoff.generation
+        loaded?.hasBeenReady = false
+        loaded?.isTold = false
+        loaded?.wasMovedAhead = false
+        loaded?.isInPlace = handoff.position == 0
+        loaded?.isWanted = handoff.resumePlayback
+        lastTransportStatus = .paused
+        if handoff.resumePlayback {
+            startIfAble()
+        }
+        changed(at: at)
     }
 
     /// Reads the chapters held in the loaded file, once it is ready, off the main queue: playback never waits for it.
     /// A stored copy is read too as it takes the stream's place, as it can differ (ADR 2). A file with none, or a read
     /// that fails, changes nothing. What arrives once another episode, or another of its files, is loaded is thrown
     /// away.
-    private func readChapters(of file: AVPlayerItem) {
-        guard let loaded, let url = (file.asset as? AVURLAsset)?.url, url != loaded.chaptersFrom else { return }
+    private func readChapters() {
+        guard let loaded, let url = coordinator.loadedURL, let asset = coordinator.chapterAsset,
+              url != loaded.chaptersFrom else { return }
         self.loaded?.chaptersFrom = url
         let number = loaded.number
         let from: LogValue = loaded.source.isCopy ? "stored" : "stream"
-        let asset = file.asset
         Task { [weak self] in
             let result: Result<[FoundChapter], Error>
             do {
@@ -912,236 +857,25 @@ final class QueuePlayer {
         }
     }
 
-    /// Attaches an `AVAudioMix` with an `MTAudioProcessingTap` off the main queue when any audio effect is active.
-    /// Leaves `audioMix` unset when all effects are off, and degrades silently to normal unprocessed playback if
-    /// the file's format does not support tap attachment (such as HLS).
-    private func attachAudioMixIfNeeded(to file: AVPlayerItem) {
-        guard audioEffects.hasAnyEffect, file.audioMix == nil else { return }
-        let generation = fileGeneration
-        guard loaded?.audioMixRequestedForGeneration != generation else { return }
-        audioEffects.baseSpeed = speed
-        let isCopy = loaded?.source.isCopy == true
-        let from: LogValue = isCopy ? "stored" : "stream"
-        loaded?.audioMixRequestedForGeneration = generation
-        let asset = file.asset
-        let effects = audioEffects
-        let onSmartSpeedChange: @Sendable (SmartSpeedTransition) -> Void = { [weak self] transition in
-            MainActor.assumeIsolated {
-                self?.smartSpeedChanged(transition)
-            }
-        }
-        let onPrepareFailure: @Sendable (AudioProcessingTap.PrepareFailure) -> Void = { [weak self] failure in
-            MainActor.assumeIsolated {
-                self?.audioTapPrepareFailed(failure, isCopy: isCopy)
-            }
-        }
-        Task { [weak self] in
-            let result: Result<AVAudioMix, Error>
-            do {
-                result = .success(try await AudioProcessingTap.makeAudioMix(
-                    for: asset,
-                    effects: effects,
-                    generation: generation,
-                    onSmartSpeedChange: onSmartSpeedChange,
-                    onPrepareFailure: onPrepareFailure
-                ))
-            } catch {
-                result = .failure(error)
-            }
-            self?.audioMixBuilt(result, for: file, generation: generation, from: from)
-        }
-    }
-
-    /// Invalidates any in-flight or attached audio processing tap for the current file generation
-    /// and clears Smart Speed state without altering `player.rate`.
-    private func invalidateAudioMix(detachFromFile: Bool = false) {
-        fileGeneration += 1
-        if detachFromFile { loaded?.file?.audioMix = nil }
-        loaded?.audioMixRequestedForGeneration = nil
-        clearSmartSpeed()
-    }
-
-    /// Clears any active Smart Speed boost, drops the transitions waiting for the playhead, and asks the audio
-    /// processing tap to reset its DSP/silence state without altering `player.rate`.
-    private func clearSmartSpeed() {
-        isSmartSpeedBoosted = false
-        smartSpeedStats.cancelRateChange()
-        smartSpeedSchedule.clear()
-        stopWatchingSmartSpeed()
-        audioEffects.requestReset()
-    }
-
-    /// Clears any active Smart Speed boost, resets the audio processing tap, and restores `player.rate`
-    /// to the listener's base `speed` if a boost was active during uninterrupted playback.
-    private func resetSmartSpeedToBaseRate() {
-        let wasBoosted = isSmartSpeedBoosted
-        clearSmartSpeed()
-        if let rate = SmartSpeedRatePolicy.rateOnReset(
-            wasBoosted: wasBoosted,
-            isTold: loaded?.isTold == true,
-            currentRate: player.rate,
-            baseSpeed: speed,
-            isInterrupted: interruptions.isWaiting
-        ) {
-            player.rate = rate
-        }
-    }
-
-    /// Takes a Smart Speed silence/speech transition dispatched from the audio tap on the main queue. The tap sees
-    /// audio before it is heard, so it is applied only once the playhead reaches its media time, never earlier.
-    private func smartSpeedChanged(_ transition: SmartSpeedTransition) {
-        let currentFile = loaded?.file
-        guard transition.generation == fileGeneration, currentFile != nil, player.currentItem === currentFile else {
+    private func durationChanged(generation: Int, duration: Double) {
+        guard generation == loaded?.loadGeneration, duration.isFinite, duration > 0, duration != loaded?.duration else {
             return
         }
-        smartSpeedSchedule.unboostLeadSeconds = SmartSpeedController.unboostLeadSeconds(baseSpeed: speed)
-        smartSpeedSchedule.add(transition)
-        applyDueSmartSpeed()
-    }
-
-    /// Applies the Smart Speed transition due with the playhead where it is, then watches for the next. `reached` is a
-    /// time the playhead is known to have reached: a boundary observer's own, which it can fire a little before.
-    private func applyDueSmartSpeed(reached: Double = -.infinity) {
-        stopWatchingSmartSpeed()
-        let seconds = playerSeconds
-        // Another file, or none: `clearSmartSpeed` comes with the change.
-        guard !seconds.isNaN else { return }
-        if let transition = smartSpeedSchedule.takeDue(at: max(seconds, reached)) {
-            applySmartSpeed(transition)
-        }
-        guard let next = smartSpeedSchedule.nextDueTime else { return }
-        // Reached while this ran.
-        if next <= playerSeconds {
-            applyDueSmartSpeed(reached: next)
-            return
-        }
-        let watched: AVPlayer = player
-        let time = NSValue(time: CMTime(seconds: next, preferredTimescale: 1000))
-        let token = watched.addBoundaryTimeObserver(forTimes: [time], queue: .main) { [weak self] in
-            MainActor.assumeIsolated { self?.applyDueSmartSpeed(reached: next) }
-        }
-        smartSpeedWatch = (watched, token)
-    }
-
-    private func stopWatchingSmartSpeed() {
-        guard let smartSpeedWatch else { return }
-        smartSpeedWatch.player.removeTimeObserver(smartSpeedWatch.token)
-        self.smartSpeedWatch = nil
-    }
-
-    /// Applies a Smart Speed transition that the playhead has reached. Never sets a non-zero rate on a paused,
-    /// stopped, seeking, or interrupted player, and never mutates the listener's base `speed` or `player.defaultRate`.
-    private func applySmartSpeed(_ transition: SmartSpeedTransition) {
-        let currentFile = loaded?.file
-        let hasCurrentItem = currentFile != nil && player.currentItem === currentFile
-        let seconds = playerSeconds
-        // A stored copy is all there.
-        let bufferedSeconds = loaded?.source.isCopy == true
-            ? Double.infinity
-            : currentFile.map { self.buffered($0) } ?? 0
-        let context = SmartSpeedRatePolicy.Context(
-            currentGeneration: fileGeneration,
-            hasCurrentItem: hasCurrentItem,
-            smartSpeedEnabled: audioEffects.smartSpeed,
-            isWanted: loaded?.isWanted == true,
-            isTold: loaded?.isTold == true,
-            status: status,
-            currentRate: player.rate,
-            baseSpeed: speed,
-            lookAheadSeconds: audioEffects.analysedThrough - seconds,
-            bufferedSeconds: bufferedSeconds,
-            isMoving: loaded?.place.isMoving == true,
-            isInterrupted: interruptions.isWaiting
-        )
-        let wasBoosted = isSmartSpeedBoosted
-        let decision = SmartSpeedRatePolicy.decide(transition: transition, context: context)
-        if let refusal = decision.refused {
-            smartSpeedStats.refused(refusal)
-        }
-        // Before the rate changes, as the tap takes it after any discontinuity.
-        if let nextBoosted = decision.nextBoosted {
-            isSmartSpeedBoosted = nextBoosted
-        }
-        if let rate = decision.rateToApply {
-            let now = Date()
-            smartSpeedStats.rateChanged(at: now, playhead: seconds, rate: Double(rate), isBoost: transition.isBoosted)
-            smartSpeedRateChangedAt = now
-            if decision.playsImmediately {
-                // Tried in case setting `player.rate` lets the player stop to judge its buffering again. The gap at
-                // each rate change stayed (docs/iphone/native-audio.md, build 35.1), and nothing shows that this
-                // does harm. Only while it really plays: one out of audio is not made to play.
-                player.playImmediately(atRate: rate)
-            } else {
-                player.rate = rate
-            }
-            if transition.isBoosted { smartSpeedStats.boosted() }
-        }
-        if !transition.isBoosted, wasBoosted, let mediaTime = transition.mediaTime {
-            smartSpeedStats.left(lateBy: seconds - mediaTime)
-        }
-    }
-
-    private func audioTapPrepareFailed(_ failure: AudioProcessingTap.PrepareFailure, isCopy: Bool) {
-        guard failure.generation == fileGeneration else { return }
-        let from: LogValue = isCopy ? "stored" : "stream"
-        switch failure.reason {
-        case .unsupportedFormat:
-            record("audio effects not prepared", ["why": "unsupported-format", "from": from])
-        case .componentNotFound(let subType):
-            record("audio effects not prepared", [
-                "why": "component-not-found", "component": .whole(Int(subType)), "from": from
-            ])
-        case .audioUnitFailure(let status):
-            let osError = NSError(domain: NSOSStatusErrorDomain, code: Int(status))
-            record("audio effects not prepared", ["error": .failure(Failure(osError)), "from": from])
-        }
-    }
-
-    private func audioMixBuilt(
-        _ result: Result<AVAudioMix, Error>, for file: AVPlayerItem, generation: Int, from: LogValue
-    ) {
-        guard generation == fileGeneration, file === loaded?.file else { return }
-        switch result {
-        case .success(let mix):
-            guard audioEffects.hasAnyEffect else {
-                loaded?.audioMixRequestedForGeneration = nil
-                return
-            }
-            file.audioMix = mix
-        case .failure(let error):
-            if let reason = error as? AudioProcessingTap.FailureReason {
-                switch reason {
-                case .noAudioTrack:
-                    record("audio effects not attached", ["why": "no-audio-track", "from": from])
-                case .tapCreationFailed(let status):
-                    let osError = NSError(domain: NSOSStatusErrorDomain, code: Int(status))
-                    record("audio effects not attached", ["error": .failure(Failure(osError)), "from": from])
-                }
-            } else {
-                record("audio effects not attached", ["error": .failure(Failure(error)), "from": from])
-            }
-        }
-    }
-
-    private func durationChanged(_ file: AVPlayerItem) {
-        guard file === loaded?.file else { return }
-        let duration = file.duration.seconds
-        guard duration.isFinite, duration > 0, duration != loaded?.duration else { return }
         loaded?.duration = duration
         changed()
     }
 
-    /// The player says that this file has ended. Only if the episode played to its end is it finished (`Place.end`):
+    /// The engine says that this file has ended. Only if the episode played to its end is it finished (`Place.end`):
     /// a failure or a skip doesn't make it so, nor does a start past the end.
-    private func ended(_ file: AVPlayerItem, at: Date) {
+    private func ended(generation: Int, at: Date) {
         // Told of this only once another had taken its place, as when the listener skips just as it ends.
-        if let left, left.file === file, at <= left.at {
+        if let left, left.generation == generation, at <= left.at {
             self.left = nil
             endedBeforeItWasLeft(left, at: at)
             return
         }
         // It isn't told of twice.
-        guard let loaded, file === loaded.file, !loaded.isAtEnd else { return }
+        guard let loaded, generation == loaded.loadGeneration, loaded.hasMedia, !loaded.isAtEnd else { return }
         switch loaded.place.end(at: at, length: loaded.duration) {
         case .here:
             endedHere(loaded.item, at: at)
@@ -1151,7 +885,7 @@ final class QueuePlayer {
             hasFinished(loaded.item, position: end, at: at)
             playOnWhereMoved(endedAt: at)
         case .unplayed:
-            endedUnplayed(file, at: at)
+            endedUnplayed(at: at)
         case .elsewhere:
             record("ended, but already moved elsewhere", at: at)
             playOnWhereMoved(endedAt: at)
@@ -1189,12 +923,12 @@ final class QueuePlayer {
     /// The place was at or past the file's end, and the file's length wasn't known before it played, or was wrong.
     /// It plays on from a little before there. If that ends at once too, there is nothing more to play, so that is an
     /// end. Otherwise it could go on for ever, and nothing queued after it would play.
-    private func endedUnplayed(_ file: AVPlayerItem, at: Date) {
+    private func endedUnplayed(at: Date) {
         // Paused, it is left as it is. It is dealt with once it is played.
         guard isToPlayOn(after: at) else { return }
         askForBackgroundTime()
         stopFile()
-        let place = Place.broughtBack(position, length: file.duration.seconds)
+        let place = Place.broughtBack(position, length: coordinator.duration ?? .nan)
         record("ended with nothing played, so moved back", at: at, ["to": .seconds(place)])
         events.moved()
         move(to: place, fit: .broughtBack)
@@ -1218,7 +952,7 @@ final class QueuePlayer {
         events.stopped()
         let playsNext = isToPlayOn(after: at)
         stopFile()
-        recordSmartSpeed(at: at)
+        recordEngineSummary(at: at)
         loaded?.isWanted = false
         loaded?.isAtEnd = true
         // Its place is stored with its end, and not by itself.
@@ -1237,6 +971,11 @@ final class QueuePlayer {
         if playsNext { start() } else { changed() }
     }
 
+    private func engineFailed(generation: Int, error: Error?, at: Date) {
+        guard generation == loaded?.loadGeneration else { return }
+        fileFailed(error, at: at)
+    }
+
     /// The file failed to load, or to play on.
     private func fileFailed(_ error: Error?, at: Date) {
         guard let loaded, !loaded.hasFailed else { return }
@@ -1251,7 +990,7 @@ final class QueuePlayer {
         if !failure.isRestart, !loaded.hasBeenReady, self.loaded?.source.neverBecameReady() == true {
             record("stored copy can't be played, so streaming", at: at, ["error": .failure(failure)])
             self.loaded?.isWanted = isWanted
-            loadFile()
+            loadFile(resetFallback: true)
             startIfAble()
             changed()
             return
@@ -1286,7 +1025,7 @@ final class QueuePlayer {
     private func tryAgain() {
         guard loaded?.isWanted == true else { return }
         if events.retried(at: Date()) { record("trying again") }
-        loadFile()
+        loadFile(resetFallback: false)
         startIfAble()
         changed()
     }
@@ -1316,7 +1055,7 @@ final class QueuePlayer {
         if isOnline, status == .waiting, retry == nil {
             if events.retried(at: Date()) { record("stuck, so loading again") }
             loaded?.recovery.wasStuck()
-            loadFile()
+            loadFile(resetFallback: false)
             startIfAble()
         }
         changed()
@@ -1340,86 +1079,72 @@ final class QueuePlayer {
         if retry != nil { tryAgain() } else { watchForStuck(wait: Recovery.stuckWaitOnline) }
     }
 
-    // MARK: - What the player reports
+    // MARK: - What the engine coordinator reports
 
-    private func observePlayer() {
-        // It never moves on by itself (see the top).
-        player.actionAtItemEnd = .pause
-        player.defaultRate = speed
-        lastStatus = .paused
-        playerObservations = [
-            player.observe(\.timeControlStatus) { [weak self] _, _ in
-                let at = Date()
-                DispatchQueue.main.async { self?.playerStatusChanged(at: at) }
-            },
-            player.observe(\.currentItem) { [weak self] _, _ in
-                let at = Date()
-                DispatchQueue.main.async { self?.currentFileChanged(at: at) }
-            },
-            // It can come after the status.
-            player.observe(\.reasonForWaitingToPlay) { [weak self] _, _ in
-                let at = Date()
-                DispatchQueue.main.async { self?.noteStatus(at: at) }
-            },
-            player.observe(\.status) { [weak self] player, _ in
-                let at = Date()
-                guard let error = player.error else { return }
-                let failure = Failure(error)
-                DispatchQueue.main.async { self?.record("player failed", at: at, ["error": .failure(failure)]) }
-            }
-        ]
-        let interval = CMTime(seconds: Self.positionSeconds, preferredTimescale: 1000)
-        positionObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.played() }
+    private func observeCoordinator() {
+        coordinator.positionProvider = { [weak self] in self?.position ?? 0 }
+        coordinator.playbackIntentProvider = { [weak self] in self?.loaded?.isWanted == true }
+        coordinator.onEngineSwitched = { [weak self] handoff, at in
+            self?.engineSwitched(handoff, at: at)
         }
-    }
-
-    private func observeRate() {
-        observers.observe(AVPlayer.rateDidChangeNotification) { [weak self] notification, at in
-            guard let self, (notification.object as? AVPlayer) === self.player else { return }
-            self.pauseIfStartedByItself()
-            let reason = notification.userInfo?[AVPlayer.rateDidChangeReasonKey] as? String
-            // The app's own changes have lines already. Of the rest, this can be the only sign.
-            guard let reason, reason != AVPlayer.RateDidChangeReason.setRateCalled.rawValue else { return }
-            // Apple doesn't say which reason `playImmediately(atRate:)` gives. If it is another, Smart Speed's own
-            // changes would write a line each: the first with each reason is written, and says so.
-            if let changedAt = self.smartSpeedRateChangedAt,
-               (0..<Self.smartSpeedRateWindow).contains(at.timeIntervalSince(changedAt)),
-               reason != AVPlayer.RateDidChangeReason.audioSessionInterrupted.rawValue {
-                guard self.smartSpeedRateReasons.insert(reason).inserted else { return }
-                self.record("rate changed", at: at, ["why": .name(reason), "after": "smart-speed"])
-                return
-            }
-            self.record("rate changed", at: at, ["why": .name(reason)])
-            // It can come before the session's own notifications. Told of late, it can also be about an
-            // interruption that playback has carried on after.
-            if reason == AVPlayer.RateDidChangeReason.audioSessionInterrupted.rawValue, self.player.rate == 0 {
-                self.interrupted(isClear: true, at: at)
-            }
+        coordinator.onFallbackLogged = { [weak self] details, at in
+            self?.record("engine fallback", at: at, details)
         }
+        var engineCallbacks = PlaybackEngineCallbacks()
+        engineCallbacks.onReady = { [weak self] generation, info, at in
+            self?.engineReady(generation: generation, info: info, at: at)
+        }
+        engineCallbacks.onDurationChanged = { [weak self] generation, duration in
+            self?.durationChanged(generation: generation, duration: duration)
+        }
+        engineCallbacks.onStatusChanged = { [weak self] generation, status, _, pausedItself, at in
+            self?.engineStatusChanged(generation: generation, status: status, pausedItself: pausedItself, at: at)
+        }
+        engineCallbacks.onPeriodicPosition = { [weak self] _, _ in
+            self?.played()
+        }
+        engineCallbacks.onEnded = { [weak self] generation, at in
+            self?.ended(generation: generation, at: at)
+        }
+        engineCallbacks.onFailed = { [weak self] generation, error, at in
+            self?.engineFailed(generation: generation, error: error, at: at)
+        }
+        engineCallbacks.onStalled = { [weak self] generation, at in
+            self?.engineStalled(generation: generation, at: at)
+        }
+        engineCallbacks.onNetworkError = { [weak self] generation, failure, at in
+            self?.networkError(failure, generation: generation, at: at)
+        }
+        engineCallbacks.onPrefetchFailed = { [weak self] token, error, at in
+            self?.fileAheadFailed(token: token, error: error, at: at)
+        }
+        engineCallbacks.onAudioSessionInterrupted = { [weak self] at in
+            self?.interrupted(isClear: true, at: at)
+        }
+        engineCallbacks.onStretchSummary = { [weak self] summary, at in
+            self?.recordEngineSummary(summary, at: at)
+        }
+        engineCallbacks.onLog = { [weak self] what, at, details in
+            self?.record(what, at: at, details)
+        }
+        coordinator.callbacks = engineCallbacks
     }
 
-    /// Apple doesn't say whether its player can start again by itself after an interruption. Only `startIfAble`
-    /// starts it here, so that nothing plays that isn't to.
-    private func pauseIfStartedByItself() {
-        // Its rate changes at once with `pause()`, though its status may not.
-        guard player.rate != 0, loaded?.isTold != true else { return }
-        record("player started by itself, so paused")
-        player.pause()
-    }
-
-    private func playerStatusChanged(at: Date) {
-        pauseIfStartedByItself()
-        let status = player.timeControlStatus
-        guard status != lastStatus else { return }
-        lastStatus = status
-        smartSpeedStats.statusChanged(
-            isWaiting: status == .waitingToPlayAtSpecifiedRate, isPlaying: status == .playing, at: at
-        )
+    private func engineStatusChanged(
+        generation: Int,
+        status: PlaybackEngineTransportStatus,
+        pausedItself: Bool,
+        at: Date
+    ) {
+        guard generation == loaded?.loadGeneration else { return }
+        if status == lastTransportStatus && !pausedItself {
+            noteStatus(at: at)
+            return
+        }
+        lastTransportStatus = status
         // Nobody here asked for this, as they would not have left it told to play: a call, say, or lost headphones.
-        // iOS may say which only after this. A failed file can look the same at first (`pauseBeforeFailure`). The rate
-        // is looked at too, as `play()` sets it at once, and the status may still be the one from before.
-        if status == .paused, player.rate == 0, loaded?.isTold == true {
+        // iOS may say which only after this. A failed file can look the same at first (`pauseBeforeFailure`).
+        if pausedItself, loaded?.isTold == true {
             interruptions.pausedItself(at: at)
             halt(by: "unknown", at: at)
             loaded?.pausedItself = at
@@ -1428,12 +1153,17 @@ final class QueuePlayer {
         }
     }
 
+    private func engineStalled(generation: Int, at: Date) {
+        guard generation == loaded?.loadGeneration else { return }
+        record(events.stalled(at: at), at: at)
+    }
+
     /// Writes a line if the episode now plays, or no longer does, and keeps what it is doing for the next launch.
     private func noteStatus(at date: Date) {
         // It can be told late of a change to the episode before. Its status is the loaded one's all the same.
         let at = max(date, loaded?.since ?? date)
         let status = status
-        let isOutOfAudio = player.reasonForWaitingToPlay == .toMinimizeStalls
+        let isOutOfAudio = coordinator.isOutOfAudio
         record(events.changed(to: status, isOutOfAudio: isOutOfAudio, at: at), at: at)
         log.playback(status, at: loaded.map { _ in position })
     }
@@ -1445,9 +1175,9 @@ final class QueuePlayer {
             record("playing", at: at, details + session.details)
         case .paused:
             record("paused", at: at, ["by": .word(loaded?.stoppedBy ?? "unknown")])
-            recordSmartSpeed(at: at)
+            recordEngineSummary(at: at)
         case .stalled:
-            let buffered: LogValue = loaded?.file.map { LogValue.seconds(self.buffered($0)) } ?? "unknown"
+            let buffered: LogValue = coordinator.bufferedSeconds.map { LogValue.seconds($0) } ?? "unknown"
             record("stalled", at: at, [
                 "buffered": buffered, "speed": .number(Double(speed)), "online": .flag(isOnline)
             ])
@@ -1470,63 +1200,22 @@ final class QueuePlayer {
         record(events.played(to: position, at: now), at: now)
         if let nowPlaying { lockScreen.played(to: nowPlaying) }
         fetchAhead()
-        checkSmartSpeed(at: seconds)
         tellOfChange()
     }
 
-    /// Makes sure, as it plays, that a Smart Speed boost can end, and notes how far ahead of the playhead the tap
-    /// reads and what the last rate change cost (`SmartSpeedStats`).
-    private func checkSmartSpeed(at seconds: Double) {
-        smartSpeedStats.played(at: Date(), playhead: seconds)
-        let ahead = audioEffects.analysedThrough - seconds
-        if audioEffects.smartSpeed { smartSpeedStats.sampled(lookAhead: ahead) }
-        // The tap is not analysing what plays, so nothing would report the speech that ends the boost.
-        if isSmartSpeedBoosted, !(ahead >= 0) {
-            smartSpeedStats.watchdogEnded()
-            resetSmartSpeedToBaseRate()
-            return
-        }
-        // A boundary observer that never fires must not leave a transition unapplied.
-        if let next = smartSpeedSchedule.nextDueTime, next <= seconds {
-            applyDueSmartSpeed()
-        }
-    }
-
     /// One line for what Smart Speed did since the last, if it did anything, as a stretch of playing ends.
-    private func recordSmartSpeed(at: Date = Date()) {
-        guard let details = smartSpeedStats.take(at: at, tap: audioEffects.tapCounts) else { return }
-        record("smart speed", at: at, details)
+    private func recordEngineSummary(at: Date = Date()) {
+        guard let summary = coordinator.takeStretchSummary(at: at) else { return }
+        recordEngineSummary(summary, at: at)
     }
 
-    private func observeFiles() {
-        observers.observe(AVPlayerItem.didPlayToEndTimeNotification) { [weak self] notification, at in
-            guard let file = notification.object as? AVPlayerItem else { return }
-            self?.ended(file, at: at)
-        }
-        observers.observe(AVPlayerItem.failedToPlayToEndTimeNotification) { [weak self] notification, at in
-            guard let file = notification.object as? AVPlayerItem, file === self?.loaded?.file else { return }
-            self?.fileFailed(notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error, at: at)
-        }
-        observers.observe(AVPlayerItem.playbackStalledNotification) { [weak self] notification, at in
-            guard let file = notification.object as? AVPlayerItem, file === self?.loaded?.file else { return }
-            guard let self else { return }
-            self.resetSmartSpeedToBaseRate()
-            self.record(self.events.stalled(at: at), at: at)
-        }
-        observers.observe(AVPlayerItem.newErrorLogEntryNotification) { [weak self] notification, at in
-            guard let file = notification.object as? AVPlayerItem, file === self?.loaded?.file else { return }
-            file.fetchErrorLog { log in
-                guard let entry = log?.events.last else { return }
-                // Its comment and address are never looked at. This may not be the entry that this was told of.
-                let failure = Failure(NSError(domain: entry.errorDomain, code: entry.errorStatusCode))
-                DispatchQueue.main.async { self?.networkError(failure, in: file, at: at) }
-            }
-        }
+    private func recordEngineSummary(_ summary: PlaybackEngineStretchSummary, at: Date) {
+        record("smart speed", at: at, summary.logDetails)
     }
 
     /// Once for each that differs from the one before, as they can come often.
-    private func networkError(_ failure: Failure, in file: AVPlayerItem, at: Date) {
-        guard file === loaded?.file, failure.summary != loaded?.networkError else { return }
+    private func networkError(_ failure: Failure, generation: Int, at: Date) {
+        guard generation == loaded?.loadGeneration, failure.summary != loaded?.networkError else { return }
         loaded?.networkError = failure.summary
         record("network error", at: at, ["error": .failure(failure)])
     }
@@ -1536,7 +1225,7 @@ final class QueuePlayer {
         timer.schedule(deadline: .now() + .seconds(Self.tickSeconds), repeating: .seconds(Self.tickSeconds))
         timer.setEventHandler { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, self.player.timeControlStatus != .paused else { return }
+                guard let self, self.coordinator.transportStatus != .paused else { return }
                 self.noteStatus(at: Date())
             }
         }
@@ -1643,11 +1332,9 @@ final class QueuePlayer {
         interruptions.forget()
         halt(by: "media-services", at: at)
         removeFile()
-        playerObservations = []
-        if let positionObserver { player.removeTimeObserver(positionObserver) }
-        player = AVQueuePlayer()
+        coordinator.resetAfterMediaServicesReset()
+        lastTransportStatus = .paused
         setUpSession()
-        observePlayer()
         changed(at: at)
     }
 
@@ -1756,14 +1443,6 @@ final class QueuePlayer {
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
         return work
-    }
-
-    /// How many seconds are loaded past the position.
-    private func buffered(_ file: AVPlayerItem) -> Double {
-        let now = player.currentTime()
-        let range = file.loadedTimeRanges.map(\.timeRangeValue).first { $0.containsTime(now) }
-        let seconds = range.map { ($0.end - now).seconds } ?? 0
-        return seconds.isFinite ? seconds : 0
     }
 
     private func record(_ what: StaticString, at: Date = Date(), _ details: LogDetails = [:]) {

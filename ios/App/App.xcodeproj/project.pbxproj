@@ -111,6 +111,12 @@
 		4FBD28044686DAB8401EB806 /* SilenceTrimmer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A93D590A8B5579099C8AC7D2 /* SilenceTrimmer.swift */; };
 		31A37776C4C7767F3889156E /* SilenceTrimmer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A93D590A8B5579099C8AC7D2 /* SilenceTrimmer.swift */; };
 		280500084BE189DBEE51AFA2 /* SilenceTrimmerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CB7F944FA8372AF742EAF30 /* SilenceTrimmerTests.swift */; };
+		E1A710019C4B4D208F1A0011 /* PlaybackEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A710019C4B4D208F1A0001 /* PlaybackEngine.swift */; };
+		E1A710019C4B4D208F1A0021 /* PlaybackEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A710019C4B4D208F1A0001 /* PlaybackEngine.swift */; };
+		E1A710029C4B4D208F1A0012 /* PlaybackEngineRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A710029C4B4D208F1A0002 /* PlaybackEngineRouter.swift */; };
+		E1A710029C4B4D208F1A0022 /* PlaybackEngineRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A710029C4B4D208F1A0002 /* PlaybackEngineRouter.swift */; };
+		E1A710039C4B4D208F1A0013 /* AVQueuePlaybackEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A710039C4B4D208F1A0003 /* AVQueuePlaybackEngine.swift */; };
+		E1A710049C4B4D208F1A0024 /* DualEngineRoutingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A710049C4B4D208F1A0004 /* DualEngineRoutingTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -193,6 +199,10 @@
 		60BB0F7ACDCCC9C05215DF1D /* SmartSpeedStatsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartSpeedStatsTests.swift; sourceTree = "<group>"; };
 		A93D590A8B5579099C8AC7D2 /* SilenceTrimmer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilenceTrimmer.swift; sourceTree = "<group>"; };
 		8CB7F944FA8372AF742EAF30 /* SilenceTrimmerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilenceTrimmerTests.swift; sourceTree = "<group>"; };
+		E1A710019C4B4D208F1A0001 /* PlaybackEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackEngine.swift; sourceTree = "<group>"; };
+		E1A710029C4B4D208F1A0002 /* PlaybackEngineRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackEngineRouter.swift; sourceTree = "<group>"; };
+		E1A710039C4B4D208F1A0003 /* AVQueuePlaybackEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AVQueuePlaybackEngine.swift; sourceTree = "<group>"; };
+		E1A710049C4B4D208F1A0004 /* DualEngineRoutingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DualEngineRoutingTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -278,6 +288,9 @@
 				A213109AA19D72487B798357 /* SmartSpeedSchedule.swift */,
 				E6E2018E98A95FADAA01D0F5 /* SmartSpeedStats.swift */,
 				A93D590A8B5579099C8AC7D2 /* SilenceTrimmer.swift */,
+				E1A710019C4B4D208F1A0001 /* PlaybackEngine.swift */,
+				E1A710029C4B4D208F1A0002 /* PlaybackEngineRouter.swift */,
+				E1A710039C4B4D208F1A0003 /* AVQueuePlaybackEngine.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -312,6 +325,7 @@
 				B1CBC68DA6BF59ECB9E8882D /* SmartSpeedScheduleTests.swift */,
 				60BB0F7ACDCCC9C05215DF1D /* SmartSpeedStatsTests.swift */,
 				8CB7F944FA8372AF742EAF30 /* SilenceTrimmerTests.swift */,
+				E1A710049C4B4D208F1A0004 /* DualEngineRoutingTests.swift */,
 			);
 			path = AppTests;
 			sourceTree = "<group>";
@@ -455,6 +469,9 @@
 				C260383FD289305382DF012A /* SmartSpeedSchedule.swift in Sources */,
 				C79D0B70490CDD861D580EF4 /* SmartSpeedStats.swift in Sources */,
 				4FBD28044686DAB8401EB806 /* SilenceTrimmer.swift in Sources */,
+				E1A710019C4B4D208F1A0011 /* PlaybackEngine.swift in Sources */,
+				E1A710029C4B4D208F1A0012 /* PlaybackEngineRouter.swift in Sources */,
+				E1A710039C4B4D208F1A0013 /* AVQueuePlaybackEngine.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -517,6 +534,9 @@
 				1D02A0419D18925BA9C0AA9B /* SmartSpeedStatsTests.swift in Sources */,
 				31A37776C4C7767F3889156E /* SilenceTrimmer.swift in Sources */,
 				280500084BE189DBEE51AFA2 /* SilenceTrimmerTests.swift in Sources */,
+				E1A710019C4B4D208F1A0021 /* PlaybackEngine.swift in Sources */,
+				E1A710029C4B4D208F1A0022 /* PlaybackEngineRouter.swift in Sources */,
+				E1A710049C4B4D208F1A0024 /* DualEngineRoutingTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
