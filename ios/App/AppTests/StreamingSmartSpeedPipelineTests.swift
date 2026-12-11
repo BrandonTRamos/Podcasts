@@ -241,7 +241,7 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
 
     override func setUpWithError() throws {
         tempCacheDir = FileManager.default.temporaryDirectory
-            .appending(path: "TinCanStreamingPipelineTests-\(UUID().uuidString)", isDirectory: true)
+            .appending(path: "TinCanStreamingPipelineTests-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: tempCacheDir, withIntermediateDirectories: true)
     }
 

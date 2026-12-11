@@ -103,7 +103,7 @@ final class ProgressiveHTTPByteSourceTests: XCTestCase {
 
     override func setUpWithError() throws {
         tempCacheDir = FileManager.default.temporaryDirectory
-            .appending(path: "TinCanStreamCacheTests-\(UUID().uuidString)", isDirectory: true)
+            .appending(path: "TinCanStreamCacheTests-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: tempCacheDir, withIntermediateDirectories: true)
     }
 

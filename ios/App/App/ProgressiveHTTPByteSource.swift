@@ -92,7 +92,7 @@ enum StreamCacheStorage {
     static var defaultDirectory: URL {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        return base.appending(path: "SmartSpeedStreams", isDirectory: true)
+        return base.appending(path: "SmartSpeedStreams", directoryHint: .isDirectory)
     }
 
     @discardableResult
