@@ -7,6 +7,8 @@ import { ChevronDownIcon, PlusIcon, StarIcon } from './Icons'
 import { type LibraryDrag, useLibraryDrag } from './libraryDrag'
 import type { ListeningStore } from './listening'
 import { MoreActions } from './MoreActions'
+import { AnimatedOverlay, Collapsible, DirectionalView } from './Motion'
+import { useRetainedPresence, useSlidingPill } from './motion'
 import { useNewEpisodeCounts } from './newEpisodes'
 import type { ImportOutcome, ImportState } from './opmlImport'
 import type { Category, DataApi, Podcast } from './services'
@@ -23,6 +25,8 @@ const views: { view: LibraryView; label: string }[] = [
   { view: 'podcasts', label: 'Podcasts' },
   { view: 'inProgress', label: 'In Progress' },
 ]
+
+const LIBRARY_VIEW_ORDER: readonly LibraryView[] = ['podcasts', 'inProgress']
 
 export const OTHER_SECTION = 'other'
 export const FAVORITES_SECTION = 'favorites'
@@ -67,6 +71,10 @@ export function LibraryScreen({
   const [signOutFailed, setSignOutFailed] = useState(false)
   const [editing, setEditing] = useState<{ action: 'create' } | { action: 'rename'; category: Category } | null>(null)
   const [deleting, setDeleting] = useState<Category | null>(null)
+  const segmented = useSlidingPill<HTMLDivElement>('button[aria-selected="true"]', view)
+  const addPresence = useRetainedPresence(adding ? true : null, 220)
+  const editPresence = useRetainedPresence(editing, 220)
+  const deletePresence = useRetainedPresence(deleting, 240)
   // Without its categories the library shows as one list, as it is when there are none.
   const categoryList = categories.status === 'loaded' ? categories.items : []
   const opmlFile = useRef<HTMLInputElement>(null)
@@ -136,7 +144,8 @@ export function LibraryScreen({
             </button>
           </MoreActions>
         </header>
-        <div className="segmented" role="tablist" aria-label="Library view">
+        <div ref={segmented} className="segmented" role="tablist" aria-label="Library view">
+          <span className="segmented-pill" aria-hidden="true" />
           {views.map(({ view: each, label }) => (
             <button
               key={each}
@@ -153,88 +162,96 @@ export function LibraryScreen({
       {signOutFailed && (
         <p role="alert">Couldn’t sign out. Your sign-in may still be on this device. Try again.</p>
       )}
-      {adding && (
-        <AddPodcastDialog
-          data={data}
-          titleOf={(podcastId) =>
-            podcasts.status === 'loaded' ? podcasts.items.find((p) => p.id === podcastId)?.title : undefined
-          }
-          onSubscribed={onOpenPodcast}
-          onClose={() => setAdding(false)}
-        />
+      {addPresence && (
+        <AnimatedOverlay phase={addPresence.phase} className="modal-overlay">
+          <AddPodcastDialog
+            data={data}
+            titleOf={(podcastId) =>
+              podcasts.status === 'loaded' ? podcasts.items.find((p) => p.id === podcastId)?.title : undefined
+            }
+            onSubscribed={onOpenPodcast}
+            onClose={() => setAdding(false)}
+          />
+        </AnimatedOverlay>
       )}
-      {editing && (
-        <CategoryDialog
-          title={editing.action === 'create' ? 'New category' : `Rename ${editing.category.name}`}
-          action={editing.action === 'create' ? 'Create' : 'Rename'}
-          initialName={editing.action === 'rename' ? editing.category.name : ''}
-          categories={categoryList}
-          renaming={editing.action === 'rename' ? editing.category.id : undefined}
-          onSave={async (name) => {
-            if (editing.action === 'rename') return data.renameCategory(editing.category.id, name)
-            const created = await data.createCategory(name)
-            // Open, as there is nothing else to see of it.
-            if (!openSections.has(created.id)) onToggleSection(created.id)
-          }}
-          onClose={() => setEditing(null)}
-        />
+      {editPresence && (
+        <AnimatedOverlay phase={editPresence.phase} className="modal-overlay">
+          <CategoryDialog
+            title={editPresence.value.action === 'create' ? 'New category' : `Rename ${editPresence.value.category.name}`}
+            action={editPresence.value.action === 'create' ? 'Create' : 'Rename'}
+            initialName={editPresence.value.action === 'rename' ? editPresence.value.category.name : ''}
+            categories={categoryList}
+            renaming={editPresence.value.action === 'rename' ? editPresence.value.category.id : undefined}
+            onSave={async (name) => {
+              if (editPresence.value.action === 'rename') return data.renameCategory(editPresence.value.category.id, name)
+              const created = await data.createCategory(name)
+              // Open, as there is nothing else to see of it.
+              if (!openSections.has(created.id)) onToggleSection(created.id)
+            }}
+            onClose={() => setEditing(null)}
+          />
+        </AnimatedOverlay>
       )}
-      {deleting && (
-        <DeleteCategory
-          category={deleting}
-          onDelete={() => data.deleteCategory(deleting.id)}
-          onClose={() => setDeleting(null)}
-        />
+      {deletePresence && (
+        <AnimatedOverlay phase={deletePresence.phase} className="sheet-overlay">
+          <DeleteCategory
+            category={deletePresence.value}
+            onDelete={() => data.deleteCategory(deletePresence.value.id)}
+            onClose={() => setDeleting(null)}
+          />
+        </AnimatedOverlay>
       )}
       <OpmlImport state={opmlImport} onImport={onImportOpml} input={opmlFile} busy={importing} />
-      {view === 'inProgress' ? (
-        <InProgressEpisodes
-          data={data}
-          listening={listening}
-          podcastOf={(podcastId) => (podcasts.status === 'loaded' ? podcasts.items.find((p) => p.id === podcastId) : undefined)}
-          {...episodeActions}
-        />
-      ) : (
-        <>
-          {moveFailed && <p role="alert">Couldn’t move the podcast. Check your connection and try again.</p>}
-          {(podcasts.status === 'loading' || categories.status === 'loading') && <p>Loading…</p>}
-          {podcasts.status === 'failed' && <p role="alert">Couldn’t load your library.</p>}
-          {podcasts.status === 'loaded' && categories.status !== 'loading' && (
-            <>
-              {podcasts.items.length === 0 && <p>No podcasts yet.</p>}
-              {(categoryList.length > 0 || podcasts.items.length > 0) &&
-                sections.map((section) =>
-                  // With no categories, every podcast shows as one list, under no heading.
-                  categoryList.length === 0 && section.key !== FAVORITES_SECTION ? (
-                    <div key={section.key} className="tray">
-                      <PodcastList
-                        label="Podcasts"
+      <DirectionalView value={view} order={LIBRARY_VIEW_ORDER}>
+        {view === 'inProgress' ? (
+          <InProgressEpisodes
+            data={data}
+            listening={listening}
+            podcastOf={(podcastId) => (podcasts.status === 'loaded' ? podcasts.items.find((p) => p.id === podcastId) : undefined)}
+            {...episodeActions}
+          />
+        ) : (
+          <>
+            {moveFailed && <p role="alert">Couldn’t move the podcast. Check your connection and try again.</p>}
+            {(podcasts.status === 'loading' || categories.status === 'loading') && <p>Loading…</p>}
+            {podcasts.status === 'failed' && <p role="alert">Couldn’t load your library.</p>}
+            {podcasts.status === 'loaded' && categories.status !== 'loading' && (
+              <>
+                {podcasts.items.length === 0 && <p>No podcasts yet.</p>}
+                {(categoryList.length > 0 || podcasts.items.length > 0) &&
+                  sections.map((section) =>
+                    // With no categories, every podcast shows as one list, under no heading.
+                    categoryList.length === 0 && section.key !== FAVORITES_SECTION ? (
+                      <div key={section.key} className="tray">
+                        <PodcastList
+                          label="Podcasts"
+                          section={section}
+                          newCounts={newCounts}
+                          drag={drag}
+                          bind={bind}
+                          onOpen={onOpenPodcast}
+                        />
+                      </div>
+                    ) : (
+                      <CategorySection
+                        key={section.key}
                         section={section}
+                        open={openSections.has(section.key)}
                         newCounts={newCounts}
                         drag={drag}
                         bind={bind}
-                        onOpen={onOpenPodcast}
+                        onToggle={() => onToggleSection(section.key)}
+                        onOpenPodcast={onOpenPodcast}
+                        onRename={(category) => setEditing({ action: 'rename', category })}
+                        onDelete={setDeleting}
                       />
-                    </div>
-                  ) : (
-                    <CategorySection
-                      key={section.key}
-                      section={section}
-                      open={openSections.has(section.key)}
-                      newCounts={newCounts}
-                      drag={drag}
-                      bind={bind}
-                      onToggle={() => onToggleSection(section.key)}
-                      onOpenPodcast={onOpenPodcast}
-                      onRename={(category) => setEditing({ action: 'rename', category })}
-                      onDelete={setDeleting}
-                    />
-                  ),
-                )}
-            </>
-          )}
-        </>
-      )}
+                    ),
+                  )}
+              </>
+            )}
+          </>
+        )}
+      </DirectionalView>
       {drag && <DraggedPodcast drag={drag} card={ghost} newCount={newCounts.get(drag.podcast.id) ?? 0} />}
     </main>
   )
@@ -397,8 +414,8 @@ function CategorySection({
           </MoreActions>
         )}
       </div>
-      {open &&
-        (podcasts.length === 0 && !targeted ? (
+      <Collapsible open={open} immediate={drag !== null} className="category-body">
+        {podcasts.length === 0 && !targeted ? (
           <p className="category-empty" data-drop="heading" data-section={key} data-flip={`empty:${key}`}>
             No podcasts here yet. Open a podcast to choose its category, or hold one to drag it here.
           </p>
@@ -411,7 +428,8 @@ function CategorySection({
             bind={bind}
             onOpen={onOpenPodcast}
           />
-        ))}
+        )}
+      </Collapsible>
     </section>
   )
 }

@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { animates } from './motion'
 import { sanitiseMarkup } from './sanitiseMarkup'
 
 /** Fallback thresholds when layout dimensions aren't available (e.g. jsdom). */
@@ -14,11 +15,29 @@ const CLAMP_LINE_THRESHOLD = 3
 export function ShowDescription({ description }: { description: string | null | undefined }) {
   const bodyId = useId()
   const bodyRef = useRef<HTMLDivElement>(null)
+  const heightBeforeToggle = useRef<number | null>(null)
   const [expandedFor, setExpandedFor] = useState<string | null>(null)
   const [measured, setMeasured] = useState<{ description: string; overflows: boolean } | null>(null)
 
   const rendered = useMemo(() => (description ? sanitiseMarkup(description) : null), [description])
   const expanded = description != null && expandedFor === description
+
+  // Smoothly unfold or fold the description height when toggling More / Less.
+  useLayoutEffect(() => {
+    const from = heightBeforeToggle.current
+    heightBeforeToggle.current = null
+    const element = bodyRef.current
+    if (from === null || !element || !animates()) return
+    const to = element.getBoundingClientRect().height
+    if (Math.abs(to - from) < 1) return
+    element.animate(
+      [
+        { height: `${from}px`, overflow: 'hidden' },
+        { height: `${to}px`, overflow: 'hidden' },
+      ],
+      { duration: 240, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' },
+    )
+  }, [expanded])
 
   useLayoutEffect(() => {
     if (!description || !rendered?.hasText || expanded) return
@@ -63,7 +82,10 @@ export function ShowDescription({ description }: { description: string | null | 
           className="plain show-description-toggle"
           aria-expanded={expanded}
           aria-controls={bodyId}
-          onClick={() => setExpandedFor(expanded ? null : description)}
+          onClick={() => {
+            if (bodyRef.current) heightBeforeToggle.current = bodyRef.current.getBoundingClientRect().height
+            setExpandedFor(expanded ? null : description)
+          }}
         >
           {expanded ? 'Less' : 'More'}
         </button>

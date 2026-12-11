@@ -9,6 +9,8 @@ import { ChevronLeftIcon, StarIcon } from './Icons'
 import { Artwork } from './LibraryScreen'
 import { type ListeningStore, useEpisodeStates } from './listening'
 import { useFeedSearch } from './feedSearch'
+import { AnimatedOverlay, DirectionalView } from './Motion'
+import { usePresence, useSlidingPill } from './motion'
 import { OlderEpisodes } from './OlderEpisodes'
 import { ShowDescription } from './ShowDescription'
 import type { Category, DataApi, Episode, EpisodeState, FeedError, Podcast } from './services'
@@ -21,6 +23,8 @@ const views: { view: PodcastView; label: string }[] = [
   { view: 'episodes', label: 'Episodes' },
   { view: 'recentlyAdded', label: 'Recently Added' },
 ]
+
+const PODCAST_VIEW_ORDER: readonly PodcastView[] = ['episodes', 'recentlyAdded']
 
 export function PodcastScreen({
   data,
@@ -185,6 +189,7 @@ function EpisodeList({
   onSearchTermChange: (term: string) => void
 } & EpisodeActions) {
   const formId = useId()
+  const segmented = useSlidingPill<HTMLDivElement>('button[aria-selected="true"]', view)
   const term = searchTerm.trim()
   const matches = useMemo(() => wordMatcher(term), [term])
   const feed = useFeedSearch(data, podcastId)
@@ -214,7 +219,8 @@ function EpisodeList({
   return (
     <div className="tray">
       <div className="episodes-heading">
-        <div className="segmented" role="tablist" aria-label="Episodes shown">
+        <div ref={segmented} className="segmented" role="tablist" aria-label="Episodes shown">
+          <span className="segmented-pill" aria-hidden="true" />
           {views.map(({ view: each, label }) => (
             <button key={each} type="button" role="tab" aria-selected={each === view} onClick={() => onSelectView(each)}>
               {label}
@@ -247,68 +253,70 @@ function EpisodeList({
           </label>
         </div>
       </div>
-      {view === 'recentlyAdded' ? (
-        recent.length === 0 ? (
-          <p className="recently-added-empty">
-            {unplayedOnly
-              ? 'No unplayed episodes recently added.'
-              : 'Nothing recently added. Episodes you add or download show here, as do new ones.'}
-          </p>
-        ) : (
-          <ol className="episodes" aria-label="Recently added">
-            {recent.map((episode) => (
-              <EpisodeRow
-                key={episode.id}
-                episode={episode}
-                state={stateOf(episode.id)}
-                isNew={fresh.has(episode.id)}
-                onSetAdded={onSetAdded}
-                {...actions}
-              />
-            ))}
-          </ol>
-        )
-      ) : (
-        <>
-          {shown.length === 0 ? (
-            <p>
-              {!matches
-                ? 'No unplayed episodes.'
-                : unplayedOnly
-                  ? `No unplayed episode titles match “${term}”.`
-                  : `No episode titles match “${term}”.`}
+      <DirectionalView value={view} order={PODCAST_VIEW_ORDER} className="episodes-view">
+        {view === 'recentlyAdded' ? (
+          recent.length === 0 ? (
+            <p className="recently-added-empty">
+              {unplayedOnly
+                ? 'No unplayed episodes recently added.'
+                : 'Nothing recently added. Episodes you add or download show here, as do new ones.'}
             </p>
           ) : (
-            <ol className="episodes" aria-label="Episodes">
-              {shown.map((episode) => (
+            <ol className="episodes" aria-label="Recently added">
+              {recent.map((episode) => (
                 <EpisodeRow
-                key={episode.id}
-                episode={episode}
-                state={stateOf(episode.id)}
-                isNew={fresh.has(episode.id)}
+                  key={episode.id}
+                  episode={episode}
+                  state={stateOf(episode.id)}
+                  isNew={fresh.has(episode.id)}
+                  onSetAdded={onSetAdded}
+                  {...actions}
+                />
+              ))}
+            </ol>
+          )
+        ) : (
+          <>
+            {shown.length === 0 ? (
+              <p>
+                {!matches
+                  ? 'No unplayed episodes.'
+                  : unplayedOnly
+                    ? `No unplayed episode titles match “${term}”.`
+                    : `No episode titles match “${term}”.`}
+              </p>
+            ) : (
+              <ol className="episodes" aria-label="Episodes">
+                {shown.map((episode) => (
+                  <EpisodeRow
+                    key={episode.id}
+                    episode={episode}
+                    state={stateOf(episode.id)}
+                    isNew={fresh.has(episode.id)}
+                    onSetAdded={onSetAdded}
+                    {...actions}
+                  />
+                ))}
+              </ol>
+            )}
+            {matches && (
+              <OlderEpisodes
+                data={data}
+                term={term}
+                formId={formId}
+                load={load}
+                more={more}
+                inLibrary={(episodeId) => inLibrary.get(episodeId)}
+                stateOf={stateOf}
+                isNew={(episodeId) => fresh.has(episodeId)}
+                onKept={onKept}
                 onSetAdded={onSetAdded}
                 {...actions}
               />
-              ))}
-            </ol>
-          )}
-          {matches && (
-            <OlderEpisodes
-              data={data}
-              term={term}
-              formId={formId}
-              load={load}
-              more={more}
-              inLibrary={(episodeId) => inLibrary.get(episodeId)}
-              stateOf={stateOf}
-              isNew={(episodeId) => fresh.has(episodeId)}
-              onKept={onKept}
-              onSetAdded={onSetAdded}
-              {...actions}
-            />
-          )}
-        </>
-      )}
+            )}
+          </>
+        )}
+      </DirectionalView>
     </div>
   )
 }
@@ -425,6 +433,8 @@ function FeedHealth({ podcast, refresh }: { podcast: Podcast; refresh: (podcastI
 /** A button to unsubscribe, which asks first, as unsubscribing also forgets the listener's place in every episode. */
 function Unsubscribe({ podcastTitle, onUnsubscribe }: { podcastTitle: string; onUnsubscribe: () => Promise<void> }) {
   const [step, setStep] = useState<'idle' | 'confirming' | 'sending' | 'failed'>('idle')
+  const sheetOpen = step === 'confirming' || step === 'sending'
+  const { present, phase } = usePresence(sheetOpen, 240)
 
   async function handleConfirm() {
     setStep('sending')
@@ -436,28 +446,29 @@ function Unsubscribe({ podcastTitle, onUnsubscribe }: { podcastTitle: string; on
     }
   }
 
-  if (step === 'confirming' || step === 'sending') {
-    return (
-      <section className="unsubscribe" role="alertdialog" aria-labelledby="unsubscribe-title" aria-describedby="unsubscribe-detail">
-        <h2 id="unsubscribe-title">Unsubscribe from {podcastTitle}?</h2>
-        <p id="unsubscribe-detail">Its episodes and your place in them will be removed from your library and queue.</p>
-        <button type="button" className="primary" onClick={() => void handleConfirm()} disabled={step === 'sending'}>
+  return (
+    <>
+      <section className="unsubscribe">
+        <button type="button" className="outline" onClick={() => setStep('confirming')} disabled={sheetOpen}>
           Unsubscribe
         </button>
-        <button type="button" onClick={() => setStep('idle')} disabled={step === 'sending'}>
-          Cancel
-        </button>
-        {step === 'sending' && <p role="status">Unsubscribing…</p>}
+        {step === 'failed' && <p role="alert">Couldn’t unsubscribe. Check your connection and try again.</p>}
       </section>
-    )
-  }
-
-  return (
-    <section className="unsubscribe">
-      <button type="button" className="outline" onClick={() => setStep('confirming')}>
-        Unsubscribe
-      </button>
-      {step === 'failed' && <p role="alert">Couldn’t unsubscribe. Check your connection and try again.</p>}
-    </section>
+      {present && (
+        <AnimatedOverlay phase={phase} className="sheet-overlay">
+          <section className="unsubscribe" role="alertdialog" aria-labelledby="unsubscribe-title" aria-describedby="unsubscribe-detail">
+            <h2 id="unsubscribe-title">Unsubscribe from {podcastTitle}?</h2>
+            <p id="unsubscribe-detail">Its episodes and your place in them will be removed from your library and queue.</p>
+            <button type="button" className="primary" onClick={() => void handleConfirm()} disabled={step === 'sending'}>
+              Unsubscribe
+            </button>
+            <button type="button" onClick={() => setStep('idle')} disabled={step === 'sending'}>
+              Cancel
+            </button>
+            {step === 'sending' && <p role="status">Unsubscribing…</p>}
+          </section>
+        </AnimatedOverlay>
+      )}
+    </>
   )
 }

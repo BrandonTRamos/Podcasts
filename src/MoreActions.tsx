@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { MoreIcon } from './Icons'
+import { usePresence } from './motion'
 
 /**
  * A button that shows the actions given, in a panel beside it. Choosing one
@@ -7,6 +8,7 @@ import { MoreIcon } from './Icons'
  */
 export function MoreActions({ children, label = 'More actions' }: { children: ReactNode; label?: string }) {
   const [open, setOpen] = useState(false)
+  const { present, phase } = usePresence(open, 160)
   const container = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLDivElement>(null)
 
@@ -39,11 +41,14 @@ export function MoreActions({ children, label = 'More actions' }: { children: Re
       >
         <MoreIcon size={22} />
       </button>
-      {open && (
+      {present && (
         <div
           className="more-actions-panel"
+          data-phase={phase}
           role="group"
           aria-label={label}
+          aria-hidden={!open || undefined}
+          inert={!open || undefined}
           ref={panel}
           onClick={(event) => {
             if ((event.target as Element).closest('button')) setOpen(false)

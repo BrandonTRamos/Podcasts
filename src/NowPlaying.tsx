@@ -7,6 +7,8 @@ import { formatClock } from './format'
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, InfoIcon, PauseIcon, PlayIcon, QueueIcon, SkipBackIcon, SkipForwardIcon } from './Icons'
 import { Artwork } from './LibraryScreen'
 import { useLongPress } from './longPress'
+import { AnimatedOverlay, Collapsible } from './Motion'
+import { useRetainedPresence } from './motion'
 import { MAX_SPEED, MIN_SPEED, SKIP_CHOICES, SPEED_STEP } from './playerSettings'
 import type { Chapter, DataApi, LoadedState, Player, SkipDirection } from './services'
 
@@ -81,6 +83,8 @@ export function NowPlayingScreen({
       onChange: player.setSmartSpeed,
     },
   ]
+  const chapterListPresence = useRetainedPresence(chapterListOpen && chapters.length > 0 ? true : null, 220)
+  const skipPresence = useRetainedPresence(choosingSkip, 220)
   const activeEffects = audioEffects.filter((effect) => effect.enabled).map((effect) => effect.name)
   const hasActiveEffects = activeEffects.length > 0
   return (
@@ -157,32 +161,36 @@ export function NowPlayingScreen({
           <SkipForwardIcon size={34} seconds={state.skip.forward} />
         </button>
       </div>
-      {chapterListOpen && chapters.length > 0 && (
-        <ChapterListDialog
-          chapters={chapters}
-          duration={duration}
-          position={position}
-          disabled={failed}
-          onChoose={(chapter) => {
-            player.seekTo(chapter.start)
-            closeChapterList()
-          }}
-          onClose={closeChapterList}
-        />
+      {chapterListPresence && (
+        <AnimatedOverlay phase={chapterListPresence.phase} className="modal-overlay">
+          <ChapterListDialog
+            chapters={chapters}
+            duration={duration}
+            position={position}
+            disabled={failed}
+            onChoose={(chapter) => {
+              player.seekTo(chapter.start)
+              closeChapterList()
+            }}
+            onClose={closeChapterList}
+          />
+        </AnimatedOverlay>
       )}
-      {choosingSkip && (
-        <SkipDialog
-          direction={choosingSkip}
-          seconds={state.skip[choosingSkip]}
-          onChoose={(seconds) => {
-            player.setSkip(choosingSkip, seconds)
-            setChoosingSkip(null)
-          }}
-          onClose={() => setChoosingSkip(null)}
-        />
+      {skipPresence && (
+        <AnimatedOverlay phase={skipPresence.phase} className="modal-overlay">
+          <SkipDialog
+            direction={skipPresence.value}
+            seconds={state.skip[skipPresence.value]}
+            onChoose={(seconds) => {
+              player.setSkip(skipPresence.value, seconds)
+              setChoosingSkip(null)
+            }}
+            onClose={() => setChoosingSkip(null)}
+          />
+        </AnimatedOverlay>
       )}
       <div className="now-playing-extras">
-        <div className={speedOpen ? 'speed speed-open' : 'speed'}>
+        <div className="now-playing-extras-row">
           <button
             type="button"
             className={hasActiveEffects ? 'speed-value speed-effects-active' : 'speed-value'}
@@ -193,58 +201,58 @@ export function NowPlayingScreen({
           >
             {formatSpeed(state.speed)}
           </button>
-          {speedOpen && (
-            <div id="speed-controls" className="speed-controls">
-              <div className="speed-slider-row">
-                <input
-                  type="range"
-                  className="seek-bar speed-bar"
-                  aria-label="Playback speed"
-                  aria-valuetext={formatSpeed(state.speed)}
-                  min={MIN_SPEED}
-                  max={MAX_SPEED}
-                  step={SPEED_STEP}
-                  value={state.speed}
-                  onChange={(e) => player.setSpeed(Number(e.target.value))}
-                />
-                <button
-                  type="button"
-                  className="speed-reset"
-                  onClick={() => player.setSpeed(1)}
-                  disabled={state.speed === 1}
-                  aria-label="Reset to normal speed"
-                >
-                  1×
-                </button>
-              </div>
-              <div className="speed-effects">
-                {audioEffects.map((effect) => (
-                  <label key={effect.id} className="speed-effect">
-                    <span className="speed-effect-copy">
-                      <span className="speed-effect-name">{effect.name}</span>
-                      <span id={effect.id} className="speed-effect-hint">
-                        {effect.hint}
-                      </span>
-                    </span>
-                    <input
-                      type="checkbox"
-                      role="switch"
-                      className="switch"
-                      aria-label={effect.name}
-                      aria-describedby={effect.id}
-                      checked={effect.enabled}
-                      onChange={(e) => effect.onChange(e.target.checked)}
-                    />
-                  </label>
-                ))}
-              </div>
-            </div>
-          )}
+          <button type="button" onClick={onOpenQueue}>
+            <QueueIcon size={18} />
+            Queue
+          </button>
         </div>
-        <button type="button" onClick={onOpenQueue}>
-          <QueueIcon size={18} />
-          Queue
-        </button>
+        <Collapsible open={speedOpen} id="speed-controls" className="speed-drawer">
+          <div className="speed-controls">
+            <div className="speed-slider-row">
+              <input
+                type="range"
+                className="seek-bar speed-bar"
+                aria-label="Playback speed"
+                aria-valuetext={formatSpeed(state.speed)}
+                min={MIN_SPEED}
+                max={MAX_SPEED}
+                step={SPEED_STEP}
+                value={state.speed}
+                onChange={(e) => player.setSpeed(Number(e.target.value))}
+              />
+              <button
+                type="button"
+                className="speed-reset"
+                onClick={() => player.setSpeed(1)}
+                disabled={state.speed === 1}
+                aria-label="Reset to normal speed"
+              >
+                1×
+              </button>
+            </div>
+            <div className="speed-effects">
+              {audioEffects.map((effect) => (
+                <label key={effect.id} className="speed-effect">
+                  <span className="speed-effect-copy">
+                    <span className="speed-effect-name">{effect.name}</span>
+                    <span id={effect.id} className="speed-effect-hint">
+                      {effect.hint}
+                    </span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    className="switch"
+                    aria-label={effect.name}
+                    aria-describedby={effect.id}
+                    checked={effect.enabled}
+                    onChange={(e) => effect.onChange(e.target.checked)}
+                  />
+                </label>
+              ))}
+            </div>
+          </div>
+        </Collapsible>
       </div>
     </main>
   )

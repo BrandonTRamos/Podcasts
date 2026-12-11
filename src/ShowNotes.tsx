@@ -1,7 +1,10 @@
 import { type ReactNode, useState } from 'react'
 import { ExternalLink } from './ExternalLink'
+import { DirectionalView } from './Motion'
 import { type NoteLink, sanitiseMarkup } from './sanitiseMarkup'
 import { safeHref, shortAddress } from './webAddresses'
+
+const SECTION_ORDER: readonly Section[] = ['notes', 'links', 'transcript']
 
 /**
  * An episode's show notes, safe to display. Feeds write them as HTML or as
@@ -79,7 +82,11 @@ export function ShowNotes({ notes, onSeek, seekDisabled = false, transcript = nu
           )}
         </div>
       )}
-      <div className="show-notes-card">{card}</div>
+      <div className="show-notes-card">
+        <DirectionalView value={showing} order={SECTION_ORDER}>
+          {card}
+        </DirectionalView>
+      </div>
     </div>
   )
 }
