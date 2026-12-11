@@ -13,7 +13,7 @@ struct PCMFormat: Equatable, Sendable {
         sampleRate.isFinite && sampleRate > 0 && channelCount > 0
     }
 
-    /// Canonical non-interleaved 32-bit float `AudioStreamBasicDescription` for Core Audio & Core Media.
+    /// Canonical non-interleaved 32-bit float `AudioStreamBasicDescription` for Core Audio DSP & decoding.
     var float32NonInterleavedASBD: AudioStreamBasicDescription {
         AudioStreamBasicDescription(
             mSampleRate: sampleRate,
@@ -22,6 +22,24 @@ struct PCMFormat: Equatable, Sendable {
             mBytesPerPacket: UInt32(MemoryLayout<Float>.size),
             mFramesPerPacket: 1,
             mBytesPerFrame: UInt32(MemoryLayout<Float>.size),
+            mChannelsPerFrame: channelCount,
+            mBitsPerChannel: UInt32(MemoryLayout<Float>.size * 8),
+            mReserved: 0
+        )
+    }
+
+    /// Packed interleaved 32-bit float `AudioStreamBasicDescription` for `AVSampleBufferAudioRenderer`.
+    /// `AVSampleBufferAudioRenderer` requires interleaved LPCM with valid per-sample sizes; non-interleaved
+    /// `CMSampleBuffer`s built without sample sizes report `totalSampleSize == 0` (`-12735`) and render silence.
+    var float32InterleavedASBD: AudioStreamBasicDescription {
+        let bytesPerFrame = UInt32(MemoryLayout<Float>.size) * channelCount
+        return AudioStreamBasicDescription(
+            mSampleRate: sampleRate,
+            mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagsNativeFloatPacked,
+            mBytesPerPacket: bytesPerFrame,
+            mFramesPerPacket: 1,
+            mBytesPerFrame: bytesPerFrame,
             mChannelsPerFrame: channelCount,
             mBitsPerChannel: UInt32(MemoryLayout<Float>.size * 8),
             mReserved: 0
