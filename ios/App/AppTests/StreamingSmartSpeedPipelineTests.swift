@@ -794,7 +794,8 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
         // BEFORE the rest of the sequential stream was ever delivered!
         let rangeRequests = transport.requests.filter { $0.byteRange != nil }
         XCTAssertGreaterThanOrEqual(rangeRequests.count, 1)
-        XCTAssertEqual(rangeRequests[0].ifRange, "\"m4a-tail-1\"")
+        let firstRange = try XCTUnwrap(rangeRequests.first)
+        XCTAssertEqual(firstRange.ifRange, "\"m4a-tail-1\"")
         XCTAssertEqual(try XCTUnwrap(readyInfo?.duration), 6.0, accuracy: 0.25)
 
         // Deliver the remaining sequential bytes and advance the clock to drain to EOF.

@@ -593,7 +593,6 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
             }
 
             let neededOffset = offset + avail
-            let isCoveredBySequential = isSequentialActive && neededOffset >= sequentialCursor && (neededOffset - sequentialCursor) <= 16 * 1024
             let isCoveredByActiveRange: Bool
             if isRangeActive {
                 let endBound = rangeRequestedEnd ?? Int64.max
@@ -602,7 +601,7 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
                 isCoveredByActiveRange = false
             }
 
-            if !isCoveredBySequential && !isCoveredByActiveRange {
+            if !isCoveredByActiveRange {
                 if _acceptsRanges {
                     let prefetchLen = max(targetCount - avail, Self.blockingPrefetchBytes)
                     let fetchEnd: Int64?
