@@ -197,8 +197,9 @@ final class DownloadStore {
         }
 
         // What finished while the records couldn't be read is named after its try (`keep`).
+        let waiting = Dictionary(all.lazy.filter(isWaiting).map { ($0.attempt, $0) }, uniquingKeysWith: { first, _ in first })
         for file in try storedFiles() where file.isAudio {
-            guard let download = all.first(where: { isWaiting($0) && $0.attempt == file.download }) else { continue }
+            guard let download = waiting[file.download] else { continue }
             let stored = folder.appending(path: "\(download.name).\(file.url.pathExtension)")
             try delete(stored)
             try FileManager.default.moveItem(at: file.url, to: stored)
@@ -234,9 +235,12 @@ final class DownloadStore {
             guard let removal = try? discard(download) else { continue }
             findings.append(.removed(episode: download.wanted.episode, removal))
         }
+        let audioFiles = Dictionary(
+            files.lazy.filter { $0.isAudio && $0.size > 0 }.map { ($0.download, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
         for download in kept ?? [] where isWaiting(download) {
-            let name = download.name
-            guard let audio = files.first(where: { $0.download == name && $0.isAudio && $0.size > 0 }) else { continue }
+            guard let audio = audioFiles[download.name] else { continue }
             protect(audio.url)
             hasStored(audio.url, size: audio.size, for: download)
             findings.append(.stored(episode: download.wanted.episode, bytes: audio.size))
@@ -346,8 +350,9 @@ final class DownloadStore {
     /// This much has arrived, of this many bytes if the host says. It is kept in memory alone, as it comes so often.
     /// With `atLeast`, more than this may have: iOS's own count for a task may leave out what came before it.
     func received(_ bytes: Int64, atLeast: Bool = false, of total: Int64?, for task: DownloadTask) {
-        guard isWanted(task), let index = kept?.firstIndex(where: { $0.wanted.episode == task.episode }),
-              let known = kept?[index].bytes else { return }
+        guard let index = kept?.firstIndex(where: { $0.wanted.episode == task.episode }),
+              let download = kept?[index], download.task == task, download.state == .downloading else { return }
+        let known = download.bytes
         kept?[index].bytes = atLeast ? max(bytes, known) : bytes
         if let total, !atLeast || total >= known { kept?[index].total = total }
     }
@@ -443,7 +448,7 @@ final class DownloadStore {
     /// The picture at this address, if it was kept with a download.
     func artwork(at address: URL) -> URL? {
         guard let all = try? downloads() else { return nil }
-        return all.filter { $0.wanted.artwork == address }.map(artworkFile).first(where: exists)
+        return all.lazy.filter { $0.wanted.artwork == address }.map(artworkFile).first(where: exists)
     }
 
     /// The pictures still to be kept, by episode.

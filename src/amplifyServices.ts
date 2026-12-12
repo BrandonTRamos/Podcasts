@@ -1,9 +1,11 @@
 import { generateClient } from 'aws-amplify/data'
 import { getCurrentUser, signIn, signOut } from 'aws-amplify/auth'
-import { LATEST_LISTING } from '../amplify/data/latestEpisodes'
-import { isInProgress, newestFirst } from './episodes'
+import { LATEST_LISTING, newestFirst } from '../amplify/data/latestEpisodes'
+import { listAll, type GraphQLErrors } from '../amplify/data/pages'
+import { isInProgress } from './episodes'
 import type { Schema } from '../amplify/data/resource'
 import {
+  type Category,
   type Episode,
   type EpisodeSearch,
   LATEST_EPISODES_LIMIT,
@@ -12,6 +14,7 @@ import {
   type PodcastSearch,
   type EpisodeStateChange,
   type Observer,
+  type QueueSnapshot,
   type SavedEpisodeState,
   type Services,
   type SignInResult,
@@ -37,22 +40,20 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
   type StateFilter = NonNullable<Parameters<typeof client.models.EpisodeState.list>[0]>['filter']
 
   /** Every listening state the filter matches, all pages of them. */
-  async function listStates(filter: StateFilter): Promise<SavedEpisodeState[]> {
-    const states: SavedEpisodeState[] = []
-    let nextToken: string | null | undefined = null
-    do {
-      const page: { data: StateRecord[]; errors?: unknown[]; nextToken?: string | null } =
-        await client.models.EpisodeState.list({
-          filter,
-          selectionSet: [...stateFields],
-          limit: 1000,
-          nextToken,
-        })
-      if (page.errors?.length) throw new Error('Could not list listening states')
-      states.push(...page.data.map(toSavedEpisodeState))
-      nextToken = page.nextToken
-    } while (nextToken)
-    return states
+  function listStates(filter: StateFilter) {
+    return listAll(
+      (nextToken) => client.models.EpisodeState.list({ filter, selectionSet: [...stateFields], limit: 1000, nextToken }),
+      toSavedEpisodeState,
+      (errors) => {
+        if (errors?.length) throw new Error('Could not list listening states')
+      },
+    )
+  }
+
+  /** Live updates carry only the fields selected by the mutation. */
+  async function updatePodcast(input: Parameters<typeof client.models.Podcast.update>[0]) {
+    const { errors } = await client.models.Podcast.update(input, { selectionSet: [...podcastFields] })
+    throwIfErrors(errors)
   }
 
   /**
@@ -63,7 +64,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
    */
   async function updateIfNotOutdone(
     input: { id: string; changedAt: string } & EpisodeStateChange,
-  ): Promise<{ data: StateRecord | null; errors?: readonly { message: string; errorType?: string }[] }> {
+  ): Promise<{ data: StateRecord | null; errors?: GraphQLErrors }> {
     try {
       const result = (await client.graphql({
         query: UPDATE_EPISODE_STATE,
@@ -129,27 +130,17 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
     },
 
     data: {
-      observePodcasts(observer) {
-        const subscription = client.models.Podcast.observeQuery({ selectionSet: [...podcastFields] }).subscribe({
-          next: ({ items }) => observer.next(items.map(toPodcast)),
-          error: () => observer.error(),
-        })
-        return () => subscription.unsubscribe()
-      },
+      observePodcasts: (observer) =>
+        observeList(client.models.Podcast.observeQuery({ selectionSet: [...podcastFields] }), observer, toPodcast),
 
-      observeCategories(observer) {
-        const subscription = client.models.Category.observeQuery({ selectionSet: [...categoryFields] }).subscribe({
-          next: ({ items }) => observer.next(items.map(({ id, name }) => ({ id, name }))),
-          error: () => observer.error(),
-        })
-        return () => subscription.unsubscribe()
-      },
+      observeCategories: (observer) =>
+        observeList(client.models.Category.observeQuery({ selectionSet: [...categoryFields] }), observer, toCategory),
 
       async createCategory(name) {
         const { data, errors } = await client.models.Category.create({ name }, { selectionSet: [...categoryFields] })
         throwIfErrors(errors)
         if (!data) throw new Error('Creating the category returned no record')
-        return { id: data.id, name: data.name }
+        return toCategory(data)
       },
 
       async renameCategory(categoryId, name) {
@@ -162,31 +153,10 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
         throwIfErrors(errors)
       },
 
-      async setPodcastCategory(podcastId, categoryId) {
-        // A null removes the field. Every field the library shows is selected, as live updates carry only these.
-        const { errors } = await client.models.Podcast.update(
-          { id: podcastId, categoryId, libraryOrder: null },
-          { selectionSet: [...podcastFields] },
-        )
-        throwIfErrors(errors)
-      },
-
-      async placePodcast(podcastId, categoryId, libraryOrder) {
-        const { errors } = await client.models.Podcast.update(
-          { id: podcastId, categoryId, libraryOrder },
-          { selectionSet: [...podcastFields] },
-        )
-        throwIfErrors(errors)
-      },
-
-      async placeFavorite(podcastId, favoriteOrder) {
-        // A null removes the field.
-        const { errors } = await client.models.Podcast.update(
-          { id: podcastId, favoriteOrder },
-          { selectionSet: [...podcastFields] },
-        )
-        throwIfErrors(errors)
-      },
+      // A null removes a field. Choosing a category resets the manual order.
+      setPodcastCategory: (id, categoryId) => updatePodcast({ id, categoryId, libraryOrder: null }),
+      placePodcast: (id, categoryId, libraryOrder) => updatePodcast({ id, categoryId, libraryOrder }),
+      placeFavorite: (id, favoriteOrder) => updatePodcast({ id, favoriteOrder }),
 
       // Not observeQuery: it can't query an index in order, or stop at a limit.
       // Instead the newest are queried from the date index, and every new or
@@ -269,14 +239,11 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
       },
 
       observeEpisodes(podcastId, observer) {
-        const subscription = client.models.Episode.observeQuery({
+        const source = client.models.Episode.observeQuery({
           filter: { podcastId: { eq: podcastId } },
           selectionSet: [...episodeFields],
-        }).subscribe({
-          next: ({ items }) => observer.next(items.map(toEpisode)),
-          error: () => observer.error(),
         })
-        return () => subscription.unsubscribe()
+        return observeList(source, observer, toEpisode)
       },
 
       // Fetched apart from the episode lists, which would otherwise carry every
@@ -288,8 +255,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
       },
 
       async getPublishedChapters(episodeId) {
-        const { data, errors } = await client.queries.publishedChapters({ episodeId })
-        if (errors?.length || !data) throw new Error(errors?.map((e) => e.message).join('; ') ?? 'No result')
+        const data = required(await client.queries.publishedChapters({ episodeId }))
         if (data.outcome === 'unavailable') throw new Error('The chapters file could not be fetched')
         return data.chapters.map(({ start, title, picture, link }) => ({
           start,
@@ -300,8 +266,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
       },
 
       async getTranscript(episodeId) {
-        const { data, errors } = await client.queries.transcript({ episodeId })
-        if (errors?.length || !data) throw new Error(errors?.map((e) => e.message).join('; ') ?? 'No result')
+        const data = required(await client.queries.transcript({ episodeId }))
         if (data.outcome === 'unavailable') throw new Error('The transcript could not be fetched')
         return data.cues.map(({ startSeconds, speaker, text }) => ({
           startSeconds: startSeconds ?? null,
@@ -311,8 +276,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
       },
 
       async searchEpisodes(podcastId, term): Promise<EpisodeSearch> {
-        const { data, errors } = await client.queries.searchEpisodes({ podcastId, term })
-        if (errors?.length || !data) throw new Error(errors?.map((e) => e.message).join('; ') ?? 'No result')
+        const data = required(await client.queries.searchEpisodes({ podcastId, term }))
         if (data.outcome !== 'found') return { outcome: 'feedUnavailable' }
         return { outcome: 'found', episodes: data.episodes.map(toEpisode), more: data.more }
       },
@@ -324,26 +288,22 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
       },
 
       async searchPodcasts(term): Promise<PodcastSearch> {
-        const { data, errors } = await client.queries.searchPodcasts({ term })
-        if (errors?.length || !data) throw new Error(errors?.map((e) => e.message).join('; ') ?? 'No result')
+        const data = required(await client.queries.searchPodcasts({ term }))
         return toPodcastSearch(data)
       },
 
       async topPodcasts(genre): Promise<PodcastSearch> {
-        const { data, errors } = await client.queries.topPodcasts({ genre })
-        if (errors?.length || !data) throw new Error(errors?.map((e) => e.message).join('; ') ?? 'No result')
+        const data = required(await client.queries.topPodcasts({ genre }))
         return toPodcastSearch(data)
       },
 
       async previewPodcast(feedUrl): Promise<PodcastPreviewResult> {
-        const { data, errors } = await client.queries.previewPodcast({ feedUrl })
-        if (errors?.length || !data) throw new Error(errors?.map((e) => e.message).join('; ') ?? 'No result')
+        const data = required(await client.queries.previewPodcast({ feedUrl }))
         return toPodcastPreview(feedUrl, data)
       },
 
       async subscribeToFeed(feedUrl): Promise<SubscribeStart> {
-        const { data, errors } = await client.mutations.subscribe({ feedUrl })
-        if (errors?.length || !data) throw new Error(errors?.map((e) => e.message).join('; ') ?? 'No result')
+        const data = required(await client.mutations.subscribe({ feedUrl }))
         if (data.outcome === 'pending' && data.requestId) return { outcome: 'pending', requestId: data.requestId }
         if (data.outcome === 'alreadySubscribed' && data.podcastId) {
           return { outcome: 'alreadySubscribed', podcastId: data.podcastId }
@@ -353,8 +313,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
       },
 
       async unsubscribe(podcastId) {
-        const { data, errors } = await client.mutations.unsubscribe({ podcastId })
-        if (errors?.length || !data) throw new Error(errors?.map((e) => e.message).join('; ') ?? 'Not unsubscribed')
+        required(await client.mutations.unsubscribe({ podcastId }), 'Not unsubscribed')
       },
 
       observeSubscribeRequest(requestId, observer) {
@@ -379,15 +338,12 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
       },
 
       observeEpisodeStates(podcastId, observer) {
-        const subscription = client.models.EpisodeState.observeQuery({
+        const source = client.models.EpisodeState.observeQuery({
           filter: { podcastId: { eq: podcastId } },
           selectionSet: [...stateFields],
-        }).subscribe({
-          // The first results arrive a page at a time; wait until all of them have.
-          next: ({ items, isSynced }) => isSynced && observer.next(items.map(toSavedEpisodeState)),
-          error: () => observer.error(),
         })
-        return () => subscription.unsubscribe()
+        // Wait for every page before letting the listener resume an episode.
+        return observeList(source, observer, toSavedEpisodeState, true)
       },
 
       async saveEpisodeState(episodeId, podcastId, change, changedAt): Promise<SavedEpisodeState> {
@@ -455,7 +411,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
   function observeChosenStates(
     list: () => Promise<SavedEpisodeState[]>,
     chosen: (state: SavedEpisodeState) => boolean,
-    observer: Observer<{ entries: { episode: Episode; state: SavedEpisodeState }[]; asOf: string | null }>,
+    observer: Observer<QueueSnapshot>,
   ): () => void {
     /** The latest state seen of each episode, chosen or not, so an older event cannot undo a newer one. */
     const latest = new Map<string, SavedEpisodeState>()
@@ -562,15 +518,7 @@ const UPDATE_EPISODE_STATE = /* GraphQL */ `
   }
 `
 
-interface StateRecord {
-  id: string
-  podcastId: string
-  positionSeconds: number
-  played: boolean
-  queueOrder?: number | null
-  addedAt?: string | null
-  updatedAt: string
-}
+type StateRecord = Pick<Schema['EpisodeState']['type'], (typeof stateFields)[number]>
 
 /** An episode as the data API returns it, with the fields the client selects. */
 interface EpisodeFields {
@@ -584,18 +532,9 @@ interface EpisodeFields {
   transcriptKind?: string | null
 }
 
-function toPodcast(record: {
-  id: string
-  title: string
-  author?: string | null
-  artworkUrl?: string | null
-  description?: string | null
-  lastFetchedAt?: string | null
-  lastFetchError?: Podcast['lastFetchError'] | null
-  categoryId?: string | null
-  libraryOrder?: number | null
-  favoriteOrder?: number | null
-}): Podcast {
+const toCategory = ({ id, name }: Category): Category => ({ id, name })
+
+function toPodcast(record: Pick<Schema['Podcast']['type'], (typeof podcastFields)[number]>): Podcast {
   return {
     id: record.id,
     title: record.title,
@@ -677,7 +616,29 @@ function toSavedEpisodeState(record: StateRecord): SavedEpisodeState {
   }
 }
 
-function throwIfErrors(errors: readonly { message: string }[] | undefined) {
+function observeList<T, Item>(
+  source: {
+    subscribe(handler: { next(page: { items: T[]; isSynced: boolean }): void; error(): void }): { unsubscribe(): void }
+  },
+  observer: Observer<Item[]>,
+  convert: (item: T) => Item,
+  waitForSync = false,
+) {
+  const subscription = source.subscribe({
+    next: ({ items, isSynced }) => {
+      if (!waitForSync || isSynced) observer.next(items.map(convert))
+    },
+    error: () => observer.error(),
+  })
+  return () => subscription.unsubscribe()
+}
+
+function required<T>({ data, errors }: { data: T; errors?: GraphQLErrors }, missing = 'No result'): NonNullable<T> {
+  if (errors?.length || !data) throw new Error(errors?.map((e) => e.message).join('; ') ?? missing)
+  return data
+}
+
+function throwIfErrors(errors: GraphQLErrors | undefined) {
   if (errors?.length) throw new Error(errors.map((e) => e.message).join('; '), { cause: errors })
 }
 

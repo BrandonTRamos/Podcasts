@@ -1,18 +1,19 @@
-import { type ChangeEvent, type FormEvent, Fragment, type RefObject, useEffect, useRef, useState } from 'react'
+import { type ChangeEvent, type FormEvent, Fragment, type RefObject, useEffect, useMemo, useRef, useState } from 'react'
+import { Dialog, DialogActions } from './Dialog'
+import { Artwork } from './ScreenHeader'
 import { CategoryDialog } from './CategoryDialog'
 import type { EpisodeActions } from './EpisodeRow'
 import { InProgressEpisodes } from './InProgressEpisodes'
 import { favoritesOf, FAVORITES, inListOrder, type LibrarySection, librarySections, OTHER, type Placement, placementsFor } from './categories'
 import { ChevronDownIcon, PlusIcon, StarIcon } from './Icons'
 import { type LibraryDrag, useLibraryDrag } from './libraryDrag'
-import type { ListeningStore } from './listening'
 import { MoreActions } from './MoreActions'
-import { AnimatedOverlay, Collapsible, DirectionalView } from './Motion'
-import { useRetainedPresence, useSlidingPill } from './motion'
+import { AnimatedOverlay, Collapsible, DirectionalView, ViewTabs } from './Motion'
+import { useRetainedPresence } from './motion'
 import { useNewEpisodeCounts } from './newEpisodes'
-import type { ImportOutcome, ImportState } from './opmlImport'
+import type { ImportState } from './opmlImport'
 import type { Category, DataApi, Podcast } from './services'
-import type { LoadState } from './SignedInApp'
+import type { LoadState } from './lists'
 import { failureMessage, type SubscribeFailure, useSubscribe } from './subscribing'
 
 /** What the library's sections are open: each category's ID, `OTHER_SECTION` for Other and `FAVORITES_SECTION` for Favorites. */
@@ -26,8 +27,9 @@ const views: { view: LibraryView; label: string }[] = [
   { view: 'inProgress', label: 'In Progress' },
 ]
 
-const LIBRARY_VIEW_ORDER: readonly LibraryView[] = ['podcasts', 'inProgress']
+const LIBRARY_VIEW_ORDER = views.map(({ view }) => view)
 
+const NO_CATEGORIES: Category[] = []
 export const OTHER_SECTION = 'other'
 export const FAVORITES_SECTION = 'favorites'
 
@@ -42,7 +44,6 @@ export function LibraryScreen({
   openSections,
   onToggleSection,
   data,
-  listening,
   episodeActions,
   onOpenPodcast,
   onSignOut,
@@ -57,8 +58,6 @@ export function LibraryScreen({
   openSections: OpenSections
   onToggleSection: (section: string) => void
   data: DataApi
-  /** Whose episodes are played, to tell which podcasts have new ones and which episodes are in progress. */
-  listening: ListeningStore
   /** What can be done with an episode in progress. */
   episodeActions: EpisodeActions
   opmlImport: ImportState
@@ -71,18 +70,17 @@ export function LibraryScreen({
   const [signOutFailed, setSignOutFailed] = useState(false)
   const [editing, setEditing] = useState<{ action: 'create' } | { action: 'rename'; category: Category } | null>(null)
   const [deleting, setDeleting] = useState<Category | null>(null)
-  const segmented = useSlidingPill<HTMLDivElement>('button[aria-selected="true"]', view)
   const addPresence = useRetainedPresence(adding ? true : null, 220)
   const editPresence = useRetainedPresence(editing, 220)
   const deletePresence = useRetainedPresence(deleting, 240)
   // Without its categories the library shows as one list, as it is when there are none.
-  const categoryList = categories.status === 'loaded' ? categories.items : []
+  const categoryList = categories.status === 'loaded' ? categories.items : NO_CATEGORIES
   const opmlFile = useRef<HTMLInputElement>(null)
   const count = podcasts.status === 'loaded' ? podcasts.items.length : 0
   const importing = opmlImport.status === 'reading' || opmlImport.status === 'importing'
   const { moved, moveFailed, move } = useMoves(podcasts, data)
-  const sections = shownSections(moved, categoryList)
-  const newCounts = useNewEpisodeCounts(data, listening)
+  const sections = useMemo(() => shownSections(moved, categoryList), [moved, categoryList])
+  const newCounts = useNewEpisodeCounts(data, episodeActions)
 
   const main = useRef<HTMLElement>(null)
   const { drag, bind, ghost } = useLibraryDrag({
@@ -102,10 +100,9 @@ export function LibraryScreen({
     onDrop(podcast, _from, target) {
       const section = sections.find((s) => s.key === target.section)
       if (!section) return
-      const others = section.podcasts.filter((p) => p.id !== podcast.id)
       if (section.key === FAVORITES_SECTION) {
         move(
-          placementsFor(others, podcast.id, target.index, (p) => p.favoriteOrder).map(({ podcastId, libraryOrder }) => ({
+          placementsFor(section.podcasts, podcast.id, target.index, (p) => p.favoriteOrder).map(({ podcastId, libraryOrder }) => ({
             podcastId,
             favoriteOrder: libraryOrder,
           })),
@@ -113,7 +110,7 @@ export function LibraryScreen({
         return
       }
       move(
-        placementsFor(others, podcast.id, target.index).map((placement) => ({
+        placementsFor(section.podcasts, podcast.id, target.index).map((placement) => ({
           ...placement,
           categoryId: section.category?.id ?? null,
         })),
@@ -121,6 +118,7 @@ export function LibraryScreen({
     },
   })
 
+  const rows = { newCounts, drag, bind, onOpen: onOpenPodcast }
   return (
     <main ref={main} className={drag ? 'library dragging' : 'library'}>
       <div className="tray">
@@ -144,20 +142,7 @@ export function LibraryScreen({
             </button>
           </MoreActions>
         </header>
-        <div ref={segmented} className="segmented" role="tablist" aria-label="Library view">
-          <span className="segmented-pill" aria-hidden="true" />
-          {views.map(({ view: each, label }) => (
-            <button
-              key={each}
-              type="button"
-              role="tab"
-              aria-selected={each === view}
-              onClick={() => onSelectView(each)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <ViewTabs label="Library view" views={views} value={view} onSelect={onSelectView} />
       </div>
       {signOutFailed && (
         <p role="alert">Couldn’t sign out. Your sign-in may still be on this device. Try again.</p>
@@ -166,9 +151,7 @@ export function LibraryScreen({
         <AnimatedOverlay phase={addPresence.phase} className="modal-overlay">
           <AddPodcastDialog
             data={data}
-            titleOf={(podcastId) =>
-              podcasts.status === 'loaded' ? podcasts.items.find((p) => p.id === podcastId)?.title : undefined
-            }
+            titleOf={(id) => episodeActions.podcastOf(id)?.title}
             onSubscribed={onOpenPodcast}
             onClose={() => setAdding(false)}
           />
@@ -204,12 +187,7 @@ export function LibraryScreen({
       <OpmlImport state={opmlImport} onImport={onImportOpml} input={opmlFile} busy={importing} />
       <DirectionalView value={view} order={LIBRARY_VIEW_ORDER}>
         {view === 'inProgress' ? (
-          <InProgressEpisodes
-            data={data}
-            listening={listening}
-            podcastOf={(podcastId) => (podcasts.status === 'loaded' ? podcasts.items.find((p) => p.id === podcastId) : undefined)}
-            {...episodeActions}
-          />
+          <InProgressEpisodes data={data} actions={episodeActions} />
         ) : (
           <>
             {moveFailed && <p role="alert">Couldn’t move the podcast. Check your connection and try again.</p>}
@@ -223,25 +201,15 @@ export function LibraryScreen({
                     // With no categories, every podcast shows as one list, under no heading.
                     categoryList.length === 0 && section.key !== FAVORITES_SECTION ? (
                       <div key={section.key} className="tray">
-                        <PodcastList
-                          label="Podcasts"
-                          section={section}
-                          newCounts={newCounts}
-                          drag={drag}
-                          bind={bind}
-                          onOpen={onOpenPodcast}
-                        />
+                        <PodcastList label="Podcasts" section={section} {...rows} />
                       </div>
                     ) : (
                       <CategorySection
                         key={section.key}
                         section={section}
                         open={openSections.has(section.key)}
-                        newCounts={newCounts}
-                        drag={drag}
-                        bind={bind}
+                        {...rows}
                         onToggle={() => onToggleSection(section.key)}
-                        onOpenPodcast={onOpenPodcast}
                         onRename={(category) => setEditing({ action: 'rename', category })}
                         onDelete={setDeleting}
                       />
@@ -347,33 +315,21 @@ function changesOf(move: Move | undefined): Partial<Podcast> {
   return { categoryId: move.categoryId, libraryOrder: move.libraryOrder }
 }
 
-type BindRow = ReturnType<typeof useLibraryDrag>['bind']
-
-/** How many new episodes each podcast has; those with none are absent. */
-type NewCounts = ReadonlyMap<string, number>
-
-/** A category's podcasts, or Other's, under a heading that opens and closes it. */
-function CategorySection({
-  section,
-  open,
-  newCounts,
-  drag,
-  bind,
-  onToggle,
-  onOpenPodcast,
-  onRename,
-  onDelete,
-}: {
+interface PodcastListProps {
   section: ShownSection
-  open: boolean
-  newCounts: NewCounts
+  newCounts: ReadonlyMap<string, number>
   drag: LibraryDrag | null
-  bind: BindRow
+  bind: ReturnType<typeof useLibraryDrag>['bind']
+  onOpen: (podcastId: string) => void
+}
+
+function CategorySection({ open, onToggle, onRename, onDelete, ...rows }: PodcastListProps & {
+  open: boolean
   onToggle: () => void
-  onOpenPodcast: (podcastId: string) => void
   onRename: (category: Category) => void
   onDelete: (category: Category) => void
 }) {
+  const { section, drag } = rows
   const { category, podcasts, key } = section
   const name = sectionName(section)
   const targeted = drag?.target.section === key
@@ -420,14 +376,7 @@ function CategorySection({
             No podcasts here yet. Open a podcast to choose its category, or hold one to drag it here.
           </p>
         ) : (
-          <PodcastList
-            label={name}
-            section={section}
-            newCounts={newCounts}
-            drag={drag}
-            bind={bind}
-            onOpen={onOpenPodcast}
-          />
+          <PodcastList label={name} {...rows} />
         )}
       </Collapsible>
     </section>
@@ -438,21 +387,8 @@ function CategorySection({
  * A section's podcasts. While one is dragged, it leaves its place (kept, out
  * of sight, for the touch that holds it) and a gap shows where it would land.
  */
-function PodcastList({
-  label,
-  section: { key, podcasts },
-  newCounts,
-  drag,
-  bind,
-  onOpen,
-}: {
-  label: string
-  section: ShownSection
-  newCounts: NewCounts
-  drag: LibraryDrag | null
-  bind: BindRow
-  onOpen: (podcastId: string) => void
-}) {
+function PodcastList({ label, section, newCounts, drag, bind, onOpen }: PodcastListProps & { label: string }) {
+  const { key, podcasts } = section
   const gapAt = drag?.target.section === key ? drag.target.index : null
   const gap = (
     <li
@@ -466,14 +402,14 @@ function PodcastList({
     />
   )
   // The podcast held leaves the list it was picked up from, not a copy of it in another.
-  const others = podcasts.filter((podcast) => drag?.origin.section !== key || podcast.id !== drag.podcast.id)
-  const indexOf = new Map(others.map((podcast, index) => [podcast.id, index]))
+  const lifted = drag?.origin.section === key ? podcasts.findIndex((p) => p.id === drag.podcast.id) : -1
+  const count = podcasts.length - (lifted === -1 ? 0 : 1)
   return (
     <ul className="podcasts" aria-label={label}>
-      {podcasts.map((podcast) => {
+      {podcasts.map((podcast, index) => {
         const row = rowKey(key, podcast.id)
         const held = drag?.row === row
-        const at = indexOf.get(podcast.id) ?? null
+        const at = index === lifted ? null : lifted >= 0 && index > lifted ? index - 1 : index
         return (
           <Fragment key={podcast.id}>
             {at !== null && at === gapAt && gap}
@@ -490,7 +426,7 @@ function PodcastList({
           </Fragment>
         )
       })}
-      {gapAt !== null && gapAt >= others.length && gap}
+      {gapAt !== null && gapAt >= count && gap}
     </ul>
   )
 }
@@ -589,11 +525,6 @@ function DeleteCategory({
   )
 }
 
-export function Artwork({ url, size = 'small' }: { url: string | null; size?: 'mini' | 'small' | 'large' | 'hero' }) {
-  const className = `artwork artwork-${size}`
-  return url ? <img className={className} src={url} alt="" /> : <span className={className} aria-hidden="true" />
-}
-
 const errorMessages: Record<SubscribeFailure, string> = {
   invalidUrl: 'Enter a feed URL that starts with http:// or https://.',
   unreachable: 'Couldn’t reach that feed. Check the URL and try again.',
@@ -627,56 +558,38 @@ function AddPodcastDialog({
     if (state?.status === 'subscribed') onSubscribed(state.podcastId)
   }, [state, onSubscribed])
 
-  useEffect(() => {
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-    document.addEventListener('keydown', closeOnEscape)
-    return () => document.removeEventListener('keydown', closeOnEscape)
-  }, [onClose])
-
   function handleSubmit(event: FormEvent) {
     event.preventDefault()
     void subscribe(feedUrl)
   }
 
   return (
-    <div className="dialog-backdrop" onClick={(event) => event.target === event.currentTarget && onClose()}>
-      <section className="dialog" role="dialog" aria-modal="true" aria-labelledby="add-podcast-title">
-        <h2 id="add-podcast-title">Add podcast</h2>
-        <form className="add-podcast" onSubmit={handleSubmit} noValidate>
-          <label>
-            Feed URL
-            <input
-              type="url"
-              inputMode="url"
-              autoComplete="off"
-              autoFocus
-              placeholder="https://"
-              value={feedUrl}
-              onChange={(e) => setFeedUrl(e.target.value)}
-            />
-          </label>
-          {state?.status === 'pending' && <p role="status">Checking the feed…</p>}
-          {state?.status === 'alreadySubscribed' && (
-            <p role="status">
-              {titleOf(state.podcastId)
-                ? `You’re already subscribed to ${titleOf(state.podcastId)}.`
-                : 'You’re already subscribed to that podcast.'}
-            </p>
-          )}
-          {error && <p role="alert">{error}</p>}
-          <div className="dialog-actions">
-            <button type="button" onClick={onClose}>
-              Cancel
-            </button>
-            <button type="submit" className="primary" disabled={busy}>
-              Subscribe
-            </button>
-          </div>
-        </form>
-      </section>
-    </div>
+    <Dialog id="add-podcast-title" title="Add podcast" onClose={onClose}>
+      <form className="add-podcast" onSubmit={handleSubmit} noValidate>
+        <label>
+          Feed URL
+          <input
+            type="url"
+            inputMode="url"
+            autoComplete="off"
+            autoFocus
+            placeholder="https://"
+            value={feedUrl}
+            onChange={(e) => setFeedUrl(e.target.value)}
+          />
+        </label>
+        {state?.status === 'pending' && <p role="status">Checking the feed…</p>}
+        {state?.status === 'alreadySubscribed' && (
+          <p role="status">
+            {titleOf(state.podcastId)
+              ? `You’re already subscribed to ${titleOf(state.podcastId)}.`
+              : 'You’re already subscribed to that podcast.'}
+          </p>
+        )}
+        {error && <p role="alert">{error}</p>}
+        <DialogActions onClose={onClose} submit="Subscribe" busy={busy} />
+      </form>
+    </Dialog>
   )
 }
 
@@ -696,7 +609,6 @@ function OpmlImport({
   input: RefObject<HTMLInputElement | null>
   busy: boolean
 }) {
-
   function handleChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]
     // Cleared, so choosing the same file again imports it again.
@@ -725,25 +637,22 @@ function OpmlImport({
 }
 
 function ImportSummary({ state }: { state: Extract<ImportState, { status: 'importing' | 'finished' }> }) {
-  const count = (outcome: ImportOutcome) => state.results.filter((result) => result.outcome === outcome).length
-  const done = state.results.filter((result) => result.outcome !== null).length
-  const notAdded = state.results.filter((result) => result.outcome === 'failed').map((result) => result.feed)
   return (
     <div role="status" aria-label="OPML import">
       {state.status === 'importing' ? (
         <p>
-          Importing podcasts: {done} of {state.results.length} done…
+          Importing podcasts: {state.done} of {state.total} done…
         </p>
       ) : (
         <>
           <p>
-            Import finished: {count('added')} added, {count('skipped')} already in your library, {count('failed')} failed.
+            Import finished: {state.added} added, {state.skipped} already in your library, {state.failed.length} failed.
           </p>
-          {notAdded.length > 0 && (
+          {state.failed.length > 0 && (
             <>
               <p>Couldn’t add these. Check their feed URLs in the other app and subscribe to them by URL:</p>
               <ul aria-label="Feeds not added">
-                {notAdded.map((feed) => (
+                {state.failed.map((feed) => (
                   <li key={feed.feedUrl}>{feed.title ?? feedHost(feed.feedUrl)}</li>
                 ))}
               </ul>

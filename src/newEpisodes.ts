@@ -1,7 +1,23 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useReducer, useState } from 'react'
+import type { EpisodeActions } from './EpisodeRow'
 import { newEpisodeIds } from './episodes'
-import { type ListeningStore, useEpisodeStatesOfEach } from './listening'
+import { useEpisodeStatesOfEach } from './listening'
 import type { DataApi, Episode } from './services'
+
+/** Redraw only when the clock crosses a three-day cutoff, even if the time was set back. */
+export function useNewEpisodeIds(episodes: Episode[], { listening, player }: EpisodeActions) {
+  const { ids, lastExpiry, nextExpiry } = newEpisodeIds(episodes, listening.get)
+  const [, refresh] = useReducer((version: number) => version + 1, 0)
+  useEffect(() => {
+    if (lastExpiry === -Infinity && nextExpiry === Infinity) return
+    return player.subscribe(() => {
+      if (document.visibilityState === 'hidden') return
+      const now = Date.now()
+      if (now < lastExpiry || now >= nextExpiry) refresh()
+    })
+  }, [player, lastExpiry, nextExpiry])
+  return ids
+}
 
 /**
  * How many new episodes each podcast has, by podcast ID, kept current as
@@ -14,17 +30,15 @@ import type { DataApi, Episode } from './services'
  */
 export function useNewEpisodeCounts(
   data: Pick<DataApi, 'observeLatestEpisodes'>,
-  listening: ListeningStore,
+  actions: EpisodeActions,
 ): ReadonlyMap<string, number> {
+  const { listening } = actions
   const [episodes, setEpisodes] = useState<Episode[]>([])
   // On failure the counts stay as they were: they are a hint, not the list itself.
   useEffect(() => data.observeLatestEpisodes({ next: setEpisodes, error: () => {} }), [data])
-  useEpisodeStatesOfEach(
-    listening,
-    episodes.map((episode) => episode.podcastId),
-  )
+  useEpisodeStatesOfEach(listening, episodes)
 
-  const fresh = newEpisodeIds(episodes, (episodeId) => listening.get(episodeId))
+  const fresh = useNewEpisodeIds(episodes, actions)
   const counts = new Map<string, number>()
   for (const episode of episodes) {
     if (listening.status(episode.podcastId) !== 'loaded' || !fresh.has(episode.id)) continue

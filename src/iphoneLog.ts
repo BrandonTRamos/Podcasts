@@ -91,12 +91,13 @@ const fromNative = ({ at, text, episodeId }: NativeLine): Line => ({
 function inOrder(lines: Line[]): Line[] {
   const native = lines.filter((line) => line.native)
   const merged: Line[] = []
+  let next = 0
   for (const line of lines) {
     if (line.native) continue
-    while (native.length > 0 && native[0].at <= line.at) merged.push(native.shift()!)
+    while (next < native.length && native[next].at <= line.at) merged.push(native[next++])
     merged.push(line)
   }
-  return [...merged, ...native]
+  return merged.concat(native.slice(next))
 }
 
 /** What was stored, or nothing if it can't be used. */

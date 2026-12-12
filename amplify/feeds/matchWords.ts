@@ -29,9 +29,9 @@ export type WordMark = { start: number; end: number }
 /** A text made ready for `wordFinder`: folded once, to be searched as often as wanted. */
 export type FoldedText = {
   readonly folded: string
-  /** Where each unit of `folded` came from in the text given. */
-  readonly starts: Uint32Array
-  readonly ends: Uint32Array
+  /** Where each unit came from. Absent when the original offsets can be used. */
+  readonly starts?: Uint32Array
+  readonly ends?: Uint32Array
 }
 
 /**
@@ -51,9 +51,10 @@ export function wordFinder(term: string): ((texts: FoldedText[]) => WordMark[][]
     if (!patterns.every((pattern) => texts.some(({ folded }) => folded.search(pattern) !== -1))) return null
     return texts.map(({ folded, starts, ends }) => {
       const spans: WordMark[] = []
-      for (const [w, pattern] of patterns.entries()) {
+      for (const pattern of patterns) {
         for (const match of folded.matchAll(pattern)) {
-          spans.push({ start: starts[match.index], end: ends[match.index + words[w].length - 1] })
+          const end = match.index + match[0].length
+          spans.push({ start: starts?.[match.index] ?? match.index, end: ends?.[end - 1] ?? end })
         }
       }
       return merged(spans)
@@ -62,16 +63,17 @@ export function wordFinder(term: string): ((texts: FoldedText[]) => WordMark[][]
 }
 
 function searchWords(term: string): string[] {
-  return fold(term).split(new RegExp(`${BETWEEN_WORDS}+`, 'u')).filter(Boolean)
+  return fold(term).match(/[\p{L}\p{N}]+/gu) ?? []
 }
 
 function merged(spans: WordMark[]): WordMark[] {
-  const sorted = [...spans].sort((a, b) => a.start - b.start)
+  if (spans.length < 2) return spans
+  spans.sort((a, b) => a.start - b.start)
   const out: WordMark[] = []
-  for (const span of sorted) {
+  for (const span of spans) {
     const last = out.at(-1)
     if (last && span.start <= last.end) last.end = Math.max(last.end, span.end)
-    else out.push({ ...span })
+    else out.push(span)
   }
   return out
 }
@@ -82,6 +84,8 @@ function merged(spans: WordMark[]): WordMark[] {
  * that follow it, so a mark never splits a letter from its accent.
  */
 export function foldForSearch(text: string): FoldedText {
+  // Most cues need neither a per-character normalization pass nor offset tables.
+  if (!/['\u0080-\uffff]/.test(text)) return { folded: text.toLowerCase() }
   let folded = ''
   const starts: number[] = []
   const ends: number[] = []

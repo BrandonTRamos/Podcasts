@@ -11,24 +11,22 @@ export function isStored(state: DownloadState): state is StoredDownload['state']
   )
 }
 
-/** How much room a download takes on the device. */
-export function storedBytes(state: DownloadState): number {
-  return isStored(state) && state.status !== 'lost' ? state.bytes : 0
-}
-
 /** How much of the file is stored, to the whole percent, of a known size. */
 export function percentOf(bytes: number, total: number) {
   return Math.floor((Math.min(bytes, total) / total) * 100)
 }
 
 /**
- * Opens the downloads for the life of the calling component, re-rendering it
- * as they change. Opened while first rendering, not in an effect, so that
+ * Opens downloads for the signed-in session. Open on the first render so
  * stored copies can be found before effects load an episode to play.
  */
 export function useDownloads(service: DownloadsService): Downloads {
   const [downloads] = useState(() => service.open())
-  useSyncExternalStore(downloads.subscribe, downloads.getVersion)
   useEffect(() => downloads.watchDevice(), [downloads])
   return downloads
+}
+
+/** Only screens that display downloads need to redraw as bytes arrive. */
+export function useDownloadUpdates(downloads: Downloads) {
+  useSyncExternalStore(downloads.subscribe, downloads.getVersion)
 }

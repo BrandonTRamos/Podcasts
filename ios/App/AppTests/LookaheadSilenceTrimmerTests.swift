@@ -213,6 +213,23 @@ final class LookaheadSilenceTrimmerTests: XCTestCase {
         XCTAssertEqual(partialBlocks.flatMap { $0.channels[0] }, partialSpeech)
     }
 
+    func testChangingSpeedDuringACutPreservesTheCommittedHeadAndExactSpeechPosition() throws {
+        let trimmer = LookaheadSilenceTrimmer(format: mono48k)
+        let silence = [Float](repeating: 0, count: 24_000)
+        let speech = [Float](repeating: 0.25, count: 960)
+        var blocks = trimmer.process(PCMChunk(channels: [silence], mediaStartFrame: 123, format: mono48k))
+        trimmer.setBaseSpeed(2)
+        blocks += trimmer.process(PCMChunk(channels: [speech], mediaStartFrame: 24_123, format: mono48k))
+        blocks += trimmer.flush()
+
+        // The first 200 ms and the last 20 ms of the pause survive even though speed is now 2x.
+        XCTAssertEqual(blocks.map(\.trimmedFrames), [0, 13_440])
+        XCTAssertEqual(blocks.reduce(0) { $0 + $1.sourceFramesConsumed }, 24_960)
+        let last = try XCTUnwrap(blocks.last)
+        XCTAssertEqual(last.mediaEndFrame, 25_083)
+        XCTAssertEqual(Array(last.channels[0].suffix(speech.count)), speech)
+    }
+
     func testResetClearsSilenceStateCleanlyForSeeking() {
         let trimmer = LookaheadSilenceTrimmer(format: mono48k, baseSpeed: 1.0)
         // Enter a sustained silence without finishing it.

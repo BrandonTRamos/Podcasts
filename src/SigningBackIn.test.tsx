@@ -5,24 +5,12 @@ import { App } from './App'
 import { fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { download, startDownload } from './test/nativePlayback'
 import { chooseLibraryAction, openLibrary } from './test/ui'
+import { owner, first, second } from './test/shows'
 
 // Signing out and back in, with the app open throughout: the downloads and the
 // player start again from what this device keeps, as they do at launch.
 
-const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 const show = { title: 'The Example Show' }
-const first = {
-  title: 'Episode 1: The Beginning',
-  publishedAt: '2026-11-03T08:00:00.000Z',
-  durationSeconds: 2700,
-  enclosureUrl: 'https://media.example.com/show/ep1.mp3',
-}
-const second = {
-  title: 'Episode 2: The Sequel',
-  publishedAt: '2026-11-10T08:00:00.000Z',
-  durationSeconds: 3723,
-  enclosureUrl: 'https://media.example.com/show/ep2.mp3',
-}
 type User = ReturnType<typeof userEvent.setup>
 
 /**

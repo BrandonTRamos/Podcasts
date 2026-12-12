@@ -1,6 +1,6 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { readJson, writeJson } from './localCopy'
-import type { DataApi, DeviceStorage, Episode, EpisodeState, EpisodeStateChange, SavedEpisodeState } from './services'
+import type { DataApi, DeviceStorage, Episode, EpisodeState, EpisodeStateChange, InProgressEpisode, SavedEpisodeState } from './services'
 
 export type ListeningStatus = 'loading' | 'loaded' | 'failed'
 
@@ -104,7 +104,7 @@ export function createListeningStore(
   storage: DeviceStorage,
 ): ListeningStore {
   /** As last saved, by any device. */
-  const saved = new Map<string, SavedEpisodeState>()
+  const saved = new Map<string, { state: EpisodeState; at: number }>()
   /** Changes made here, oldest first, laid over what was saved. */
   const local = new Map<string, LocalChange[]>()
   const watches = new Map<string, { watchers: number; status: ListeningStatus; stop: () => void }>()
@@ -155,11 +155,14 @@ export function createListeningStore(
   }
 
   /** Keeps whichever of the two saves is later. */
-  function keepLatest(state: SavedEpisodeState) {
+  function keepLatest({ updatedAt, ...state }: SavedEpisodeState) {
     if (forgotten.has(state.podcastId)) return
     const current = saved.get(state.episodeId)
-    if (current && Date.parse(current.updatedAt) > Date.parse(state.updatedAt)) return
-    saved.set(state.episodeId, state)
+    const at = Date.parse(updatedAt)
+    if (current && current.at > at) return
+    // Older local copies predate Recently Added.
+    state.addedAt ??= null
+    saved.set(state.episodeId, { state, at })
   }
 
   function observe(podcastId: string) {
@@ -187,9 +190,9 @@ export function createListeningStore(
         // unknown, so its time stays.
         const queued = new Set(entries.map(({ episode }) => episode.id))
         const before = asOf === null ? Infinity : Date.parse(asOf)
-        for (const [episodeId, state] of saved) {
-          if (state.queueOrder !== null && !queued.has(episodeId) && Date.parse(state.updatedAt) <= before) {
-            saved.set(episodeId, { ...state, queueOrder: null })
+        for (const [episodeId, { state, at }] of saved) {
+          if (state.queueOrder !== null && !queued.has(episodeId) && at <= before) {
+            saved.set(episodeId, { at, state: { ...state, queueOrder: null } })
           }
         }
         for (const { episode, state } of entries) {
@@ -207,19 +210,18 @@ export function createListeningStore(
   }
 
   function get(episodeId: string): EpisodeState | undefined {
-    const base = saved.get(episodeId)
+    const base = saved.get(episodeId)?.state
     const changes = local.get(episodeId)
-    if (!base && !changes) return undefined
-    const { podcastId, positionSeconds, played, queueOrder, addedAt } = base ?? {
-      podcastId: changes![0].podcastId,
+    if (!changes) return base
+    let state = base ?? {
+      episodeId,
+      podcastId: changes[0].podcastId,
       positionSeconds: 0,
       played: false,
       queueOrder: null,
       addedAt: null,
     }
-    // A copy kept by an earlier version of the app has no word of whether it was added.
-    let state: EpisodeState = { episodeId, podcastId, positionSeconds, played, queueOrder, addedAt: addedAt ?? null }
-    for (const { change } of changes ?? []) state = { ...state, ...change }
+    for (const { change } of changes) state = { ...state, ...change }
     return state
   }
 
@@ -282,10 +284,11 @@ export function createListeningStore(
   /** Queued episodes with their places, in order. */
   function queued(): { episode: Episode; order: number }[] {
     const entries: { episode: Episode; order: number }[] = []
-    for (const episodeId of new Set([...saved.keys(), ...local.keys()])) {
+    // Only episodes with details can be queued. The listening history can be
+    // thousands of entries longer than the queue.
+    for (const [episodeId, episode] of episodes) {
       const order = get(episodeId)?.queueOrder
-      const episode = episodes.get(episodeId)
-      if (order !== null && order !== undefined && episode) entries.push({ episode, order })
+      if (order != null) entries.push({ episode, order })
     }
     return entries.sort((a, b) => a.order - b.order || a.episode.id.localeCompare(b.episode.id))
   }
@@ -389,7 +392,7 @@ export function createListeningStore(
 
     forgetPodcast(podcastId) {
       forgotten.add(podcastId)
-      for (const [episodeId, state] of saved) if (state.podcastId === podcastId) saved.delete(episodeId)
+      for (const [episodeId, { state }] of saved) if (state.podcastId === podcastId) saved.delete(episodeId)
       for (const [episodeId, changes] of local) if (changes[0].podcastId === podcastId) local.delete(episodeId)
       for (const [episodeId, episode] of episodes) if (episode.podcastId === podcastId) episodes.delete(episodeId)
       storeUnsynced()
@@ -420,24 +423,25 @@ export function useEpisodeStates(store: ListeningStore, podcastId: string | null
  * `useEpisodeStates` does for one: failed if any failed, loading while any is.
  * A podcast joining or leaving the list starts or stops only its own watch.
  */
-export function useEpisodeStatesOfEach(store: ListeningStore, podcastIds: readonly string[]): ListeningStatus {
+export function useEpisodeStatesOfEach(
+  store: ListeningStore,
+  items: readonly (Episode | InProgressEpisode)[] | null,
+): ListeningStatus {
   useSyncExternalStore(store.subscribe, store.getVersion)
-  const ids = [...new Set(podcastIds)].sort()
-  const key = ids.join('\n')
+  const ids = useMemo(() => new Set(items?.map((item) => ('episode' in item ? item.episode : item).podcastId).sort()), [items])
   const watching = useRef(new Map<string, () => void>())
 
   useEffect(() => {
-    const wanted = new Set(key ? key.split('\n') : [])
     for (const [podcastId, stop] of watching.current) {
-      if (!wanted.has(podcastId)) {
+      if (!ids.has(podcastId)) {
         stop()
         watching.current.delete(podcastId)
       }
     }
-    for (const podcastId of wanted) {
+    for (const podcastId of ids) {
       if (!watching.current.has(podcastId)) watching.current.set(podcastId, store.watch(podcastId))
     }
-  }, [store, key])
+  }, [store, ids])
 
   useEffect(() => {
     const current = watching.current
@@ -447,7 +451,11 @@ export function useEpisodeStatesOfEach(store: ListeningStore, podcastIds: readon
     }
   }, [store])
 
-  const statuses = ids.map((podcastId) => store.status(podcastId))
-  if (statuses.includes('failed')) return 'failed'
-  return statuses.includes('loading') ? 'loading' : 'loaded'
+  let status: ListeningStatus = 'loaded'
+  for (const id of ids) {
+    const current = store.status(id)
+    if (current === 'failed') return 'failed'
+    if (current === 'loading') status = current
+  }
+  return status
 }

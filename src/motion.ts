@@ -29,16 +29,7 @@ export type ScreenTransition =
 /** Enough of a screen's position in the app to choose how moving to the next one should animate. */
 export interface ScreenSnapshot {
   nowPlayingOpen: boolean
-  screenName:
-    | 'library'
-    | 'latest'
-    | 'queue'
-    | 'downloads'
-    | 'search'
-    | 'podcast'
-    | 'preview'
-    | 'episode'
-    | 'settings'
+  screenName: Tab | 'podcast' | 'preview' | 'episode' | 'settings'
   tab: Tab | null
   /** True when the episode screen was opened directly over Now Playing. */
   fromNowPlaying?: boolean

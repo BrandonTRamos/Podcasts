@@ -13,14 +13,12 @@ struct SmartSpeedStats: Equatable, Sendable {
     private var underruns: Int = 0
     private var autoFlushes: Int = 0
     private var fallbacks: Int = 0
-    private var hasActivity: Bool = false
 
     init() {}
 
     /// Records that playback ran on `engine` during this stretch.
     mutating func recordPlayed(engine: PlaybackEngineKind) {
         activeEngine = engine
-        hasActivity = true
     }
 
     /// Records trimmed silence frames and cut count emitted by `LookaheadSilenceTrimmer`.
@@ -33,7 +31,6 @@ struct SmartSpeedStats: Equatable, Sendable {
             self.cuts += cuts
         }
         if activeEngine == nil { activeEngine = .sampleBuffer }
-        hasActivity = true
     }
 
     /// Records trimmed silence duration (in seconds) and cut count directly.
@@ -44,28 +41,24 @@ struct SmartSpeedStats: Equatable, Sendable {
         trimmedSeconds += validSeconds
         self.cuts += validCuts
         if activeEngine == nil { activeEngine = .sampleBuffer }
-        hasActivity = true
     }
 
     /// Records a buffer underrun while waiting for streamed audio.
     mutating func recordUnderrun() {
         underruns += 1
         if activeEngine == nil { activeEngine = .sampleBuffer }
-        hasActivity = true
     }
 
     /// Records an automatic `AVSampleBufferAudioRenderer` flush.
     mutating func recordAutoFlush() {
         autoFlushes += 1
         if activeEngine == nil { activeEngine = .sampleBuffer }
-        hasActivity = true
     }
 
     /// Records a fallback from the sample-buffer engine to the standard `AVQueuePlayer` engine.
     mutating func recordFallback() {
         fallbacks += 1
         activeEngine = .standard
-        hasActivity = true
     }
 
     /// Merges an engine's stretch summary into this accumulator.
@@ -80,15 +73,14 @@ struct SmartSpeedStats: Equatable, Sendable {
         if activeEngine == nil {
             activeEngine = summary.engine
         }
-        hasActivity = true
     }
 
     /// Takes a snapshot of the stretch and resets all counters for the next stretch.
     /// Returns `nil` when Smart Speed had no activity or fallback during the stretch.
-    mutating func takeSummary(defaultEngine: PlaybackEngineKind = .sampleBuffer) -> PlaybackEngineStretchSummary? {
-        guard hasActivity else { return nil }
+    mutating func takeSummary() -> PlaybackEngineStretchSummary? {
+        guard let activeEngine else { return nil }
         let summary = PlaybackEngineStretchSummary(
-            engine: activeEngine ?? defaultEngine,
+            engine: activeEngine,
             trimmedSeconds: trimmedSeconds,
             cuts: cuts,
             underruns: underruns,
@@ -100,8 +92,8 @@ struct SmartSpeedStats: Equatable, Sendable {
     }
 
     /// Takes the stretch summary formatted as strictly sanitized `LogDetails`, or `nil` when empty.
-    mutating func take(defaultEngine: PlaybackEngineKind = .sampleBuffer) -> LogDetails? {
-        takeSummary(defaultEngine: defaultEngine)?.logDetails
+    mutating func take() -> LogDetails? {
+        takeSummary()?.logDetails
     }
 
     /// Formats a `PlaybackEngineStretchSummary` as strictly sanitized `LogDetails` for the

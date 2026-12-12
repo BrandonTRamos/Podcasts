@@ -10,76 +10,49 @@ struct ByteRangeSet: Equatable, Sendable {
         ranges.reduce(0) { $0 + ($1.upperBound - $1.lowerBound) }
     }
 
-    mutating func insert(_ newRange: Range<Int64>) {
-        guard newRange.lowerBound < newRange.upperBound else { return }
-        var lower = newRange.lowerBound
-        var upper = newRange.upperBound
-        var merged: [Range<Int64>] = []
-        merged.reserveCapacity(ranges.count + 1)
-
-        var inserted = false
-        for existing in ranges {
-            if existing.upperBound < lower {
-                merged.append(existing)
-            } else if upper < existing.lowerBound {
-                if !inserted {
-                    merged.append(lower..<upper)
-                    inserted = true
-                }
-                merged.append(existing)
-            } else {
-                lower = min(lower, existing.lowerBound)
-                upper = max(upper, existing.upperBound)
-            }
+    /// The first interval that could touch or contain this offset, or the insertion point at the end.
+    private func firstEnding(atOrAfter offset: Int64) -> Int {
+        var low = 0
+        var high = ranges.count
+        while low < high {
+            let mid = (low + high) / 2
+            if ranges[mid].upperBound < offset { low = mid + 1 }
+            else { high = mid }
         }
-        if !inserted {
-            merged.append(lower..<upper)
-        }
-        ranges = merged
+        return low
     }
 
-    func contains(_ range: Range<Int64>) -> Bool {
-        guard range.lowerBound < range.upperBound else { return true }
-        for existing in ranges {
-            if existing.lowerBound <= range.lowerBound && existing.upperBound >= range.upperBound {
-                return true
-            }
-            if existing.lowerBound > range.lowerBound {
-                return false
-            }
+    mutating func insert(_ range: Range<Int64>) {
+        guard !range.isEmpty else { return }
+        let first = firstEnding(atOrAfter: range.lowerBound)
+        var end = first
+        var lower = range.lowerBound
+        var upper = range.upperBound
+        while end < ranges.count && ranges[end].lowerBound <= upper {
+            lower = min(lower, ranges[end].lowerBound)
+            upper = max(upper, ranges[end].upperBound)
+            end += 1
         }
-        return false
+        // Sequential network chunks normally just extend one interval in place.
+        if end == first + 1 { ranges[first] = lower..<upper }
+        else { ranges.replaceSubrange(first..<end, with: CollectionOfOne(lower..<upper)) }
     }
 
-    /// Number of contiguous cached bytes available starting at `offset` (`0` if `offset` is not cached).
+    private func cachedEnd(from offset: Int64) -> Int64 {
+        let i = firstEnding(atOrAfter: offset)
+        return i < ranges.count && ranges[i].lowerBound <= offset ? ranges[i].upperBound : offset
+    }
+
+    func contains(_ range: Range<Int64>) -> Bool { firstGap(in: range) == nil }
+
     func availableLength(from offset: Int64) -> Int64 {
-        guard offset >= 0 else { return 0 }
-        for existing in ranges {
-            if offset >= existing.lowerBound && offset < existing.upperBound {
-                return existing.upperBound - offset
-            }
-            if existing.lowerBound > offset {
-                return 0
-            }
-        }
-        return 0
+        offset < 0 ? 0 : cachedEnd(from: offset) - offset
     }
 
-    /// Returns the first uncached byte offset within `range`, or `nil` if `range` is completely cached.
+    /// Adjacent intervals are already merged, so the first gap follows the covering interval.
     func firstGap(in range: Range<Int64>) -> Int64? {
-        guard range.lowerBound < range.upperBound else { return nil }
-        var cursor = range.lowerBound
-        for existing in ranges {
-            if existing.upperBound <= cursor { continue }
-            if existing.lowerBound > cursor {
-                return cursor
-            }
-            cursor = existing.upperBound
-            if cursor >= range.upperBound {
-                return nil
-            }
-        }
-        return cursor < range.upperBound ? cursor : nil
+        let end = cachedEnd(from: range.lowerBound)
+        return end < range.upperBound ? end : nil
     }
 }
 
@@ -271,7 +244,6 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
     private var isSequentialActive: Bool = false
     private var isSequentialEOF: Bool = false
     private var sequentialCursor: Int64 = 0
-    private var hasReceivedInitialResponse: Bool = false
 
     private var rangeTask: (any HTTPByteTask)?
     private var isRangeActive: Bool = false
@@ -279,7 +251,6 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
     private var rangeExpectedStart: Int64 = 0
     private var rangeRequestedEnd: Int64?
     private var rangeCursor: Int64 = 0
-    private var rangeCancelSequentialOnAccept: Bool = false
     private var openEndedRangeHitEOF: Bool = false
 
     private var _finalURL: URL
@@ -338,9 +309,6 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
 
     /// Starts the single sequential HTTP request writing into a fresh temporary cache file.
     func start() {
-        var notifyBytes = false
-        var requestToStart: (HTTPByteRequest, UInt64)?
-
         condition.lock()
         guard !isStarted, !isClosed else {
             condition.unlock()
@@ -348,70 +316,27 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
         }
         isStarted = true
         generation &+= 1
-        let gen = generation
-
         if PlaybackEngineSupport.isHLSURL(initialURL) {
             _fallbackReason = .hlsStream
-            notifyBytes = true
-            condition.broadcast()
-            condition.unlock()
-            if notifyBytes { fireBytesAvailable() }
-            return
-        }
-
-        guard initialURL.scheme?.lowercased() == "https" else {
+        } else if initialURL.scheme?.lowercased() != "https" {
             _terminalError = URLError(.appTransportSecurityRequiresSecureConnection)
-            notifyBytes = true
-            condition.broadcast()
-            condition.unlock()
-            if notifyBytes { fireBytesAvailable() }
-            return
+        } else {
+            do {
+                let url = try StreamCacheStorage.createTempFile(in: cacheDirectory)
+                fileHandle = try FileHandle(forUpdating: url)
+                cacheFileURL = url
+                isSequentialActive = true
+                let id = Transfer(generation: generation, range: nil)
+                condition.unlock()
+                launch(HTTPByteRequest(url: initialURL, acceptEncoding: "identity"), id: id)
+                return
+            } catch {
+                _terminalError = error
+            }
         }
-
-        do {
-            let tempURL = try StreamCacheStorage.createTempFile(in: cacheDirectory)
-            let handle = try FileHandle(forUpdating: tempURL)
-            cacheFileURL = tempURL
-            fileHandle = handle
-            isSequentialActive = true
-            sequentialCursor = 0
-            requestToStart = (HTTPByteRequest(url: initialURL, acceptEncoding: "identity"), gen)
-        } catch {
-            _terminalError = error
-            notifyBytes = true
-            condition.broadcast()
-        }
+        condition.broadcast()
         condition.unlock()
-
-        if let (request, gen) = requestToStart {
-            let task = transport.start(
-                request,
-                callbacks: HTTPByteTaskCallbacks(
-                    onResponse: { [weak self] response in
-                        self?.handleSequentialResponse(response, generation: gen)
-                    },
-                    onData: { [weak self] data in
-                        self?.handleSequentialData(data, generation: gen)
-                    },
-                    onComplete: { [weak self] error in
-                        self?.handleSequentialComplete(error, generation: gen)
-                    }
-                )
-            )
-            var shouldCancelImmediately = false
-            condition.lock()
-            if generation == gen && !isClosed && isSequentialActive {
-                sequentialTask = task
-            } else {
-                shouldCancelImmediately = true
-            }
-            condition.unlock()
-            if shouldCancelImmediately {
-                task.cancel()
-            }
-        } else if notifyBytes {
-            fireBytesAvailable()
-        }
+        fireBytesAvailable()
     }
 
     func availableBytes(from offset: Int64) -> Int64 {
@@ -424,90 +349,36 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
     /// `Range` request at `offset` (carrying `If-Range`) and returns `.waiting` instead of premature `.eof`.
     func readCached(at offset: Int64, maxLength: Int) -> ReadResult {
         guard offset >= 0, maxLength > 0 else { return .eof }
-        var taskToCancel: (any HTTPByteTask)?
-
+        var afterUnlock: (() -> Void)?
         condition.lock()
-        if isClosed {
+        defer {
             condition.unlock()
-            return .failure(URLError(.cancelled))
+            afterUnlock?()
         }
-        if let reason = _fallbackReason {
-            condition.unlock()
-            return .fallback(reason)
-        }
-        if isAtEndOfStreamLocked(offset: offset) {
-            condition.unlock()
-            return .eof
-        }
+        if isClosed { return .failure(URLError(.cancelled)) }
+        if let reason = _fallbackReason { return .fallback(reason) }
+        if isAtEndOfStreamLocked(offset: offset) { return .eof }
 
-        let avail = cachedRanges.availableLength(from: offset)
-        if avail > 0 {
-            let count = Int(min(Int64(maxLength), avail))
+        let available = cachedRanges.availableLength(from: offset)
+        if available > 0 {
             do {
-                let data = try readDiskLocked(at: offset, count: count)
-                condition.unlock()
+                let data = try readDiskLocked(at: offset, count: Int(min(Int64(maxLength), available)))
                 return data.isEmpty ? .eof : .bytes(data)
             } catch {
                 _terminalError = error
-                condition.unlock()
                 return .failure(error)
             }
         }
 
-        // Offset is not currently cached. Determine if we're failed, waiting on an active task, or hitting a gap.
-        if let error = _terminalError {
-            condition.unlock()
-            return .failure(error)
+        if let error = _terminalError { return .failure(error) }
+        if rangeCovers(offset) || sequentialCovers(offset) { return .waiting }
+        guard isStarted else { return .eof }
+        guard _acceptsRanges else {
+            _fallbackReason = .unsupportedRangeSeek
+            return .fallback(.unsupportedRangeSeek)
         }
-        if isRangeActive {
-            let endBound = rangeRequestedEnd ?? Int64.max
-            if offset >= rangeCursor && offset <= endBound {
-                condition.unlock()
-                return .waiting
-            }
-        }
-        if isSequentialActive && sequentialCursor <= offset {
-            condition.unlock()
-            return .waiting
-        }
-        guard isStarted else {
-            condition.unlock()
-            return .eof
-        }
-
-        // Uncached gap with no active task covering `offset` and NOT at true EOF:
-        // launch an open-ended Range request from `offset` (carrying `If-Range`) if the host supports ranges.
-        if _acceptsRanges {
-            rangeGeneration &+= 1
-            let gen = generation
-            let rGen = rangeGeneration
-            taskToCancel = rangeTask
-            rangeTask = nil
-            _rangeError = nil
-            isRangeActive = true
-            isRangeAccepted = false
-            rangeExpectedStart = offset
-            rangeRequestedEnd = nil
-            rangeCursor = offset
-            rangeCancelSequentialOnAccept = true
-            openEndedRangeHitEOF = false
-
-            let req = HTTPByteRequest(
-                url: _finalURL,
-                byteRange: HTTPByteRange(start: offset, end: nil),
-                ifRange: _validator,
-                acceptEncoding: "identity"
-            )
-            condition.unlock()
-
-            taskToCancel?.cancel()
-            launchRangeTask(req, generation: gen, rangeGeneration: rGen)
-            return .waiting
-        }
-
-        _fallbackReason = .unsupportedRangeSeek
-        condition.unlock()
-        return .fallback(.unsupportedRangeSeek)
+        afterUnlock = prepareRangeLocked(from: offset)
+        return .waiting
     }
 
     /// Prepares the byte cache for reading from `offset` (used on seeks).
@@ -518,82 +389,34 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
     ///   alive until `206` is confirmed so validator mismatches degrade cleanly without corrupting frames.
     /// - On non-Range hosts: waits for sequential arrival if sequential is still progressing.
     func prepareForRead(at offset: Int64) -> RangePrepareResult {
-        let clampedOffset = max(offset, 0)
-        var taskToCancel: (any HTTPByteTask)?
-        var rangeRequestToStart: (HTTPByteRequest, UInt64, UInt64)?
-        var result: RangePrepareResult = .cached
-
+        let offset = max(offset, 0)
+        var afterUnlock: (() -> Void)?
         condition.lock()
-        if isClosed {
+        defer {
             condition.unlock()
-            return .failure(URLError(.cancelled))
+            afterUnlock?()
         }
-        if let reason = _fallbackReason {
-            condition.unlock()
-            return .fallback(reason)
-        }
-        if isAtEndOfStreamLocked(offset: clampedOffset) {
-            condition.unlock()
-            return .eof
-        }
-        if cachedRanges.availableLength(from: clampedOffset) > 0 {
-            // Already cached on disk -> cancel any stale range request, issue ZERO new HTTP requests.
+        if isClosed { return .failure(URLError(.cancelled)) }
+        if let reason = _fallbackReason { return .fallback(reason) }
+        if isAtEndOfStreamLocked(offset: offset) { return .eof }
+        if cachedRanges.availableLength(from: offset) > 0 {
             if isRangeActive {
                 rangeGeneration &+= 1
-                taskToCancel = rangeTask
-                rangeTask = nil
-                isRangeActive = false
-                isRangeAccepted = false
+                let stale = detachRangeLocked()
+                afterUnlock = { stale?.cancel() }
             }
             openEndedRangeHitEOF = false
-            condition.unlock()
-            taskToCancel?.cancel()
             return .cached
         }
-        if let error = _terminalError {
-            condition.unlock()
-            return .failure(error)
-        }
-
-        // Uncached offset: issue HTTP Range if host supports ranges; otherwise wait for sequential arrival.
+        if let error = _terminalError { return .failure(error) }
         if _acceptsRanges {
-            rangeGeneration &+= 1
-            let gen = generation
-            let rGen = rangeGeneration
-            taskToCancel = rangeTask
-            rangeTask = nil
-            _rangeError = nil
-            isRangeActive = true
-            isRangeAccepted = false
-            rangeExpectedStart = clampedOffset
-            rangeRequestedEnd = nil
-            rangeCursor = clampedOffset
-            rangeCancelSequentialOnAccept = true
-            openEndedRangeHitEOF = false
-
-            let req = HTTPByteRequest(
-                url: _finalURL,
-                byteRange: HTTPByteRange(start: clampedOffset, end: nil),
-                ifRange: _validator,
-                acceptEncoding: "identity"
-            )
-            rangeRequestToStart = (req, gen, rGen)
-            result = .rangeRequested
-        } else if isSequentialActive && sequentialCursor <= clampedOffset {
-            result = .waitingForSequential
-        } else if isSequentialEOF {
-            result = .eof
-        } else {
-            _fallbackReason = .unsupportedRangeSeek
-            result = .fallback(.unsupportedRangeSeek)
+            afterUnlock = prepareRangeLocked(from: offset)
+            return .rangeRequested
         }
-        condition.unlock()
-
-        taskToCancel?.cancel()
-        if let (req, gen, rGen) = rangeRequestToStart {
-            launchRangeTask(req, generation: gen, rangeGeneration: rGen)
-        }
-        return result
+        if sequentialCovers(offset) { return .waitingForSequential }
+        if isSequentialEOF { return .eof }
+        _fallbackReason = .unsupportedRangeSeek
+        return .fallback(.unsupportedRangeSeek)
     }
 
     /// Blocking cached/range read used by `AudioFileOpenWithCallbacks` for non-optimized M4A files.
@@ -603,543 +426,315 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
         let deadline = Date().addingTimeInterval(max(timeout, 0.05))
 
         condition.lock()
+        defer { condition.unlock() }
         let initialCancelCount = rangeCancelCounter
-        var observedRangeGen: UInt64?
+        var waitingOnRange = false
 
         while true {
-            if isClosed || rangeCancelCounter != initialCancelCount {
-                condition.unlock()
-                return .cancelled
-            }
-            if let reason = _fallbackReason {
-                condition.unlock()
-                return .fallback(reason)
-            }
+            if isClosed || rangeCancelCounter != initialCancelCount { return .cancelled }
+            if let reason = _fallbackReason { return .fallback(reason) }
+            if let total = _totalLength, offset >= total { return .eof }
 
-            let targetCount: Int64
-            if let total = _totalLength {
-                if offset >= total {
-                    condition.unlock()
-                    return .eof
-                }
-                targetCount = min(Int64(count), total - offset)
-            } else {
-                targetCount = Int64(count)
-            }
-
-            let avail = cachedRanges.availableLength(from: offset)
-            if avail >= targetCount || (avail > 0 && isSequentialEOF && _totalLength == nil) {
-                let bytesToRead = Int(min(targetCount, avail))
+            let target = min(Int64(count), _totalLength.map { $0 - offset } ?? Int64.max)
+            let available = cachedRanges.availableLength(from: offset)
+            if available >= target || (available > 0 && isSequentialEOF && _totalLength == nil) {
                 do {
-                    let data = try readDiskLocked(at: offset, count: bytesToRead)
-                    condition.unlock()
+                    let data = try readDiskLocked(at: offset, count: Int(min(target, available)))
                     return data.isEmpty ? .eof : .bytes(data)
                 } catch {
                     _terminalError = error
-                    condition.unlock()
                     return .failure(error)
                 }
             }
-
-            if let error = _terminalError {
-                condition.unlock()
+            if let error = _terminalError { return .failure(error) }
+            if waitingOnRange, let error = _rangeError {
+                _rangeError = nil
                 return .failure(error)
             }
-            if observedRangeGen != nil, let rangeError = _rangeError {
-                _rangeError = nil
-                condition.unlock()
-                return .failure(rangeError)
-            }
 
-            let neededOffset = offset + avail
-            let isCoveredByActiveRange: Bool
-            if isRangeActive {
-                let endBound = rangeRequestedEnd ?? Int64.max
-                isCoveredByActiveRange = neededOffset >= rangeCursor && neededOffset <= endBound
-            } else {
-                isCoveredByActiveRange = false
-            }
-
-            if isCoveredByActiveRange {
-                observedRangeGen = rangeGeneration
-            } else {
-                if _acceptsRanges {
-                    let prefetchLen = max(targetCount - avail, Self.blockingPrefetchBytes)
-                    let fetchEnd: Int64?
-                    if let total = _totalLength {
-                        if total - neededOffset <= Self.tailSnapToEOFThresholdBytes {
-                            fetchEnd = total - 1
-                        } else {
-                            fetchEnd = min(neededOffset + prefetchLen - 1, total - 1)
-                        }
-                    } else {
-                        fetchEnd = neededOffset + prefetchLen - 1
-                    }
-
-                    rangeGeneration &+= 1
-                    let gen = generation
-                    let rGen = rangeGeneration
-                    let previousRangeTask = rangeTask
-                    rangeTask = nil
-                    _rangeError = nil
-                    isRangeActive = true
-                    isRangeAccepted = false
-                    rangeExpectedStart = neededOffset
-                    rangeRequestedEnd = fetchEnd
-                    rangeCursor = neededOffset
-                    rangeCancelSequentialOnAccept = false
-                    openEndedRangeHitEOF = false
-                    observedRangeGen = rGen
-
-                    let req = HTTPByteRequest(
-                        url: _finalURL,
-                        byteRange: HTTPByteRange(start: neededOffset, end: fetchEnd),
-                        ifRange: _validator,
-                        acceptEncoding: "identity"
-                    )
-                    condition.unlock()
-                    previousRangeTask?.cancel()
-                    launchRangeTask(req, generation: gen, rangeGeneration: rGen)
-                    condition.lock()
-                    continue
-                } else if !isSequentialActive {
-                    let reason: PlaybackEngineFallbackReason = .nonOptimizedContainer
-                    _fallbackReason = reason
-                    condition.unlock()
-                    return .fallback(reason)
+            let needed = offset + available
+            if rangeCovers(needed) {
+                waitingOnRange = true
+            } else if _acceptsRanges {
+                let prefetch = max(target - available, Self.blockingPrefetchBytes)
+                let end: Int64
+                if let total = _totalLength, total - needed <= Self.tailSnapToEOFThresholdBytes {
+                    end = total - 1
+                } else {
+                    end = min(needed + prefetch - 1, _totalLength.map { $0 - 1 } ?? Int64.max)
                 }
+                let start = prepareRangeLocked(from: needed, through: end)
+                waitingOnRange = true
+                condition.unlock()
+                start()
+                condition.lock()
+                continue
+            } else if !isSequentialActive {
+                _fallbackReason = .nonOptimizedContainer
+                return .fallback(.nonOptimizedContainer)
             }
 
-            if Date() >= deadline {
-                condition.unlock()
-                return .failure(URLError(.timedOut))
-            }
+            if Date() >= deadline { return .failure(URLError(.timedOut)) }
             _ = condition.wait(until: deadline)
         }
+    }
+
+    // The following helpers inspect or update both transfers while holding condition.
+    private func rangeCovers(_ offset: Int64) -> Bool {
+        isRangeActive && offset >= rangeCursor && offset <= (rangeRequestedEnd ?? Int64.max)
+    }
+
+    private func sequentialCovers(_ offset: Int64) -> Bool {
+        isSequentialActive && sequentialCursor <= offset
+    }
+
+    /// Stage the new request atomically. Cancellation and transport callbacks can run
+    /// synchronously, so the caller runs the returned work only after unlocking.
+    private func prepareRangeLocked(from start: Int64, through end: Int64? = nil) -> () -> Void {
+        rangeGeneration &+= 1
+        let id = Transfer(generation: generation, range: rangeGeneration)
+        let previous = rangeTask
+        rangeTask = nil
+        _rangeError = nil
+        isRangeActive = true
+        isRangeAccepted = false
+        rangeExpectedStart = start
+        rangeRequestedEnd = end
+        rangeCursor = start
+        openEndedRangeHitEOF = false
+        let request = HTTPByteRequest(
+            url: _finalURL, byteRange: HTTPByteRange(start: start, end: end),
+            ifRange: _validator, acceptEncoding: "identity"
+        )
+        return {
+            previous?.cancel()
+            self.launch(request, id: id)
+        }
+    }
+
+    private func detachRangeLocked() -> (any HTTPByteTask)? {
+        let task = rangeTask
+        rangeTask = nil
+        isRangeActive = false
+        isRangeAccepted = false
+        return task
+    }
+
+    private func detachSequentialLocked() -> (any HTTPByteTask)? {
+        let task = sequentialTask
+        sequentialTask = nil
+        isSequentialActive = false
+        return task
     }
 
     /// Thread-safely cancels any in-flight range request and wakes blocked `readBlocking` calls
     /// without destroying the cache file or sequential stream (used when a rapid seek supersedes an older seek).
     func cancelPendingRange() {
-        var taskToCancel: (any HTTPByteTask)?
         condition.lock()
         rangeCancelCounter &+= 1
         rangeGeneration &+= 1
-        taskToCancel = rangeTask
-        rangeTask = nil
         _rangeError = nil
-        isRangeActive = false
-        isRangeAccepted = false
+        let task = detachRangeLocked()
         condition.broadcast()
         condition.unlock()
-        taskToCancel?.cancel()
+        task?.cancel()
     }
 
-    /// Thread-safely cancels all in-flight HTTP tasks and wakes any blocked reads immediately.
-    func cancelAll() {
-        var tasks: [any HTTPByteTask] = []
+    /// Wake blocked readers immediately. The decode queue can still own the cache file.
+    func cancelAll() { stop(releaseCache: false) }
+
+    /// Also close and remove the temporary file once the decoder has finished.
+    func close() { stop(releaseCache: true) }
+
+    private func stop(releaseCache: Bool) {
         condition.lock()
         isClosed = true
         generation &+= 1
         rangeGeneration &+= 1
         rangeCancelCounter &+= 1
-        if let seq = sequentialTask {
-            tasks.append(seq)
-            sequentialTask = nil
-        }
-        if let rng = rangeTask {
-            tasks.append(rng)
-            rangeTask = nil
-        }
-        isSequentialActive = false
-        isRangeActive = false
-        isRangeAccepted = false
         _rangeError = nil
+        let sequential = detachSequentialLocked()
+        let range = detachRangeLocked()
+        let handle = releaseCache ? fileHandle : nil
+        let url = releaseCache ? cacheFileURL : nil
+        if releaseCache {
+            fileHandle = nil
+            cacheFileURL = nil
+            _onBytesAvailable = nil
+            _onNetworkError = nil
+        }
         condition.broadcast()
         condition.unlock()
 
-        for task in tasks {
-            task.cancel()
-        }
+        sequential?.cancel()
+        range?.cancel()
+        try? handle?.close()
+        if let url { StreamCacheStorage.removeFile(at: url) }
     }
 
-    /// Cancels all in-flight requests, closes the local cache file handle, and deletes the temporary cache file.
-    func close() {
-        var tasks: [any HTTPByteTask] = []
-        var handleToClose: FileHandle?
-        var fileToDelete: URL?
+    // MARK: - Transport callbacks
 
-        condition.lock()
-        isClosed = true
-        generation &+= 1
-        rangeGeneration &+= 1
-        rangeCancelCounter &+= 1
-        if let seq = sequentialTask {
-            tasks.append(seq)
-            sequentialTask = nil
-        }
-        if let rng = rangeTask {
-            tasks.append(rng)
-            rangeTask = nil
-        }
-        isSequentialActive = false
-        isRangeActive = false
-        isRangeAccepted = false
-        _rangeError = nil
-        handleToClose = fileHandle
-        fileHandle = nil
-        fileToDelete = cacheFileURL
-        cacheFileURL = nil
-        _onBytesAvailable = nil
-        _onNetworkError = nil
-        condition.broadcast()
-        condition.unlock()
-
-        for task in tasks {
-            task.cancel()
-        }
-        try? handleToClose?.close()
-        if let fileToDelete {
-            StreamCacheStorage.removeFile(at: fileToDelete)
-        }
+    /// The sequential transfer lives for the stream generation. Each new range
+    /// invalidates only its predecessor, even if the transport has yet to return its task.
+    private struct Transfer: Sendable {
+        let generation: UInt64
+        let range: UInt64?
     }
 
-    // MARK: - Sequential stream callbacks
+    private func activeLocked(_ id: Transfer) -> Bool {
+        guard id.generation == generation, !isClosed else { return false }
+        guard let range = id.range else { return isSequentialActive }
+        return isRangeActive && range == rangeGeneration
+    }
 
-    private func handleSequentialResponse(_ response: HTTPByteResponse, generation gen: UInt64) {
-        var taskToCancel: (any HTTPByteTask)?
-        var notifyBytes = false
+    private func launch(_ request: HTTPByteRequest, id: Transfer) {
+        let task = transport.start(request, callbacks: HTTPByteTaskCallbacks(
+            onResponse: { [weak self] in self?.receive($0, from: id) },
+            onData: { [weak self] in self?.receive($0, from: id) },
+            onComplete: { [weak self] in self?.complete(id, error: $0) }
+        ))
+        let retained = withLock {
+            guard activeLocked(id) else { return false }
+            if id.range == nil { sequentialTask = task }
+            else { rangeTask = task }
+            return true
+        }
+        if !retained { task.cancel() }
+    }
 
+    private func receive(_ response: HTTPByteResponse, from id: Transfer) {
         condition.lock()
-        guard gen == generation, !isClosed, isSequentialActive else {
+        guard activeLocked(id) else {
             condition.unlock()
             return
         }
+        let cancel: (any HTTPByteTask)?
+        let notify: Bool
+        if id.range == nil {
+            cancel = acceptSequentialLocked(response)
+            notify = true
+        } else {
+            cancel = acceptRangeLocked(response)
+            // For an accepted range, wake blocking reads but wait for bytes before
+            // notifying the decoder. Rejections must be reported immediately.
+            notify = !isRangeAccepted
+        }
+        condition.broadcast()
+        condition.unlock()
+        cancel?.cancel()
+        if notify { fireBytesAvailable() }
+    }
 
-        hasReceivedInitialResponse = true
+    private func acceptSequentialLocked(_ response: HTTPByteResponse) -> (any HTTPByteTask)? {
         _finalURL = response.finalURL
         _contentType = response.contentType
-
         if PlaybackEngineSupport.isHLSURL(response.finalURL) || PlaybackEngineSupport.isHLSMIMEType(response.contentType) {
             _fallbackReason = .hlsStream
-            isSequentialActive = false
-            taskToCancel = sequentialTask
-            sequentialTask = nil
-            notifyBytes = true
-            condition.broadcast()
-            condition.unlock()
-            taskToCancel?.cancel()
-            if notifyBytes { fireBytesAvailable() }
-            return
-        }
-
-        if PlaybackEngineSupport.isUnsupportedStreamMIMEType(response.contentType) {
+        } else if PlaybackEngineSupport.isUnsupportedStreamMIMEType(response.contentType) {
             _fallbackReason = .unsupportedFormat
-            isSequentialActive = false
-            taskToCancel = sequentialTask
-            sequentialTask = nil
-            notifyBytes = true
-            condition.broadcast()
-            condition.unlock()
-            taskToCancel?.cancel()
-            if notifyBytes { fireBytesAvailable() }
-            return
-        }
-
-        guard (200...299).contains(response.statusCode) else {
-            let code: URLError.Code = response.statusCode == 404 ? .fileDoesNotExist : .badServerResponse
-            _terminalError = URLError(code)
-            isSequentialActive = false
-            taskToCancel = sequentialTask
-            sequentialTask = nil
-            notifyBytes = true
-            condition.broadcast()
-            condition.unlock()
-            taskToCancel?.cancel()
-            if notifyBytes { fireBytesAvailable() }
-            return
-        }
-
-        _totalLength = response.resolvedTotalLength
-        _acceptsRanges = response.acceptsRanges
-        _validator = response.ifRangeValidator
-        notifyBytes = true
-        condition.broadcast()
-        condition.unlock()
-
-        if notifyBytes { fireBytesAvailable() }
-    }
-
-    private func handleSequentialData(_ data: Data, generation gen: UInt64) {
-        guard !data.isEmpty else { return }
-        var notifyBytes = false
-        var taskToCancel: (any HTTPByteTask)?
-
-        condition.lock()
-        guard gen == generation, !isClosed, isSequentialActive else {
-            condition.unlock()
-            return
-        }
-        do {
-            let writeOffset = sequentialCursor
-            try writeDiskLocked(data, at: writeOffset)
-            let endOffset = writeOffset + Int64(data.count)
-            cachedRanges.insert(writeOffset..<endOffset)
-            sequentialCursor = endOffset
-            notifyBytes = true
-        } catch {
-            _terminalError = error
-            isSequentialActive = false
-            taskToCancel = sequentialTask
-            sequentialTask = nil
-            notifyBytes = true
-        }
-        condition.broadcast()
-        condition.unlock()
-
-        taskToCancel?.cancel()
-        if notifyBytes { fireBytesAvailable() }
-    }
-
-    private func handleSequentialComplete(_ error: Error?, generation gen: UInt64) {
-        var notifyBytes = false
-        var networkFailure: Failure?
-
-        condition.lock()
-        guard gen == generation, !isClosed else {
-            condition.unlock()
-            return
-        }
-        // Ignore completion if sequential was already intentionally stopped (e.g. superseded by 206 range seek).
-        guard isSequentialActive else {
-            condition.unlock()
-            return
-        }
-        isSequentialActive = false
-        sequentialTask = nil
-
-        if let error {
-            let urlErr = error as? URLError
-            if urlErr?.code != .cancelled {
-                _terminalError = error
-                let failure = Failure(error)
-                if failure.isNetwork {
-                    networkFailure = failure
-                }
-            }
+        } else if !(200...299).contains(response.statusCode) {
+            _terminalError = URLError(response.statusCode == 404 ? .fileDoesNotExist : .badServerResponse)
         } else {
-            isSequentialEOF = true
-            if _totalLength == nil {
-                _totalLength = sequentialCursor
-            }
+            _totalLength = response.resolvedTotalLength
+            _acceptsRanges = response.acceptsRanges
+            _validator = response.ifRangeValidator
+            return nil
         }
-        notifyBytes = true
-        condition.broadcast()
-        condition.unlock()
-
-        if let networkFailure {
-            fireNetworkError(networkFailure)
-        }
-        if notifyBytes {
-            fireBytesAvailable()
-        }
+        return detachSequentialLocked()
     }
 
-    // MARK: - Range request callbacks
-
-    private func launchRangeTask(_ request: HTTPByteRequest, generation gen: UInt64, rangeGeneration rGen: UInt64) {
-        let task = transport.start(
-            request,
-            callbacks: HTTPByteTaskCallbacks(
-                onResponse: { [weak self] response in
-                    self?.handleRangeResponse(response, generation: gen, rangeGeneration: rGen)
-                },
-                onData: { [weak self] data in
-                    self?.handleRangeData(data, generation: gen, rangeGeneration: rGen)
-                },
-                onComplete: { [weak self] error in
-                    self?.handleRangeComplete(error, generation: gen, rangeGeneration: rGen)
-                }
-            )
-        )
-        var shouldCancelImmediately = false
-        condition.lock()
-        if generation == gen && rangeGeneration == rGen && !isClosed && isRangeActive {
-            rangeTask = task
-        } else {
-            shouldCancelImmediately = true
-        }
-        condition.unlock()
-        if shouldCancelImmediately {
-            task.cancel()
-        }
-    }
-
-    private func handleRangeResponse(_ response: HTTPByteResponse, generation gen: UInt64, rangeGeneration rGen: UInt64) {
-        var tasksToCancel: [any HTTPByteTask] = []
-        var notifyBytes = false
-
-        condition.lock()
-        guard gen == generation, rGen == rangeGeneration, !isClosed, isRangeActive else {
-            condition.unlock()
-            return
-        }
-
-        // Validate 206 Partial Content with matching start offset, consistent total length, and consistent validator.
-        let validatorMatches: Bool
-        if let expectedValidator = _validator, let returnedValidator = response.ifRangeValidator {
-            validatorMatches = (returnedValidator == expectedValidator)
-        } else {
-            validatorMatches = true
-        }
-
+    private func acceptRangeLocked(_ response: HTTPByteResponse) -> (any HTTPByteTask)? {
+        // Only a matching 206 may write to the cache. Keep the sequential request
+        // alive until an open-ended seek is accepted, and throughout bounded trailer reads.
+        let validator = response.ifRangeValidator
         if response.statusCode == 206,
-           validatorMatches,
-           let contentRange = response.contentRange,
-           contentRange.start == rangeExpectedStart,
-           (_totalLength == nil || contentRange.totalLength == nil || contentRange.totalLength == _totalLength) {
+           _validator == nil || validator == nil || validator == _validator,
+           let range = response.contentRange, range.start == rangeExpectedStart,
+           _totalLength == nil || range.totalLength == nil || range.totalLength == _totalLength {
             isRangeAccepted = true
             _rangeError = nil
-            rangeCursor = contentRange.start
-            if _totalLength == nil, let total = contentRange.totalLength {
-                _totalLength = total
-            }
-            if rangeCancelSequentialOnAccept, isSequentialActive {
-                isSequentialActive = false
-                if let seq = sequentialTask {
-                    tasksToCancel.append(seq)
-                    sequentialTask = nil
-                }
-            }
-            condition.broadcast()
-            condition.unlock()
-            for t in tasksToCancel { t.cancel() }
-            return
+            rangeCursor = range.start
+            if _totalLength == nil { _totalLength = range.totalLength }
+            return rangeRequestedEnd == nil && isSequentialActive ? detachSequentialLocked() : nil
         }
 
-        // Range request was NOT satisfied safely as 206 (e.g. 200 validator mismatch/ignored Range, 412, 416,
-        // mismatched ETag, or HTTP error). Cancel immediately and NEVER write mismatched bytes into the cache!
-        let rejectedStart = rangeExpectedStart
-        let wasBoundedTrailerFetch = !rangeCancelSequentialOnAccept
         rangeGeneration &+= 1
-        if let rng = rangeTask {
-            tasksToCancel.append(rng)
-            rangeTask = nil
-        }
-        isRangeActive = false
-        isRangeAccepted = false
-
-        if response.statusCode == 416, let total = _totalLength, rejectedStart >= total {
+        let rejected = detachRangeLocked()
+        let canWait = sequentialCovers(rangeExpectedStart)
+        if response.statusCode == 416, let total = _totalLength, rangeExpectedStart >= total {
             openEndedRangeHitEOF = true
-            notifyBytes = true
-        } else if response.statusCode == 200 || response.statusCode == 206 || response.statusCode == 412 || response.statusCode == 416 {
-            // Host ignored Range or If-Range validator mismatched. Degrade safely without corrupting frames:
-            // - For a bounded M4A trailer fetch, fall back immediately instead of waiting for full-file download.
-            // - For a forward seek, wait for sequential arrival if the original sequential stream is still
-            //   progressing toward `rejectedStart`; otherwise surface clean fallback to standard engine.
+        } else if [200, 206, 412, 416].contains(response.statusCode) {
+            // Ignored Range or mismatched validator. A trailer read cannot wait
+            // for a full download, but a forward seek may still arrive sequentially.
             _acceptsRanges = false
-            if wasBoundedTrailerFetch {
-                _fallbackReason = .nonOptimizedContainer
-            } else if !(isSequentialActive && sequentialCursor <= rejectedStart) {
-                _fallbackReason = .unsupportedRangeSeek
-            }
-            notifyBytes = true
+            if rangeRequestedEnd != nil { _fallbackReason = .nonOptimizedContainer }
+            else if !canWait { _fallbackReason = .unsupportedRangeSeek }
         } else {
-            let code: URLError.Code = response.statusCode == 404 ? .fileDoesNotExist : .badServerResponse
-            let httpError = URLError(code)
-            _rangeError = httpError
-            if !(isSequentialActive && sequentialCursor <= rejectedStart) {
-                _terminalError = httpError
-            }
-            notifyBytes = true
+            let error = URLError(response.statusCode == 404 ? .fileDoesNotExist : .badServerResponse)
+            _rangeError = error
+            if !canWait { _terminalError = error }
         }
-
-        condition.broadcast()
-        condition.unlock()
-
-        for t in tasksToCancel { t.cancel() }
-        if notifyBytes { fireBytesAvailable() }
+        return rejected
     }
 
-    private func handleRangeData(_ data: Data, generation gen: UInt64, rangeGeneration rGen: UInt64) {
+    private func receive(_ data: Data, from id: Transfer) {
         guard !data.isEmpty else { return }
-        var taskToCancel: (any HTTPByteTask)?
-        var notifyBytes = false
-
+        var cancel: (any HTTPByteTask)?
         condition.lock()
-        guard gen == generation, rGen == rangeGeneration, !isClosed, isRangeActive, isRangeAccepted else {
+        guard activeLocked(id), id.range == nil || isRangeAccepted else {
             condition.unlock()
             return
         }
         do {
-            let writeOffset = rangeCursor
-            try writeDiskLocked(data, at: writeOffset)
-            let endOffset = writeOffset + Int64(data.count)
-            cachedRanges.insert(writeOffset..<endOffset)
-            rangeCursor = endOffset
-            notifyBytes = true
+            let offset = id.range == nil ? sequentialCursor : rangeCursor
+            try writeDiskLocked(data, at: offset)
+            let end = offset + Int64(data.count)
+            cachedRanges.insert(offset..<end)
+            if id.range == nil { sequentialCursor = end }
+            else { rangeCursor = end }
         } catch {
             _terminalError = error
-            isRangeActive = false
-            isRangeAccepted = false
-            taskToCancel = rangeTask
-            rangeTask = nil
-            notifyBytes = true
+            cancel = id.range == nil ? detachSequentialLocked() : detachRangeLocked()
         }
         condition.broadcast()
         condition.unlock()
-
-        taskToCancel?.cancel()
-        if notifyBytes { fireBytesAvailable() }
+        cancel?.cancel()
+        fireBytesAvailable()
     }
 
-    private func handleRangeComplete(_ error: Error?, generation gen: UInt64, rangeGeneration rGen: UInt64) {
-        var notifyBytes = false
-        var networkFailure: Failure?
-
+    private func complete(_ id: Transfer, error: Error?) {
         condition.lock()
-        guard gen == generation, rGen == rangeGeneration, !isClosed, isRangeActive else {
+        guard activeLocked(id) else {
             condition.unlock()
             return
         }
-        let wasOpenEnded = rangeRequestedEnd == nil
-        let wasAccepted = isRangeAccepted
-        isRangeActive = false
-        isRangeAccepted = false
-        rangeTask = nil
+        let accepted = isRangeAccepted
+        if id.range == nil { _ = detachSequentialLocked() }
+        else { _ = detachRangeLocked() }
 
+        var networkFailure: Failure?
         if let error {
-            let urlErr = error as? URLError
-            if urlErr?.code != .cancelled {
-                _rangeError = error
-                if !isSequentialActive {
-                    _terminalError = error
-                }
+            if (error as? URLError)?.code != .cancelled {
+                if id.range != nil { _rangeError = error }
+                if !isSequentialActive { _terminalError = error }
                 let failure = Failure(error)
-                if failure.isNetwork {
-                    networkFailure = failure
-                }
+                if failure.isNetwork { networkFailure = failure }
             }
-        } else if !wasAccepted {
+        } else if id.range == nil {
+            isSequentialEOF = true
+            if _totalLength == nil { _totalLength = sequentialCursor }
+        } else if !accepted {
             _rangeError = URLError(.badServerResponse)
-        } else if wasOpenEnded {
+        } else if rangeRequestedEnd == nil {
             openEndedRangeHitEOF = true
-            if _totalLength == nil {
-                _totalLength = rangeCursor
-            }
+            if _totalLength == nil { _totalLength = rangeCursor }
         } else if rangeCursor <= rangeExpectedStart {
             _rangeError = URLError(.badServerResponse)
         }
-        notifyBytes = true
         condition.broadcast()
         condition.unlock()
-
-        if let networkFailure {
-            fireNetworkError(networkFailure)
-        }
-        if notifyBytes {
-            fireBytesAvailable()
-        }
+        if let networkFailure { fireNetworkError(networkFailure) }
+        fireBytesAvailable()
     }
 
     // MARK: - Disk I/O (must hold `condition`)

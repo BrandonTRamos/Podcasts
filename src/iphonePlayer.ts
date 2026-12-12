@@ -6,14 +6,8 @@ import {
   isSkipSeconds,
   PLAY_ON_GRACE_MS,
   SAVE_INTERVAL_MS,
-  storedSkip,
-  storedSmartSpeed,
-  storedSpeed,
-  storedVoiceBoost,
-  storeSkip,
-  storeSmartSpeed,
-  storeSpeed,
-  storeVoiceBoost,
+  storedSettings,
+  storeSetting,
   toSpeedStep,
 } from './playerSettings'
 import {
@@ -42,12 +36,13 @@ const READING_LATE_MS = 5_000
  * with every report, about twice a second while playing.
  */
 function embeddedChapters(read: NativeChapter[] | undefined, before: Chapter[]): Chapter[] {
-  const chapters = (read ?? NO_CHAPTERS).map(({ start, title }) => ({ start, title }))
-  const same =
-    chapters.length === before.length &&
-    chapters.every((chapter, i) => chapter.start === before[i].start && chapter.title === before[i].title)
-  return same ? before : chapters
+  if (!read?.length) return NO_CHAPTERS
+  const same = read.length === before.length &&
+    read.every(({ start, title }, i) => start === before[i].start && title === before[i].title)
+  return same ? before : read.map(({ start, title }) => ({ start, title }))
 }
+
+const preferences = ({ speed, skip, voiceBoost, smartSpeed }: PlayerState) => ({ speed, skip, voiceBoost, smartSpeed })
 
 /** The episode as native code is given it. Its artwork is for the lock screen. */
 const forNative = (episode: PlayableEpisode): PlayableEpisode => ({
@@ -86,13 +81,7 @@ export function createIphonePlayer(
   log: PlaybackLog,
   copiesKnown: Promise<void>,
 ): Player {
-  let state: PlayerState = {
-    episode: null,
-    speed: storedSpeed(),
-    skip: storedSkip(),
-    voiceBoost: storedVoiceBoost(),
-    smartSpeed: storedSmartSpeed(),
-  }
+  let state: PlayerState = { episode: null, ...storedSettings() }
   const listeners = new Set<() => void>()
   let app: PlayerApp | null = null
   /** The last command given, until one is not done: what native code reports then is taken as it comes. */
@@ -198,10 +187,7 @@ export function createIphonePlayer(
       duration: fileDuration ?? episode.durationSeconds,
       loading: silent(status === 'waiting'),
       failed,
-      speed: state.speed,
-      skip: state.skip,
-      voiceBoost: state.voiceBoost,
-      smartSpeed: state.smartSpeed,
+      ...preferences(state),
       embeddedChapters: embeddedChapters(chapters, joining || !state.episode ? NO_CHAPTERS : state.embeddedChapters),
     })
     if (failed && !failedBefore) {
@@ -343,10 +329,7 @@ export function createIphonePlayer(
     last = null
     set({
       episode: null,
-      speed: state.speed,
-      skip: state.skip,
-      voiceBoost: state.voiceBoost,
-      smartSpeed: state.smartSpeed,
+      ...preferences(state),
     })
   }
 
@@ -374,10 +357,7 @@ export function createIphonePlayer(
       duration: episode.durationSeconds,
       loading: play,
       failed: false,
-      speed: state.speed,
-      skip: state.skip,
-      voiceBoost: state.voiceBoost,
-      smartSpeed: state.smartSpeed,
+      ...preferences(state),
       embeddedChapters: NO_CHAPTERS,
     })
     // Native code has then stored where the one before got to.
@@ -473,13 +453,7 @@ export function createIphonePlayer(
       const acts: (() => void)[] = []
       waiting = acts
       // They may have been chosen since the player was last connected.
-      set({
-        ...state,
-        speed: storedSpeed(),
-        skip: storedSkip(),
-        voiceBoost: storedVoiceBoost(),
-        smartSpeed: storedSmartSpeed(),
-      })
+      set({ ...state, ...storedSettings() })
       // Before asking for the state, so that no change after that is missed.
       const stopListening = audio.onState(heard)
       const joinWith = (report: NativeAudioState | null) => {
@@ -560,23 +534,23 @@ export function createIphonePlayer(
     setSpeed(requested) {
       if (!Number.isFinite(requested)) return
       set({ ...state, speed: toSpeedStep(requested) })
-      storeSpeed(state.speed)
+      storeSetting('speed', state.speed)
       whenJoined(sendSpeed)
     },
     setSkip(direction: SkipDirection, seconds) {
       if (!isSkipSeconds(seconds)) return
       set({ ...state, skip: { ...state.skip, [direction]: seconds } })
-      storeSkip(state.skip)
+      storeSetting('skip', state.skip)
       whenJoined(sendSkip)
     },
     setVoiceBoost(enabled) {
       set({ ...state, voiceBoost: enabled })
-      storeVoiceBoost(enabled)
+      storeSetting('voiceBoost', enabled)
       whenJoined(sendAudioEffects)
     },
     setSmartSpeed(enabled) {
       set({ ...state, smartSpeed: enabled })
-      storeSmartSpeed(enabled)
+      storeSetting('smartSpeed', enabled)
       whenJoined(sendAudioEffects)
     },
 

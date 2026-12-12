@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useMemo, useState } from 'react'
 import { ExternalLink } from './ExternalLink'
 import { DirectionalView } from './Motion'
 import { type NoteLink, sanitiseMarkup } from './sanitiseMarkup'
@@ -25,9 +25,11 @@ export function ShowNotes({ notes, onSeek, seekDisabled = false, transcript = nu
   onChooseTranscript?: () => void
 }) {
   const [chosen, setChosen] = useState<Section>('notes')
-  const rendered = notes.status === 'loaded' && notes.notes !== null
-    ? sanitiseMarkup(notes.notes, { onSeek, disabled: seekDisabled })
-    : null
+  const text = notes.status === 'loaded' ? notes.notes : null
+  const rendered = useMemo(
+    () => text === null ? null : sanitiseMarkup(text, { onSeek, disabled: seekDisabled }),
+    [text, onSeek, seekDisabled],
+  )
   const links = rendered?.links ?? []
   const hasTranscript = transcript !== null
   const showing = sectionShown(chosen, { hasLinks: links.length > 0, hasTranscript })

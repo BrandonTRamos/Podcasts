@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { type EpisodeActions, EpisodeMeta, EpisodeRow } from './EpisodeRow'
 import type { FeedSearchLoad } from './feedSearch'
-import type { DataApi, Episode, EpisodeState, KeepEpisodeOutcome } from './services'
+import type { DataApi, Episode, KeepEpisodeOutcome } from './services'
 
 /**
  * Under a podcast's episodes while they are searched: a button that searches
@@ -19,11 +19,9 @@ export function OlderEpisodes({
   load,
   more,
   inLibrary,
-  stateOf,
   isNew,
   onKept,
-  onSetAdded,
-  ...actions
+  actions,
 }: {
   data: Pick<DataApi, 'keepEpisode'>
   /** The words searched for, as the listener typed them. */
@@ -36,14 +34,12 @@ export function OlderEpisodes({
   more: Episode[] | null
   /** The episode as the library has it, if it does. */
   inLibrary: (episodeId: string) => Episode | undefined
-  stateOf: (episodeId: string) => EpisodeState | undefined
   /** Whether to call an episode the library has new. */
   isNew: (episodeId: string) => boolean
   /** Called with an episode once it has been added to the library. */
   onKept: (episode: Episode) => void
-  /** Adds an episode the library has to the podcast's Recently Added, or takes it out. */
-  onSetAdded: (episode: Episode, added: boolean) => void
-} & EpisodeActions) {
+  actions: EpisodeActions
+}) {
   const feedUnavailable = load?.status === 'done' && load.search.outcome === 'feedUnavailable'
   const cut = load?.status === 'done' && load.search.outcome === 'found' && load.search.more
   const canSearch = load === null || load.status === 'offline' || feedUnavailable
@@ -67,14 +63,7 @@ export function OlderEpisodes({
             {more.map((found) => {
               const episode = inLibrary(found.id)
               return episode ? (
-                <EpisodeRow
-                  key={found.id}
-                  episode={episode}
-                  state={stateOf(found.id)}
-                  isNew={isNew(found.id)}
-                  onSetAdded={onSetAdded}
-                  {...actions}
-                />
+                <EpisodeRow key={found.id} episode={episode} isNew={isNew(found.id)} actions={actions} canAdd />
               ) : (
                 <FeedEpisodeRow key={found.id} episode={found} data={data} onKept={onKept} />
               )

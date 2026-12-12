@@ -5,15 +5,7 @@ import { App } from './App'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { failFile, loadLength, playback, playTo } from './test/nativePlayback'
 import { chooseLibraryAction, openLibrary } from './test/ui'
-
-const owner = { email: 'owner@example.com', password: 'correct horse battery' }
-const show = { title: 'The Example Show', artworkUrl: 'https://cdn.example.com/show/artwork.jpg' }
-const first = {
-  title: 'Episode 1: The Beginning',
-  publishedAt: '2026-11-03T08:00:00.000Z',
-  durationSeconds: 2700,
-  enclosureUrl: 'https://media.example.com/show/ep1.mp3',
-}
+import { owner, first, show } from './test/shows'
 
 type User = ReturnType<typeof userEvent.setup>
 

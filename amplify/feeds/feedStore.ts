@@ -1,4 +1,4 @@
-import type { TranscriptKind } from './parseFeed'
+import type { ParsedEpisode, ParsedPodcast } from './parseFeed'
 
 /**
  * The backend handlers' boundary with the data API. `amplifyFeedStore.ts`
@@ -9,14 +9,10 @@ import type { TranscriptKind } from './parseFeed'
 /** Why the last refresh of a feed failed: the fetch reasons from `fetchFeed`, or an unexpected error. */
 export type FeedError = 'invalidUrl' | 'unreachable' | 'notAFeed' | 'failed'
 
-export interface PodcastRecord {
+export interface PodcastRecord extends ParsedPodcast {
   id: string
   /** Treated as a secret: private feeds carry access tokens. Never logged. */
   feedUrl: string
-  title: string
-  author: string | null
-  artworkUrl: string | null
-  description: string | null
   /** The feed's version as last fetched in full, sent back to ask whether it has changed since. */
   etag: string | null
   lastModified: string | null
@@ -32,24 +28,10 @@ export interface PodcastRecord {
   feedReaderVersion: number | null
 }
 
-export interface EpisodeRecord {
+export interface EpisodeRecord extends ParsedEpisode {
   /** Derived from the podcast and the item's GUID, so re-ingesting is idempotent. */
   id: string
   podcastId: string
-  /** The item's GUID, or its enclosure URL when the feed gives none. */
-  guid: string
-  title: string
-  publishedAt: string | null
-  durationSeconds: number | null
-  enclosureUrl: string
-  enclosureType: string | null
-  showNotes: string | null
-  /** A secret, as `PodcastRecord.feedUrl` is. Null when the feed gives none. */
-  chaptersUrl: string | null
-  /** A secret too. */
-  transcriptUrl: string | null
-  /** Set whenever `transcriptUrl` is. Not a secret: it tells the client there is a transcript. */
-  transcriptKind: TranscriptKind | null
 }
 
 /** How a subscribe request ended, or `pending` while the background check runs. */

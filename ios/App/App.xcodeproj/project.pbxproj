@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		CCB8C5290C6AD201414BB347 /* Fixtures in Resources */ = {isa = PBXBuildFile; fileRef = D9DE6AA30771D857A6CFE680 /* Fixtures */; };
 		B2C3365BE499C25C1AA7ED54 /* EmbeddedChapters.swift in Sources */ = {isa = PBXBuildFile; fileRef = 905375373F313340EC81883A /* EmbeddedChapters.swift */; };
 		A09009B20BF472D10FF577A8 /* ChapterReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1D0EBEE0D49639BFFDBEDDD /* ChapterReader.swift */; };
 		C4FA6E02FD792BE28FD9C3B2 /* EmbeddedChapters.swift in Sources */ = {isa = PBXBuildFile; fileRef = 905375373F313340EC81883A /* EmbeddedChapters.swift */; };
@@ -139,6 +140,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		D9DE6AA30771D857A6CFE680 /* Fixtures */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Fixtures; sourceTree = "<group>"; };
 		905375373F313340EC81883A /* EmbeddedChapters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbeddedChapters.swift; sourceTree = "<group>"; };
 		D1D0EBEE0D49639BFFDBEDDD /* ChapterReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChapterReader.swift; sourceTree = "<group>"; };
 		4D4EF55F0168CE0EDAEC0C07 /* EmbeddedChaptersTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbeddedChaptersTests.swift; sourceTree = "<group>"; };
@@ -363,6 +365,7 @@
 				60BB0F7ACDCCC9C05215DF1D /* SmartSpeedStatsTests.swift */,
 				E1A710049C4B4D208F1A0004 /* DualEngineRoutingTests.swift */,
 				E2B820079C4B4D208F2B0007 /* SyntheticAudioFixtures.swift */,
+				D9DE6AA30771D857A6CFE680 /* Fixtures */,
 				E2B820089C4B4D208F2B0008 /* LookaheadSilenceTrimmerTests.swift */,
 				E2B820099C4B4D208F2B0009 /* RenderTimelineMapTests.swift */,
 				E2B8200A9C4B4D208F2B000A /* LocalFilePCMSourceTests.swift */,
@@ -401,6 +404,7 @@
 			buildConfigurationList = D8428777D86DF51197C0D8B4 /* Build configuration list for PBXNativeTarget "AppTests" */;
 			buildPhases = (
 				471BD66ADBF7C78471D45DF1 /* Sources */,
+				9646E050F45042F4265CE1C7 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -450,6 +454,14 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		9646E050F45042F4265CE1C7 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CCB8C5290C6AD201414BB347 /* Fixtures in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		504EC3021FED79650016851F /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;

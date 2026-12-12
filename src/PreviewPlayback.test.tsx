@@ -7,15 +7,7 @@ import { previewEpisodeId, previewPodcastId } from './services'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { loadLength, playback, playTo } from './test/nativePlayback'
 import { episodeRow, miniPlayer, openLibrary, openPreview, setIphoneVisibility } from './test/ui'
-
-const owner = { email: 'owner@example.com', password: 'correct horse battery' }
-
-const rome = {
-  title: 'The History of Rome',
-  author: 'Mike Duncan',
-  artworkUrl: 'https://cdn.example.com/rome/artwork.jpg',
-  feedUrl: 'https://feeds.example.com/history-of-rome.xml',
-}
+import { owner, rome } from './test/shows'
 
 const ep1 = {
   title: 'Episode 1: In the Beginning',

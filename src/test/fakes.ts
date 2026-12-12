@@ -33,7 +33,8 @@ import {
   previewEpisodeId,
   previewPodcastId,
 } from '../services'
-import { isInProgress, newestFirst } from '../episodes'
+import { newestFirst } from '../../amplify/data/latestEpisodes'
+import { isInProgress } from '../episodes'
 import { assembleIphoneServices } from '../iphoneAssembly'
 import { memoryText } from '../playbackLog'
 import { wordMatcher } from '../../amplify/feeds/matchWords'

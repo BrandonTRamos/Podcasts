@@ -1,20 +1,22 @@
 import { type FormEvent, useEffect, useId, useMemo, useState } from 'react'
+import { newestFirst } from '../amplify/data/latestEpisodes'
 import { wordMatcher } from '../amplify/feeds/matchWords'
 import { CategoryPicker } from './CategoryPicker'
 import { type EpisodeActions, EpisodeRow } from './EpisodeRow'
-import { isStored } from './downloads'
-import { newEpisodeIds, newestFirst, recentlyAdded } from './episodes'
+import { isStored, useDownloadUpdates } from './downloads'
+import { recentlyAdded } from './episodes'
+import { useNewEpisodeIds } from './newEpisodes'
 import { formatDateTime } from './format'
-import { ChevronLeftIcon, StarIcon } from './Icons'
-import { Artwork } from './LibraryScreen'
-import { type ListeningStore, useEpisodeStates } from './listening'
+import { StarIcon } from './Icons'
+import { BackButton, PodcastHeading } from './ScreenHeader'
+import { useEpisodeStates } from './listening'
 import { useFeedSearch } from './feedSearch'
-import { AnimatedOverlay, DirectionalView } from './Motion'
-import { usePresence, useSlidingPill } from './motion'
+import { AnimatedOverlay, DirectionalView, ViewTabs } from './Motion'
+import { usePresence } from './motion'
 import { OlderEpisodes } from './OlderEpisodes'
 import { ShowDescription } from './ShowDescription'
-import type { Category, DataApi, Episode, EpisodeState, FeedError, Podcast } from './services'
-import type { LoadState } from './SignedInApp'
+import type { Category, DataApi, Episode, FeedError, Podcast } from './services'
+import { useList } from './lists'
 
 /** What a podcast's screen lists: all its episodes, or those recently added (see `recentlyAdded`). */
 export type PodcastView = 'episodes' | 'recentlyAdded'
@@ -24,14 +26,13 @@ const views: { view: PodcastView; label: string }[] = [
   { view: 'recentlyAdded', label: 'Recently Added' },
 ]
 
-const PODCAST_VIEW_ORDER: readonly PodcastView[] = ['episodes', 'recentlyAdded']
+const PODCAST_VIEW_ORDER = views.map(({ view }) => view)
 
 export function PodcastScreen({
   data,
   podcastId,
   podcast,
   categories,
-  listening,
   view,
   onSelectView,
   searchTerm,
@@ -39,7 +40,7 @@ export function PodcastScreen({
   backLabel = 'Library',
   onBack,
   onUnsubscribe,
-  ...actions
+  actions,
 }: {
   data: DataApi
   podcastId: string
@@ -47,7 +48,6 @@ export function PodcastScreen({
   podcast: Podcast | undefined
   /** The listener's categories; undefined until loaded. */
   categories: Category[] | undefined
-  listening: ListeningStore
   /** Kept by the app, as the search is, so it outlasts a visit to an episode. */
   view: PodcastView
   onSelectView: (view: PodcastView) => void
@@ -59,48 +59,22 @@ export function PodcastScreen({
   onBack: () => void
   /** Removes the podcast from the library. Rejects if that failed. */
   onUnsubscribe: () => Promise<void>
-} & EpisodeActions) {
-  const [episodes, setEpisodes] = useState<LoadState<Episode>>({ status: 'loading' })
+  actions: EpisodeActions
+}) {
+  const observe = useMemo(() => data.observeEpisodes.bind(data, podcastId), [data, podcastId])
+  const episodes = useList(data, observe)
   const [unplayedOnly, setUnplayedOnly] = useState(false)
   // Episodes added from the feed while this screen is open, listed at once rather than when the library next says so.
   const [kept, setKept] = useState<Episode[]>([])
-  const statesStatus = useEpisodeStates(listening, podcastId)
-
-  /** Puts the episode in Recently Added, as of now, or takes it out. Synced, as the listener's place in it is. */
-  function setAdded(episode: Episode, added: boolean) {
-    listening.update(episode.id, episode.podcastId, { addedAt: added ? new Date().toISOString() : null })
-  }
-
-  useEffect(
-    () =>
-      data.observeEpisodes(podcastId, {
-        next: (items) => setEpisodes({ status: 'loaded', items }),
-        error: () => setEpisodes({ status: 'failed' }),
-      }),
-    [data, podcastId],
-  )
+  const statesStatus = useEpisodeStates(actions.listening, podcastId)
 
   return (
     <main className="podcast">
-      <nav>
-        <button
-          type="button"
-          className="back"
-          onClick={onBack}
-          aria-label={backLabel === 'Library' ? 'Back to library' : `Back to ${backLabel}`}
-        >
-          <ChevronLeftIcon size={18} />
-          <span>{backLabel}</span>
-        </button>
-      </nav>
+      <BackButton label={backLabel} destination={backLabel === 'Library' ? 'library' : backLabel} onBack={onBack} />
       {podcast ? (
         <div className="tray">
           <header>
-            <Artwork url={podcast.artworkUrl} size="large" />
-            <div className="podcast-heading">
-              <h1>{podcast.title}</h1>
-              {podcast.author && <p className="podcast-author">{podcast.author}</p>}
-            </div>
+            <PodcastHeading artworkUrl={podcast.artworkUrl} title={podcast.title} author={podcast.author} />
             <FavoriteToggle podcast={podcast} data={data} />
           </header>
           <ShowDescription description={podcast.description} />
@@ -129,17 +103,15 @@ export function PodcastScreen({
             kept={kept}
             onKept={(episode) => {
               setKept((already) => [...already, episode])
-              setAdded(episode, true)
+              actions.setAdded(episode, true)
             }}
-            onSetAdded={setAdded}
-            stateOf={(episodeId) => listening.get(episodeId)}
             view={view}
             onSelectView={onSelectView}
             unplayedOnly={unplayedOnly}
             onUnplayedOnlyChange={setUnplayedOnly}
             searchTerm={searchTerm}
             onSearchTermChange={onSearchTermChange}
-            {...actions}
+            actions={actions}
           />
         ))}
     </main>
@@ -161,15 +133,13 @@ function EpisodeList({
   episodes,
   kept,
   onKept,
-  onSetAdded,
-  stateOf,
   view,
   onSelectView,
   unplayedOnly,
   onUnplayedOnlyChange,
   searchTerm,
   onSearchTermChange,
-  ...actions
+  actions,
 }: {
   data: Pick<DataApi, 'searchEpisodes' | 'keepEpisode'>
   podcastId: string
@@ -178,18 +148,17 @@ function EpisodeList({
   /** Episodes added from the feed since the screen opened, which the library may not have delivered yet. */
   kept: Episode[]
   onKept: (episode: Episode) => void
-  /** Adds an episode to Recently Added, or takes it out. */
-  onSetAdded: (episode: Episode, added: boolean) => void
-  stateOf: (episodeId: string) => EpisodeState | undefined
   view: PodcastView
   onSelectView: (view: PodcastView) => void
   unplayedOnly: boolean
   onUnplayedOnlyChange: (unplayedOnly: boolean) => void
   searchTerm: string
   onSearchTermChange: (term: string) => void
-} & EpisodeActions) {
+  actions: EpisodeActions
+}) {
+  useDownloadUpdates(actions.downloads)
+  const stateOf = actions.listening.get
   const formId = useId()
-  const segmented = useSlidingPill<HTMLDivElement>('button[aria-selected="true"]', view)
   const term = searchTerm.trim()
   const matches = useMemo(() => wordMatcher(term), [term])
   const feed = useFeedSearch(data, podcastId)
@@ -197,19 +166,31 @@ function EpisodeList({
   const load = feed.shown?.term === term ? feed.shown.load : null
   const found = load?.status === 'done' && load.search.outcome === 'found' ? load.search.episodes : null
 
-  const inLibrary = new Map([...kept, ...episodes].filter((episode) => episode.podcastId === podcastId).map((episode) => [episode.id, episode]))
-  // An episode added from the feed's matches stays among them while they show, rather than jump up the page.
-  const keptIds = new Set(kept.map((episode) => episode.id))
-  const addedBelow = new Set(found?.filter((episode) => keptIds.has(episode.id)).map((episode) => episode.id))
-  const titled = [...inLibrary.values()].filter(
-    (episode) => (!matches || matches(episode.title)) && !addedBelow.has(episode.id),
-  )
-  const titledIds = new Set(titled.map((episode) => episode.id))
+  const recent = view === 'recentlyAdded'
+  const { inLibrary, all } = useMemo(() => {
+    const inLibrary = new Map<string, Episode>()
+    for (const episode of [...kept, ...episodes]) if (episode.podcastId === podcastId) inLibrary.set(episode.id, episode)
+    return { inLibrary, all: [...inLibrary.values()] }
+  }, [kept, episodes, podcastId])
+
+  // A download or a play-state change doesn't affect title matches or publication order.
+  const titled = useMemo(() => {
+    if (recent) return []
+    // Keep newly saved feed results under the list until the search changes.
+    const keptIds = new Set(kept.map(({ id }) => id))
+    const below = new Set(found?.filter(({ id }) => keptIds.has(id)).map(({ id }) => id))
+    return newestFirst(all.filter(({ title, id }) => (!matches || matches(title)) && !below.has(id)))
+  }, [recent, all, matches, found, kept])
+
+  const fresh = useNewEpisodeIds(all, actions)
   const wanted = (episode: Episode) => !unplayedOnly || !stateOf(episode.id)?.played
-  const shown = newestFirst(titled).filter(wanted)
-  const more = found?.filter((episode) => !titledIds.has(episode.id) && wanted(episode)) ?? null
-  const fresh = newEpisodeIds([...inLibrary.values()], stateOf)
-  const recent = recentlyAdded([...inLibrary.values()], stateOf, (episodeId) => isStored(actions.downloadOf(episodeId))).filter(wanted)
+  const rows = recent ? recentlyAdded(all, stateOf, (id) => isStored(actions.downloads.get(id)), fresh) : titled
+  const shown = unplayedOnly ? rows.filter(wanted) : rows
+  let more: Episode[] | null = null
+  if (!recent && found) {
+    const titledIds = new Set(titled.map(({ id }) => id))
+    more = found.filter((episode) => !titledIds.has(episode.id) && wanted(episode))
+  }
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault()
@@ -219,14 +200,7 @@ function EpisodeList({
   return (
     <div className="tray">
       <div className="episodes-heading">
-        <div ref={segmented} className="segmented" role="tablist" aria-label="Episodes shown">
-          <span className="segmented-pill" aria-hidden="true" />
-          {views.map(({ view: each, label }) => (
-            <button key={each} type="button" role="tab" aria-selected={each === view} onClick={() => onSelectView(each)}>
-              {label}
-            </button>
-          ))}
-        </div>
+        <ViewTabs label="Episodes shown" views={views} value={view} onSelect={onSelectView} />
         <div className="episode-tools">
           {view === 'episodes' && (
             <form id={formId} className="episode-search" role="search" onSubmit={handleSubmit}>
@@ -254,67 +228,39 @@ function EpisodeList({
         </div>
       </div>
       <DirectionalView value={view} order={PODCAST_VIEW_ORDER} className="episodes-view">
-        {view === 'recentlyAdded' ? (
-          recent.length === 0 ? (
-            <p className="recently-added-empty">
-              {unplayedOnly
-                ? 'No unplayed episodes recently added.'
-                : 'Nothing recently added. Episodes you add or download show here, as do new ones.'}
-            </p>
-          ) : (
-            <ol className="episodes" aria-label="Recently added">
-              {recent.map((episode) => (
-                <EpisodeRow
-                  key={episode.id}
-                  episode={episode}
-                  state={stateOf(episode.id)}
-                  isNew={fresh.has(episode.id)}
-                  onSetAdded={onSetAdded}
-                  {...actions}
-                />
-              ))}
-            </ol>
-          )
+        {shown.length ? (
+          <ol className="episodes" aria-label={recent ? 'Recently added' : 'Episodes'}>
+            {shown.map((episode) => (
+              <EpisodeRow key={episode.id} episode={episode} isNew={fresh.has(episode.id)} actions={actions} canAdd />
+            ))}
+          </ol>
+        ) : recent ? (
+          <p className="recently-added-empty">
+            {unplayedOnly
+              ? 'No unplayed episodes recently added.'
+              : 'Nothing recently added. Episodes you add or download show here, as do new ones.'}
+          </p>
         ) : (
-          <>
-            {shown.length === 0 ? (
-              <p>
-                {!matches
-                  ? 'No unplayed episodes.'
-                  : unplayedOnly
-                    ? `No unplayed episode titles match “${term}”.`
-                    : `No episode titles match “${term}”.`}
-              </p>
-            ) : (
-              <ol className="episodes" aria-label="Episodes">
-                {shown.map((episode) => (
-                  <EpisodeRow
-                    key={episode.id}
-                    episode={episode}
-                    state={stateOf(episode.id)}
-                    isNew={fresh.has(episode.id)}
-                    onSetAdded={onSetAdded}
-                    {...actions}
-                  />
-                ))}
-              </ol>
-            )}
-            {matches && (
-              <OlderEpisodes
-                data={data}
-                term={term}
-                formId={formId}
-                load={load}
-                more={more}
-                inLibrary={(episodeId) => inLibrary.get(episodeId)}
-                stateOf={stateOf}
-                isNew={(episodeId) => fresh.has(episodeId)}
-                onKept={onKept}
-                onSetAdded={onSetAdded}
-                {...actions}
-              />
-            )}
-          </>
+          <p>
+            {!matches
+              ? 'No unplayed episodes.'
+              : unplayedOnly
+                ? `No unplayed episode titles match “${term}”.`
+                : `No episode titles match “${term}”.`}
+          </p>
+        )}
+        {!recent && matches && (
+          <OlderEpisodes
+            data={data}
+            term={term}
+            formId={formId}
+            load={load}
+            more={more}
+            inLibrary={(id) => inLibrary.get(id)}
+            isNew={(id) => fresh.has(id)}
+            onKept={onKept}
+            actions={actions}
+          />
         )}
       </DirectionalView>
     </div>

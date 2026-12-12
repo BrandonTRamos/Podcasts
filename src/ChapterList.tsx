@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { chapterIndexAt } from './chapters'
+import { Dialog, DialogActions } from './Dialog'
 import type { Chapter } from './services'
 import { ExternalLink } from './ExternalLink'
 import { pictureAddress, shortAddress, webAddress } from './webAddresses'
@@ -17,7 +17,7 @@ import { formatClock, formatDuration } from './format'
 export function ChapterListDialog({
   chapters,
   duration,
-  position,
+  playing,
   disabled,
   onChoose,
   onClose,
@@ -26,20 +26,12 @@ export function ChapterListDialog({
   chapters: Chapter[]
   /** The file's length, or null while it isn't known. */
   duration: number | null
-  position: number
+  playing: number
   /** While the file has failed, no chapter can be chosen. */
   disabled: boolean
   onChoose: (chapter: Chapter) => void
   onClose: () => void
 }) {
-  useEffect(() => {
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-    document.addEventListener('keydown', closeOnEscape)
-    return () => document.removeEventListener('keydown', closeOnEscape)
-  }, [onClose])
-
   // Focus, and so the browser's scroll, goes to the chapter playing as the list opens.
   const list = useRef<HTMLOListElement>(null)
   useEffect(() => {
@@ -47,56 +39,42 @@ export function ChapterListDialog({
     ;(rows?.querySelector<HTMLButtonElement>('[aria-current="true"]') ?? rows?.querySelector('button'))?.focus()
   }, [])
 
-  const playing = chapterIndexAt(chapters, position)
-
   return (
-    <div className="dialog-backdrop" onClick={(event) => event.target === event.currentTarget && onClose()}>
-      <section
-        className="dialog chapter-list-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="chapter-list-title"
-      >
-        <h2 id="chapter-list-title">Chapters</h2>
-        <ol className="chapter-list" ref={list}>
-          {chapters.map((chapter, i) => {
-            const end = chapters[i + 1]?.start ?? duration
-            const length = end === null ? null : formatDuration(end - chapter.start)
-            const start = formatClock(chapter.start)
-            const picture = pictureAddress(chapter.picture)
-            const link = webAddress(chapter.link)
-            return (
-              <li key={`${chapter.start}-${i}`} className="chapter-list-item">
-                <button
-                  type="button"
-                  className="plain chapter-row"
-                  aria-current={i === playing ? 'true' : undefined}
-                  disabled={disabled}
-                  aria-label={`${chapter.title}, starts at ${start}${length === null ? '' : `, ${length} long`}`}
-                  onClick={() => onChoose(chapter)}
-                >
-                  {picture && <ChapterPicture key={picture} src={picture} />}
-                  <span className="chapter-row-text">
-                    <span className="chapter-row-title">{chapter.title}</span>
-                    <span className="chapter-row-times">{length === null ? start : `${start} · ${length}`}</span>
-                  </span>
-                </button>
-                {link && (
-                  <ExternalLink href={link} className="chapter-row-link" aria-label={`${shortAddress(link)}, ${chapter.title}’s link`}>
-                    {shortAddress(link)}
-                  </ExternalLink>
-                )}
-              </li>
-            )
-          })}
-        </ol>
-        <div className="dialog-actions">
-          <button type="button" onClick={onClose}>
-            Close
-          </button>
-        </div>
-      </section>
-    </div>
+    <Dialog id="chapter-list-title" title="Chapters" className="dialog chapter-list-dialog" onClose={onClose}>
+      <ol className="chapter-list" ref={list}>
+        {chapters.map((chapter, i) => {
+          const end = chapters[i + 1]?.start ?? duration
+          const length = end === null ? null : formatDuration(end - chapter.start)
+          const start = formatClock(chapter.start)
+          const picture = pictureAddress(chapter.picture)
+          const link = webAddress(chapter.link)
+          return (
+            <li key={`${chapter.start}-${i}`} className="chapter-list-item">
+              <button
+                type="button"
+                className="plain chapter-row"
+                aria-current={i === playing ? 'true' : undefined}
+                disabled={disabled}
+                aria-label={`${chapter.title}, starts at ${start}${length === null ? '' : `, ${length} long`}`}
+                onClick={() => onChoose(chapter)}
+              >
+                {picture && <ChapterPicture key={picture} src={picture} />}
+                <span className="chapter-row-text">
+                  <span className="chapter-row-title">{chapter.title}</span>
+                  <span className="chapter-row-times">{length === null ? start : `${start} · ${length}`}</span>
+                </span>
+              </button>
+              {link && (
+                <ExternalLink href={link} className="chapter-row-link" aria-label={`${shortAddress(link)}, ${chapter.title}’s link`}>
+                  {shortAddress(link)}
+                </ExternalLink>
+              )}
+            </li>
+          )
+        })}
+      </ol>
+      <DialogActions onClose={onClose} cancel="Close" />
+    </Dialog>
   )
 }
 

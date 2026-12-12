@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { memo, type ReactNode } from 'react'
 
 type IconProps = { size?: number }
 
@@ -22,69 +22,52 @@ function Icon({ size = 20, children }: IconProps & { children: ReactNode }) {
   )
 }
 
-export const RefreshIcon = (props: IconProps) => (
-  <Icon {...props}>
+// Static paths are shared by every instance. Only the frame changes size.
+function icon(drawing: ReactNode) {
+  return function LineIcon(props: IconProps) {
+    return <Icon {...props}>{drawing}</Icon>
+  }
+}
+
+export const RefreshIcon = memo(icon(
+  <>
     <path d="M20 11a8 8 0 1 0-2.3 5.7" />
     <path d="M20 4v7h-7" />
-  </Icon>
-)
+  </>,
+))
 
-export const PlusIcon = (props: IconProps) => (
-  <Icon {...props}>
-    <path d="M12 5v14M5 12h14" />
-  </Icon>
-)
+export const PlusIcon = memo(icon(<path d="M12 5v14M5 12h14" />))
 
-export const SearchIcon = (props: IconProps) => (
-  <Icon {...props}>
+export const SearchIcon = memo(icon(
+  <>
     <circle cx="11" cy="11" r="7" />
     <path d="M20 20l-3.5-3.5" />
-  </Icon>
-)
+  </>,
+))
 
-export const LibraryIcon = (props: IconProps) => (
-  <Icon {...props}>
-    <path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" />
-  </Icon>
-)
+export const LibraryIcon = memo(icon(<path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" />))
 
-export const LatestIcon = (props: IconProps) => (
-  <Icon {...props}>
+export const LatestIcon = memo(icon(
+  <>
     <circle cx="12" cy="12" r="9" />
     <path d="M12 7v5l3 2" />
-  </Icon>
-)
+  </>,
+))
 
-export const QueueIcon = (props: IconProps) => (
-  <Icon {...props}>
+export const QueueIcon = memo(icon(
+  <>
     <path d="M4 6h16M4 12h16M4 18h9" />
     <path d="M17 15.5l4 2.5-4 2.5z" fill="currentColor" />
-  </Icon>
-)
+  </>,
+))
 
-export const DownloadIcon = (props: IconProps) => (
-  <Icon {...props}>
-    <path d="M12 4v11M7 11l5 5 5-5M5 20h14" />
-  </Icon>
-)
+export const DownloadIcon = memo(icon(<path d="M12 4v11M7 11l5 5 5-5M5 20h14" />))
 
-export const ChevronLeftIcon = (props: IconProps) => (
-  <Icon {...props}>
-    <path d="M15 6l-6 6 6 6" />
-  </Icon>
-)
+export const ChevronLeftIcon = memo(icon(<path d="M15 6l-6 6 6 6" />))
 
-export const ChevronRightIcon = (props: IconProps) => (
-  <Icon {...props}>
-    <path d="M9 6l6 6-6 6" />
-  </Icon>
-)
+export const ChevronRightIcon = memo(icon(<path d="M9 6l6 6-6 6" />))
 
-export const ChevronDownIcon = (props: IconProps) => (
-  <Icon {...props}>
-    <path d="M6 9l6 6 6-6" />
-  </Icon>
-)
+export const ChevronDownIcon = memo(icon(<path d="M6 9l6 6 6-6" />))
 
 /** A star, filled when `filled`: a favorite. */
 export const StarIcon = ({ filled = false, ...props }: IconProps & { filled?: boolean }) => (
@@ -97,45 +80,29 @@ export const StarIcon = ({ filled = false, ...props }: IconProps & { filled?: bo
 )
 
 /** An "i" in a circle: more about what it sits beside. */
-export const InfoIcon = (props: IconProps) => (
-  <Icon {...props}>
+export const InfoIcon = memo(icon(
+  <>
     <circle cx="12" cy="12" r="9" />
     <path d="M12 7.75h.01" strokeWidth={2.6} />
     <path d="M10.5 11.25H12V16M10 16h4" />
-  </Icon>
-)
+  </>,
+))
 
-export const ArrowUpIcon =(props: IconProps) => (
-  <Icon {...props}>
-    <path d="M12 19V5M6 11l6-6 6 6" />
-  </Icon>
-)
+export const ArrowUpIcon = memo(icon(<path d="M12 19V5M6 11l6-6 6 6" />))
 
-export const ArrowDownIcon = (props: IconProps) => (
-  <Icon {...props}>
-    <path d="M12 5v14M6 13l6 6 6-6" />
-  </Icon>
-)
+export const ArrowDownIcon = memo(icon(<path d="M12 5v14M6 13l6 6 6-6" />))
 
-export const PlayIcon = (props: IconProps) => (
-  <Icon {...props}>
-    <path d="M8 5.5v13l11-6.5z" fill="currentColor" />
-  </Icon>
-)
+export const PlayIcon = memo(icon(<path d="M8 5.5v13l11-6.5z" fill="currentColor" />))
 
-export const PauseIcon = (props: IconProps) => (
-  <Icon {...props}>
-    <path d="M8 5.5v13M16 5.5v13" strokeWidth={3.2} />
-  </Icon>
-)
+export const PauseIcon = memo(icon(<path d="M8 5.5v13M16 5.5v13" strokeWidth={3.2} />))
 
-export const MoreIcon = (props: IconProps) => (
-  <Icon {...props}>
+export const MoreIcon = memo(icon(
+  <>
     <circle cx="5" cy="12" r="1.4" fill="currentColor" />
     <circle cx="12" cy="12" r="1.4" fill="currentColor" />
     <circle cx="19" cy="12" r="1.4" fill="currentColor" />
-  </Icon>
-)
+  </>,
+))
 
 /** The number of seconds a skip moves by, set inside its arrow. */
 function SkipSeconds({ seconds }: { seconds: number }) {
@@ -162,9 +129,9 @@ export const SkipForwardIcon = ({ seconds, ...props }: IconProps & { seconds: nu
   </Icon>
 )
 
-export const SettingsIcon = (props: IconProps) => (
-  <Icon {...props}>
+export const SettingsIcon = memo(icon(
+  <>
     <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
     <circle cx="12" cy="12" r="3" />
-  </Icon>
-)
+  </>,
+))

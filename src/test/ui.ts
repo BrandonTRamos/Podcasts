@@ -13,6 +13,15 @@ export async function openLibrary(user: User, ui: Pick<typeof screen, 'findByRol
   await user.click(within(tabs).getByRole('button', { name: 'Library' }))
 }
 
+/** Opens the common test show's episode list from the Library tab. */
+export async function openExampleShow(user: User) {
+  await openLibrary(user)
+  // The mini player names the show too.
+  const podcasts = await screen.findByRole('list', { name: 'Podcasts' })
+  await user.click(within(podcasts).getByRole('button', { name: /The Example Show/ }))
+  await screen.findByRole('list', { name: 'Episodes' })
+}
+
 /** Opens the "More actions" of the one episode in `row` (an episode's list item, or a list of one). */
 export async function openActions(user: User, row: HTMLElement) {
   await user.click(within(row).getByRole('button', { name: 'More actions' }))

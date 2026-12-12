@@ -80,8 +80,7 @@ final class SampleBufferPlaybackEngine: PlaybackEngine {
 
     deinit {
         shared.cancelActiveSourceIO()
-        let worker = self.worker
-        decodeQueue.async {
+        decodeQueue.async { [worker] in
             worker.tearDown()
         }
     }
@@ -128,31 +127,24 @@ final class SampleBufferPlaybackEngine: PlaybackEngine {
 
     func load(source: PlaybackEngineSource, at position: Double, generation: Int) {
         let start = position.isFinite ? max(position, 0) : 0
+        let epoch = replaceSource(source, generation: generation, position: start)
+        decodeQueue.async { [worker, baseSpeed, effects] in
+            worker.load(source: source, at: start, generation: generation, epoch: epoch, baseSpeed: baseSpeed, effects: effects)
+        }
+    }
+
+    private func replaceSource(_ source: PlaybackEngineSource?, generation: Int, position: Double) -> UInt64 {
         shared.cancelActiveSourceIO()
         currentSource = source
         currentGeneration = generation
-        hasLoadedMedia = true
+        hasLoadedMedia = source != nil
         isReady = false
         hasFailedLoad = false
         transportStatus = .paused
         isOutOfAudio = false
         isRateNonZero = false
         duration = nil
-
-        let epoch = shared.beginEpoch(anchorMediaTime: start)
-        let speed = baseSpeed
-        let currentEffects = effects
-        let worker = self.worker
-        decodeQueue.async {
-            worker.load(
-                source: source,
-                at: start,
-                generation: generation,
-                epoch: epoch,
-                baseSpeed: speed,
-                effects: currentEffects
-            )
-        }
+        return shared.beginEpoch(anchorMediaTime: position)
     }
 
     func play(atRate baseSpeed: Float) {
@@ -166,8 +158,7 @@ final class SampleBufferPlaybackEngine: PlaybackEngine {
             transportStatus = .waiting
             isRateNonZero = false
         }
-        let worker = self.worker
-        decodeQueue.async {
+        decodeQueue.async { [worker] in
             worker.play(atRate: speed, generation: generation)
         }
     }
@@ -176,8 +167,7 @@ final class SampleBufferPlaybackEngine: PlaybackEngine {
         transportStatus = .paused
         isOutOfAudio = false
         isRateNonZero = false
-        let worker = self.worker
-        decodeQueue.async {
+        decodeQueue.async { [worker] in
             worker.pause()
         }
     }
@@ -191,8 +181,7 @@ final class SampleBufferPlaybackEngine: PlaybackEngine {
         shared.cancelActiveSourceSeekIO()
         let generation = currentGeneration
         let epoch = shared.beginEpoch(anchorMediaTime: target)
-        let worker = self.worker
-        decodeQueue.async {
+        decodeQueue.async { [worker] in
             worker.seek(to: target, generation: generation, epoch: epoch) { finished in
                 DispatchQueue.main.async {
                     completion(finished)
@@ -204,8 +193,7 @@ final class SampleBufferPlaybackEngine: PlaybackEngine {
     func setBaseSpeed(_ baseSpeed: Float) {
         guard baseSpeed.isFinite, baseSpeed > 0 else { return }
         self.baseSpeed = baseSpeed
-        let worker = self.worker
-        decodeQueue.async {
+        decodeQueue.async { [worker] in
             worker.setBaseSpeed(baseSpeed)
         }
     }
@@ -213,8 +201,7 @@ final class SampleBufferPlaybackEngine: PlaybackEngine {
     func setAudioEffects(_ effects: PlaybackEngineEffects) {
         let voiceBoostChanged = effects.voiceBoost != self.effects.voiceBoost
         self.effects = effects
-        let worker = self.worker
-        decodeQueue.async {
+        decodeQueue.async { [worker] in
             worker.setAudioEffects(effects, voiceBoostChanged: voiceBoostChanged)
         }
     }
@@ -224,41 +211,13 @@ final class SampleBufferPlaybackEngine: PlaybackEngine {
     }
 
     func unload() {
-        shared.cancelActiveSourceIO()
-        currentSource = nil
-        currentGeneration += 1
-        hasLoadedMedia = false
-        isReady = false
-        hasFailedLoad = false
-        transportStatus = .paused
-        isOutOfAudio = false
-        isRateNonZero = false
-        duration = nil
-
-        let epoch = shared.beginEpoch(anchorMediaTime: 0)
-        let worker = self.worker
-        decodeQueue.async {
-            worker.unload(epoch: epoch)
-        }
+        let epoch = replaceSource(nil, generation: currentGeneration + 1, position: 0)
+        decodeQueue.async { [worker] in worker.unload(epoch: epoch) }
     }
 
     func resetAfterMediaServicesReset() {
-        shared.cancelActiveSourceIO()
-        currentSource = nil
-        currentGeneration += 1
-        hasLoadedMedia = false
-        isReady = false
-        hasFailedLoad = false
-        transportStatus = .paused
-        isOutOfAudio = false
-        isRateNonZero = false
-        duration = nil
-
-        let epoch = shared.beginEpoch(anchorMediaTime: 0)
-        let worker = self.worker
-        decodeQueue.async {
-            worker.resetAfterMediaServicesReset(epoch: epoch)
-        }
+        let epoch = replaceSource(nil, generation: currentGeneration + 1, position: 0)
+        decodeQueue.async { [worker] in worker.resetAfterMediaServicesReset(epoch: epoch) }
     }
 
     func takeStretchSummary(at date: Date) -> PlaybackEngineStretchSummary? {
@@ -379,10 +338,6 @@ private final class SharedState: @unchecked Sendable {
         source?.cancelPendingSeekIO()
     }
 
-    func currentEpoch() -> UInt64 {
-        lock.withLock { activeEpoch }
-    }
-
     @discardableResult
     func beginEpoch(anchorMediaTime: Double) -> UInt64 {
         lock.withLock {
@@ -472,7 +427,7 @@ private final class SharedState: @unchecked Sendable {
 
     func takeStretchSummary() -> PlaybackEngineStretchSummary? {
         lock.withLock {
-            stats.takeSummary(defaultEngine: .sampleBuffer)
+            stats.takeSummary()
         }
     }
 }
@@ -553,12 +508,12 @@ private final class DecodeWorker: @unchecked Sendable {
         self.periodicIntervalSeconds = max(periodicIntervalSeconds, 0.1)
 
         sink.onAutomaticFlush = { [weak self] flushTime in
-            self?.queue.async {
+            self?.queue.async { [weak self] in
                 self?.handleAutomaticFlush(at: flushTime)
             }
         }
         sink.onFailure = { [weak self] error in
-            self?.queue.async {
+            self?.queue.async { [weak self] in
                 self?.handleRendererFailure(error)
             }
         }
@@ -578,42 +533,54 @@ private final class DecodeWorker: @unchecked Sendable {
         baseSpeed: Float,
         effects: PlaybackEngineEffects
     ) {
-        stopPlaybackAndFlush(clearSource: true)
+        stopPlaybackAndFlush()
 
         activeGeneration = generation
         activeEpoch = epoch
         self.baseSpeed = baseSpeed
         voiceBoostEnabled = effects.voiceBoost
         smartSpeedEnabled = effects.smartSpeed
-        pendingStartSeconds = position
         loadedEngineSource = engineSource
         isLocalFile = engineSource.isCopy || engineSource.url.isFileURL
-        suppressNextReadyCallback = false
+        openSource(engineSource, at: position, generation: generation, epoch: epoch, replay: false)
+    }
 
+    /// A finished remote stream is reopened on replay, without a second ready event.
+    @discardableResult
+    private func openSource(
+        _ engineSource: PlaybackEngineSource, at start: Double, generation: Int, epoch: UInt64, replay: Bool
+    ) -> Bool {
         let newSource = sourceFactory(engineSource)
-        self.source = newSource
+        source = newSource
         shared.setActiveSource(newSource)
         attachSourceCallbacks(to: newSource, generation: generation)
-
-        switch newSource.open(at: position) {
-        case .ready(let format, let duration, let actualStart):
-            completeSourceReady(
-                format: format,
-                duration: duration,
-                actualStartSeconds: actualStart,
-                generation: generation,
-                epoch: epoch
-            )
-        case .pending:
+        pendingStartSeconds = start
+        suppressNextReadyCallback = replay
+        let result = newSource.open(at: start)
+        if case .pending = result {
             isSourceReady = false
             isWaitingForSource = true
+            if replay && isPlayingWanted { onStatusChanged?(generation, .waiting, true, false, Date()) }
+        }
+        return handleOpen(result, generation: generation, epoch: epoch)
+    }
+
+    @discardableResult
+    private func handleOpen(_ result: PCMSourceOpenResult, generation: Int, epoch: UInt64) -> Bool {
+        switch result {
+        case .ready(let format, let duration, let start):
+            completeSourceReady(format: format, duration: duration, actualStartSeconds: start, generation: generation, epoch: epoch)
+            return true
+        case .pending:
+            return true
         case .fallback(let reason):
-            stopPlaybackAndFlush(clearSource: true)
+            stopPlaybackAndFlush()
             onFallbackToStandard?(generation, reason, Date())
         case .failure(let error):
-            stopPlaybackAndFlush(clearSource: true)
+            stopPlaybackAndFlush()
             onFailed?(generation, error, Date())
         }
+        return false
     }
 
     func play(atRate speed: Float, generation: Int) {
@@ -708,67 +675,44 @@ private final class DecodeWorker: @unchecked Sendable {
             completion(false)
             return
         }
+        completion(reposition(source, to: targetSeconds, generation: generation, epoch: epoch, reportBuffer: true))
+    }
+
+    /// User seeks and renderer recovery both reset output time to zero and anchor
+    /// the new timeline to the position the source actually reached.
+    @discardableResult
+    private func reposition(
+        _ source: any PCMAudioSource, to target: Double, generation: Int, epoch: UInt64, reportBuffer: Bool
+    ) -> Bool {
         activeEpoch = epoch
-        cancelRefillTimer()
-        removeBoundaryObserver()
-        stopRequestingMediaDataIfNeeded()
-        sink.setRate(0, time: .invalid)
-        sink.flush()
-        isSynchronizerPlaying = false
-        reachedSourceEOF = false
-        isWaitingForSource = false
-        hasEmittedEOF = false
-        eofPendingOnPlay = false
-        trimmer?.reset()
-        voiceBoost.reset()
-
-        switch source.seek(to: targetSeconds) {
-        case .ready(let actualSeconds):
-            nextRenderFrame = 0
-            let zero = CMTime(value: 0, timescale: renderTimescale)
-            sink.setRate(0, time: zero)
-            shared.updateAnchor(actualSeconds, ifEpoch: epoch)
-            shared.setBufferedSeconds(source.bufferedSeconds(from: actualSeconds))
-
+        flushOutput()
+        switch source.seek(to: target) {
+        case .ready(let actual):
+            resetClock(at: actual, epoch: epoch)
+            if reportBuffer { shared.setBufferedSeconds(source.bufferedSeconds(from: actual)) }
             startRequestingMediaDataIfNeeded(generation: generation, epoch: epoch)
             pumpBuffers(generation: generation, epoch: epoch)
-
-            if isPlayingWanted {
-                if eofPendingOnPlay {
-                    eofPendingOnPlay = false
-                    emitEOF(generation: generation, epoch: epoch, finalRenderEnd: CMTime(value: nextRenderFrame, timescale: renderTimescale))
-                } else if !isSynchronizerPlaying && nextRenderFrame > 0 && (!isWaitingForSource || enqueuedAheadSeconds() > 0.05) {
-                    isSynchronizerPlaying = true
-                    sink.setRate(baseSpeed, time: zero)
-                    armRefillTimerIfNeeded(generation: generation, epoch: epoch)
-                    onStatusChanged?(generation, .playing, false, false, Date())
-                } else if isWaitingForSource && !isSynchronizerPlaying {
-                    onStatusChanged?(generation, .waiting, true, false, Date())
-                }
-            }
-            completion(true)
-
-        case .pending(let pendingTarget):
-            nextRenderFrame = 0
-            let zero = CMTime(value: 0, timescale: renderTimescale)
-            sink.setRate(0, time: zero)
-            shared.updateAnchor(pendingTarget, ifEpoch: epoch)
+            resumeAfterRefill(generation: generation, epoch: epoch)
+            return true
+        case .pending(let pending):
+            resetClock(at: pending, epoch: epoch)
             isWaitingForSource = true
-            if isPlayingWanted {
-                onStatusChanged?(generation, .waiting, true, false, Date())
-            }
-            completion(true)
-
+            if isPlayingWanted { onStatusChanged?(generation, .waiting, true, false, Date()) }
+            return true
         case .fallback(let reason):
-            stopPlaybackAndFlush(clearSource: true)
+            stopPlaybackAndFlush()
             onFallbackToStandard?(generation, reason, Date())
-            completion(false)
-
         case .failure(let error):
-            stopPlaybackAndFlush(clearSource: true)
+            stopPlaybackAndFlush()
             onFailed?(generation, error, Date())
-            completion(false)
         }
+        return false
+    }
+
+    private func resetClock(at seconds: Double, epoch: UInt64) {
+        nextRenderFrame = 0
+        sink.setRate(0, time: CMTime(value: 0, timescale: renderTimescale))
+        shared.updateAnchor(seconds, ifEpoch: epoch)
     }
 
     func setBaseSpeed(_ speed: Float) {
@@ -801,13 +745,11 @@ private final class DecodeWorker: @unchecked Sendable {
     func unload(epoch: UInt64) {
         activeEpoch = epoch
         activeGeneration = 0
-        stopPlaybackAndFlush(clearSource: true)
+        stopPlaybackAndFlush()
     }
 
     func resetAfterMediaServicesReset(epoch: UInt64) {
-        activeEpoch = epoch
-        activeGeneration = 0
-        stopPlaybackAndFlush(clearSource: true)
+        unload(epoch: epoch)
         removePeriodicObserver()
         sink.rebuild()
         currentFormat = nil
@@ -818,7 +760,7 @@ private final class DecodeWorker: @unchecked Sendable {
     }
 
     func tearDown() {
-        stopPlaybackAndFlush(clearSource: true)
+        stopPlaybackAndFlush()
         removePeriodicObserver()
         sink.onAutomaticFlush = nil
         sink.onFailure = nil
@@ -856,24 +798,8 @@ private final class DecodeWorker: @unchecked Sendable {
     private func handleSourceDataAvailable(generation: Int) {
         guard generation == activeGeneration, let source else { return }
         if !isSourceReady {
-            switch source.pollOpen(requestedStartSeconds: pendingStartSeconds) {
-            case .ready(let format, let duration, let actualStart):
-                completeSourceReady(
-                    format: format,
-                    duration: duration,
-                    actualStartSeconds: actualStart,
-                    generation: generation,
-                    epoch: activeEpoch
-                )
-            case .pending:
-                break
-            case .fallback(let reason):
-                stopPlaybackAndFlush(clearSource: true)
-                onFallbackToStandard?(generation, reason, Date())
-            case .failure(let error):
-                stopPlaybackAndFlush(clearSource: true)
-                onFailed?(generation, error, Date())
-            }
+            let result = source.pollOpen(requestedStartSeconds: pendingStartSeconds)
+            handleOpen(result, generation: generation, epoch: activeEpoch)
             return
         }
 
@@ -911,11 +837,7 @@ private final class DecodeWorker: @unchecked Sendable {
         reachedSourceEOF = false
         hasEmittedEOF = false
         eofPendingOnPlay = false
-        nextRenderFrame = 0
-
-        let zero = CMTime(value: 0, timescale: renderTimescale)
-        sink.setRate(0, time: zero)
-        shared.updateAnchor(actualStartSeconds, ifEpoch: epoch)
+        resetClock(at: actualStartSeconds, epoch: epoch)
         shared.setBufferedSeconds(source?.bufferedSeconds(from: actualStartSeconds))
 
         installPeriodicObserverIfNeeded()
@@ -936,19 +858,22 @@ private final class DecodeWorker: @unchecked Sendable {
             onDurationChanged?(generation, duration)
         }
 
-        // If `play(atRate:)` arrived before the source became ready (e.g. start at 0 or async stream), start now.
-        if isPlayingWanted && !hasEmittedEOF {
-            if eofPendingOnPlay {
-                eofPendingOnPlay = false
-                emitEOF(generation: generation, epoch: epoch, finalRenderEnd: CMTime(value: nextRenderFrame, timescale: renderTimescale))
-            } else if !isSynchronizerPlaying && nextRenderFrame > 0 && (!isWaitingForSource || enqueuedAheadSeconds() > 0.05) {
-                isSynchronizerPlaying = true
-                sink.setRate(baseSpeed, time: zero)
-                armRefillTimerIfNeeded(generation: generation, epoch: epoch)
-                onStatusChanged?(generation, .playing, false, false, Date())
-            } else if isWaitingForSource && !isSynchronizerPlaying {
-                onStatusChanged?(generation, .waiting, true, false, Date())
-            }
+        if !hasEmittedEOF { resumeAfterRefill(generation: generation, epoch: epoch) }
+    }
+
+    /// Play can arrive before the source is ready. A paused seek must stay paused.
+    private func resumeAfterRefill(generation: Int, epoch: UInt64) {
+        guard isPlayingWanted else { return }
+        if eofPendingOnPlay {
+            eofPendingOnPlay = false
+            emitEOF(generation: generation, epoch: epoch, finalRenderEnd: CMTime(value: nextRenderFrame, timescale: renderTimescale))
+        } else if !isSynchronizerPlaying && nextRenderFrame > 0 && (!isWaitingForSource || enqueuedAheadSeconds() > 0.05) {
+            isSynchronizerPlaying = true
+            sink.setRate(baseSpeed, time: CMTime(value: 0, timescale: renderTimescale))
+            armRefillTimerIfNeeded(generation: generation, epoch: epoch)
+            onStatusChanged?(generation, .playing, false, false, Date())
+        } else if isWaitingForSource && !isSynchronizerPlaying {
+            onStatusChanged?(generation, .waiting, true, false, Date())
         }
     }
 
@@ -1023,23 +948,15 @@ private final class DecodeWorker: @unchecked Sendable {
 
             case .waiting:
                 isWaitingForSource = true
-                if isSynchronizerPlaying && enqueuedAheadSeconds() <= 0.05 {
-                    shared.recordUnderrun()
-                    isSynchronizerPlaying = false
-                    sink.setRate(0, time: .invalid)
-                    let now = Date()
-                    onStatusChanged?(generation, .waiting, true, false, now)
-                    onStalled?(generation, now)
-                }
-                break
+                checkUnderrunWhileWaiting(generation: generation)
 
             case .fallback(let reason):
-                stopPlaybackAndFlush(clearSource: true)
+                stopPlaybackAndFlush()
                 onFallbackToStandard?(generation, reason, Date())
                 return
 
             case .failure(let error):
-                stopPlaybackAndFlush(clearSource: true)
+                stopPlaybackAndFlush()
                 onFailed?(generation, error, Date())
                 return
             }
@@ -1116,7 +1033,7 @@ private final class DecodeWorker: @unchecked Sendable {
             sink.enqueue(sampleBuffer)
             nextRenderFrame += Int64(frameCount)
         } catch {
-            stopPlaybackAndFlush(clearSource: true)
+            stopPlaybackAndFlush()
             let osError: Error
             if case PCMSampleBufferBuilder.BuildError.coreMediaFailure(let status) = error {
                 osError = NSError(domain: NSOSStatusErrorDomain, code: Int(status))
@@ -1145,67 +1062,15 @@ private final class DecodeWorker: @unchecked Sendable {
 
     private func reanchorAndRefill(atMediaTime mediaTime: Double) {
         guard let source, activeGeneration > 0, isSourceReady, currentFormat != nil else { return }
-        let generation = activeGeneration
         let epoch = shared.beginEpoch(anchorMediaTime: mediaTime)
-        activeEpoch = epoch
-
-        cancelRefillTimer()
-        removeBoundaryObserver()
-        stopRequestingMediaDataIfNeeded()
-        sink.setRate(0, time: .invalid)
-        sink.flush()
-        isSynchronizerPlaying = false
-        reachedSourceEOF = false
-        isWaitingForSource = false
-        hasEmittedEOF = false
-        eofPendingOnPlay = false
-        trimmer?.reset()
-        voiceBoost.reset()
-
-        switch source.seek(to: mediaTime) {
-        case .ready(let actualSeconds):
-            nextRenderFrame = 0
-            let zero = CMTime(value: 0, timescale: renderTimescale)
-            sink.setRate(0, time: zero)
-            shared.updateAnchor(actualSeconds, ifEpoch: epoch)
-            startRequestingMediaDataIfNeeded(generation: generation, epoch: epoch)
-            pumpBuffers(generation: generation, epoch: epoch)
-            if isPlayingWanted {
-                if eofPendingOnPlay {
-                    eofPendingOnPlay = false
-                    emitEOF(generation: generation, epoch: epoch, finalRenderEnd: CMTime(value: nextRenderFrame, timescale: renderTimescale))
-                } else if !isSynchronizerPlaying && nextRenderFrame > 0 && (!isWaitingForSource || enqueuedAheadSeconds() > 0.05) {
-                    isSynchronizerPlaying = true
-                    sink.setRate(baseSpeed, time: zero)
-                    armRefillTimerIfNeeded(generation: generation, epoch: epoch)
-                    onStatusChanged?(generation, .playing, false, false, Date())
-                } else if isWaitingForSource && !isSynchronizerPlaying {
-                    onStatusChanged?(generation, .waiting, true, false, Date())
-                }
-            }
-        case .pending(let targetSeconds):
-            nextRenderFrame = 0
-            let zero = CMTime(value: 0, timescale: renderTimescale)
-            sink.setRate(0, time: zero)
-            shared.updateAnchor(targetSeconds, ifEpoch: epoch)
-            isWaitingForSource = true
-            if isPlayingWanted {
-                onStatusChanged?(generation, .waiting, true, false, Date())
-            }
-        case .fallback(let reason):
-            stopPlaybackAndFlush(clearSource: true)
-            onFallbackToStandard?(generation, reason, Date())
-        case .failure(let error):
-            stopPlaybackAndFlush(clearSource: true)
-            onFailed?(generation, error, Date())
-        }
+        reposition(source, to: mediaTime, generation: activeGeneration, epoch: epoch, reportBuffer: false)
     }
 
     private func handleRendererFailure(_ error: Error?) {
         guard activeGeneration > 0 else { return }
         let generation = activeGeneration
         let resolvedError = error ?? sink.error ?? NSError(domain: NSOSStatusErrorDomain, code: Int(kAudioUnitErr_FailedInitialization))
-        stopPlaybackAndFlush(clearSource: true)
+        stopPlaybackAndFlush()
         onFailed?(generation, resolvedError, Date())
     }
 
@@ -1285,14 +1150,18 @@ private final class DecodeWorker: @unchecked Sendable {
     /// Closes and deletes the finished remote stream's temporary cache file immediately on EOF
     /// while preserving `loadedEngineSource` so subsequent replay or backward seek can reopen cleanly.
     private func releaseFinishedStreamSourceIfNeeded() {
-        guard !isLocalFile, let finishedSource = source else { return }
-        shared.setActiveSource(nil)
-        finishedSource.onDataAvailable = nil
-        finishedSource.onDurationUpdated = nil
-        finishedSource.onNetworkError = nil
-        finishedSource.close()
-        source = nil
+        guard !isLocalFile, source != nil else { return }
+        closeSource()
         shared.setBufferedSeconds(0)
+    }
+
+    private func closeSource() {
+        shared.setActiveSource(nil)
+        source?.onDataAvailable = nil
+        source?.onDurationUpdated = nil
+        source?.onNetworkError = nil
+        source?.close()
+        source = nil
     }
 
     private func reopenSourceAfterEOF(
@@ -1306,57 +1175,10 @@ private final class DecodeWorker: @unchecked Sendable {
             return
         }
         activeEpoch = epoch
-        cancelRefillTimer()
-        removeBoundaryObserver()
-        stopRequestingMediaDataIfNeeded()
-        sink.setRate(0, time: .invalid)
-        sink.flush()
-        isSynchronizerPlaying = false
-        reachedSourceEOF = false
-        isWaitingForSource = false
-        hasEmittedEOF = false
-        eofPendingOnPlay = false
-        nextRenderFrame = 0
-        trimmer?.reset()
-        voiceBoost.reset()
-
-        let zero = CMTime(value: 0, timescale: renderTimescale)
-        sink.setRate(0, time: zero)
-        shared.updateAnchor(targetSeconds, ifEpoch: epoch)
-
-        let newSource = sourceFactory(engineSource)
-        self.source = newSource
-        shared.setActiveSource(newSource)
-        attachSourceCallbacks(to: newSource, generation: generation)
-        pendingStartSeconds = targetSeconds
-        suppressNextReadyCallback = true
-
-        switch newSource.open(at: targetSeconds) {
-        case .ready(let format, let duration, let actualStart):
-            completeSourceReady(
-                format: format,
-                duration: duration,
-                actualStartSeconds: actualStart,
-                generation: generation,
-                epoch: epoch
-            )
-            completion?(true)
-        case .pending:
-            isSourceReady = false
-            isWaitingForSource = true
-            if isPlayingWanted {
-                onStatusChanged?(generation, .waiting, true, false, Date())
-            }
-            completion?(true)
-        case .fallback(let reason):
-            stopPlaybackAndFlush(clearSource: true)
-            onFallbackToStandard?(generation, reason, Date())
-            completion?(false)
-        case .failure(let error):
-            stopPlaybackAndFlush(clearSource: true)
-            onFailed?(generation, error, Date())
-            completion?(false)
-        }
+        flushOutput()
+        resetClock(at: targetSeconds, epoch: epoch)
+        let opened = openSource(engineSource, at: targetSeconds, generation: generation, epoch: epoch, replay: true)
+        completion?(opened)
     }
 
     private func removeBoundaryObserver() {
@@ -1408,34 +1230,32 @@ private final class DecodeWorker: @unchecked Sendable {
         refillTimer = nil
     }
 
-    private func stopPlaybackAndFlush(clearSource: Bool) {
+    /// Keep the source and playback intent for seeks and automatic flush recovery.
+    private func flushOutput() {
         cancelRefillTimer()
         removeBoundaryObserver()
         stopRequestingMediaDataIfNeeded()
         sink.setRate(0, time: .invalid)
         sink.flush()
-        isPlayingWanted = false
         isSynchronizerPlaying = false
-        isSourceReady = false
         reachedSourceEOF = false
         isWaitingForSource = false
         hasEmittedEOF = false
         eofPendingOnPlay = false
-        nextRenderFrame = 0
         trimmer?.reset()
         voiceBoost.reset()
-        if clearSource {
-            shared.setActiveSource(nil)
-            source?.onDataAvailable = nil
-            source?.onDurationUpdated = nil
-            source?.onNetworkError = nil
-            source?.close()
-            source = nil
-            loadedEngineSource = nil
-            isLocalFile = false
-            suppressNextReadyCallback = false
-            shared.setBufferedSeconds(nil)
-        }
+    }
+
+    private func stopPlaybackAndFlush() {
+        flushOutput()
+        isPlayingWanted = false
+        isSourceReady = false
+        nextRenderFrame = 0
+        closeSource()
+        loadedEngineSource = nil
+        isLocalFile = false
+        suppressNextReadyCallback = false
+        shared.setBufferedSeconds(nil)
     }
 
     private func enqueuedAheadSeconds() -> Double {

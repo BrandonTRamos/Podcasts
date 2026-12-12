@@ -136,6 +136,18 @@ final class ProgressiveHTTPByteSourceTests: XCTestCase {
         XCTAssertEqual(set.totalCachedBytes, 350)
     }
 
+    func testOutOfOrderRangeWritesBridgeMultipleIslandsWithoutLosingTheNextGap() {
+        var set = ByteRangeSet()
+        for range: Range<Int64> in [80..<90, 40..<50, 20..<30, 60..<70, 21..<24, 30..<65] {
+            set.insert(range)
+        }
+        XCTAssertEqual(set.ranges, [20..<70, 80..<90])
+        XCTAssertEqual(set.firstGap(in: 19..<90), 19)
+        XCTAssertEqual(set.firstGap(in: 20..<90), 70)
+        XCTAssertEqual(set.availableLength(from: 70), 0)
+        XCTAssertTrue(set.contains(80..<90))
+    }
+
     func testHTTPContentRangeAndValidatorParsing() {
         let range = HTTPContentRange.parse("bytes 100-199/1000")
         XCTAssertEqual(range, HTTPContentRange(start: 100, end: 199, totalLength: 1000))

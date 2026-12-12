@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { Profiler } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { PLAY_ON_GRACE_MS, SAVE_INTERVAL_MS } from './playerSettings'
@@ -12,24 +13,11 @@ import {
   FakeNativeBridge,
 } from './test/fakes'
 import { failFile, playTo as playOnTo } from './test/nativePlayback'
-import { chooseAction, chooseLibraryAction, openLibrary, setIphoneVisibility } from './test/ui'
+import { chooseAction, chooseLibraryAction, openExampleShow, openLibrary, setIphoneVisibility } from './test/ui'
+import { owner, first, show, second } from './test/shows'
 
 // The iPhone app, over a fake of its native code.
 
-const owner = { email: 'owner@example.com', password: 'correct horse battery' }
-const show = { title: 'The Example Show', artworkUrl: 'https://cdn.example.com/show/artwork.jpg' }
-const first = {
-  title: 'Episode 1: The Beginning',
-  publishedAt: '2026-11-03T08:00:00.000Z',
-  durationSeconds: 2700,
-  enclosureUrl: 'https://media.example.com/show/ep1.mp3',
-}
-const second = {
-  title: 'Episode 2: The Sequel',
-  publishedAt: '2026-11-10T08:00:00.000Z',
-  durationSeconds: 3723,
-  enclosureUrl: 'https://media.example.com/show/ep2.mp3',
-}
 const third = {
   title: 'Episode 3: In the Clear',
   publishedAt: '2026-11-17T08:00:00.000Z',
@@ -49,18 +37,15 @@ async function renderShow() {
 /** Launches the app, or loads its page again, and opens the show from the library. */
 async function launch(data: FakeDataApi, native = new FakeNativeBridge(), device = new FakeDevice()) {
   const services = fakeIphoneServices({ auth: fakeAuth(owner), data, native, device })
-  const { unmount } = render(<App services={services} />)
+  const committed = vi.fn()
+  const { unmount } = render(
+    <Profiler id="player" onRender={committed}>
+      <App services={services} />
+    </Profiler>,
+  )
   const user = userEvent.setup()
-  await openShow(user)
-  return { native, audio: native.audio, player: services.player, log: services.device.playbackLog, device, user, unmount }
-}
-
-async function openShow(user: User) {
-  await openLibrary(user)
-  // The mini player names the show too.
-  const podcasts = await screen.findByRole('list', { name: 'Podcasts' })
-  await user.click(within(podcasts).getByRole('button', { name: /The Example Show/ }))
-  await screen.findByRole('list', { name: 'Episodes' })
+  await openExampleShow(user)
+  return { native, audio: native.audio, player: services.player, log: services.device.playbackLog, device, user, unmount, committed }
 }
 
 /** Taps the episode in the show's list, as opposed to the mini player. */
@@ -102,6 +87,22 @@ const press = (user: User, name: string) => user.click(screen.getByRole('button'
 const showsLoading = () => screen.queryAllByRole('status').some((status) => status.textContent === 'Loading')
 
 describe('the controls', () => {
+  it('keeps time without redrawing the list and shows the live position as soon as Now Playing opens', async () => {
+    const app = await renderShow()
+    await playTo(app, 10)
+    expect(app.committed).toHaveBeenCalled()
+    app.committed.mockClear()
+    await playOnTo(app, 11)
+    await playOnTo(app, 12)
+    expect(app.committed).not.toHaveBeenCalled()
+
+    await openNowPlaying(app.user)
+    const seek = screen.getByRole('slider', { name: 'Seek' })
+    expect(seek).toHaveValue('12')
+    await playOnTo(app, 13)
+    expect(seek).toHaveValue('13')
+  })
+
   it('pause and play native audio, and show it at once', async () => {
     const app = await renderShow()
     await playTo(app, 750)
@@ -280,7 +281,7 @@ async function signIn(user: User) {
   await user.type(screen.getByLabelText('Email'), owner.email)
   await user.type(screen.getByLabelText('Password'), owner.password)
   await user.click(screen.getByRole('button', { name: 'Sign in' }))
-  await openShow(user)
+  await openExampleShow(user)
 }
 
 function row(title: string) {

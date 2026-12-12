@@ -12,7 +12,7 @@ import {
   FakeNativeBridge,
 } from './test/fakes'
 import type { FakeNativeAudio } from './test/fakeNativeAudio'
-import { chooseAction, chooseLibraryAction, openLibrary, setIphoneVisibility } from './test/ui'
+import { chooseAction, chooseLibraryAction, openExampleShow, openLibrary, setIphoneVisibility } from './test/ui'
 
 // Episodes that end, or are taken from the queue, while the iPhone's
 // JavaScript is stopped. Native code stores each as it happens, so it outlasts
@@ -71,16 +71,8 @@ async function launch({ data, device, native }: Phone) {
   const services = fakeIphoneServices({ auth: fakeAuth(owner), data, native, device })
   const { unmount } = render(<App services={services} />)
   const user = userEvent.setup()
-  await openShow(user)
+  await openExampleShow(user)
   return { audio: native.audio, player: services.player, user, unmount }
-}
-
-async function openShow(user: User) {
-  await openLibrary(user)
-  // The mini player names the show too.
-  const podcasts = await screen.findByRole('list', { name: 'Podcasts' })
-  await user.click(within(podcasts).getByRole('button', { name: /The Example Show/ }))
-  await screen.findByRole('list', { name: 'Episodes' })
 }
 
 function row(title: string, list = 'Episodes') {
@@ -179,7 +171,7 @@ describe('episodes that finished while the phone was locked', () => {
     const other = fakeIphoneServices({ auth: fakeAuth(owner), data: phone.data.anotherDevice(), native: new FakeNativeBridge() })
     render(<App services={other} />)
     const user = userEvent.setup()
-    await openShow(user)
+    await openExampleShow(user)
     await checkScreens(user)
   })
 

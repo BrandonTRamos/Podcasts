@@ -5,16 +5,37 @@ import type { Player, PlayerApp, PlayerState } from './services'
  * Connects the app to its player for the life of the calling component.
  * `app` is taken once, so later values are ignored.
  *
- * The state returned stands still while the app is hidden, but for changes
- * other than the position moving on: nothing is drawn then, and rendering the
- * app several times a second behind a locked screen only costs battery.
+ * Only Now Playing draws the live position. Other screens use saved listening
+ * state for progress, so a native clock tick needn't redraw an episode list.
+ * Opening Now Playing reads the current position immediately.
  */
-export function usePlayer(player: Player, app: PlayerApp): PlayerState {
+export function usePlayer(player: Player, app: PlayerApp) {
   const [firstApp] = useState(app)
-  const shown = useMemo(() => stateWhileVisible(player), [player])
-  const state = useSyncExternalStore(shown.subscribe, shown.getState)
+  const snapshots = useMemo(() => playerSnapshots(player), [player])
+  const state = useSyncExternalStore(player.subscribe, snapshots.controls)
   useEffect(() => player.connect(firstApp), [player, firstApp])
-  return state
+  return { state, position: snapshots.position }
+}
+
+/** Only the seek bar needs every tick. Hold its last position while the page is hidden. */
+function playerSnapshots(player: Player) {
+  let controls = player.getState()
+  let position = controls.episode ? controls.position : 0
+  return {
+    controls() {
+      const current = player.getState()
+      if (current !== controls && !onlyPositionMoved(controls, current)) {
+        controls = current
+        position = current.episode ? current.position : 0
+      }
+      return controls
+    },
+    position() {
+      const current = player.getState()
+      if (current.episode && document.visibilityState !== 'hidden') position = current.position
+      return position
+    },
+  }
 }
 
 /** Whether nothing differs between the two states but how far the same episode has played. */
@@ -32,24 +53,4 @@ function onlyPositionMoved(from: PlayerState, to: PlayerState): boolean {
     from.smartSpeed === to.smartSpeed &&
     from.embeddedChapters === to.embeddedChapters
   )
-}
-
-/**
- * The player's state as there is any use in drawing it: while the app is
- * hidden, it stays as it was until something other than the position changes,
- * and catches up when the app shows again: the player then asks where native
- * audio has got to, and tells its listeners once it knows.
- */
-function stateWhileVisible(player: Player): Pick<Player, 'getState' | 'subscribe'> {
-  let shown = player.getState()
-  return {
-    getState() {
-      const current = player.getState()
-      if (current === shown) return shown
-      if (document.visibilityState === 'hidden' && onlyPositionMoved(shown, current)) return shown
-      shown = current
-      return shown
-    },
-    subscribe: (listener) => player.subscribe(listener),
-  }
 }

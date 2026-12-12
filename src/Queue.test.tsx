@@ -6,30 +6,11 @@ import type { DataApi } from './services'
 import { fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { loadLength, playback, playTo } from './test/nativePlayback'
 import { chooseAction, openLibrary, saveOn, setIphoneVisibility } from './test/ui'
+import { owner, first, show, second, third } from './test/shows'
 
 // The queue: episodes lined up to play one after another, the same on every device.
 
-const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 const feedUrl = 'https://feeds.example.com/show.xml'
-const show = { title: 'The Example Show', artworkUrl: 'https://cdn.example.com/show/artwork.jpg' }
-const first = {
-  title: 'Episode 1: The Beginning',
-  publishedAt: '2026-11-03T08:00:00.000Z',
-  durationSeconds: 2700,
-  enclosureUrl: 'https://media.example.com/show/ep1.mp3',
-}
-const second = {
-  title: 'Episode 2: The Sequel',
-  publishedAt: '2026-11-10T08:00:00.000Z',
-  durationSeconds: 3723,
-  enclosureUrl: 'https://media.example.com/show/ep2.mp3',
-}
-const third = {
-  title: 'Episode 3: The Finale',
-  publishedAt: '2026-11-12T08:00:00.000Z',
-  durationSeconds: 7200,
-  enclosureUrl: 'https://media.example.com/show/ep3.mp3',
-}
 
 /** A backend holding one show with three episodes. */
 function backendWithShow() {

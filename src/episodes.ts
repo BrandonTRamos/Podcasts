@@ -1,3 +1,4 @@
+import { newestFirst, timestamp } from '../amplify/data/latestEpisodes'
 import type { Episode, EpisodeState } from './services'
 
 /** How long after it is published a podcast's most recent episode, not yet started, still counts as new. */
@@ -15,27 +16,29 @@ export function newEpisodeIds(
   episodes: Episode[],
   stateOf: (episodeId: string) => EpisodeState | undefined,
   now = Date.now(),
-): ReadonlySet<string> {
-  const time = (episode: Episode) => (episode.publishedAt ? Date.parse(episode.publishedAt) : -Infinity)
+) {
   const mostRecent = new Map<string, number>()
-  for (const episode of episodes) {
-    mostRecent.set(episode.podcastId, Math.max(time(episode), mostRecent.get(episode.podcastId) ?? -Infinity))
-  }
+  const times = episodes.map(({ podcastId, publishedAt }) => {
+    const time = timestamp(publishedAt)
+    mostRecent.set(podcastId, Math.max(time, mostRecent.get(podcastId) ?? -Infinity))
+    return time
+  })
   const ids = new Set<string>()
-  for (const episode of episodes) {
-    const published = time(episode)
-    if (published !== mostRecent.get(episode.podcastId) || !(now - published < NEW_FOR_MS)) continue
-    const state = stateOf(episode.id)
-    if (state?.played || (state && state.positionSeconds > 0)) continue
-    ids.add(episode.id)
-  }
-  return ids
-}
-
-/** Dated episodes newest first; undated ones last. */
-export function newestFirst(episodes: Episode[]): Episode[] {
-  const time = (episode: Episode) => (episode.publishedAt ? Date.parse(episode.publishedAt) : -Infinity)
-  return [...episodes].sort((a, b) => time(b) - time(a) || 0)
+  let lastExpiry = -Infinity
+  let nextExpiry = Infinity
+  episodes.forEach(({ id, podcastId }, i) => {
+    if (times[i] !== mostRecent.get(podcastId)) return
+    const expires = times[i] + NEW_FOR_MS
+    if (expires <= now) {
+      lastExpiry = Math.max(lastExpiry, expires)
+      return
+    }
+    const state = stateOf(id)
+    if (state?.played || (state && state.positionSeconds > 0)) return
+    ids.add(id)
+    nextExpiry = Math.min(nextExpiry, expires)
+  })
+  return { ids, lastExpiry, nextExpiry }
 }
 
 /**
@@ -48,45 +51,15 @@ export function recentlyAdded(
   episodes: Episode[],
   stateOf: (episodeId: string) => EpisodeState | undefined,
   downloaded: (episodeId: string) => boolean,
-  now = Date.now(),
+  fresh: ReadonlySet<string>,
 ): Episode[] {
-  const time = (iso: string | null | undefined) => (iso ? Date.parse(iso) : -Infinity)
-  const since = (episode: Episode) => Math.max(time(stateOf(episode.id)?.addedAt), time(episode.publishedAt))
-  const fresh = newEpisodeIds(episodes, stateOf, now)
-  return episodes
-    .filter((episode) => stateOf(episode.id)?.addedAt != null || downloaded(episode.id) || fresh.has(episode.id))
-    .sort((a, b) => since(b) - since(a) || 0)
+  return newestFirst(
+    episodes.filter(({ id }) => stateOf(id)?.addedAt != null || downloaded(id) || fresh.has(id)),
+    (episode) => Math.max(timestamp(stateOf(episode.id)?.addedAt), timestamp(episode.publishedAt)),
+  )
 }
 
 /** Whether the listener has started the episode but not finished it: a place past the start, and not played. */
 export function isInProgress(state: Pick<EpisodeState, 'positionSeconds' | 'played'> | undefined): boolean {
   return state !== undefined && !state.played && state.positionSeconds > 0
-}
-
-/** How long an episode can run and still count as short, for the "< 30 min" filter. */
-export const SHORT_EPISODE_SECONDS = 30 * 60
-
-/** The quick filters over the latest episodes, one at a time. */
-export type LatestFilter = 'all' | 'unplayed' | 'favorites' | 'short'
-
-/**
- * Whether an episode passes a quick filter: unplayed (started counts), from a
- * favorite podcast, or of a known length under half an hour.
- */
-export function passesFilter(
-  filter: LatestFilter,
-  episode: Episode,
-  state: EpisodeState | undefined,
-  isFavorite: (podcastId: string) => boolean,
-): boolean {
-  switch (filter) {
-    case 'all':
-      return true
-    case 'unplayed':
-      return !state?.played
-    case 'favorites':
-      return isFavorite(episode.podcastId)
-    case 'short':
-      return episode.durationSeconds !== null && episode.durationSeconds < SHORT_EPISODE_SECONDS
-  }
 }

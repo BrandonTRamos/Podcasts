@@ -5,20 +5,14 @@ import { App } from './App'
 import { fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { loadLength, playback, playTo } from './test/nativePlayback'
 import { chooseAction, openLibrary } from './test/ui'
+import { owner, elsewhere } from './test/shows'
 
 // Unsubscribing: a show leaves the library, with its episodes and the listener's place in them.
 
-const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 const show = { title: 'The Example Show' }
 const other = { title: 'Another Show' }
 const first = { title: 'Episode 1: The Beginning', publishedAt: '2026-11-03T08:00:00.000Z', durationSeconds: 2700 }
 const second = { title: 'Episode 2: The Sequel', publishedAt: '2026-11-10T08:00:00.000Z', durationSeconds: 3723 }
-const elsewhere = {
-  title: 'Elsewhere 1: Hello',
-  publishedAt: '2026-11-05T08:00:00.000Z',
-  durationSeconds: 1800,
-  enclosureUrl: 'https://media.example.com/other/1.mp3',
-}
 
 /** A library of two shows, the first with two episodes, one part-played and queued, the other with one queued. */
 function backendWithTwoShows() {

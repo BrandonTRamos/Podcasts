@@ -1,11 +1,11 @@
-import { type ReactNode, useDeferredValue, useMemo } from 'react'
+import { memo, type ReactNode, useDeferredValue, useMemo } from 'react'
 import { type FoldedText, foldForSearch, type WordMark, wordFinder } from '../amplify/feeds/matchWords'
 import { formatClock } from './format'
 import type { Cue } from './services'
 import type { TranscriptState } from './useTranscript'
 
 /** A cue shown, with where the words searched for lie in its speaker and text (none when nothing is searched for). */
-type CueShown = { cue: Cue; speakerMarks: WordMark[]; textMarks: WordMark[] }
+type CueShown = { cue: Cue; marks?: WordMark[][] }
 
 /**
  * The transcript, shown on the show notes' card when Transcript is chosen,
@@ -75,12 +75,12 @@ function searchStatus(count: number, search: string): string {
 /** The cues that have every word searched for, with their marks; every cue, unmarked, when no words are. */
 function searchCues(cues: Cue[], folded: () => FoldedText[][], search: string): { searched: boolean; shown: CueShown[] } {
   const find = wordFinder(search)
-  if (!find) return { searched: false, shown: cues.map((cue) => ({ cue, speakerMarks: [], textMarks: [] })) }
+  if (!find) return { searched: false, shown: cues.map((cue) => ({ cue })) }
   const shown: CueShown[] = []
   // The speaker's name counts as part of its cue.
   for (const [i, speakerAndText] of folded().entries()) {
     const marks = find(speakerAndText)
-    if (marks) shown.push({ cue: cues[i], speakerMarks: marks[0], textMarks: marks[1] })
+    if (marks) shown.push({ cue: cues[i], marks })
   }
   return { searched: true, shown }
 }
@@ -97,7 +97,7 @@ function lazily<T>(work: () => T): () => T {
  * whole transcript a speaker is shown only when not the one of the cue
  * before; in the results of a search, always, as the cue before may be far off.
  */
-function CueList({ shown, searched, onSeek, seekDisabled }: {
+const CueList = memo(function CueList({ shown, searched, onSeek, seekDisabled }: {
   shown: CueShown[]
   searched: boolean
   onSeek: (seconds: number) => void
@@ -105,28 +105,28 @@ function CueList({ shown, searched, onSeek, seekDisabled }: {
 }) {
   return (
     <ol className="transcript-cues">
-      {shown.map(({ cue, speakerMarks, textMarks }, i) => (
+      {shown.map(({ cue, marks }, i) => (
         <li key={i}>
           {cue.startSeconds !== null && (
             <CueTime seconds={cue.startSeconds} onSeek={onSeek} disabled={seekDisabled} />
           )}
           {cue.speaker && (searched || cue.speaker !== shown[i - 1]?.cue.speaker) && (
             <p className="transcript-speaker">
-              <Marked text={cue.speaker} marks={speakerMarks} />
+              <Marked text={cue.speaker} marks={marks?.[0]} />
             </p>
           )}
           <p className="transcript-text">
-            <Marked text={cue.text} marks={textMarks} />
+            <Marked text={cue.text} marks={marks?.[1]} />
           </p>
         </li>
       ))}
     </ol>
   )
-}
+})
 
 /** A text split into pieces of text, those marked in `<mark>`: no markup is built from the text itself. */
-function Marked({ text, marks }: { text: string; marks: WordMark[] }) {
-  if (marks.length === 0) return text
+function Marked({ text, marks }: { text: string; marks?: WordMark[] }) {
+  if (!marks?.length) return text
   const pieces: ReactNode[] = []
   let at = 0
   for (const { start, end } of marks) {

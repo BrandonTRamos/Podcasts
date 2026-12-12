@@ -58,30 +58,16 @@ struct PlaybackEngineSource: Equatable, Sendable {
 struct PlaybackEngineEffects: Equatable, Sendable {
     var voiceBoost: Bool = false
     var smartSpeed: Bool = false
-
-    var hasAnyEffect: Bool { voiceBoost || smartSpeed }
 }
 
 /// Capabilities and initial positioning reported when a loaded source becomes ready to play.
 struct PlaybackEngineReadyInfo: Equatable, Sendable {
-    let duration: Double?
-    let canPlayFastForward: Bool
-    let canPlaySlowForward: Bool
+    private(set) var duration: Double? = nil
+    private(set) var canPlayFastForward: Bool = true
+    private(set) var canPlaySlowForward: Bool = true
     /// True when the engine opened/positioned the media directly at the requested start position, so
     /// the queue player does not need an extra post-ready seek before starting playback.
-    let isPositionedAtStart: Bool
-
-    init(
-        duration: Double? = nil,
-        canPlayFastForward: Bool = true,
-        canPlaySlowForward: Bool = true,
-        isPositionedAtStart: Bool = false
-    ) {
-        self.duration = duration
-        self.canPlayFastForward = canPlayFastForward
-        self.canPlaySlowForward = canPlaySlowForward
-        self.isPositionedAtStart = isPositionedAtStart
-    }
+    private(set) var isPositionedAtStart: Bool = false
 }
 
 /// Result of promoting an engine-prefetched next episode into the active load.
@@ -95,25 +81,9 @@ struct PlaybackEngineStretchSummary: Equatable, Sendable {
     let engine: PlaybackEngineKind
     let trimmedSeconds: Double
     let cuts: Int
-    let underruns: Int
-    let autoFlushes: Int
-    let fallbacks: Int
-
-    init(
-        engine: PlaybackEngineKind,
-        trimmedSeconds: Double,
-        cuts: Int,
-        underruns: Int = 0,
-        autoFlushes: Int = 0,
-        fallbacks: Int = 0
-    ) {
-        self.engine = engine
-        self.trimmedSeconds = trimmedSeconds
-        self.cuts = cuts
-        self.underruns = underruns
-        self.autoFlushes = autoFlushes
-        self.fallbacks = fallbacks
-    }
+    private(set) var underruns: Int = 0
+    private(set) var autoFlushes: Int = 0
+    private(set) var fallbacks: Int = 0
 
     var logDetails: LogDetails {
         SmartSpeedStats.logDetails(for: self)

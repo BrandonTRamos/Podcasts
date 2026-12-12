@@ -38,7 +38,10 @@ export function createIphoneDownloads(
   device: Pick<Device, 'storage' | 'playbackLog' | 'isOnline' | 'watchConnectivity'>,
 ): IphoneDownloads {
   const log = device.playbackLog
-  let reported: NativeDownloadsState = { version: -1, settled: false, downloads: [] }
+  let latest = -1
+  let settled = false
+  let reported = new Map<string, { episode: Episode; state: DownloadState; url?: string }>()
+  const none: DownloadState = { status: 'none' }
   /** Being started: what native code reports of these may be from before it was asked. */
   const starting = new Map<string, { episode: Episode; state: DownloadState }>()
   /** Why each that could not be started wasn't. */
@@ -60,26 +63,28 @@ export function createIphoneDownloads(
     listeners.forEach((listener) => listener())
   }
 
-  const find = (episodeId: string, { downloads } = reported) => downloads.find(({ episode }) => episode.id === episodeId)
-
   function get(episodeId: string): DownloadState {
-    const asked = starting.get(episodeId)
-    if (asked) return asked.state
-    const download = find(episodeId)
-    if (download) return stateOf(download)
+    const download = starting.get(episodeId) ?? reported.get(episodeId)
+    if (download) return download.state
     const reason = refused.get(episodeId)
-    return reason ? { status: 'failed', reason } : { status: 'none' }
+    return reason ? { status: 'failed', reason } : none
   }
 
   /** Takes up what native code reports, unless it is from before what it last reported. */
   function take(state: NativeDownloadsState) {
-    if (state.version < reported.version) return
+    if (state.version < latest) return
     const before = reported
-    reported = state
+    latest = state.version
+    settled = state.settled
+    reported = new Map()
+    for (const download of state.downloads) {
+      const { episode, url } = download
+      reported.set(episode.id, { episode, url, state: stateOf(download) })
+    }
     changed()
     if (canStart() && device.isOnline()) {
       for (const { episode, status, bytes, startAgain } of state.downloads) {
-        if (status !== 'interrupted' || find(episode.id, before)?.status !== 'downloading') continue
+        if (status !== 'interrupted' || before.get(episode.id)?.state.status !== 'downloading') continue
         const most = furthest.get(episode.id) ?? 0
         if (!startAgain && bytes <= most) continue
         furthest.set(episode.id, Math.max(bytes, most))
@@ -110,9 +115,9 @@ export function createIphoneDownloads(
 
   /** A download resumed before iOS has reported on it could be fetched again for nothing, or lose what iOS kept. */
   function resumeOnceSettled() {
-    if (!toResume || !reported.settled || !canStart()) return
+    if (!toResume || !settled || !canStart()) return
     toResume = false
-    for (const { episode, status } of reported.downloads) if (status === 'interrupted') resume(episode)
+    for (const { episode, state } of reported.values()) if (state.status === 'interrupted') resume(episode)
   }
 
   /** Not if it is being removed: asked for then, it would be downloaded afresh, and only the listener asks for that. */
@@ -179,12 +184,12 @@ export function createIphoneDownloads(
 
   const downloads: Downloads = {
     get,
-    localCopy: (episodeId) => (removing.has(episodeId) ? null : (find(episodeId)?.url ?? null)),
+    localCopy: (episodeId) => (removing.has(episodeId) ? null : (reported.get(episodeId)?.url ?? null)),
     download,
     list() {
-      const episodes = new Map(reported.downloads.map(({ episode }) => [episode.id, episode]))
-      for (const [id, { episode }] of starting) if (!episodes.has(id)) episodes.set(id, episode)
-      return [...episodes].flatMap(([episodeId, episode]) => {
+      const files = new Map(reported)
+      for (const [id, item] of starting) if (!files.has(id)) files.set(id, item)
+      return [...files].flatMap(([episodeId, { episode }]) => {
         const state = get(episodeId)
         return isStored(state) ? [{ episodeId, episode, state }] : []
       })
@@ -192,7 +197,7 @@ export function createIphoneDownloads(
     remove,
     async removePodcast(podcastId) {
       await copiesKnown
-      const all = [...reported.downloads, ...starting.values()].map(({ episode }) => episode)
+      const all = [...reported.values(), ...starting.values()].map(({ episode }) => episode)
       const ids = all.filter((episode) => episode.podcastId === podcastId).map(({ id }) => id)
       await Promise.all(ids.map(remove))
     },

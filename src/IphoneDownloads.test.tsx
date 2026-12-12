@@ -5,24 +5,11 @@ import { App } from './App'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { storedAt } from './test/fakeNativeDownloads'
 import { download, startDownload } from './test/nativePlayback'
-import { chooseAction, chooseLibraryAction, openLibrary, setIphoneVisibility } from './test/ui'
+import { chooseAction, chooseLibraryAction, openExampleShow, openLibrary, setIphoneVisibility } from './test/ui'
+import { owner, first, show, second } from './test/shows'
 
 // The iPhone app's downloads, which native code and iOS do, over a fake of both.
 
-const owner = { email: 'owner@example.com', password: 'correct horse battery' }
-const show = { title: 'The Example Show', artworkUrl: 'https://cdn.example.com/show/artwork.jpg' }
-const first = {
-  title: 'Episode 1: The Beginning',
-  publishedAt: '2026-11-03T08:00:00.000Z',
-  durationSeconds: 2700,
-  enclosureUrl: 'https://media.example.com/show/ep1.mp3',
-}
-const second = {
-  title: 'Episode 2: The Sequel',
-  publishedAt: '2026-11-10T08:00:00.000Z',
-  durationSeconds: 3723,
-  enclosureUrl: 'https://media.example.com/show/ep2.mp3',
-}
 const third = {
   title: 'Episode 3: In the Clear',
   publishedAt: '2026-11-17T08:00:00.000Z',
@@ -30,7 +17,6 @@ const third = {
   enclosureUrl: 'http://media.example.com/show/ep3.mp3',
 }
 
-type User = ReturnType<typeof userEvent.setup>
 type Running = Awaited<ReturnType<typeof renderShow>>
 
 async function renderShow() {
@@ -45,17 +31,9 @@ async function launch(data: FakeDataApi, native = new FakeNativeBridge(), device
   const services = fakeIphoneServices({ auth: fakeAuth(owner, { device }), data, native, device })
   const { unmount } = render(<App services={services} />)
   const user = userEvent.setup()
-  await openShow(user)
+  await openExampleShow(user)
   const { audio, downloads } = native
   return { data, native, audio, downloads, device, log: services.device.playbackLog, user, unmount }
-}
-
-async function openShow(user: User) {
-  await openLibrary(user)
-  // The mini player names the show too.
-  const podcasts = await screen.findByRole('list', { name: 'Podcasts' })
-  await user.click(within(podcasts).getByRole('button', { name: /The Example Show/ }))
-  await screen.findByRole('list', { name: 'Episodes' })
 }
 
 /** The episode's entry in the list on screen. */
@@ -376,7 +354,7 @@ describe('a download still running', () => {
     await app.user.type(screen.getByLabelText('Email'), owner.email)
     await app.user.type(screen.getByLabelText('Password'), owner.password)
     await app.user.click(screen.getByRole('button', { name: 'Sign in' }))
-    await openShow(app.user)
+    await openExampleShow(app.user)
 
     expect(within(row(first.title)).getByText('60%')).toBeInTheDocument()
     expect(within(row(second.title)).getByText('Downloaded')).toBeInTheDocument()
@@ -398,7 +376,7 @@ describe('removing a download', () => {
     expect(screen.getByText('Nothing is downloaded to this device.')).toBeInTheDocument()
     expect(app.downloads.of(first.title)).toBeUndefined()
 
-    await openShow(app.user)
+    await openExampleShow(app.user)
     await tap(app, first.title)
     expect(app.audio.localCopy).toBeNull()
   })
@@ -413,7 +391,7 @@ describe('removing a download', () => {
 
     expect(screen.getByRole('button', { name: 'Delete download' })).toBeInTheDocument()
     expect(app.log.lines().join('\n')).toMatch(/download not removed: UNAVAILABLE/)
-    await openShow(app.user)
+    await openExampleShow(app.user)
     await tap(app, first.title)
     expect(app.audio.localCopy).toBe(storedAt(first.title))
   })
