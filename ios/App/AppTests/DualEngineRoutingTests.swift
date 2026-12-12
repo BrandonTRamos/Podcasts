@@ -779,6 +779,7 @@ final class FakePlaybackEngine: PlaybackEngine {
     var hasFailedLoad: Bool = false
     var isRateNonZero: Bool = false
     var loadedURL: URL?
+    var chapterAsset: AVAsset?
 
     var loadedSources: [PlaybackEngineSource] = []
     var loadedPositions: [Double] = []

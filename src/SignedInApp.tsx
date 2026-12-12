@@ -664,7 +664,7 @@ export function SignedInApp({
       {!showingNowPlaying && (
         <div className="bottom-bars" data-returning={returningFromNowPlaying || undefined}>
           {(playerState.episode || playerState.book) && (
-            <MiniPlayer shelf={shelf} state={playerState} player={player} onOpen={() => setNowPlayingOpen(true)} />
+            <MiniPlayer shelf={shelf} position={position} state={playerState} player={player} onOpen={() => setNowPlayingOpen(true)} />
           )}
           <TabBar current={tab} onSelect={(name) => setScreen(tabScreens[name])} />
         </div>

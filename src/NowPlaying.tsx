@@ -19,15 +19,20 @@ import type { Chapter, DataApi, LoadedState, Player, SkipDirection } from './ser
 export function MiniPlayer({
   state,
   player,
+  position,
   onOpen,
   shelf,
 }: {
   state: LoadedState
   player: Player
+  position: () => number
   onOpen: () => void
   shelf: Books
 }) {
   const { episode, book } = state
+  const chapter = useSyncExternalStore(player.subscribe, () =>
+    book ? state.embeddedChapters[chapterIndexAt(state.embeddedChapters, position())]?.title : undefined,
+  )
   const author = book ? book.author : episode.podcastTitle
   return (
     <section className="mini-player" aria-label="Mini player">
@@ -39,7 +44,9 @@ export function MiniPlayer({
         )}
         <span className="mini-player-text">
           <span className="mini-player-title">{(book ?? episode).title}</span>
-          {author && <span className="mini-player-podcast">{author}</span>}
+          {(chapter || author) && (
+            <span className="mini-player-podcast">{chapter && `${chapter} · `}{author}</span>
+          )}
         </span>
       </button>
       {state.failed ? (
@@ -264,6 +271,7 @@ export function NowPlayingScreen({
       {chapterListPresence && (
         <AnimatedOverlay phase={chapterListPresence.phase} className="modal-overlay">
           <ChapterListDialog
+            exactLengths={!!book}
             chapters={chapters}
             duration={duration}
             playing={chapter}
@@ -325,17 +333,23 @@ function Seek({ player, state, position: readPosition, chapters, onOpenList, lis
   onOpenList: () => void
   listButton: RefObject<HTMLButtonElement | null>
 }) {
-  const { duration, failed } = state
+  const { book, duration, failed } = state
   const position = useSyncExternalStore(player.subscribe, readPosition)
-  const elapsed = formatClock(position)
-  const length = duration === null ? null : formatClock(duration)
-  const marks = useMemo(() => chapterMarks(chapters, duration), [chapters, duration])
-  const style = { ...rangeProgress(position, 0, duration ?? 0), '--chapter-marks': marks }
+  const index = book ? chapterIndexAt(chapters, position) : -1
+  const start = chapters[index]?.start ?? 0
+  const end = index < 0 ? duration : chapters[index + 1]?.start ?? duration
+  const span = end === null ? null : end - start
+  const offset = Math.min(position - start, span ?? position)
+  const elapsed = formatClock(offset)
+  const length = span === null ? null : formatClock(span)
+  const marks = useMemo(() => book ? undefined : chapterMarks(chapters, duration), [book, chapters, duration])
+  const style = { ...rangeProgress(offset, 0, span ?? 0), '--chapter-marks': marks }
   return (
     <div className="seek">
       {chapters.length > 0 && (
         <ChapterSteps
           chapters={chapters}
+          book={!!book}
           position={position}
           disabled={failed}
           onSeek={player.seekTo}
@@ -350,16 +364,21 @@ function Seek({ player, state, position: readPosition, chapters, onOpenList, lis
         aria-label="Seek"
         aria-valuetext={`${elapsed} of ${length ?? 'unknown length'}`}
         min={0}
-        max={duration ?? 0}
-        step={1}
-        value={Math.min(position, duration ?? 0)}
+        max={span ?? 0}
+        step={book ? 'any' : 1}
+        value={offset}
         disabled={failed || duration === null}
-        onChange={(e) => player.seekTo(Number(e.target.value))}
+        onChange={(e) => player.seekTo(start + Number(e.target.value))}
       />
       <p className="seek-times">
         <span>{elapsed}</span>
-        <span>{length ?? '--:--'}</span>
+        <span>{index >= 0 && end !== null ? `${formatClock(end - position)} left in chapter` : length ?? '--:--'}</span>
       </p>
+      {book && duration !== null && duration > 0 && (
+        <p className="book-progress">
+          {Math.min(100, Math.floor((position * 100) / duration))}% · {formatClock(duration - position)} left in book
+        </p>
+      )}
     </div>
   )
 }
@@ -369,8 +388,9 @@ function Seek({ player, state, position: readPosition, chapters, onOpenList, lis
  * one before and the one after. Back returns to the start of this chapter,
  * unless only just into it.
  */
-function ChapterSteps({ chapters, position, disabled, onSeek, onOpenList, listButton }: {
+function ChapterSteps({ chapters, book, position, disabled, onSeek, onOpenList, listButton }: {
   chapters: Chapter[]
+  book: boolean
   position: number
   disabled: boolean
   onSeek: (seconds: number) => void
@@ -379,13 +399,16 @@ function ChapterSteps({ chapters, position, disabled, onSeek, onOpenList, listBu
   listButton: RefObject<HTMLButtonElement | null>
 }) {
   const index = chapterIndexAt(chapters, position)
-  const previous = previousChapterStart(chapters, position)
+  const beforeFirst = book && index === 0 && chapters[0].start > 0
+  const previous = previousChapterStart(chapters, position) ?? (beforeFirst ? 0 : null)
   const next = nextChapterStart(chapters, position)
   return (
     <div className="chapter">
       <button type="button" ref={listButton} className="plain chapter-title" onClick={onOpenList}>
         {index < 0 ? (
           `${chapters.length} chapters`
+        ) : book && chapters[index].title === `Chapter ${index + 1}` ? (
+          `Chapter ${index + 1} of ${chapters.length}`
         ) : (
           <>
             <span className="chapter-number" aria-hidden="true">

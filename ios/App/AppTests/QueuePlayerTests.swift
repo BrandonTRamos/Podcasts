@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import XCTest
 
@@ -51,12 +52,14 @@ final class QueuePlayerTests: XCTestCase {
         return url
     }()
     private lazy var changes = StoredChanges(file: file) { _, _ in XCTFail("Failed to store listening change") }
+    private var catalogStream: BookStream?
     private lazy var player = QueuePlayer(
         log: PlaybackLog(), changes: changes, downloads: Downloader(),
         coordinator: DualEngineCoordinator(standardEngine: standard, makeCustomEngine: { [custom] in custom },
                                            customEngineAvailability: { _ in .supported }),
         uptime: { [unowned self] in self.elapsed },
-        bookStream: { id in
+        bookStream: { [weak self] id in
+            if let stream = self?.catalogStream { return stream }
             if id == "unreachable" { throw BookStreamError.network }
             if id == "unsupported" { throw BookStreamError.unsupported }
             return BookStream(format: "M4B", length: 100) { _ in Data() }
@@ -189,6 +192,60 @@ final class QueuePlayerTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(5))
         }
         XCTAssertEqual(standard.loadedPositions.last, 1200)
+    }
+
+    func testReportsCatalogChaptersInPlaybackOrderWithinTheActualRecording() async throws {
+        let server = RecordingServer()
+        server.chapters = #"""
+        [{"start":10,"title":"  Across the bay  ","end":11},null,{"start":"invalid"},false,
+         {"start":-1},{"start":0,"title":"009"},{"start":10,"title":"Duplicate"},
+         {"start":120,"title":7},{"start":200.5,"title":" "},{"start":3662},{"start":4000},{"start":3661}]
+        """#
+        let (shelf, id) = try await server.connect()
+        catalogStream = try await shelf.stream(id: id)
+        _ = try await openBook(id)
+        let loaded = try XCTUnwrap(player.state["loaded"] as? [String: Any])
+        let chapters = try XCTUnwrap(loaded["chapters"] as? [[String: Any]])
+        XCTAssertEqual(chapters.compactMap { $0["start"] as? Double }, [0, 10, 120, 200.5, 3661])
+        XCTAssertEqual(chapters.compactMap { $0["title"] as? String },
+                       ["Chapter 1", "Across the bay", "Chapter 3", "Chapter 4", "Chapter 5"])
+    }
+
+    // book.m4b: ffmpeg AAC silence at 8 kHz, mono. A ten-second opening, then
+    // nineteen one-second chapters, titled 091 through 110 in ffmetadata.
+    func testUnusableCatalogFallsBackToThePlayingAssetsTwentyEmbeddedChapters() async throws {
+        let server = RecordingServer()
+        server.chapters = #"[{"start":-1},{"start":3662},{"start":"bad"}]"#
+        let (shelf, id) = try await server.connect()
+        catalogStream = try await shelf.stream(id: id)
+        standard.chapterAsset = AVURLAsset(url: try SyntheticAudioFixtures.resource("book.m4b"))
+        _ = try await openBook(id)
+        func reported() -> [[String: Any]]? {
+            (player.state["loaded"] as? [String: Any])?["chapters"] as? [[String: Any]]
+        }
+        for _ in 0..<200 where reported() == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let chapters = try XCTUnwrap(reported())
+        let starts = chapters.compactMap { $0["start"] as? Double }
+        XCTAssertEqual(starts.count, 20)
+        for (start, expected) in zip(starts, [0] + Array(10...28)) {
+            XCTAssertEqual(start, Double(expected), accuracy: 0.001)
+        }
+        XCTAssertEqual(chapters.compactMap { $0["title"] as? String }, (1...20).map { "Chapter \($0)" })
+    }
+
+    func testCatalogTakesPrecedenceWhenThePlayerLearnsTheTrueDuration() async throws {
+        let server = RecordingServer()
+        server.chapters = #"[{"start":0,"title":"Prologue"},{"start":3700,"title":"Departure"}]"#
+        let (shelf, id) = try await server.connect()
+        catalogStream = try await shelf.stream(id: id)
+        standard.chapterAsset = AVURLAsset(url: try SyntheticAudioFixtures.resource("book.m4b"))
+        let generation = try await openBook(id)
+        standard.callbacks.onDurationChanged?(generation, 4000)
+        let loaded = try XCTUnwrap(player.state["loaded"] as? [String: Any])
+        let chapters = try XCTUnwrap(loaded["chapters"] as? [[String: Any]])
+        XCTAssertEqual(chapters.compactMap { $0["title"] as? String }, ["Prologue", "Departure"])
     }
 
     func testRemotePlaybackOfBookLeavesPodcastAndQueueIntact() async throws {

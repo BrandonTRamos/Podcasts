@@ -81,7 +81,7 @@ export interface Category {
   name: string
 }
 
-/** A stretch of an episode, from where it starts to where the next one does. */
+/** A stretch of a recording, from where it starts to where the next one does. */
 export interface Chapter {
   /** Seconds from the start. */
   start: number
@@ -440,10 +440,7 @@ export type LoadedState = (
   voiceBoost: boolean
   /** Real-time native silence shortening. */
   smartSpeed: boolean
-  /**
-   * The chapters held in the loaded file itself, once read: none until then,
-   * and none if it holds none.
-   */
+  /** Embedded episode chapters, or the native player's selected catalog or embedded book chapters. */
   embeddedChapters: Chapter[]
 }
 

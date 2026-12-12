@@ -235,7 +235,7 @@ actor Audiobookshelf {
               book.supported, let track = catalog.tracks?[id] else { throw BookStreamError.unsupported }
         let request = try origin.request("/api/items/\(item)/file/\(track.file)")
         let epoch = generation
-        return BookStream(format: book.format, length: track.length) { range in
+        return BookStream(format: book.format, length: track.length, chapters: track.chapters ?? []) { range in
             do { return try await self.readAudio(request, epoch: epoch, range: range, length: track.length) }
             catch BookProblem.expired { throw BookStreamError.reconnect }
             catch is CancellationError { throw CancellationError() }
