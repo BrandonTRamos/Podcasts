@@ -10,30 +10,7 @@ import UIKit
 /// draws, is in docs/iphone/native-audio.md.
 @MainActor
 final class LockScreen {
-    enum Control: Sendable {
-        case play
-        case pause
-        case togglePlayPause
-        /// `offered` is how many seconds iOS says to move by, which is only recorded.
-        case skipBack(offered: Double)
-        case skipForward(offered: Double)
-        /// The scrubber was moved here, in seconds.
-        case seek(to: Double)
-        case next
-
-        /// What its line in the playback log says.
-        var details: LogDetails {
-            switch self {
-            case .play: return ["control": "play"]
-            case .pause: return ["control": "pause"]
-            case .togglePlayPause: return ["control": "toggle"]
-            case .skipBack(let offered): return ["control": "skip-back", "offered": .seconds(offered)]
-            case .skipForward(let offered): return ["control": "skip-forward", "offered": .seconds(offered)]
-            case .seek(let seconds): return ["control": "seek", "to": .seconds(seconds)]
-            case .next: return ["control": "next"]
-            }
-        }
-    }
+    typealias Control = QueuePlayer.Control
 
     private let center = MPRemoteCommandCenter.shared()
     private let use: @MainActor @Sendable (Control) -> Void
@@ -46,6 +23,9 @@ final class LockScreen {
     private var nowPlaying: NowPlaying?
     private var toldAt = Date()
     private var artwork = Artwork<MPMediaItemArtwork>()
+    private var bookId: String?
+    private var cover: MPMediaItemArtwork?
+    private var fetchingCover: Task<Void, Never>?
 
     /// Takes over the controls. `use` is called with each one used. Make only one of these: each adds its own
     /// handlers, so with two, one press would act twice. `keptArtwork` finds a picture that was kept on the phone, by
@@ -93,7 +73,14 @@ final class LockScreen {
     }
 
     /// Shows this, with the picture at this address once it has been fetched. Nil when nothing is loaded.
-    func show(_ nowPlaying: NowPlaying?, artwork address: URL?) {
+    func show(_ nowPlaying: NowPlaying?, artwork address: URL?, book: String?) {
+        if book != bookId {
+            fetchingCover?.cancel()
+            fetchingCover = nil
+            cover = nil
+            bookId = book
+            fetchCover()
+        }
         self.nowPlaying = nowPlaying
         turn(on: nowPlaying != nil)
         fetch(artwork.show(address))
@@ -111,6 +98,20 @@ final class LockScreen {
     /// Tries again for a picture that could not be fetched.
     func fetchMissingArtwork() {
         fetch(artwork.fetchMissing())
+        fetchCover()
+    }
+
+    private func fetchCover() {
+        guard let bookId, cover == nil, fetchingCover == nil else { return }
+        fetchingCover = Task { [weak self] in
+            let bytes = await BooksPlugin.books.cover(id: bookId)
+            guard !Task.isCancelled, let self, self.bookId == bookId else { return }
+            self.fetchingCover = nil
+            if let bytes, let image = ArtworkFile.picture(from: bytes) {
+                self.cover = itemArtwork(image)
+                self.tell()
+            }
+        }
     }
 
     /// Off when nothing is loaded, so that no press is taken that nothing can be done with.
@@ -142,7 +143,7 @@ final class LockScreen {
         ]
         if let podcast = nowPlaying.podcast { info[MPMediaItemPropertyArtist] = podcast }
         if let duration = nowPlaying.duration { info[MPMediaItemPropertyPlaybackDuration] = duration }
-        if let picture = artwork.picture { info[MPMediaItemPropertyArtwork] = picture }
+        if let picture = cover ?? artwork.picture { info[MPMediaItemPropertyArtwork] = picture }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 

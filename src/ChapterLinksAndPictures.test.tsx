@@ -187,7 +187,7 @@ describe('now playing’s artwork, with chapter pictures', () => {
     expect(cover()).toHaveAttribute('src', coldOpen)
 
     // The lock screen shows the artwork that native code was given with the episode.
-    expect(native.audio.loaded?.episode.artworkUrl).toBe(show.artworkUrl)
+    expect(native.audio.loaded?.episode?.artworkUrl).toBe(show.artworkUrl)
     await user.click(screen.getByRole('button', { name: 'Close now playing' }))
     expect(miniPlayer().querySelector('img')).toHaveAttribute('src', show.artworkUrl)
   })

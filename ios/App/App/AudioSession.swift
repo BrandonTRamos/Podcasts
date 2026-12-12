@@ -7,19 +7,7 @@ import AVFoundation
 final class AudioSession {
     typealias Record = @MainActor (_ what: StaticString, _ at: Date, _ details: LogDetails) -> Void
 
-    enum Event {
-        /// Something else has the audio. `isClear` is false if iOS didn't say whether that was an interruption.
-        case interrupted(isClear: Bool)
-        /// The same, as the output has gone.
-        case outputDisconnected
-        case resumeRecommended(Bool)
-        /// The older notification says that an interruption is over.
-        case olderEnded(shouldResume: Bool)
-        /// `wasOnPhone` is whether it was the phone's own speaker, if iOS says. `isOldGone` is whether that has gone.
-        case outputChanged(isOldGone: Bool, wasOnPhone: Bool?)
-        case mediaServicesLost
-        case mediaServicesReset
-    }
+    typealias Event = QueuePlayer.SessionEvent
 
     private let record: Record
     private let tell: @MainActor (_ event: Event, _ at: Date) -> Void

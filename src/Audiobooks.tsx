@@ -46,7 +46,7 @@ export function BookConnection({ shelf }: { shelf: Books }) {
   )
 }
 
-function Cover({ book, service }: { book: Book; service: NativeBooks }) {
+export function BookCover({ book, service, size }: { book: Book; service: NativeBooks; size?: 'mini' | 'hero' }) {
   const [image, setImage] = useState<string>()
   useEffect(() => {
     let current = true
@@ -60,16 +60,17 @@ function Cover({ book, service }: { book: Book; service: NativeBooks }) {
       current = false
     }
   }, [book, service])
+  const artwork = size ? `artwork artwork-${size}` : ''
   return image ? (
-    <img alt={book.title + ' cover'} src={image} onError={() => setImage(undefined)} />
+    <img className={artwork} alt={book.title + ' cover'} src={image} onError={() => setImage(undefined)} />
   ) : (
-    <span className="cover-fallback" aria-hidden="true">
+    <span className={`cover-fallback ${artwork}`} aria-hidden="true">
       {book.title}
     </span>
   )
 }
 
-export function Audiobooks({ shelf }: { shelf: Books }) {
+export function Audiobooks({ shelf, onOpen }: { shelf: Books; onOpen: (book: Book) => void }) {
   const [selected, select] = useState<string>()
   const recording = shelf.catalog?.books.find((book) => book.id === selected)
   const close = () => select(undefined)
@@ -79,8 +80,8 @@ export function Audiobooks({ shelf }: { shelf: Books }) {
       <ul className="tray book-grid" aria-label="Audiobooks">
         {shelf.catalog?.books.map((book) => (
           <li key={book.id}>
-            <button className="plain" type="button" onClick={() => select(book.id)}>
-              <Cover book={book} service={shelf.service} />
+            <button className="plain" type="button" onClick={() => (book.supported ? onOpen(book) : select(book.id))}>
+              <BookCover book={book} service={shelf.service} />
               <strong>{book.title}</strong>
               <span>{book.author}</span>
               <span>{book.duration > 0 ? formatDuration(book.duration) : 'Unknown duration'}</span>
@@ -88,19 +89,23 @@ export function Audiobooks({ shelf }: { shelf: Books }) {
           </li>
         ))}
       </ul>
-      {recording && (
-        <Dialog id="recording" title={recording.title} onClose={close}>
-          <p>{recording.author}</p>
-          {recording.edition && <p>{recording.edition}</p>}
-          <p>Recording {recording.id.slice(0, 8)}</p>
-          <p>
-            {!recording.supported && 'Unsupported recording · '}
-            {recording.format}
-            {recording.duration > 0 && ' · ' + formatDuration(recording.duration)}
-          </p>
-          <DialogActions onClose={close} cancel="Close" />
-        </Dialog>
-      )}
+      {recording && <BookDetails recording={recording} close={close} />}
     </>
+  )
+}
+
+export function BookDetails({ recording, close }: { recording: Book; close: () => void }) {
+  return (
+    <Dialog id="recording" title={recording.title} onClose={close}>
+      <p>{recording.author}</p>
+      {recording.edition && <p>{recording.edition}</p>}
+      <p>Recording {recording.id.slice(0, 8)}</p>
+      <p>
+        {!recording.supported && 'Unsupported recording · '}
+        {recording.format}
+        {recording.duration > 0 && ' · ' + formatDuration(recording.duration)}
+      </p>
+      <DialogActions onClose={close} cancel="Close" />
+    </Dialog>
   )
 }

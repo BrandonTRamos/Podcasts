@@ -60,9 +60,9 @@ describe('iPhone ephemeral preview playback', () => {
     await openPreview(user, rome.title)
 
     await user.click(within(episodeRow(ep1.title)).getByRole('button', { name: ep1.title }))
-    await waitFor(() => expect(audio.loaded?.episode.id).toBe(previewEp1.id))
-    expect(audio.loaded?.episode.enclosureUrl).toBe(ep1.enclosureUrl)
-    expect(audio.loaded?.episode.podcastId).toBe(previewEp1.podcastId)
+    await waitFor(() => expect(audio.loaded?.episode?.id).toBe(previewEp1.id))
+    expect(audio.loaded?.episode?.enclosureUrl).toBe(ep1.enclosureUrl)
+    expect(audio.loaded?.episode?.podcastId).toBe(previewEp1.podcastId)
 
     act(() => audio.playTo(30, 1800))
     expect(miniPlayer()).toHaveTextContent(ep1.title)
@@ -100,7 +100,7 @@ describe('iPhone ephemeral preview playback', () => {
     await openPreview(app.user, rome.title)
 
     await app.user.click(within(episodeRow(ep1.title)).getByRole('button', { name: ep1.title }))
-    await waitFor(() => expect(app.audio.loaded?.episode.id).toBe(previewEp1.id))
+    await waitFor(() => expect(app.audio.loaded?.episode?.id).toBe(previewEp1.id))
     act(() => app.audio.playTo(420, 1800))
 
     // Pausing makes native code store a 'position' StoredChange; JS must clear it via changes.remove without calling saveEpisodeState.
@@ -174,13 +174,13 @@ describe('iPhone ephemeral preview playback', () => {
     // Play the preview episode and let native audio finish it.
     await openPreview(user, rome.title)
     await user.click(within(episodeRow(ep1.title)).getByRole('button', { name: ep1.title }))
-    await waitFor(() => expect(audio.loaded?.episode.id).toBe(previewEp1.id))
+    await waitFor(() => expect(audio.loaded?.episode?.id).toBe(previewEp1.id))
     act(() => audio.playTo(60, 1800))
 
     act(() => audio.playToEnd())
 
     // Native audio advances to the queued library episode; preview change is removed with no write, library episode is dequeued.
-    await waitFor(() => expect(audio.loaded?.episode.id).toBe(queuedId))
+    await waitFor(() => expect(audio.loaded?.episode?.id).toBe(queuedId))
     await waitFor(() => expect(native.changes.stored).toEqual([]))
     expect(miniPlayer()).toHaveTextContent('Queued Episode')
     expect(data.savedState(previewEp1.id)).toBeUndefined()
@@ -202,11 +202,11 @@ describe('iPhone ephemeral preview playback', () => {
     const firstPage = await launchIphone(data, native, device)
     await openPreview(firstPage.user, rome.title)
     await firstPage.user.click(within(episodeRow(ep1.title)).getByRole('button', { name: ep1.title }))
-    await waitFor(() => expect(native.audio.loaded?.episode.id).toBe(previewEp1.id))
+    await waitFor(() => expect(native.audio.loaded?.episode?.id).toBe(previewEp1.id))
     act(() => native.audio.playTo(90, 1800))
 
     // Simulate Swift dropping unknown optional fields like `preview` when the page reloads beside native audio.
-    if (native.audio.loaded) {
+    if (native.audio.loaded?.episode) {
       const { preview: _dropped, ...swiftEpisode } = native.audio.loaded.episode
       native.audio.loaded = { ...native.audio.loaded, episode: swiftEpisode }
     }

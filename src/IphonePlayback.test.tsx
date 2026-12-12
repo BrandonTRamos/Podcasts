@@ -195,7 +195,7 @@ describe('an episode that native audio does not load', () => {
   it('gives way to the one still playing, whose place is never saved as its own', async () => {
     const app = await renderShow()
     await playTo(app, 750)
-    const firstId = app.audio.loaded!.episode.id
+    const firstId = app.audio.loaded!.episode!.id
 
     app.audio.refuseNext('load')
     await tap(app.user, second.title)
@@ -362,7 +362,7 @@ describe('the position', () => {
     const app = await renderShow()
     await playTo(app, 750)
     await press(app.user, 'Pause')
-    const { id, podcastId } = app.audio.loaded!.episode
+    const { id, podcastId } = app.audio.loaded!.episode!
     const writes = app.data.stateWrites().length
 
     await act(async () => {
@@ -377,7 +377,7 @@ describe('the position', () => {
   it('saved on another device is passed over while playing', async () => {
     const app = await renderShow()
     await playTo(app, 750)
-    const { id, podcastId } = app.audio.loaded!.episode
+    const { id, podcastId } = app.audio.loaded!.episode!
 
     await act(async () => {
       await app.data.anotherDevice().saveEpisodeState(id, podcastId, { positionSeconds: 1200 }, new Date().toISOString())
@@ -391,7 +391,7 @@ describe('the end of an episode', () => {
   it('marks it played and plays the next one queued, from its own place', async () => {
     const app = await renderShow()
     await playTo(app, 2000)
-    const firstId = app.audio.loaded!.episode.id
+    const firstId = app.audio.loaded!.episode!.id
     await chooseAction(app.user, row(second.title), 'Add to queue')
 
     await act(async () => app.audio.playToEnd())
@@ -399,13 +399,13 @@ describe('the end of an episode', () => {
     expect(app.data.savedState(firstId)).toMatchObject({ played: true, positionSeconds: 2712 })
     expect(app.audio.loaded).toMatchObject({ episode: { title: second.title }, status: 'waiting', position: 0 })
     expect(miniPlayer()).toHaveTextContent(second.title)
-    expect(app.data.savedState(app.audio.loaded!.episode.id)).toMatchObject({ queueOrder: null })
+    expect(app.data.savedState(app.audio.loaded!.episode!.id)).toMatchObject({ queueOrder: null })
   })
 
   it('while JavaScript is stopped is dealt with once, on return', async () => {
     const app = await renderShow()
     await playTo(app, 2000)
-    const firstId = app.audio.loaded!.episode.id
+    const firstId = app.audio.loaded!.episode!.id
     await chooseAction(app.user, row(second.title), 'Add to queue')
     await chooseAction(app.user, row(third.title), 'Add to queue')
     await setIphoneVisibility(app, 'hidden')
@@ -477,7 +477,7 @@ describe('a page loaded again by iOS', () => {
     const app = await renderShow()
     await playTo(app, 100)
     await press(app.user, 'Pause')
-    const { id, podcastId } = app.audio.loaded!.episode
+    const { id, podcastId } = app.audio.loaded!.episode!
 
     const other = app.data.anotherDevice()
     app.native.endPage()
@@ -492,7 +492,7 @@ describe('a page loaded again by iOS', () => {
     const app = await renderShow()
     await playTo(app, 100)
     await press(app.user, 'Pause')
-    const { id, podcastId } = app.audio.loaded!.episode
+    const { id, podcastId } = app.audio.loaded!.episode!
     await act(async () => {
       await app.data.anotherDevice().saveEpisodeState(id, podcastId, { positionSeconds: 1200 }, new Date(Date.now() + 1000).toISOString())
     })
@@ -511,7 +511,7 @@ describe('a page loaded again by iOS', () => {
   it('deals with an end that the last page did not, and never with one that it did', async () => {
     const app = await renderShow()
     await playTo(app, 2000)
-    const firstId = app.audio.loaded!.episode.id
+    const firstId = app.audio.loaded!.episode!.id
 
     const next = await reload(app, () => app.audio.playToEnd())
     await waitFor(() => expect(next.data.savedState(firstId)).toMatchObject({ played: true }))
@@ -566,7 +566,7 @@ describe('an episode at an http address', () => {
 
     await tap(user, third.title)
 
-    expect(audio.loaded?.episode.enclosureUrl).toBe('https://media.example.com/show/ep3.mp3')
+    expect(audio.loaded?.episode?.enclosureUrl).toBe('https://media.example.com/show/ep3.mp3')
     expect(miniPlayer()).toHaveTextContent(third.title)
   })
 })

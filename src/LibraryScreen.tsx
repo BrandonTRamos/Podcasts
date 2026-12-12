@@ -1,5 +1,6 @@
 import { type ChangeEvent, type FormEvent, Fragment, type RefObject, useEffect, useMemo, useRef, useState } from 'react'
 import { Audiobooks } from './Audiobooks'
+import type { Book } from './native/books'
 import type { Books } from './useBooks'
 import { Dialog, DialogActions } from './Dialog'
 import { Artwork } from './ScreenHeader'
@@ -41,6 +42,7 @@ const rowKey = (section: string, podcastId: string) => (section === FAVORITES_SE
 
 export function LibraryScreen({
   shelf,
+  onOpenBook,
   view,
   onSelectView,
   podcasts,
@@ -55,6 +57,7 @@ export function LibraryScreen({
   onImportOpml,
 }: {
   shelf: Books
+  onOpenBook: (book: Book) => void
   view: LibraryView
   onSelectView: (view: LibraryView) => void
   podcasts: LoadState<Podcast>
@@ -196,7 +199,7 @@ export function LibraryScreen({
       {view === 'podcasts' && <OpmlImport state={opmlImport} onImport={onImportOpml} input={opmlFile} busy={importing} />}
       <DirectionalView value={view} order={LIBRARY_VIEW_ORDER}>
         {view === 'audiobooks' ? (
-          <Audiobooks shelf={shelf} />
+          <Audiobooks shelf={shelf} onOpen={onOpenBook} />
         ) : view === 'inProgress' ? (
           <InProgressEpisodes data={data} actions={episodeActions} />
         ) : (

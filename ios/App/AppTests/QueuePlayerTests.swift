@@ -1,0 +1,286 @@
+import Foundation
+import XCTest
+
+/// Device boundaries absent on macOS. Drive the same player, routing, queue,
+/// interruption policy and stored changes that run without JavaScript on iOS.
+final class PlaybackLog {
+    enum Subject { case loadedEpisode, episode(String?) }
+    func record(_ what: StaticString, at: Date = Date(), about: Subject = .loadedEpisode, _ details: LogDetails = [:]) {}
+    func loaded(_ id: String?, at: Date) {}
+    func playback(_ status: PlaybackStatus, at: Double?) {}
+}
+
+final class Downloader {
+    func copy(of id: String) -> URL? { nil }
+    func artwork(at url: URL) -> URL? { nil }
+}
+
+@MainActor
+final class AudioSession {
+    let tell: (QueuePlayer.SessionEvent, Date) -> Void
+    let isOnPhone = false
+    let details: LogDetails = [:]
+    init(record: @escaping (StaticString, Date, LogDetails) -> Void,
+         tell: @escaping (QueuePlayer.SessionEvent, Date) -> Void) { self.tell = tell }
+    func setUp() throws {}
+    func activate() throws {}
+}
+
+@MainActor
+final class LockScreen {
+    let use: (QueuePlayer.Control) -> Void
+    var now: NowPlaying?
+    var hasNext = false
+    var cover: String?
+    init(keptArtwork: @escaping (URL) -> URL?, use: @escaping (QueuePlayer.Control) -> Void) { self.use = use }
+    func setSkips(back: Double, forward: Double) {}
+    func setHasNext(_ value: Bool) { hasNext = value }
+    func show(_ value: NowPlaying?, artwork: URL?, book: String?) { now = value; cover = book }
+    func played(to value: NowPlaying) { now = value }
+    func fetchMissingArtwork() {}
+}
+
+@MainActor
+final class QueuePlayerTests: XCTestCase {
+    private let standard = FakePlaybackEngine(kind: .standard)
+    private let custom = FakePlaybackEngine(kind: .sampleBuffer)
+    private let file = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private lazy var changes = StoredChanges(file: file) { _, _ in XCTFail("Failed to store episode change") }
+    private lazy var player = QueuePlayer(
+        log: PlaybackLog(), changes: changes, downloads: Downloader(),
+        coordinator: DualEngineCoordinator(standardEngine: standard, makeCustomEngine: { [custom] in custom },
+                                           customEngineAvailability: { _ in .supported }),
+        bookStream: { id in
+            if id == "unreachable" { throw BookStreamError.network }
+            if id == "unsupported" { throw BookStreamError.unsupported }
+            return BookStream(format: "M4B", length: 100) { _ in Data() }
+        }
+    )
+
+    private func episode(_ id: String) -> QueuePlayer.Item {
+        QueuePlayer.Item(id: id, podcastId: "show", url: URL(string: "https://example.com/\(id).mp3"),
+                         copy: nil, title: id, episode: ["id": id, "title": id])
+    }
+
+    private func book(_ id: String) -> CatalogBook {
+        CatalogBook(id: id, title: "Volume \(id)", author: "Alex Lake", duration: 3660,
+                    edition: "", format: "M4B", supported: true)
+    }
+
+    private func openBook(_ id: String) async throws -> Int {
+        let count = standard.loadedGenerations.count
+        player.loadBook(book(id), at: 0, speed: 1.25)
+        for _ in 0..<100 where standard.loadedGenerations.count == count {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let generation = try XCTUnwrap(standard.loadedGenerations.last)
+        XCTAssertGreaterThan(standard.loadedGenerations.count, count)
+        standard.isReady = true
+        standard.duration = 3662
+        standard.callbacks.onReady?(generation, PlaybackEngineReadyInfo(duration: 3662), Date())
+        return generation
+    }
+
+    func testRemotePlaybackOfBookLeavesPodcastAndQueueIntact() async throws {
+        defer { try? FileManager.default.removeItem(at: file) }
+        player.setQueue([.init(item: episode("next"), position: 7)], known: [])
+        player.setAudioEffects(voiceBoost: true, smartSpeed: true)
+        player.setSpeed(1.8)
+        player.load(episode("first"), at: 0, play: true)
+        custom.currentTime = 121
+        let generation = try await openBook("one")
+        XCTAssertEqual(try changes.read().first?["position"] as? Double, 121)
+        XCTAssertFalse(custom.isRateNonZero)
+        XCTAssertNotNil(standard.loadedSources.last?.book)
+        XCTAssertEqual(standard.lastEffects, PlaybackEngineEffects())
+        let remote = player.lockScreen
+        XCTAssertEqual(remote.now?.title, "Volume one")
+        XCTAssertEqual(remote.cover, "one")
+        XCTAssertEqual(remote.now?.podcast, "Alex Lake")
+        XCTAssertEqual(remote.now?.duration, 3662)
+        XCTAssertEqual(remote.now?.rate, 0)
+        XCTAssertFalse(remote.hasNext)
+        remote.use(.play)
+        XCTAssertEqual(remote.now?.rate, 1.25)
+        player.setSkips(back: 10, forward: 60)
+        remote.use(.seek(to: 3500))
+        remote.use(.skipForward(offered: 30))
+        remote.use(.skipBack(offered: 15))
+        XCTAssertEqual(remote.now?.position, 3550)
+        XCTAssertNil(standard.prefetchedToken)
+        remote.use(.next)
+        XCTAssertEqual(remote.now?.title, "Volume one")
+        remote.use(.pause)
+        XCTAssertEqual(remote.now?.rate, 0)
+        remote.use(.play)
+        standard.currentTime = 3662
+        standard.callbacks.onEnded?(generation, Date())
+        XCTAssertEqual(remote.now?.rate, 0)
+        XCTAssertEqual(player.state["queued"] as? Int, 1)
+        XCTAssertEqual(try changes.read().count, 1)
+        player.load(episode("first"), at: 121, play: true)
+        XCTAssertEqual(custom.lastBaseSpeed, 1.8)
+        XCTAssertEqual(custom.lastEffects, PlaybackEngineEffects(voiceBoost: true, smartSpeed: true))
+        XCTAssertTrue(remote.hasNext)
+        remote.use(.next)
+        XCTAssertEqual(remote.now?.title, "next")
+        XCTAssertEqual(player.state["queued"] as? Int, 0)
+    }
+
+    func testOnlySuccessfulAbsoluteBookSeeksReachListeningChangesEvenWhileInterrupted() async throws {
+        player.setQueue([.init(item: episode("next"), position: 0)], known: [])
+        var heard: [QueuePlayer.BookChange] = []
+        player.onBookChange = { heard.append($0) }
+        _ = try await openBook("one")
+        let remote = player.lockScreen
+        let session = player.session
+        session.tell(.interrupted(isClear: true), Date())
+        session.tell(.resumeRecommended(true), Date())
+        XCTAssertEqual(remote.now?.rate, 0)
+        XCTAssertTrue(heard.isEmpty)
+        standard.deferSeeks = true
+        remote.use(.seek(to: 1234))
+        remote.use(.seek(to: 456))
+        XCTAssertTrue(heard.isEmpty)
+        standard.finishSeek(success: false)
+        XCTAssertTrue(heard.isEmpty)
+        standard.finishSeek(success: true)
+        XCTAssertEqual(heard.map(\.position), [456])
+        XCTAssertEqual(heard.first?.bookId, "one")
+        XCTAssertEqual(heard.first?.duration, 3662)
+        XCTAssertEqual(heard.first?.reason, .seek)
+        let report = player.state["loaded"] as? [String: Any]
+        XCTAssertEqual(report?["lastBookSeek"] as? Double, 456)
+        remote.use(.seek(to: 2000))
+        standard.finishSeek(success: false)
+        XCTAssertEqual(remote.now?.position, 456)
+        remote.use(.play)
+        session.tell(.interrupted(isClear: true), Date())
+        XCTAssertEqual(remote.now?.rate, 0)
+        session.tell(.resumeRecommended(true), Date())
+        XCTAssertEqual(remote.now?.rate, 1.25)
+        session.tell(.outputDisconnected, Date())
+        session.tell(.resumeRecommended(true), Date())
+        XCTAssertEqual(remote.now?.rate, 0)
+        XCTAssertEqual(heard.map(\.position), [456])
+        XCTAssertEqual(player.state["queued"] as? Int, 1)
+    }
+
+    func testExpiredStreamAndStaleCallbacksCannotAdvanceOrRewindAReplacement() async throws {
+        player.setQueue([.init(item: episode("next"), position: 7)], known: [])
+        let old = try await openBook("old")
+        let remote = player.lockScreen
+        remote.use(.play)
+        standard.deferSeeks = true
+        remote.use(.seek(to: 2100))
+        player.loadBook(book("abandoned"), at: 0, speed: 1)
+        let current = try await openBook("current")
+        standard.finishSeek(success: false)
+        standard.callbacks.onFailed?(old, BookStreamError.network, Date())
+        standard.callbacks.onEnded?(old, Date())
+        XCTAssertEqual(remote.now?.title, "Volume current")
+        XCTAssertEqual(remote.now?.position, 0)
+        XCTAssertEqual(remote.now?.rate, 0)
+        standard.deferSeeks = false
+        remote.use(.play)
+        remote.use(.seek(to: 1500))
+        standard.deferSeeks = true
+        remote.use(.seek(to: 3100))
+        standard.callbacks.onFailed?(current, BookStreamError.reconnect, Date())
+        standard.finishSeek(success: false)
+        let report = player.state["loaded"] as? [String: Any]
+        XCTAssertEqual(report?["status"] as? String, "failed")
+        XCTAssertEqual(report?["bookProblem"] as? String, "expired")
+        XCTAssertEqual(report?["position"] as? Double, 1500)
+        remote.use(.next)
+        XCTAssertEqual(player.state["queued"] as? Int, 1)
+        XCTAssertEqual(player.state["finishedOrTaken"] as? Int, 0)
+        XCTAssertTrue(try changes.read().isEmpty)
+        remote.use(.play)
+        for _ in 0..<100 where !standard.hasLoadedMedia {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(standard.loadedPositions.last, 1500)
+        player.stop()
+        XCTAssertNil(remote.now)
+        XCTAssertNil(remote.cover)
+    }
+
+    func testDisconnectingABookRestoresPodcastPreferencesBeforeAnotherLoad() async throws {
+        player.setSpeed(2)
+        player.setAudioEffects(voiceBoost: true, smartSpeed: true)
+        _ = try await openBook("one")
+        player.lockScreen.use(.play)
+        player.stop()
+        player.load(episode("podcast"), at: 0, play: true)
+        XCTAssertEqual(player.lockScreen.now?.speed, 2)
+        XCTAssertEqual(custom.transportStatus, .playing)
+        XCTAssertTrue(custom.lastEffects.voiceBoost)
+    }
+
+    func testEarlySeekWhileOpeningAndShortEndStayOnTheBook() async throws {
+        player.setQueue([.init(item: episode("next"), position: 7)], known: [])
+        var heard: [QueuePlayer.BookChange] = []
+        player.onBookChange = { heard.append($0) }
+        player.loadBook(book("one"), at: 0, speed: 1)
+        player.seek(to: 0)
+        player.play(by: "app")
+        for _ in 0..<100 where !standard.hasLoadedMedia {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let generation = try XCTUnwrap(standard.loadedGenerations.last)
+        standard.isReady = true
+        standard.duration = 0.2
+        standard.callbacks.onReady?(generation, PlaybackEngineReadyInfo(duration: 0.2), Date())
+        XCTAssertEqual(standard.transportStatus, .playing)
+        XCTAssertEqual(heard.first?.reason, .seek)
+        standard.currentTime = 0.2
+        standard.callbacks.onEnded?(generation, Date())
+        XCTAssertEqual(player.lockScreen.now?.rate, 0)
+        XCTAssertEqual(heard.last?.reason, .end)
+        XCTAssertEqual(heard.last?.position, 0.2)
+        XCTAssertEqual(player.state["queued"] as? Int, 1)
+    }
+
+    func testPausedSeekToEndIsNotNaturalCompletion() async throws {
+        var heard: [QueuePlayer.BookChange] = []
+        player.onBookChange = { heard.append($0) }
+        let generation = try await openBook("one")
+        player.lockScreen.use(.seek(to: 4000))
+        standard.callbacks.onEnded?(generation, Date())
+        XCTAssertEqual(heard.map(\.reason), [.seek])
+        XCTAssertEqual(player.lockScreen.now?.position, 3662)
+        XCTAssertEqual(player.lockScreen.now?.rate, 0)
+    }
+
+    func testFailedPausedLoadDiscardsPrefetchAndIgnoresLateEpisodeEnd() async throws {
+        defer { try? FileManager.default.removeItem(at: file) }
+        player.setQueue([.init(item: episode("next"), position: 7)], known: [])
+        player.load(episode("first"), at: 0, play: true)
+        let generation = try XCTUnwrap(standard.loadedGenerations.last)
+        standard.isReady = true
+        standard.duration = 50
+        standard.callbacks.onReady?(generation, PlaybackEngineReadyInfo(duration: 50), Date())
+        standard.currentTime = 48
+        standard.callbacks.onPeriodicPosition?(generation, 48)
+        standard.currentTime = 49
+        standard.callbacks.onPeriodicPosition?(generation, 49)
+        XCTAssertNotNil(standard.prefetchedToken)
+        let oldEnd = Date()
+        for (id, expected) in [("unreachable", "unavailable"), ("unsupported", "unsupported")] {
+            player.loadBook(book(id), at: 0, speed: 1)
+            standard.callbacks.onEnded?(generation, oldEnd)
+            for _ in 0..<100 {
+                if (player.state["loaded"] as? [String: Any])?["status"] as? String == "failed" { break }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            let report = player.state["loaded"] as? [String: Any]
+            XCTAssertEqual(report?["status"] as? String, "failed")
+            XCTAssertEqual(report?["bookProblem"] as? String, expected)
+            XCTAssertNil(standard.prefetchedToken)
+            XCTAssertEqual(player.state["queued"] as? Int, 1)
+            XCTAssertEqual(player.state["finishedOrTaken"] as? Int, 0)
+            XCTAssertEqual(try changes.read().first?["position"] as? Double, 49)
+        }
+    }
+}

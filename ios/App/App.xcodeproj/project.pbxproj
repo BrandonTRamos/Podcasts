@@ -130,6 +130,8 @@
 		E1A710039C4B4D208F1A0013 /* AVQueuePlaybackEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A710039C4B4D208F1A0003 /* AVQueuePlaybackEngine.swift */; };
 		99BA256BB67043829012E60F /* AVQueuePlaybackEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A710039C4B4D208F1A0003 /* AVQueuePlaybackEngine.swift */; };
 		E1A710049C4B4D208F1A0024 /* DualEngineRoutingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A710049C4B4D208F1A0004 /* DualEngineRoutingTests.swift */; };
+		D3D94B258401437198330024 /* QueuePlayerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3D94B258401437198330004 /* QueuePlayerTests.swift */; };
+		D3D94B258401437198330025 /* QueuePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 262870D930D64DCD9D9C72E6 /* QueuePlayer.swift */; };
 		E2B820019C4B4D208F2B0011 /* PCMAudioSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2B820019C4B4D208F2B0001 /* PCMAudioSource.swift */; };
 		E2B820019C4B4D208F2B0021 /* PCMAudioSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2B820019C4B4D208F2B0001 /* PCMAudioSource.swift */; };
 		E2B820029C4B4D208F2B0012 /* LookaheadSilenceTrimmer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2B820029C4B4D208F2B0002 /* LookaheadSilenceTrimmer.swift */; };
@@ -248,6 +250,7 @@
 		E1A710029C4B4D208F1A0002 /* PlaybackEngineRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackEngineRouter.swift; sourceTree = "<group>"; };
 		E1A710039C4B4D208F1A0003 /* AVQueuePlaybackEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AVQueuePlaybackEngine.swift; sourceTree = "<group>"; };
 		E1A710049C4B4D208F1A0004 /* DualEngineRoutingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DualEngineRoutingTests.swift; sourceTree = "<group>"; };
+		D3D94B258401437198330004 /* QueuePlayerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueuePlayerTests.swift; sourceTree = "<group>"; };
 		E2B820019C4B4D208F2B0001 /* PCMAudioSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PCMAudioSource.swift; sourceTree = "<group>"; };
 		E2B820029C4B4D208F2B0002 /* LookaheadSilenceTrimmer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LookaheadSilenceTrimmer.swift; sourceTree = "<group>"; };
 		E2B820039C4B4D208F2B0003 /* RenderTimelineMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenderTimelineMap.swift; sourceTree = "<group>"; };
@@ -402,6 +405,7 @@
 				9C4D1E82B5F74A60D3C5E7F4 /* SmartSpeedControllerTests.swift */,
 				60BB0F7ACDCCC9C05215DF1D /* SmartSpeedStatsTests.swift */,
 				E1A710049C4B4D208F1A0004 /* DualEngineRoutingTests.swift */,
+				D3D94B258401437198330004 /* QueuePlayerTests.swift */,
 				E2B820079C4B4D208F2B0007 /* SyntheticAudioFixtures.swift */,
 				D9DE6AA30771D857A6CFE680 /* Fixtures */,
 				E2B820089C4B4D208F2B0008 /* LookaheadSilenceTrimmerTests.swift */,
@@ -651,6 +655,8 @@
 				E1A710019C4B4D208F1A0021 /* PlaybackEngine.swift in Sources */,
 				E1A710029C4B4D208F1A0022 /* PlaybackEngineRouter.swift in Sources */,
 				E1A710049C4B4D208F1A0024 /* DualEngineRoutingTests.swift in Sources */,
+				D3D94B258401437198330024 /* QueuePlayerTests.swift in Sources */,
+				D3D94B258401437198330025 /* QueuePlayer.swift in Sources */,
 				E2B820019C4B4D208F2B0021 /* PCMAudioSource.swift in Sources */,
 				E2B820029C4B4D208F2B0022 /* LookaheadSilenceTrimmer.swift in Sources */,
 				E2B820039C4B4D208F2B0023 /* RenderTimelineMap.swift in Sources */,

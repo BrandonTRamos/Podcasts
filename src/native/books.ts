@@ -9,6 +9,8 @@ export interface Book {
   supported: boolean
 }
 
+export type BookPlaybackProblem = 'expired' | 'unsupported' | 'unavailable'
+
 export interface Shelf {
   library?: string
   problem?: 'unreachable' | 'expired' | 'denied' | 'noLibraries' | 'invalid' | 'storage'
