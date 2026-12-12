@@ -1,5 +1,5 @@
 import { type ChangeEvent, type FormEvent, Fragment, type RefObject, useEffect, useMemo, useRef, useState } from 'react'
-import { Audiobooks } from './Audiobooks'
+import { Audiobooks, BooksInProgress } from './Audiobooks'
 import type { Book } from './native/books'
 import type { Books } from './useBooks'
 import { Dialog, DialogActions } from './Dialog'
@@ -57,7 +57,7 @@ export function LibraryScreen({
   onImportOpml,
 }: {
   shelf: Books
-  onOpenBook: (book: Book) => void
+  onOpenBook: (book: Book, play?: boolean) => void
   view: LibraryView
   onSelectView: (view: LibraryView) => void
   podcasts: LoadState<Podcast>
@@ -201,7 +201,10 @@ export function LibraryScreen({
         {view === 'audiobooks' ? (
           <Audiobooks shelf={shelf} onOpen={onOpenBook} />
         ) : view === 'inProgress' ? (
-          <InProgressEpisodes data={data} actions={episodeActions} />
+          <>
+            {shelf.unfinished.length > 0 && <BooksInProgress shelf={shelf} onOpen={onOpenBook} />}
+            <InProgressEpisodes data={data} actions={episodeActions} hasBooks={shelf.unfinished.length > 0} />
+          </>
         ) : (
           <>
             {moveFailed && <p role="alert">Couldn’t move the podcast. Check your connection and try again.</p>}

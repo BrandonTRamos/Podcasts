@@ -64,12 +64,13 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func loadBook(_ call: CAPPluginCall) {
-        guard let value = call.getObject("book"), let speed = call.getDouble("speed"),
+        guard let owner = call.getString("owner"), !owner.isEmpty,
+              let value = call.getObject("book"), let speed = call.getDouble("speed"),
               let data = try? JSONSerialization.data(withJSONObject: value),
               let book = try? JSONDecoder().decode(CatalogBook.self, from: data) else {
-            return call.reject("Missing book or speed", "INVALID")
+            return call.reject("Missing book, owner or speed", "INVALID")
         }
-        perform("loadBook", call) { $0.loadBook(book, at: 0, speed: Float(speed)) }
+        perform("loadBook", call) { $0.loadBook(book, owner: owner, speed: Float(speed)) }
     }
 
     @objc func load(_ call: CAPPluginCall) {

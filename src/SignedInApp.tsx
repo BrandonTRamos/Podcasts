@@ -239,6 +239,7 @@ export function SignedInApp({
   )
   const downloads = useDownloads(downloadsService)
   const { state: playerState, position } = usePlayer(player, {
+    bookChanged: shelf.bookChanged,
     saveListeningState({ id, podcastId }, { positionSeconds, played }, changedAt) {
       if (isPreviewPodcast(podcastId)) return
       listening.update(id, podcastId, played ? { positionSeconds, played } : { positionSeconds }, changedAt)
@@ -604,8 +605,8 @@ export function SignedInApp({
     content = (
       <LibraryScreen
         shelf={shelf}
-        onOpenBook={(book) => {
-          player.openBook(book)
+        onOpenBook={(book, play) => {
+          player.openBook(book, { play, place: shelf.places.get(book.id) })
           setNowPlayingOpen(true)
         }}
         view={libraryView}

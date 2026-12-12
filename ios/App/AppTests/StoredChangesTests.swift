@@ -67,6 +67,24 @@ final class StoredChangesTests: XCTestCase {
         """
     }
 
+    func testBookChangesSurviveInOrderOnlyForTheirOwnerAndIndependentOfEpisodes() throws {
+        let file = newFile()
+        let changes = store(file)
+        add(8, in: "one", to: changes, after: 30)
+        changes.addBook("one", owner: "A", position: 120.25, finished: true, at: noon)
+        changes.addBook("one", owner: "B", position: 81, finished: false, at: noon.addingTimeInterval(20))
+        changes.addBook("one", owner: "A", position: 0, finished: false, at: noon.addingTimeInterval(1))
+
+        let restarted = store(file)
+        let books = try restarted.read(owner: "A").filter { $0["kind"] as? String == "book" }
+        XCTAssertEqual(books.compactMap { $0["bookId"] as? String }, ["one", "one"])
+        XCTAssertEqual(books.compactMap { $0["position"] as? Double }, [120.25, 0])
+        XCTAssertEqual(books.compactMap { $0["finished"] as? Bool }, [true, false])
+        XCTAssertEqual(books.compactMap { $0["at"] as? Int }, [1794657600000, 1794657601000])
+        XCTAssertEqual(try given(restarted), ["one position 8.0"])
+        XCTAssertEqual(try restarted.read(owner: "B").last?["position"] as? Double, 81)
+    }
+
     func testOutlastsTheAppToTheDigitWithTheTimeItWasMade() throws {
         let file = newFile()
         add(750.123456789012, in: "a", to: store(file), after: 1.5)

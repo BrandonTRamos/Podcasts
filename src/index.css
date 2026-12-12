@@ -2902,7 +2902,31 @@ button.chapter-row[aria-current='true'] {
   display: none;
 }
 
-.book-grid button.plain {
+.continue-book {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.continue-book h2 {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.continue-book .book-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 0.75rem;
+  text-align: left;
+}
+
+.continue-book .artwork {
+  grid-row: 1 / 4;
+  align-self: center;
+}
+
+button.plain.book-card {
   width: 100%;
   overflow-wrap: anywhere;
 }
@@ -2940,12 +2964,12 @@ button.chapter-row[aria-current='true'] {
   padding: 0.75rem;
 }
 
-.book-grid strong,
-.book-grid strong ~ span {
+.book-card strong,
+.book-card strong ~ span {
   display: block;
 }
 
-.book-grid strong ~ span {
+.book-card strong ~ span {
   color: var(--muted);
   font-size: 0.875rem;
 }

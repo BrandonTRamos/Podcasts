@@ -94,7 +94,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
       async storedSession(): Promise<StoredSession> {
         try {
           const user = await getCurrentUser()
-          return { status: 'signedIn', user: { email: user.signInDetails?.loginId ?? user.username } }
+          return { status: 'signedIn', user: { id: user.userId, email: user.signInDetails?.loginId ?? user.username } }
         } catch (error) {
           // No tokens stored, or Cognito refused to renew them for good (Amplify then clears them).
           const name = error instanceof Error ? error.name : ''
@@ -109,7 +109,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
       async signIn(email, password): Promise<SignInResult> {
         try {
           const result = await signInClearingStaleSession(email, password)
-          if (result.isSignedIn) return { ok: true, user: { email } }
+          if (result.isSignedIn) return { ok: true, user: { id: (await getCurrentUser()).userId, email } }
           return {
             ok: false,
             message: `This account needs a step TinCan does not support (${result.nextStep.signInStep}). See the README.`,

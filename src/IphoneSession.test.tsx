@@ -151,7 +151,7 @@ describe('once signed in', () => {
     await appOpen()
     expect(await relaunched.services.auth.storedSession()).toEqual({
       status: 'signedIn',
-      user: { email: owner.email },
+      user: { id: 'example-user', email: owner.email },
     })
   })
 

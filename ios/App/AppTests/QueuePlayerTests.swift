@@ -42,14 +42,20 @@ final class LockScreen {
 
 @MainActor
 final class QueuePlayerTests: XCTestCase {
+    private var elapsed: TimeInterval = 0
     private let standard = FakePlaybackEngine(kind: .standard)
     private let custom = FakePlaybackEngine(kind: .sampleBuffer)
-    private let file = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    private lazy var changes = StoredChanges(file: file) { _, _ in XCTFail("Failed to store episode change") }
+    private lazy var file: URL = {
+        let url = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        return url
+    }()
+    private lazy var changes = StoredChanges(file: file) { _, _ in XCTFail("Failed to store listening change") }
     private lazy var player = QueuePlayer(
         log: PlaybackLog(), changes: changes, downloads: Downloader(),
         coordinator: DualEngineCoordinator(standardEngine: standard, makeCustomEngine: { [custom] in custom },
                                            customEngineAvailability: { _ in .supported }),
+        uptime: { [unowned self] in self.elapsed },
         bookStream: { id in
             if id == "unreachable" { throw BookStreamError.network }
             if id == "unsupported" { throw BookStreamError.unsupported }
@@ -69,7 +75,7 @@ final class QueuePlayerTests: XCTestCase {
 
     private func openBook(_ id: String) async throws -> Int {
         let count = standard.loadedGenerations.count
-        player.loadBook(book(id), at: 0, speed: 1.25)
+        player.loadBook(book(id), owner: "A", speed: 1.25)
         for _ in 0..<100 where standard.loadedGenerations.count == count {
             try await Task.sleep(for: .milliseconds(5))
         }
@@ -81,8 +87,111 @@ final class QueuePlayerTests: XCTestCase {
         return generation
     }
 
+    func testBookCheckpointsEveryMinuteOfListeningRegardlessOfSpeedWithoutAPage() async throws {
+        let generation = try await openBook("one")
+        player.lockScreen.use(.play)
+        func tick(_ seconds: Double) {
+            elapsed = seconds
+            standard.currentTime = seconds * 1.25
+            standard.callbacks.onPeriodicPosition?(generation, standard.currentTime)
+        }
+        tick(59)
+        XCTAssertTrue(try changes.read(owner: "A").isEmpty)
+        tick(60)
+        tick(119)
+        XCTAssertEqual(try changes.read(owner: "A").compactMap { $0["position"] as? Double }, [75])
+        tick(120)
+        let restarted = StoredChanges(file: file) { _, _ in XCTFail("Read failed") }
+        let saved = try restarted.read(owner: "A")
+        XCTAssertEqual(saved.compactMap { $0["position"] as? Double }, [75, 150])
+        XCTAssertEqual(saved.compactMap { $0["finished"] as? Bool }, [false, false])
+    }
+
+    func testBookSavesImmediatelyOnPauseInterruptionBackgroundSwitchAndDisconnect() async throws {
+        _ = try await openBook("one")
+        player.play(by: "app")
+        standard.currentTime = 3.25
+        player.pause(by: "app")
+        player.play(by: "app")
+        standard.currentTime = 4
+        player.session.tell(.interrupted(isClear: true), Date())
+        player.session.tell(.resumeRecommended(true), Date())
+        standard.currentTime = 5
+        player.enterBackground()
+        standard.currentTime = 6
+        _ = try await openBook("two")
+        player.play(by: "app")
+        standard.currentTime = 8
+        player.stop()
+        let saved = try changes.read(owner: "A")
+        XCTAssertEqual(saved.compactMap { $0["position"] as? Double }, [3.25, 4, 5, 6, 8])
+        XCTAssertEqual(saved.compactMap { $0["bookId"] as? String }, ["one", "one", "one", "one", "two"])
+    }
+
+    func testReopensPausedAtNewestSuccessfulSeekIncludingZeroAndKeepsLastHeardDuringCancellation() async throws {
+        _ = try await openBook("one")
+        player.seek(to: 1800)
+        player.seek(to: 700.25)
+        player.stop()
+        _ = try await openBook("one")
+        XCTAssertEqual(standard.loadedPositions.last, 700.25)
+        XCTAssertEqual(standard.transportStatus, .paused)
+        player.play(by: "app")
+        standard.currentTime = 702
+        standard.deferSeeks = true
+        player.seek(to: 900)
+        player.seek(to: 1100)
+        standard.finishSeek(success: true)
+        standard.finishSeek(success: false)
+        player.stop()
+        XCTAssertEqual(try changes.read(owner: "A").compactMap { $0["position"] as? Double }, [1800, 700.25, 702])
+        standard.deferSeeks = false
+        _ = try await openBook("one")
+        XCTAssertEqual(standard.loadedPositions.last, 702)
+        player.seek(to: 0)
+        player.stop()
+        _ = try await openBook("one")
+        XCTAssertEqual(standard.loadedPositions.last, 0)
+        XCTAssertEqual(try changes.read(owner: "A").compactMap { $0["position"] as? Double }, [1800, 700.25, 702, 0])
+    }
+
+    func testNaturalEndSurvivesReloadAndOnlyASuccessfulReplayClearsIt() async throws {
+        let generation = try await openBook("one")
+        player.play(by: "app")
+        standard.currentTime = 3662
+        standard.callbacks.onEnded?(generation, Date())
+        player.stop()
+        _ = try await openBook("one")
+        let paused = player.state["loaded"] as? [String: Any]
+        XCTAssertEqual(paused?["bookFinished"] as? Bool, true)
+        XCTAssertEqual(try changes.read(owner: "A").compactMap { $0["finished"] as? Bool }, [true])
+        standard.deferSeeks = true
+        player.lockScreen.use(.play)
+        XCTAssertEqual(try changes.read(owner: "A").last?["finished"] as? Bool, true)
+        XCTAssertEqual(standard.transportStatus, .paused)
+        standard.finishSeek(success: true)
+        XCTAssertEqual(standard.currentTime, 0)
+        XCTAssertEqual(standard.transportStatus, .playing)
+        XCTAssertEqual(try changes.read(owner: "A").compactMap { $0["finished"] as? Bool }, [true, false])
+        XCTAssertEqual(try changes.read(owner: "A").last?["position"] as? Double, 0)
+    }
+
+    func testRetryAfterUnreadableChangesLoadsTheExistingPlaceInsteadOfStartingOver() async throws {
+        let before = StoredChanges(file: file) { _, _ in XCTFail("Save failed") }
+        before.addBook("one", owner: "A", position: 1200, finished: false, at: Date())
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+        changes = StoredChanges(file: file) { _, _ in }
+        player.loadBook(book("one"), owner: "A", speed: 1.25)
+        XCTAssertEqual((player.state["loaded"] as? [String: Any])?["status"] as? String, "failed")
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        player.play(by: "app")
+        for _ in 0..<100 where !standard.hasLoadedMedia {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(standard.loadedPositions.last, 1200)
+    }
+
     func testRemotePlaybackOfBookLeavesPodcastAndQueueIntact() async throws {
-        defer { try? FileManager.default.removeItem(at: file) }
         player.setQueue([.init(item: episode("next"), position: 7)], known: [])
         player.setAudioEffects(voiceBoost: true, smartSpeed: true)
         player.setSpeed(1.8)
@@ -173,7 +282,7 @@ final class QueuePlayerTests: XCTestCase {
         remote.use(.play)
         standard.deferSeeks = true
         remote.use(.seek(to: 2100))
-        player.loadBook(book("abandoned"), at: 0, speed: 1)
+        player.loadBook(book("abandoned"), owner: "A", speed: 1)
         let current = try await openBook("current")
         standard.finishSeek(success: false)
         standard.callbacks.onFailed?(old, BookStreamError.network, Date())
@@ -222,7 +331,7 @@ final class QueuePlayerTests: XCTestCase {
         player.setQueue([.init(item: episode("next"), position: 7)], known: [])
         var heard: [QueuePlayer.BookChange] = []
         player.onBookChange = { heard.append($0) }
-        player.loadBook(book("one"), at: 0, speed: 1)
+        player.loadBook(book("one"), owner: "A", speed: 1)
         player.seek(to: 0)
         player.play(by: "app")
         for _ in 0..<100 where !standard.hasLoadedMedia {
@@ -242,6 +351,15 @@ final class QueuePlayerTests: XCTestCase {
         XCTAssertEqual(player.state["queued"] as? Int, 1)
     }
 
+    func testSeekingToTheEndWhilePlayingCannotFinishTheBook() async throws {
+        let generation = try await openBook("one")
+        player.lockScreen.use(.play)
+        player.lockScreen.use(.seek(to: 3662))
+        standard.callbacks.onEnded?(generation, Date())
+        XCTAssertEqual(try changes.read(owner: "A").compactMap { $0["finished"] as? Bool }, [false])
+        XCTAssertEqual(player.lockScreen.now?.rate, 0)
+    }
+
     func testPausedSeekToEndIsNotNaturalCompletion() async throws {
         var heard: [QueuePlayer.BookChange] = []
         player.onBookChange = { heard.append($0) }
@@ -254,7 +372,6 @@ final class QueuePlayerTests: XCTestCase {
     }
 
     func testFailedPausedLoadDiscardsPrefetchAndIgnoresLateEpisodeEnd() async throws {
-        defer { try? FileManager.default.removeItem(at: file) }
         player.setQueue([.init(item: episode("next"), position: 7)], known: [])
         player.load(episode("first"), at: 0, play: true)
         let generation = try XCTUnwrap(standard.loadedGenerations.last)
@@ -268,7 +385,7 @@ final class QueuePlayerTests: XCTestCase {
         XCTAssertNotNil(standard.prefetchedToken)
         let oldEnd = Date()
         for (id, expected) in [("unreachable", "unavailable"), ("unsupported", "unsupported")] {
-            player.loadBook(book(id), at: 0, speed: 1)
+            player.loadBook(book(id), owner: "A", speed: 1)
             standard.callbacks.onEnded?(generation, oldEnd)
             for _ in 0..<100 {
                 if (player.state["loaded"] as? [String: Any])?["status"] as? String == "failed" { break }

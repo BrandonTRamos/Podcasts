@@ -11,9 +11,11 @@ import type { DataApi } from './services'
 export function InProgressEpisodes({
   data,
   actions,
+  hasBooks,
 }: {
   data: Pick<DataApi, 'observeInProgress'>
   actions: EpisodeActions
+  hasBooks: boolean
 }) {
   const { listening } = actions
   const { list: started, statesStatus, ready } = useEpisodeList(data, data.observeInProgress, actions)
@@ -29,7 +31,9 @@ export function InProgressEpisodes({
     <>
       {statesStatus === 'failed' && <p role="alert">Couldn’t load what you’ve played.</p>}
       {shown.length === 0 ? (
-        <p className="in-progress-empty">Nothing in progress. Episodes you start and don’t finish show here.</p>
+        <p className="in-progress-empty">
+          {hasBooks ? 'No episodes in progress.' : 'Nothing in progress. Episodes you start and don’t finish show here.'}
+        </p>
       ) : (
         <ol className="episodes tray" aria-label="In progress">
           {shown.map(({ episode }) => (

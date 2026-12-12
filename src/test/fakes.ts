@@ -82,7 +82,7 @@ export function fakeAuth(account: { email: string; password: string }, { device 
       if (email !== account.email || password !== account.password) {
         return { ok: false, message: 'Incorrect email or password.' }
       }
-      const user = { email }
+      const user = { id: 'fake-' + email, email }
       localStorage.setItem(SESSION_KEY, JSON.stringify({ user }))
       return { ok: true, user }
     },
