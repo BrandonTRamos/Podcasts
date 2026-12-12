@@ -32,7 +32,7 @@ let commandsGiven = 0
 const READING_LATE_MS = 5_000
 
 /**
- * The chapters that native code has read from the loaded file, as the app is
+ * The chapters that native code reports for the loaded recording, as the app is
  * to have them. The same ones as `before` are kept as they were, as they come
  * with every report, about twice a second while playing.
  */
@@ -179,6 +179,7 @@ export function createIphonePlayer(
     // Native code has moved on to it or this page didn't load it, or it plays on as the one asked for wasn't loaded.
     const joining = loaded.book ? state.book?.id !== loaded.book.id : state.episode?.id !== loaded.episode.id
     const before = joining ? null : last
+    const previousChapters = !joining && (state.episode || state.book) ? state.embeddedChapters : NO_CHAPTERS
     const failed = status === 'failed'
     const failedBefore = !joining && (state.episode || state.book) && state.failed
     last = { command, playing, position }
@@ -197,7 +198,7 @@ export function createIphonePlayer(
       bookProblem: loaded.bookProblem,
       lastBookSeek: loaded.lastBookSeek,
       ...(loaded.book ? bookPreferences() : podcast),
-      embeddedChapters: embeddedChapters(chapters, joining || !state.episode ? NO_CHAPTERS : state.embeddedChapters),
+      embeddedChapters: embeddedChapters(chapters, previousChapters),
     })
     if (failed && !failedBefore) {
       const reason = loaded.book ? loaded.bookProblem : loaded.error

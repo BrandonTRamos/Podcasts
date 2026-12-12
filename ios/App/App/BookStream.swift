@@ -18,5 +18,6 @@ struct BookStream: Sendable {
     static let chunkSize: Int64 = 256 * 1024
     let format: String
     let length: Int64
+    var chapters: [FoundChapter] = []
     let read: @Sendable (Range<Int64>) async throws -> Data
 }

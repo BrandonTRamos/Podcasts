@@ -154,8 +154,9 @@ final class QueuePlayer {
         var pausedItself: Date?
         /// What stopped it last, for the log.
         var stoppedBy: StaticString = "listener"
-        /// The chapters held in its file, once read (`readChapters`). None until then, and none if it holds none.
+        /// Chapters reported to the app. Keep the book's raw fallback markers for duration corrections.
         var chapters: [EmbeddedChapter] = []
+        var embeddedBookMarkers: [FoundChapter] = []
         /// The file whose chapters were last asked for. Each is read once, but again if that failed.
         var chaptersFrom: URL?
     }
@@ -852,6 +853,8 @@ final class QueuePlayer {
         if bookId != nil {
             loaded?.place.cancelMove()
             loaded?.seekingBook = false
+            loaded?.chaptersFrom = nil
+            loaded?.embeddedBookMarkers = []
         }
         loaded?.place.lostFile()
         loaded?.isTold = false
@@ -966,7 +969,7 @@ final class QueuePlayer {
             durationChanged(generation: generation, duration: duration)
         }
         putInPlace(isPositionedAtStart: info.isPositionedAtStart)
-        if bookId == nil { readChapters() }
+        if bookId != nil { selectBookChapters() } else { readChapters() }
         changed()
     }
 
@@ -988,6 +991,18 @@ final class QueuePlayer {
             startIfAble()
         }
         changed(at: at)
+    }
+
+    /// The asset duration can arrive after ready, even while a fallback read is in flight.
+    private func selectBookChapters() {
+        guard let loaded, let book = loaded.recording.book, loaded.hasBeenReady else { return }
+        let duration = loaded.duration ?? book.duration
+        guard duration > 0 else { return }
+        let catalog = EmbeddedChapters.forBook(coordinator.activeSource?.book?.chapters ?? [], duration: duration)
+        self.loaded?.chapters = catalog.isEmpty
+            ? EmbeddedChapters.forBook(loaded.embeddedBookMarkers, duration: duration)
+            : catalog
+        if catalog.isEmpty { readChapters() }
     }
 
     /// Reads the chapters held in the loaded file, once it is ready, off the main queue: playback never waits for it.
@@ -1015,11 +1030,19 @@ final class QueuePlayer {
         guard loaded?.number == number, loaded?.chaptersFrom == url else { return }
         switch result {
         case .success(let found):
-            let chapters = EmbeddedChapters.reported(found)
+            let chapters: [EmbeddedChapter]
+            let previous = loaded?.chapters
+            if bookId != nil {
+                loaded?.embeddedBookMarkers = found
+                selectBookChapters()
+                chapters = loaded?.chapters ?? []
+            } else {
+                chapters = EmbeddedChapters.reported(found)
+                if !chapters.isEmpty { loaded?.chapters = chapters }
+            }
             // How many, and never their titles, which come from the publisher.
             record("chapters read", ["found": .whole(found.count), "chapters": .whole(chapters.count), "from": from])
-            guard !chapters.isEmpty, chapters != loaded?.chapters else { return }
-            loaded?.chapters = chapters
+            guard previous != loaded?.chapters else { return }
             // JavaScript is told as it is of any change: not in the background, where it asks on its return.
             tellOfChange()
         case .failure(let error):
@@ -1034,6 +1057,7 @@ final class QueuePlayer {
             return
         }
         loaded?.duration = duration
+        selectBookChapters()
         changed()
     }
 
