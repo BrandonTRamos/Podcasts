@@ -158,6 +158,23 @@ final class QueuePlayerTests: XCTestCase {
         XCTAssertEqual(try changes.read(owner: "A").compactMap { $0["position"] as? Double }, [1800, 700.25, 702, 0])
     }
 
+    func testLosingASeekReturnsToTheCachedFinishWithoutSavingItAsANewSeek() async throws {
+        let finish = StoredChanges.BookState(bookId: "one", position: 3662, finished: true,
+                                              at: Int(Date().timeIntervalSince1970 * 1000) + 60_000)
+        try changes.reconcile(owner: "A", states: [finish], answering: nil)
+        _ = try await openBook("one")
+        player.seek(to: 100)
+        let pending = try XCTUnwrap(try changes.read(owner: "A").last?["id"] as? String)
+        for state in try changes.reconcile(owner: "A", states: [finish], answering: pending) {
+            player.adoptBook(state, owner: "A")
+        }
+        XCTAssertEqual(standard.currentTime, 3662)
+        XCTAssertEqual((player.state["loaded"] as? [String: Any])?["bookFinished"] as? Bool, true)
+        player.stop()
+        XCTAssertEqual(try changes.read(owner: "A").count, 1)
+        XCTAssertEqual(try changes.read(owner: "A").first?["synced"] as? Bool, true)
+    }
+
     func testNaturalEndSurvivesReloadAndOnlyASuccessfulReplayClearsIt() async throws {
         let generation = try await openBook("one")
         player.play(by: "app")

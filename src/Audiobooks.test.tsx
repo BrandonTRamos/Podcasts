@@ -1,6 +1,6 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { download } from './test/nativePlayback'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
@@ -644,4 +644,140 @@ it('keeps exact whole-book percentages and fractional seeks without usable marke
   expect(screen.getByText('29% · 1:11 left in book')).toBeInTheDocument()
   fireEvent.change(seek, { target: { value: 33.75 } })
   expect(native.audio.loaded).toMatchObject({ position: 33.75, status: 'paused' })
+})
+
+it('recovers only matching editions on a clean installation and keeps the winning place offline', async () => {
+  const data = fakeDataApi()
+  await data.saveBookState({ bookId: book.id, position: 915.25, at: 200, finished: false })
+  await data.saveBookState({ bookId: 'other-source', position: 3000, at: 400, finished: false })
+  await data.saveBookState({ bookId: 'two', position: 3660, at: 300, finished: true })
+  const { native, user, device, relaunch } = await launch(data)
+  native.books.pages = [[book, { ...book, id: 'two', title: 'Leeward' }]]
+  await openLibrary(user)
+  await user.click(booksTab())
+  await user.click(await button('Connect Audiobookshelf'))
+  expect(await screen.findByRole('region', { name: 'Continue listening' })).toHaveTextContent('25% · 46 min left')
+  expect(await button(/Leeward/)).toHaveTextContent('Finished')
+  await act(async () => {
+    device.goOffline()
+    data.goOffline()
+  })
+  const next = await relaunch()
+  await user.click(await button('Resume'))
+  expect(next.audio.loaded).toMatchObject({ book: { id: book.id }, position: 915.25, status: 'waiting' })
+})
+
+it('replays an outage across an offline restart, one change at a time, without sending another owner’s place', async () => {
+  const { user, native, data, device, relaunch } = await openBook()
+  await user.click(await button('Close now playing'))
+  await act(async () => {
+    data.goOffline()
+    native.audio.scrubTo(1800)
+  })
+  await act(async () => {
+    device.goOffline()
+    native.audio.scrubTo(915.25)
+    native.changes.store({
+      kind: 'book', owner: 'another-listener', bookId: book.id, position: 1, finished: true,
+      at: Date.now() + 5000, episodeId: '', podcastId: '',
+    })
+  })
+  const next = await relaunch()
+  await screen.findByText('25% · 46 min left')
+  let release!: () => void
+  const first = new Promise<void>((resolve) => { release = resolve })
+  const save = data.saveBookState
+  const writes = vi.spyOn(data, 'saveBookState').mockImplementationOnce(async (change) => {
+    await first
+    return save(change)
+  })
+  await act(async () => {
+    data.goOnline()
+    device.goOnline()
+  })
+  expect(writes.mock.calls.map(([change]) => change.position)).toEqual([1800])
+  await act(async () => release())
+  await waitFor(() => expect(writes.mock.calls.map(([change]) => change.position)).toEqual([1800, 915.25]))
+  expect(await data.listBookStates()).toEqual([expect.objectContaining({ position: 915.25, finished: false })])
+  expect(next.changes.stored.filter((c) => c.kind === 'book' && !c.synced)).toEqual([
+    expect.objectContaining({ owner: 'another-listener' }),
+  ])
+  expect(data.stateWrites()).toEqual([])
+})
+
+it('adopts the newer remote finish even with the losing book paused, then syncs Replay from zero', async () => {
+  const { user, native, data } = await openBook()
+  await user.click(await button('Close now playing'))
+  await act(async () => {
+    data.goOffline()
+    native.audio.scrubTo(915)
+  })
+  await screen.findByText('25% · 46 min left')
+  data.goOnline()
+  const at = Date.now() + 100
+  await data.saveBookState({ bookId: book.id, position: book.duration, finished: true, at })
+  await setIphoneVisibility({ native }, 'hidden')
+  await setIphoneVisibility({ native }, 'visible')
+  await screen.findByText('Finished')
+  expect(screen.queryByText('Continue listening')).toBeNull()
+  expect(native.audio.loaded).toMatchObject({ position: book.duration, bookFinished: true })
+  await user.click(screen.getByRole('tab', { name: 'In Progress' }))
+  expect(screen.queryByRole('list', { name: 'Audiobooks in progress' })).toBeNull()
+  await user.click(booksTab())
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(at + 1000)
+  try {
+    await user.click(within(screen.getByRole('list', { name: 'Audiobooks' })).getByRole('button', { name: 'Replay' }))
+    expect(native.audio.loaded).toMatchObject({ position: 0, status: 'waiting' })
+    await waitFor(async () => expect(await data.listBookStates()).toEqual([
+      { bookId: book.id, position: 0, finished: false, at: at + 1000 },
+    ]))
+  } finally {
+    clock.mockRestore()
+  }
+})
+
+it('keeps a rewind when an older refresh returns late while still recovering other books', async () => {
+  const { user, native, data } = await openBook()
+  await user.click(await button('Close now playing'))
+  native.books.pages = [[book, { ...book, id: 'two', title: 'Leeward' }]]
+  let release!: () => void
+  const slow = new Promise<void>((resolve) => { release = resolve })
+  const at = Date.now()
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(at)
+  try {
+    vi.spyOn(data, 'listBookStates').mockImplementationOnce(async () => {
+      await slow
+      return [
+        { bookId: book.id, position: 3660, finished: true, at },
+        { bookId: 'two', position: 3660, finished: true, at },
+      ]
+    })
+    await user.click(await button('Refresh books'))
+    await act(async () => native.audio.scrubTo(915.25))
+    await screen.findByText('25% · 46 min left')
+    await act(async () => release())
+    expect(await button(/Leeward/)).toHaveTextContent('Finished')
+    expect(native.audio.loaded).toMatchObject({ position: 915.25, bookFinished: false })
+    expect(screen.getByRole('region', { name: 'Continue listening' })).toHaveTextContent('Windward')
+  } finally {
+    clock.mockRestore()
+  }
+})
+
+it('recovers on foreground after AWS alone was unreachable, without interrupting active audio', async () => {
+  const { user, native, data } = await openBook()
+  await user.click(await button('Close now playing'))
+  data.goOffline()
+  await user.click(await button('Refresh books'))
+  await setIphoneVisibility({ native }, 'hidden')
+  data.goOnline()
+  await data.saveBookState({ bookId: book.id, position: 915.25, at: 100, finished: false })
+  await setIphoneVisibility({ native }, 'visible')
+  await screen.findByText('25% · 46 min left')
+  expect(native.audio.loaded).toMatchObject({ position: 915.25, status: 'paused' })
+  await user.click(await button('Resume'))
+  await setIphoneVisibility({ native }, 'hidden')
+  await data.saveBookState({ bookId: book.id, position: 45, at: 200, finished: false })
+  await setIphoneVisibility({ native }, 'visible')
+  expect(native.audio.loaded).toMatchObject({ position: 915.25, status: 'waiting' })
 })

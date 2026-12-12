@@ -1,7 +1,7 @@
 import type { Command, NativeAudioState, NativeChapter, NativeLoaded } from './native/audio'
 import type { NativeBridge } from './native/bridge'
 import { overHttps, refusal } from './native/calls'
-import type { StoredChange, StoredChanges } from './native/changes'
+import type { StoredBook, StoredChange, StoredChanges } from './native/changes'
 import {
   isSkipSeconds,
   PLAY_ON_GRACE_MS,
@@ -13,6 +13,8 @@ import {
 } from './playerSettings'
 import {
   type Chapter,
+  type DataApi,
+  type Device,
   type LoadedState,
   NO_CHAPTERS,
   type PlayableEpisode,
@@ -80,6 +82,8 @@ export function createIphonePlayer(
   log: PlaybackLog,
   copiesKnown: Promise<void>,
   bookOwner: () => string | undefined,
+  data: DataApi,
+  device: Pick<Device, 'isOnline' | 'watchConnectivity'>,
 ): Player {
   let podcast = storedSettings()
   let bookSpeed = storedSpeed('bookSpeed')
@@ -266,11 +270,36 @@ export function createIphonePlayer(
     removeChanges(stored.changes.map(({ id }) => id).filter((id) => answered.has(id)))
     // In the order they were made. Sent after a later one to the same episode, even one to another field, a change
     // would lose to it. Native code never stores one as made before another that it has stored for that episode.
+    const pending = new Map<string, StoredBook>()
     for (const change of [...stored.changes].sort((a, b) => a.at - b.at)) {
       if (!given.has(change.id)) give(change, to)
+      if (change.kind === 'book' && !change.synced && !pending.has(change.bookId)) pending.set(change.bookId, change)
     }
+    for (const change of pending.values()) void sendBook(change, to)
     adopt()
     giveQueue()
+  }
+
+  // The journal itself is the queue. After each answer, read it again: Swift can have
+  // saved more changes while JavaScript was suspended. Failures wait for the next read.
+  const sending = new Set<string>()
+  async function sendBook(change: StoredBook, to: PlayerApp) {
+    const { owner, bookId, position, finished, at, id } = change
+    const current = () => owner === bookOwner() && app === to
+    if (sending.has(bookId) || !current() || !device.isOnline()) return
+    sending.add(bookId)
+    try {
+      const winner = await data.saveBookState({ bookId, position, finished, at }, current)
+      if (!current()) return
+      refreshing?.add(bookId)
+      await changes.reconcile({ owner, states: [winner], answering: id })
+      readingsOutdated++
+    } catch {
+      return
+    } finally {
+      sending.delete(bookId)
+    }
+    void takeChanges()
   }
 
   /** Gives the app a stored change. A kind that only a later version of the app knows, since replaced by this one, stays stored. */
@@ -451,17 +480,44 @@ export function createIphonePlayer(
       void takeChanges()
       if (document.visibilityState !== 'hidden') audio.getState().then(heard, () => {})
     }
+    const stopWatching = device.watchConnectivity(() => {
+      if (device.isOnline()) void takeChanges()
+    })
     const timer = setInterval(takeChanges, SAVE_INTERVAL_MS)
     document.addEventListener('visibilitychange', visibilityChanged)
     window.addEventListener('pagehide', takeChanges)
     return () => {
+      stopWatching()
       clearInterval(timer)
       document.removeEventListener('visibilitychange', visibilityChanged)
       window.removeEventListener('pagehide', takeChanges)
     }
   }
 
+  // Saves answered during a list can supersede an equal-time result for that book alone.
+  let refreshing: Set<string> | undefined
+  async function refreshBookStates() {
+    const to = app
+    const owner = bookOwner()
+    if (!to || !owner || !device.isOnline()) return
+    const superseded = (refreshing = new Set<string>())
+    try {
+      const all = await data.listBookStates()
+      if (refreshing !== superseded || to !== app || owner !== bookOwner()) return
+      const states = all.filter(({ bookId }) => !superseded.has(bookId))
+      if (!states.length) return
+      await changes.reconcile({ owner, states })
+      readingsOutdated++
+      void takeChanges()
+    } catch {
+      // Keep the journal's places until the next refresh.
+    } finally {
+      if (refreshing === superseded) refreshing = undefined
+    }
+  }
+
   return {
+    refreshBookStates,
     connect(newApp) {
       app = newApp
       given = new Set()
