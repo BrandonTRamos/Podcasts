@@ -34,7 +34,7 @@ actor Audiobookshelf {
     private let read: () throws -> String?
     private let write: (String) throws -> Void
     private let transport: () -> BookTransport
-    private let audioConfiguration: URLSessionConfiguration
+    private let audioSession: BookRangeSession.SessionFactory
     private var audio: BookRangeSession?
     private var http: BookTransport
     private var generation = UUID()
@@ -61,8 +61,8 @@ actor Audiobookshelf {
 
     init(folder: URL, read: @escaping () throws -> String?, write: @escaping (String) throws -> Void,
          transport: @escaping () -> BookTransport = BookTransport.ephemeral,
-         audioConfiguration: URLSessionConfiguration = .ephemeral) {
-        self.audioConfiguration = audioConfiguration
+         audioSession: @escaping BookRangeSession.SessionFactory = BookRangeSession.makeSession) {
+        self.audioSession = audioSession
         self.folder = folder
         self.read = read
         self.write = write
@@ -260,7 +260,7 @@ actor Audiobookshelf {
             copy.setValue("bytes=\(start)-\(range.upperBound - 1)", forHTTPHeaderField: "Range")
             copy.setValue("Bearer " + bearer, forHTTPHeaderField: "Authorization")
             do {
-                let audio = self.audio ?? BookRangeSession(configuration: audioConfiguration)
+                let audio = self.audio ?? BookRangeSession(makeSession: audioSession)
                 self.audio = audio
                 let bytes = try await audio.read(copy, range: start..<range.upperBound, length: length)
                 guard epoch == generation else { throw CancellationError() }

@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import XCTest
 
 /// Only the catalog and auth endpoints. Audio requests go through URLSession.
@@ -19,10 +20,8 @@ final class RecordingServer {
         try? FileManager.default.removeItem(at: folder)
     }
 
-    func connect() async throws -> (Audiobookshelf, String) {
+    func connect(interruptAfterPrefix: Bool = false) async throws -> (Audiobookshelf, String) {
         RecordingProtocol.install(host) { [weak self] in self?.respond($0) }
-        let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [RecordingProtocol.self]
         let app = Audiobookshelf(folder: folder, read: { nil }, write: { _ in }, transport: {
             BookTransport(send: { request in
                 let body: String
@@ -43,7 +42,11 @@ final class RecordingServer {
                 }
                 return (200, Data(body.utf8))
             }, cancel: {})
-        }, audioConfiguration: config)
+        }, audioSession: { config, delegate in
+            config.protocolClasses = [RecordingProtocol.self]
+            let receiver: URLSessionDataDelegate = interruptAfterPrefix ? InterruptedResponse(delegate) : delegate
+            return URLSession(configuration: config, delegate: receiver, delegateQueue: nil)
+        })
         let shelf = await app.connect(address: "https://" + host, username: "test", password: "test") { $0.first }
         return (app, try XCTUnwrap(shelf.books.first?.id))
     }
@@ -221,25 +224,67 @@ extension BookStreamTests {
     }
 }
 
+/// An immediate URLProtocol failure can discard a buffered byte before URLSession
+/// delivers it. Inject loss at the session boundary after the prefix has arrived.
+private final class InterruptedResponse: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let receiver: URLSessionDataDelegate
+
+    init(_ receiver: URLSessionDataDelegate) { self.receiver = receiver }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
+        receiver.urlSession?(session, dataTask: dataTask, didReceive: response, completionHandler: completionHandler)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        receiver.urlSession?(session, dataTask: dataTask, didReceive: data)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let cut = (task.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Test-Disconnect") == "yes"
+        receiver.urlSession?(session, task: task, didCompleteWithError: cut ? URLError(.networkConnectionLost) : error)
+    }
+}
+
 extension BookStreamTests {
+    func testLossBeforeAnyBytesRetriesTheOriginalOffset() async throws {
+        let server = RecordingServer()
+        let first = Atomic<Bool>(true)
+        server.respond = { call in
+            XCTAssertEqual(call.request.value(forHTTPHeaderField: "Range"), "bytes=5-7")
+            if first.exchange(false, ordering: .relaxed) {
+                call.client?.urlProtocol(call, didFailWithError: URLError(.networkConnectionLost))
+            } else {
+                call.reply(206, ["Content-Range": "bytes 5-7/1000000", "Content-Length": "3"], Data([5, 6, 7]))
+            }
+        }
+        let (app, id) = try await server.connect()
+        let stream = try await app.stream(id: id)
+        let bytes = try await stream.read(5..<8)
+        XCTAssertEqual(bytes, Data([5, 6, 7]))
+    }
+
     func testInterruptedTransferContinuesAtFirstMissingByteOrReportsNetworkFailure() async throws {
         for interruptedAgain in [false, true] {
             let server = RecordingServer()
             let requests = expectation(description: "Original and one continuation")
             requests.expectedFulfillmentCount = 2
             requests.assertForOverFulfill = true
+            let first = Atomic<Bool>(true)
             server.respond = { call in
                 requests.fulfill()
-                if call.request.value(forHTTPHeaderField: "Range") == "bytes=5-7" {
-                    call.reply(206, ["Content-Range": "bytes 5-7/1000000", "Content-Length": "3"],
-                               Data([5]), interrupted: true)
+                if first.exchange(false, ordering: .relaxed) {
+                    XCTAssertEqual(call.request.value(forHTTPHeaderField: "Range"), "bytes=5-7")
+                    call.reply(206, ["Content-Range": "bytes 5-7/1000000", "Content-Length": "3",
+                                     "X-Test-Disconnect": "yes"], Data([5]))
                 } else {
                     XCTAssertEqual(call.request.value(forHTTPHeaderField: "Range"), "bytes=6-7")
-                    call.reply(206, ["Content-Range": "bytes 6-7/1000000", "Content-Length": "2"],
-                               Data([6, 7]), interrupted: interruptedAgain)
+                    call.reply(206, ["Content-Range": "bytes 6-7/1000000", "Content-Length": "2",
+                                     "X-Test-Disconnect": interruptedAgain ? "yes" : "no"],
+                               interruptedAgain ? Data([6]) : Data([6, 7]))
                 }
             }
-            let (app, id) = try await server.connect()
+            let (app, id) = try await server.connect(interruptAfterPrefix: true)
             let stream = try await app.stream(id: id)
             do {
                 let bytes = try await stream.read(5..<8)

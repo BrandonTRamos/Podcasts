@@ -45,6 +45,7 @@ private final class ToneProbe {
     let frequency = Atomic<Int>(0)
     private var rate = 0.0
 
+    @MainActor
     func attach(to item: AVPlayerItem) async throws {
         let tracks = try await item.asset.loadTracks(withMediaType: .audio)
         let parameters = AVMutableAudioMixInputParameters(track: try XCTUnwrap(tracks.first))
@@ -199,15 +200,20 @@ extension BookPlaybackTests {
                                 (.network, "network"), (.decoding, "decoding")] {
             let server = RecordingServer()
             server.length = 32768
+            let rejected = problem == .range ? expectation(description: "Whole-file transfer cancelled") : nil
+            rejected?.assertForOverFulfill = false
             server.renew = { (401, Data("PRIVATE".utf8)) }
             server.respond = { call in
                 switch problem {
                 case .reconnect: call.reply(401, [:], Data())
                 case .range:
-                    // The server offers the entire body but never sends it.
+                    // Give URLSession enough to identify the response, then withhold the rest.
+                    // A reader that waits for the whole file cannot report this failure.
+                    call.onStop = { rejected?.fulfill() }
                     let whole = HTTPURLResponse(url: call.request.url!, statusCode: 200, httpVersion: nil,
-                                                headerFields: ["Content-Length": "32768"])!
+                                                headerFields: ["Content-Type": "audio/mp4", "Content-Length": "32768"])!
                     call.client?.urlProtocol(call, didReceive: whole, cacheStoragePolicy: .notAllowed)
+                    call.client?.urlProtocol(call, didLoad: Data(repeating: 0, count: 4096))
                 case .network: call.reply(503, [:], Data("PRIVATE".utf8))
                 default:
                     let bounds = (call.request.value(forHTTPHeaderField: "Range") ?? "").dropFirst(6)
@@ -231,7 +237,7 @@ extension BookPlaybackTests {
                 failed.fulfill()
             }
             engine.load(source: PlaybackEngineSource(book: try await app.stream(id: id)), at: 42, generation: 9)
-            await fulfillment(of: [failed], timeout: 10)
+            await fulfillment(of: [failed, rejected].compactMap { $0 }, timeout: 10)
             engine.play(atRate: 1)
             XCTAssertFalse(engine.isRateNonZero)
             XCTAssertEqual(engine.currentTime, 42)

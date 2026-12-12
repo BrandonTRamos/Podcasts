@@ -8,12 +8,19 @@ final class BookRangeSession {
     private let delegate = RangeDelegate()
     private let session: URLSession
 
-    init(configuration: URLSessionConfiguration) {
+    typealias SessionFactory = (URLSessionConfiguration, URLSessionDataDelegate) -> URLSession
+
+    static func makeSession(_ configuration: URLSessionConfiguration, _ delegate: URLSessionDataDelegate) -> URLSession {
+        URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+    }
+
+    init(makeSession: SessionFactory) {
+        let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
         configuration.httpCookieStorage = nil
         configuration.urlCredentialStorage = nil
         configuration.timeoutIntervalForRequest = 15
-        session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+        session = makeSession(configuration, delegate)
     }
 
     deinit { cancel() }
@@ -68,6 +75,7 @@ private final class RangeDelegate: NSObject, URLSessionDataDelegate, @unchecked 
 
     private func reject(_ task: URLSessionTask, _ error: Error) {
         let read = lock.withLock { reads.removeValue(forKey: task.taskIdentifier) }
+        task.cancel()
         read?.continuation.resume(throwing: error)
     }
 
@@ -107,7 +115,6 @@ private final class RangeDelegate: NSObject, URLSessionDataDelegate, @unchecked 
         guard let read else { return }
         guard data.count <= read.range.count - read.data.count else {
             reject(dataTask, BookStreamError.range)
-            dataTask.cancel()
             return
         }
         read.data.append(data)
