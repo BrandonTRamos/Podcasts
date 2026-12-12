@@ -63,6 +63,10 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
         if player.bookId != nil { player.stop() }
     }
 
+    @MainActor static func adoptBook(_ state: StoredChanges.BookState, owner: String) {
+        player.adoptBook(state, owner: owner)
+    }
+
     @objc func loadBook(_ call: CAPPluginCall) {
         guard let owner = call.getString("owner"), !owner.isEmpty,
               let value = call.getObject("book"), let speed = call.getDouble("speed"),

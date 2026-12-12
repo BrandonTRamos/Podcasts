@@ -2,11 +2,14 @@
  * The listening changes that native code has made and stored on the phone
  * (`ChangesPlugin.swift`). It stores each as it happens, whether or not
  * JavaScript is running, where it outlasts the app and a restart of the phone.
- * One stays stored until JavaScript removes it.
+ * A pending change stays until JavaScript acknowledges it. A synced book
+ * place stays available for offline playback without being sent again.
  */
 export interface NativeChanges {
   /** Episode changes and this owner's book changes, oldest first. Rejects when storage is unavailable. */
   read(options: { owner?: string }): Promise<StoredChanges>
+  /** Cache remote places atomically, leaving every pending change except the one answered intact. */
+  reconcile(options: { owner: string; states: BookState[]; answering?: string }): Promise<void>
   /** Removes these changes, by their IDs, and no others. Any already gone are passed over. */
   remove(options: { ids: string[] }): Promise<void>
   /** Removes every change, or only those to this podcast's episodes. */
@@ -28,11 +31,14 @@ export type StoredChange = StoredPosition | EpisodeFinished | EpisodeTaken | Sto
 /** Empty episode fields keep this kind readable by earlier builds. Only the named owner receives it. */
 export interface StoredBook extends AnyStoredChange {
   kind: 'book'
+  synced?: boolean
   owner: string
   bookId: string
   position: number
   finished: boolean
 }
+
+export type BookState = Pick<StoredBook, 'bookId' | 'position' | 'finished' | 'at'>
 
 interface AnyStoredChange {
   /** Unlike any other change's, whichever run of the app stored it. */

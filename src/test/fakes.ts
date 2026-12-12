@@ -1,5 +1,6 @@
 import {
   type AuthService,
+  type BookState,
   type DataApi,
   type Device,
   type DeviceStorage,
@@ -154,6 +155,7 @@ export function fakeDataApi() {
   /** The episode searches asked for and not yet answered, while they are held. */
   let heldEpisodeSearches: (() => void)[] | null = null
   const states = new Map<string, SavedEpisodeState>()
+  const books = new Map<string, BookState>()
   /** When the change each state holds was made, by episode. */
   const changeTimes = new Map<string, string>()
   /** Every listening-state change the backend received, in order. */
@@ -473,6 +475,18 @@ export function fakeDataApi() {
       observeEpisodeStates(podcastId, observer) {
         episodeStateObservations.push(podcastId)
         return listen(connection, listenersFor(stateListeners, podcastId), observer, () => statesOf(podcastId))
+      },
+      async listBookStates() {
+        reach(connection)
+        return Array.from(books.values())
+      },
+      async saveBookState({ bookId, position, finished, at }) {
+        reach(connection)
+        const held = books.get(bookId)
+        if (held && held.at > at) return held
+        const saved = { bookId, position, finished, at }
+        books.set(bookId, saved)
+        return saved
       },
       async saveEpisodeState(episodeId, podcastId, change, changedAt) {
         reach(connection)

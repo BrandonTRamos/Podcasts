@@ -1,4 +1,4 @@
-import type { NativeChanges, StoredChange } from '../native/changes'
+import type { BookState, NativeChanges, StoredChange } from '../native/changes'
 
 export type NewChange = StoredChange extends infer Change ? (Change extends StoredChange ? Omit<Change, 'id'> : never) : never
 
@@ -6,6 +6,7 @@ export type NewChange = StoredChange extends infer Change ? (Change extends Stor
 export class FakeNativeChanges {
   /** What is stored, oldest first. */
   stored: StoredChange[] = []
+  adopted?: (owner: string, state: BookState) => void
   /** Removing changes fails, as with no room to write to. */
   refuseRemoving = false
   /** What is stored can't be read, as before the phone is first unlocked. */
@@ -43,6 +44,22 @@ export class FakeNativeChanges {
         }).then(async (read) => {
           if (this.#heldReads) await new Promise<void>((resolve) => this.#heldReads!.push(resolve))
           return read
+        }),
+      reconcile: ({ owner, states, answering }) =>
+        answer(() => {
+          if (this.refuseReading || this.refuseRemoving) throw new Error('Not saved')
+          for (const state of states) {
+            const same = (c: StoredChange) => c.kind === 'book' && c.owner === owner && c.bookId === state.bookId
+            if (answering && !this.stored.some((c) => same(c) && c.id === answering)) continue
+            this.stored = this.stored.filter((c) => c.id !== answering)
+            const previous = this.stored.findLast(same)
+            if (previous?.kind === 'book' && (!previous.synced || previous.at > state.at)) continue
+            if (!answering && previous?.kind === 'book' && previous.at === state.at &&
+              previous.position === state.position && previous.finished === state.finished) continue
+            this.stored = this.stored.filter((c) => !same(c))
+            this.store({ kind: 'book', owner, episodeId: '', podcastId: '', ...state, synced: true })
+            this.adopted?.(owner, state)
+          }
         }),
       remove: ({ ids }) =>
         answer(() => {

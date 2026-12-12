@@ -5,6 +5,7 @@ import { listAll, type GraphQLErrors } from '../amplify/data/pages'
 import { isInProgress } from './episodes'
 import type { Schema } from '../amplify/data/resource'
 import {
+  type BookState,
   type Category,
   type Episode,
   type EpisodeSearch,
@@ -346,6 +347,54 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
         return observeList(source, observer, toSavedEpisodeState, true)
       },
 
+      listBookStates() {
+        return listAll(
+          (nextToken) => client.models.BookState.list({ limit: 1000, nextToken }),
+          toBookState,
+          throwIfErrors,
+        )
+      },
+
+      async saveBookState({ bookId: id, position, finished, at }, stillSignedIn = () => true) {
+        // Amplify obtains credentials per call. Do not carry a conflict retry across a sign-out.
+        const checkSession = () => {
+          if (!stillSignedIn()) throw new Error('Listening session ended')
+        }
+        const input = { id, position, finished, changedAt: new Date(at).toISOString() }
+        const update = async () => {
+          checkSession()
+          try {
+            const result = (await client.graphql({
+              query: UPDATE_BOOK_STATE,
+              variables: {
+                input,
+                condition: { or: [{ changedAt: { attributeExists: false } }, { changedAt: { le: input.changedAt } }] },
+              },
+            })) as { data: { updateBookState: BookRecord } }
+            return result.data.updateBookState
+          } catch (error) {
+            if (failedCondition((error as { errors?: GraphQLErrors } | null)?.errors)) return null
+            throw error
+          }
+        }
+        const saved = await update()
+        if (saved) return toBookState(saved)
+        checkSession()
+        const created = await client.models.BookState.create(input)
+        if (created.data) return toBookState(created.data)
+        if (!failedCondition(created.errors)) throw new Error('No book saved')
+        // Another device may have created it between the first update and our create.
+        const retried = await update()
+        if (retried) return toBookState(retried)
+        checkSession()
+        const winner = await client.models.BookState.get({ id })
+        // An eventually consistent read may not have caught up yet. Leave the change pending then.
+        if (winner.errors?.length || !winner.data?.changedAt || Date.parse(winner.data.changedAt) <= at) {
+          throw new Error('Winning book state unavailable')
+        }
+        return toBookState(winner.data)
+      },
+
       async saveEpisodeState(episodeId, podcastId, change, changedAt): Promise<SavedEpisodeState> {
         // Most saves are to an episode already started, so try updating first. An
         // update fails its condition when the record is not there yet, or holds a
@@ -501,6 +550,25 @@ const SESSION_ENDED = [
   'UserNotConfirmedException',
   'RefreshTokenReuseException',
 ]
+
+const UPDATE_BOOK_STATE = /* GraphQL */ `
+  mutation UpdateBookState($input: UpdateBookStateInput!, $condition: ModelBookStateConditionInput) {
+    updateBookState(input: $input, condition: $condition) {
+      id
+      position
+      finished
+      changedAt
+      createdAt
+      updatedAt
+    }
+  }
+`
+
+type BookRecord = Pick<Schema['BookState']['type'], 'id' | 'position' | 'finished' | 'changedAt'>
+
+function toBookState({ id, position, finished, changedAt }: BookRecord): BookState {
+  return { bookId: id, position, finished, at: changedAt ? Date.parse(changedAt) : 0 }
+}
 
 const UPDATE_EPISODE_STATE = /* GraphQL */ `
   mutation UpdateEpisodeState($input: UpdateEpisodeStateInput!, $condition: ModelEpisodeStateConditionInput) {

@@ -583,6 +583,16 @@ final class QueuePlayer {
         changed()
     }
 
+    /// Called on the main queue immediately after the journal accepted this place.
+    /// Never interrupt listening or replace an outstanding deliberate seek.
+    func adoptBook(_ state: StoredChanges.BookState, owner: String) {
+        guard case .book(let book, let listener) = loaded?.recording, book.id == state.bookId, listener == owner,
+              loaded?.isWanted == false, loaded?.seekingBook == false,
+              position != state.position || loaded?.isAtEnd != state.finished else { return }
+        loaded?.isAtEnd = state.finished
+        adopt(state.position)
+    }
+
     /// Moves to a place saved on another device, unless it is playing. That is no change made here.
     func adopt(_ seconds: Double) {
         guard loaded?.isWanted == false, seconds.isFinite else { return }

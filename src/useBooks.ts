@@ -47,6 +47,15 @@ export function useBooks(service: NativeBooks, online: boolean, player: Player) 
         if (generation.current === request) setBusy(false)
       })
   }, [service])
+  useEffect(() => {
+    if (!catalog?.library || !online) return
+    player.refreshBookStates()
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') player.refreshBookStates()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [catalog, online, player])
   const refresh = async () => {
     if (!busy && catalog?.library) await run('refresh')
   }

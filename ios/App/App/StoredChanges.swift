@@ -1,6 +1,6 @@
 import Foundation
 
-/// The listening changes made here that the backend doesn't have yet, as `src/native/changes.ts` describes them.
+/// Pending listening changes and one cached synced place per book, as `src/native/changes.ts` describes them.
 /// Each is on the phone's storage before `add` returns, if it can be, so it outlasts the app and a restart.
 ///
 /// The file has a change to a line, in the order they happened. A new one is added to its end. Any to be taken out
@@ -27,6 +27,8 @@ final class StoredChanges {
         var owner: String?
         var bookId: String?
         var finished: Bool?
+        /// An acknowledged place is still needed at load time, including offline.
+        var synced: Bool?
 
         var recording: Recording {
             if kind == Self.book, let owner, let bookId { return .book(owner: owner, id: bookId) }
@@ -110,6 +112,55 @@ final class StoredChanges {
         return (position, finished)
     }
 
+    struct BookState: Decodable {
+        let bookId: String
+        let position: Double
+        let finished: Bool
+        let at: Int
+    }
+
+    /// Replace just the answered change and cache the winner in the same atomic rewrite.
+    /// A newer change may have arrived while the page was suspended. It stays in charge
+    /// until the backend has answered it too, even if both have the same timestamp.
+    @discardableResult
+    func reconcile(owner: String, states: [BookState], answering id: String?) throws -> [BookState] {
+        var applied: [BookState] = []
+        try orReport("book places not saved") {
+            try readFile()
+            var next = entries
+            if let id {
+                guard states.count == 1, let index = next.firstIndex(where: {
+                    $0.change.id == id && $0.change.recording == .book(owner: owner, id: states[0].bookId)
+                }) else { return }
+                next.remove(at: index)
+            }
+            for state in states {
+                let key = Recording.book(owner: owner, id: state.bookId)
+                if let previous = next.last(where: { $0.change.recording == key })?.change {
+                    guard previous.synced == true, previous.at <= state.at else { continue }
+                    if id == nil, previous.at == state.at, previous.position == state.position,
+                       previous.finished == state.finished {
+                        continue
+                    }
+                    next.removeAll { $0.change.recording == key }
+                }
+                applied.append(state)
+                let change = Change(id: UUID().uuidString, at: state.at, kind: Change.book, episodeId: "",
+                                    podcastId: "", position: state.position, owner: owner, bookId: state.bookId,
+                                    finished: state.finished, synced: true)
+                next.append(Entry(change: change, line: try JSONEncoder().encode(change), isWritten: false))
+            }
+            guard id != nil || !applied.isEmpty else { return }
+            let original = entries
+            entries = next
+            do { try writeAfresh() } catch {
+                entries = original
+                throw error
+            }
+        }
+        return applied
+    }
+
     /// Episode changes and only this owner's book changes, oldest first.
     func read(owner: String? = nil) throws -> [[String: Any]] {
         try orReport("listening changes not read") { try readFile() }
@@ -183,7 +234,10 @@ final class StoredChanges {
         let change = entry.change
         if let last = entries.last, change.replaces(last.change) { entries.removeLast() }
         entries.append(entry)
-        latest[change.recording] = max(change.at, latest[change.recording] ?? change.at)
+        // Only this device's own changes constrain the order of subsequent saves.
+        if change.synced != true {
+            latest[change.recording] = max(change.at, latest[change.recording] ?? change.at)
+        }
     }
 
     private func keep(_ isKept: (Change) -> Bool) throws {

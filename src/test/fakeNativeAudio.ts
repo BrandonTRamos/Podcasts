@@ -43,6 +43,11 @@ export class FakeNativeAudio {
 
   constructor(changes: FakeNativeChanges) {
     this.#changes = changes
+    changes.adopted = (owner, state) => {
+      if (owner !== this.#owner || this.loaded?.book?.id !== state.bookId || this.loaded.status !== 'paused') return
+      this.#storedPlace = state.position
+      this.#report({ position: state.position, bookFinished: state.finished })
+    }
   }
 
   /** The native audio as one page sees it, until that page is no longer open. */

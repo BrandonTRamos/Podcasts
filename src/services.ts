@@ -9,7 +9,7 @@
  * in-memory fakes for the rest.
  */
 
-import type { StoredBook } from './native/changes'
+import type { BookState, StoredBook } from './native/changes'
 import type { Book, BookPlaybackProblem, NativeBooks } from './native/books'
 import type { DirectoryPodcast } from '../amplify/directory/directory'
 import type { DirectoryGenre } from '../amplify/directory/genres'
@@ -114,6 +114,9 @@ export interface Episode {
    */
   hasTranscript?: boolean
 }
+
+/** Absolute recorded seconds and the device's change time in milliseconds. */
+export type { BookState }
 
 /** The listener's place in an episode and whether they have heard it. Synced across devices. */
 export interface EpisodeState {
@@ -256,6 +259,10 @@ export interface Observer<T> {
 }
 
 export interface DataApi {
+  /** The accepted place, or the newer place already saved for this book. */
+  saveBookState(change: BookState, stillSignedIn?: () => boolean): Promise<BookState>
+  listBookStates(): Promise<BookState[]>
+
   /** The library, kept current as podcasts are added. Returns a function that stops observing. */
   observePodcasts(observer: Observer<Podcast[]>): () => void
   /** The listener's categories, in no particular order, kept current as they change. */
@@ -518,6 +525,8 @@ export interface PlayerApp {
  * next launch. There is one for the app's whole lifetime.
  */
 export interface Player {
+  /** Reconcile the connected shelf with the last places saved on other devices. */
+  refreshBookStates(): void
   /** Open a recording paused, keeping the current position and play intent if it is already loaded. */
   openBook(book: Book, options: { play?: boolean; place?: StoredBook }): void
   /**
