@@ -105,6 +105,18 @@ final class TokenItemTests: XCTestCase {
         XCTAssertEqual(try item.read(isUnlocked: true), "the second")
     }
 
+    func testBooksUseASeparateDeviceOnlyAfterFirstUnlockItem() throws {
+        let books = TokenItem(keychain: item.keychain, service: .audiobookshelf)
+        try books.write("synthetic")
+        XCTAssertEqual(stored?[kSecAttrService as String] as? String, "com.brandontramos.tincan.audiobookshelf")
+        XCTAssertEqual(stored?[kSecAttrAccessible as String] as? String,
+                       kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String)
+        XCTAssertEqual(stored?[kSecAttrSynchronizable as String] as? Bool, false)
+        XCTAssertEqual(try books.read(isUnlocked: false), "synthetic")
+        try books.write("")
+        XCTAssertEqual(try books.read(isUnlocked: true), "")
+    }
+
     func testEachWriteKeepsItOnThisPhoneAndReadableOnceItHasBeenUnlocked() throws {
         let accessible = kSecAttrAccessible as String
         let wanted = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String

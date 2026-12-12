@@ -1,4 +1,6 @@
 import { type ChangeEvent, type FormEvent, Fragment, type RefObject, useEffect, useMemo, useRef, useState } from 'react'
+import { Audiobooks } from './Audiobooks'
+import type { Books } from './useBooks'
 import { Dialog, DialogActions } from './Dialog'
 import { Artwork } from './ScreenHeader'
 import { CategoryDialog } from './CategoryDialog'
@@ -19,11 +21,12 @@ import { failureMessage, type SubscribeFailure, useSubscribe } from './subscribi
 /** What the library's sections are open: each category's ID, `OTHER_SECTION` for Other and `FAVORITES_SECTION` for Favorites. */
 export type OpenSections = ReadonlySet<string>
 
-/** What the library shows below its title: the podcasts, or the episodes started but not finished. */
-export type LibraryView = 'podcasts' | 'inProgress'
+/** What the library shows below its title: podcasts, audiobooks or unfinished episodes. */
+export type LibraryView = 'podcasts' | 'audiobooks' | 'inProgress'
 
 const views: { view: LibraryView; label: string }[] = [
   { view: 'podcasts', label: 'Podcasts' },
+  { view: 'audiobooks', label: 'Audiobooks' },
   { view: 'inProgress', label: 'In Progress' },
 ]
 
@@ -37,6 +40,7 @@ export const FAVORITES_SECTION = 'favorites'
 const rowKey = (section: string, podcastId: string) => (section === FAVORITES_SECTION ? `${FAVORITES_SECTION}:${podcastId}` : podcastId)
 
 export function LibraryScreen({
+  shelf,
   view,
   onSelectView,
   podcasts,
@@ -50,6 +54,7 @@ export function LibraryScreen({
   opmlImport,
   onImportOpml,
 }: {
+  shelf: Books
   view: LibraryView
   onSelectView: (view: LibraryView) => void
   podcasts: LoadState<Podcast>
@@ -125,22 +130,26 @@ export function LibraryScreen({
         <header>
           <div className="library-title">
             <h1>Library</h1>
-            {count > 0 && <p className="library-count">{count === 1 ? '1 podcast' : `${count} podcasts`}</p>}
+            {view === 'podcasts' && count > 0 && <p className="library-count">{count === 1 ? '1 podcast' : `${count} podcasts`}</p>}
           </div>
-          <button type="button" className="icon-button" onClick={() => setAdding(true)} aria-label="Add podcast">
-            <PlusIcon size={22} />
-          </button>
-          <MoreActions>
-            <button type="button" onClick={() => setEditing({ action: 'create' })} disabled={categories.status !== 'loaded'}>
-              New category
-            </button>
-            <button type="button" onClick={() => opmlFile.current?.click()} disabled={importing}>
-              Import OPML file
-            </button>
-            <button type="button" onClick={() => void onSignOut().then((done) => setSignOutFailed(!done))}>
-              Sign out
-            </button>
-          </MoreActions>
+          {view === 'podcasts' && (
+            <>
+              <button type="button" className="icon-button" onClick={() => setAdding(true)} aria-label="Add podcast">
+                <PlusIcon size={22} />
+              </button>
+              <MoreActions>
+                <button type="button" onClick={() => setEditing({ action: 'create' })} disabled={categories.status !== 'loaded'}>
+                  New category
+                </button>
+                <button type="button" onClick={() => opmlFile.current?.click()} disabled={importing}>
+                  Import OPML file
+                </button>
+                <button type="button" onClick={() => void onSignOut().then((done) => setSignOutFailed(!done))}>
+                  Sign out
+                </button>
+              </MoreActions>
+            </>
+          )}
         </header>
         <ViewTabs label="Library view" views={views} value={view} onSelect={onSelectView} />
       </div>
@@ -184,9 +193,11 @@ export function LibraryScreen({
           />
         </AnimatedOverlay>
       )}
-      <OpmlImport state={opmlImport} onImport={onImportOpml} input={opmlFile} busy={importing} />
+      {view === 'podcasts' && <OpmlImport state={opmlImport} onImport={onImportOpml} input={opmlFile} busy={importing} />}
       <DirectionalView value={view} order={LIBRARY_VIEW_ORDER}>
-        {view === 'inProgress' ? (
+        {view === 'audiobooks' ? (
+          <Audiobooks shelf={shelf} />
+        ) : view === 'inProgress' ? (
           <InProgressEpisodes data={data} actions={episodeActions} />
         ) : (
           <>

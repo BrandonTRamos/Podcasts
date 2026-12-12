@@ -79,6 +79,7 @@ export function App({ services }: { services: Services }) {
 
   return (
     <SignedInApp
+      books={services.books}
       data={data}
       player={player}
       device={device}

@@ -1,4 +1,5 @@
 import type { NativeBridge } from '../native/bridge'
+import { FakeNativeBooks } from './fakeNativeBooks'
 import { FakeNativeAudio } from './fakeNativeAudio'
 import { FakeNativeChanges } from './fakeNativeChanges'
 import { FakeNativeDownloads } from './fakeNativeDownloads'
@@ -17,6 +18,7 @@ export class FakeNativeBridge {
   readonly log: FakeNativeLog
   readonly tokens: FakeNativeTokens
   readonly audio: FakeNativeAudio
+  readonly books: FakeNativeBooks
   #endPage = () => {}
 
   constructor(
@@ -24,11 +26,13 @@ export class FakeNativeBridge {
     log = new FakeNativeLog(),
     downloads = new FakeNativeDownloads(),
     tokens = new FakeNativeTokens(),
+    books = new FakeNativeBooks(),
   ) {
     this.changes = changes
     this.downloads = downloads
     this.log = log
     this.tokens = tokens
+    this.books = books
     this.audio = new FakeNativeAudio(changes)
   }
 
@@ -47,6 +51,7 @@ export class FakeNativeBridge {
       this.log.forgetListeners()
     }
     return {
+      books: this.books.forPage(page),
       audio: this.audio.forPage(page),
       changes: this.changes.forPage(page),
       downloads: this.downloads.forPage(page),
@@ -74,6 +79,6 @@ export class FakeNativeBridge {
    */
   endApp(): FakeNativeBridge {
     this.#endPage()
-    return new FakeNativeBridge(this.changes, this.log, this.downloads, this.tokens)
+    return new FakeNativeBridge(this.changes, this.log, this.downloads, this.tokens, this.books)
   }
 }
