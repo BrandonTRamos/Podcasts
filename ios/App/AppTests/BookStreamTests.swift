@@ -1,0 +1,377 @@
+import Foundation
+import Synchronization
+import XCTest
+
+/// Only the catalog and auth endpoints. Audio requests go through URLSession.
+final class RecordingServer {
+    let folder = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let host = UUID().uuidString.lowercased() + ".example"
+    var format = "m4b"
+    var length = 1_000_000
+    var protected = false
+    var count = 1
+    var trackPath = "/api/items/book/file/42"
+
+    var renew: () async throws -> (Int, Data) = { XCTFail("Unexpected renewal"); return (401, Data()) }
+    var respond: (RecordingProtocol) -> Void = { _ in XCTFail("Unexpected range") }
+
+    deinit {
+        RecordingProtocol.remove(host)
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    func connect(interruptAfterPrefix: Bool = false) async throws -> (Audiobookshelf, String) {
+        RecordingProtocol.install(host) { [weak self] in self?.respond($0) }
+        let app = Audiobookshelf(folder: folder, read: { nil }, write: { _ in }, transport: {
+            BookTransport(send: { request in
+                let body: String
+                switch request.url?.path {
+                case "/auth/refresh": return try await self.renew()
+                case "/login": body = #"{"user":{"accessToken":"PRIVATE","refreshToken":"PRIVATE-r"}}"#
+                case "/api/libraries": body = #"{"libraries":[{"id":"a","name":"A","mediaType":"book"}]}"#
+                case "/api/libraries/a/items": body = #"{"total":1,"results":[{"libraryId":"a","id":"book"}]}"#
+                case "/api/items/batch/get":
+                    let codec = self.format == "mp3" ? "mp3" : "aac"
+                    let file = #"{"metadata":{"ext":".\#(self.format)","size":\#(self.length)},"codec":"\#(codec)","isProtected":\#(self.protected)}"#
+                    let files = Array(repeating: file, count: self.count).joined(separator: ",")
+                    body = #"""
+                    {"libraryItems":[{"id":"book","libraryId":"a","mediaType":"book","media":{"metadata":{"title":"Tone"},
+                      "tracks":[{"contentUrl":"\#(self.trackPath)"}],"audioFiles":[\#(files)]}}]}
+                    """#
+                default: XCTFail("Unexpected API or listening session"); throw URLError(.badURL)
+                }
+                return (200, Data(body.utf8))
+            }, cancel: {})
+        }, audioSession: { config, delegate in
+            config.protocolClasses = [RecordingProtocol.self]
+            let receiver: URLSessionDataDelegate = interruptAfterPrefix ? InterruptedResponse(delegate) : delegate
+            return URLSession(configuration: config, delegate: receiver, delegateQueue: nil)
+        })
+        let shelf = await app.connect(address: "https://" + host, username: "test", password: "test") { $0.first }
+        return (app, try XCTUnwrap(shelf.books.first?.id))
+    }
+}
+
+final class BookStreamTests: XCTestCase {
+    func testOnlySelectedUnprotectedSingleFileResolvesToADirectTrack() async throws {
+        let server = RecordingServer()
+        let (app, id) = try await server.connect()
+        let track = try await app.stream(id: id)
+        XCTAssertEqual(track.length, 1_000_000)
+        XCTAssertEqual(track.format, "M4B")
+
+        for problem in ["protected", "multiple", "foreign", "different item"] {
+            let invalid = RecordingServer()
+            switch problem {
+            case "protected": invalid.protected = true
+            case "multiple": invalid.count = 2
+            case "foreign": invalid.trackPath = "https://elsewhere.example/api/items/book/file/42"
+            default: invalid.trackPath = "/api/items/other/file/42"
+            }
+            let (books, key) = try await invalid.connect()
+            do {
+                _ = try await books.stream(id: key)
+                XCTFail("Opened \(problem)")
+            } catch { XCTAssertEqual(error as? BookStreamError, .unsupported) }
+        }
+    }
+}
+
+final class RecordingProtocol: URLProtocol {
+    private static let lock = NSLock()
+    private static var handlers: [String: (RecordingProtocol) -> Void] = [:]
+
+    static func install(_ host: String, handler: @escaping (RecordingProtocol) -> Void) {
+        lock.withLock { handlers[host] = handler }
+    }
+
+    static func remove(_ host: String) {
+        lock.withLock { handlers[host] = nil }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let handler = Self.lock.withLock { Self.handlers[request.url?.host ?? ""] }
+        guard let handler else {
+            XCTFail("Sent audio to a different origin")
+            return
+        }
+        XCTAssertEqual(request.url?.scheme, "https")
+        XCTAssertEqual(request.url?.path, "/api/items/book/file/42")
+        XCTAssertNil(request.url?.query)
+        XCTAssertEqual(request.httpMethod, "GET")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Accept-Encoding"), "identity")
+        handler(self)
+    }
+
+    var onStop: (() -> Void)?
+    override func stopLoading() { onStop?() }
+
+    func reply(_ status: Int, _ fields: [String: String], _ bytes: Data, interrupted: Bool = false) {
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: fields)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: bytes)
+        if interrupted {
+            client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+        } else {
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+}
+
+extension BookStreamTests {
+    func testReadsOnlyTheRequestedBytesWithAuthorization() async throws {
+        let server = RecordingServer()
+        server.respond = { call in
+            XCTAssertEqual(call.request.value(forHTTPHeaderField: "Authorization"), "Bearer PRIVATE")
+            XCTAssertEqual(call.request.value(forHTTPHeaderField: "Range"), "bytes=999997-999999")
+            call.reply(206, ["Content-Range": "bytes 999997-999999/1000000", "Content-Length": "3"], Data([1, 2, 3]))
+        }
+        let (app, id) = try await server.connect()
+        let stream = try await app.stream(id: id)
+        let bytes = try await stream.read(999997..<1000000)
+        XCTAssertEqual(bytes, Data([1, 2, 3]))
+    }
+}
+
+extension BookStreamTests {
+    func testRejectsWrongStatusOffsetsSizeEncodingAndBodyCount() async throws {
+        let correct = "bytes 5-7/1000000"
+        for (status, header, size, encoding, count) in [
+            (200, correct, 3, "identity", 3), (307, correct, 3, "identity", 3),
+            (206, "bytes 4-6/1000000", 3, "identity", 3), (206, "bytes 5-8/1000000", 3, "identity", 3),
+            (206, "bytes 5-7/1000001", 3, "identity", 3), (206, "bytes 5-7/*", 3, "identity", 3),
+            (206, correct, 2, "identity", 3), (206, correct, 3, "gzip", 3),
+            (206, correct, 3, "identity", 4), (206, correct, 3, "identity", 2)
+        ] {
+            let server = RecordingServer()
+            server.respond = { call in
+                call.reply(status, ["Content-Range": header, "Content-Length": String(size), "Content-Encoding": encoding],
+                           Data(repeating: 9, count: count))
+            }
+            let (app, id) = try await server.connect()
+            let stream = try await app.stream(id: id)
+            do {
+                _ = try await stream.read(5..<8)
+                XCTFail("Accepted inconsistent response")
+            } catch { XCTAssertEqual(error as? BookStreamError, .range) }
+        }
+    }
+}
+
+extension BookStreamTests {
+    func testConcurrentExpirySharesOneRenewalAndRetriesEachOffsetOnce() async throws {
+        let server = RecordingServer()
+        let renewal = expectation(description: "Refresh once")
+        renewal.assertForOverFulfill = true
+        let (expired, received) = AsyncStream<Void>.makeStream()
+        server.renew = {
+            renewal.fulfill()
+            for await _ in expired.prefix(2) {}
+            return (200, Data(#"{"user":{"accessToken":"NEW","refreshToken":"ROTATED"}}"#.utf8))
+        }
+        let rejected = expectation(description: "Two expired ranges")
+        rejected.expectedFulfillmentCount = 2
+        server.respond = { call in
+            if call.request.value(forHTTPHeaderField: "Authorization") == "Bearer PRIVATE" {
+                rejected.fulfill()
+                received.yield(())
+                call.reply(401, [:], Data())
+                return
+            }
+            XCTAssertEqual(call.request.value(forHTTPHeaderField: "Authorization"), "Bearer NEW")
+            let first = call.request.value(forHTTPHeaderField: "Range") == "bytes=5-7"
+            call.reply(206, ["Content-Range": first ? "bytes 5-7/1000000" : "bytes 90-92/1000000",
+                             "Content-Length": "3"], Data(repeating: first ? 5 : 90, count: 3))
+        }
+        let (app, id) = try await server.connect()
+        let stream = try await app.stream(id: id)
+        async let first = stream.read(5..<8)
+        async let second = stream.read(90..<93)
+        await fulfillment(of: [renewal, rejected], timeout: 2)
+        received.finish()
+        let result = try await [first, second]
+        XCTAssertEqual(result, [Data([5, 5, 5]), Data([90, 90, 90])])
+    }
+}
+
+extension BookStreamTests {
+    func testRejectedRefreshOrSecondRejectionRequiresReconnectWithoutLooping() async throws {
+        for status in [401, 200] {
+            let server = RecordingServer()
+            let renewal = expectation(description: "One renewal")
+            renewal.assertForOverFulfill = true
+            server.renew = {
+                renewal.fulfill()
+                return (status, Data(#"{"user":{"accessToken":"NEW","refreshToken":"ROTATED"}}"#.utf8))
+            }
+            let reads = expectation(description: "At most one replay")
+            reads.expectedFulfillmentCount = status == 401 ? 1 : 2
+            reads.assertForOverFulfill = true
+            server.respond = { call in
+                reads.fulfill()
+                call.reply(401, [:], Data("PRIVATE".utf8))
+            }
+            let (app, id) = try await server.connect()
+            let stream = try await app.stream(id: id)
+            do {
+                _ = try await stream.read(5..<8)
+                XCTFail("Delivered unauthorized audio")
+            } catch { XCTAssertEqual(error as? BookStreamError, .reconnect) }
+            await fulfillment(of: [renewal, reads], timeout: 2)
+        }
+    }
+}
+
+/// An immediate URLProtocol failure can discard a buffered byte before URLSession
+/// delivers it. Inject loss at the session boundary after the prefix has arrived.
+private final class InterruptedResponse: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let receiver: URLSessionDataDelegate
+
+    init(_ receiver: URLSessionDataDelegate) { self.receiver = receiver }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
+        receiver.urlSession?(session, dataTask: dataTask, didReceive: response, completionHandler: completionHandler)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        receiver.urlSession?(session, dataTask: dataTask, didReceive: data)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let cut = (task.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Test-Disconnect") == "yes"
+        receiver.urlSession?(session, task: task, didCompleteWithError: cut ? URLError(.networkConnectionLost) : error)
+    }
+}
+
+extension BookStreamTests {
+    func testLossBeforeAnyBytesRetriesTheOriginalOffset() async throws {
+        let server = RecordingServer()
+        let first = Atomic<Bool>(true)
+        server.respond = { call in
+            XCTAssertEqual(call.request.value(forHTTPHeaderField: "Range"), "bytes=5-7")
+            if first.exchange(false, ordering: .relaxed) {
+                call.client?.urlProtocol(call, didFailWithError: URLError(.networkConnectionLost))
+            } else {
+                call.reply(206, ["Content-Range": "bytes 5-7/1000000", "Content-Length": "3"], Data([5, 6, 7]))
+            }
+        }
+        let (app, id) = try await server.connect()
+        let stream = try await app.stream(id: id)
+        let bytes = try await stream.read(5..<8)
+        XCTAssertEqual(bytes, Data([5, 6, 7]))
+    }
+
+    func testInterruptedTransferContinuesAtFirstMissingByteOrReportsNetworkFailure() async throws {
+        for interruptedAgain in [false, true] {
+            let server = RecordingServer()
+            let requests = expectation(description: "Original and one continuation")
+            requests.expectedFulfillmentCount = 2
+            requests.assertForOverFulfill = true
+            let first = Atomic<Bool>(true)
+            server.respond = { call in
+                requests.fulfill()
+                if first.exchange(false, ordering: .relaxed) {
+                    XCTAssertEqual(call.request.value(forHTTPHeaderField: "Range"), "bytes=5-7")
+                    call.reply(206, ["Content-Range": "bytes 5-7/1000000", "Content-Length": "3",
+                                     "X-Test-Disconnect": "yes"], Data([5]))
+                } else {
+                    XCTAssertEqual(call.request.value(forHTTPHeaderField: "Range"), "bytes=6-7")
+                    call.reply(206, ["Content-Range": "bytes 6-7/1000000", "Content-Length": "2",
+                                     "X-Test-Disconnect": interruptedAgain ? "yes" : "no"],
+                               interruptedAgain ? Data([6]) : Data([6, 7]))
+                }
+            }
+            let (app, id) = try await server.connect(interruptAfterPrefix: true)
+            let stream = try await app.stream(id: id)
+            do {
+                let bytes = try await stream.read(5..<8)
+                XCTAssertFalse(interruptedAgain)
+                XCTAssertEqual(bytes, Data([5, 6, 7]))
+            } catch {
+                XCTAssertTrue(interruptedAgain)
+                XCTAssertEqual(error as? BookStreamError, .network)
+            }
+            await fulfillment(of: [requests], timeout: 1)
+        }
+    }
+}
+
+extension BookStreamTests {
+    func testCancellingReadOrDisconnectStopsHTTPAndDiscardsPendingData() async throws {
+        for disconnect in [false, true] {
+            let server = RecordingServer()
+            let started = expectation(description: "Range requested")
+            let stopped = expectation(description: "HTTP cancelled")
+            server.respond = { call in
+                call.onStop = { stopped.fulfill() }
+                started.fulfill()
+            }
+            let (app, id) = try await server.connect()
+            let stream = try await app.stream(id: id)
+            let pending = Task { try await stream.read(100..<200) }
+            await fulfillment(of: [started], timeout: 2)
+            if disconnect { try await app.disconnect() } else { pending.cancel() }
+            await fulfillment(of: [stopped], timeout: 1)
+            pending.cancel()
+            do {
+                _ = try await pending.value
+                XCTFail("Delivered obsolete bytes")
+            } catch { XCTAssertTrue(error is CancellationError) }
+        }
+    }
+}
+
+extension BookStreamTests {
+    func testNativeBookSourceKeepsServerPrivateAndAlwaysUsesStandardPlayer() async throws {
+        let server = RecordingServer()
+        let (app, id) = try await server.connect()
+        let source = PlaybackEngineSource(book: try await app.stream(id: id))
+        XCTAssertFalse(source.url.absoluteString.contains(server.host))
+        XCTAssertFalse(source.url.absoluteString.contains("PRIVATE"))
+        XCTAssertNil(source.url.query)
+        XCTAssertFalse(source.isCopy)
+        let decision = DualEngineRoutingPolicy.decide(effects: .init(smartSpeed: true), source: source,
+                                                       availability: .supported, fallbackLockedForLoad: false)
+        XCTAssertEqual(decision.engine, .standard)
+    }
+}
+
+extension BookStreamTests {
+    func testLateExpiredResponseCannotRestartFailedRenewal() async throws {
+        let server = RecordingServer()
+        let renewal = expectation(description: "One terminal renewal")
+        renewal.assertForOverFulfill = true
+        server.renew = {
+            renewal.fulfill()
+            return (401, Data())
+        }
+        let (late, release) = AsyncStream<RecordingProtocol>.makeStream()
+        let pending = expectation(description: "Concurrent range in flight")
+        server.respond = { call in
+            if call.request.value(forHTTPHeaderField: "Range") == "bytes=10-19" {
+                release.yield(call)
+                pending.fulfill()
+            } else {
+                call.reply(401, [:], Data())
+            }
+        }
+        let (app, id) = try await server.connect()
+        let stream = try await app.stream(id: id)
+        let second = Task { try await stream.read(10..<20) }
+        await fulfillment(of: [pending], timeout: 2)
+        do {
+            _ = try await stream.read(0..<10)
+            XCTFail("Unrenewed read succeeded")
+        } catch { XCTAssertEqual(error as? BookStreamError, .reconnect) }
+        release.finish()
+        for await call in late { call.reply(401, [:], Data()) }
+        do {
+            _ = try await second.value
+            XCTFail("Late read succeeded")
+        } catch { XCTAssertEqual(error as? BookStreamError, .reconnect) }
+        await fulfillment(of: [renewal], timeout: 2)
+    }
+}

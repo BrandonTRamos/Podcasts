@@ -5,7 +5,7 @@ import Foundation
 /// and `MTAudioProcessingTap` attachment for standalone Voice Boost when Smart Speed is off (or after
 /// automatic fallback from the sample-buffer engine).
 ///
-/// Attaches no `AVAudioMix` or processing tap whenever Voice Boost is off. Compiled in the iOS `App` target;
+/// Attaches no `AVAudioMix` or processing tap whenever Voice Boost is off. Compiled for iOS and macOS tests;
 /// owns all `AVQueuePlayer` / `AVPlayerItem` KVO and notification observers so `QueuePlayer` stays decoupled
 /// from Apple's player classes.
 @MainActor
@@ -26,7 +26,11 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
     var callbacks = PlaybackEngineCallbacks()
 
     /// Made again if iOS restarts media services.
-    private var player = AVQueuePlayer()
+    private var player: AVQueuePlayer
+    private var bookLoader: BookResourceLoader?
+    private var bookFailed = false
+    private var lastBookPosition = 0.0
+    private var pendingBookSeek: UUID?
     private let observers = Observers()
 
     private var currentItem: AVPlayerItem?
@@ -49,7 +53,8 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
     private var audioMixRequestedForGeneration: Int?
     private let audioEffects = AudioEffectsState()
 
-    init() {
+    init(player: AVQueuePlayer? = nil) {
+        self.player = player ?? AVQueuePlayer()
         observePlayer()
         observeRate()
         observeFiles()
@@ -58,6 +63,7 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
     // MARK: - PlaybackEngine queries
 
     var currentTime: Double {
+        if bookFailed || pendingBookSeek != nil { return lastBookPosition }
         guard let file = currentItem, player.currentItem === file else { return .nan }
         return player.currentTime().seconds
     }
@@ -81,7 +87,7 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
     }
 
     var isReady: Bool {
-        currentItem?.status == .readyToPlay
+        !bookFailed && currentItem?.status == .readyToPlay
     }
 
     var hasLoadedMedia: Bool {
@@ -89,7 +95,7 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
     }
 
     var hasFailedLoad: Bool {
-        currentItem?.status == .failed
+        bookFailed || currentItem?.status == .failed
     }
 
     var isRateNonZero: Bool {
@@ -108,7 +114,23 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
 
     func load(source: PlaybackEngineSource, at position: Double, generation: Int) {
         unload()
-        let file = makeFile(source.url)
+        let file: AVPlayerItem
+        if let book = source.book {
+            let loader = BookResourceLoader(book)
+            bookLoader = loader
+            lastBookPosition = position
+            loader.onFailure = { [weak self, weak loader] problem in
+                guard let self, let loader, self.bookLoader === loader else { return }
+                self.failed(problem, at: Date())
+            }
+            let asset = AVURLAsset(url: source.url)
+            asset.resourceLoader.setDelegate(loader, queue: .main)
+            file = AVPlayerItem(asset: asset)
+            file.audioTimePitchAlgorithm = .timeDomain
+            file.preferredForwardBufferDuration = 5
+        } else {
+            file = makeFile(source.url)
+        }
         invalidateAudioMix()
         currentSource = source
         currentGeneration = generation
@@ -119,6 +141,7 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
     }
 
     func play(atRate baseSpeed: Float) {
+        guard !bookFailed else { return }
         self.baseSpeed = baseSpeed
         audioEffects.requestReset()
         isTold = true
@@ -137,7 +160,7 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
 
     func seek(to seconds: Double, completion: @escaping @MainActor (Bool) -> Void) {
         audioEffects.requestReset()
-        guard let file = currentItem, file.status == .readyToPlay else {
+        guard !bookFailed, let file = currentItem, file.status == .readyToPlay else {
             if isTold {
                 isTold = false
                 player.pause()
@@ -145,8 +168,20 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
             completion(false)
             return
         }
-        file.seek(to: CMTime(seconds: seconds, preferredTimescale: 1000)) { finished in
+        let seek = bookLoader == nil ? nil : UUID()
+        if let seek {
+            pendingBookSeek = seek
+            file.cancelPendingSeeks()
+        }
+        file.seek(to: CMTime(seconds: seconds, preferredTimescale: 1000)) { [weak self] finished in
             DispatchQueue.main.async {
+                if let seek {
+                    guard let self, self.pendingBookSeek == seek, !self.bookFailed else {
+                        return completion(false)
+                    }
+                    self.pendingBookSeek = nil
+                    if finished { self.lastBookPosition = seconds }
+                }
                 completion(finished)
             }
         }
@@ -174,6 +209,7 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
     }
 
     func prepareForReplacement() {
+        bookLoader?.cancel()
         if let file = currentItem {
             retire(file, generation: currentGeneration)
         }
@@ -183,6 +219,10 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
     }
 
     func unload() {
+        bookLoader?.cancel()
+        bookLoader = nil
+        bookFailed = false
+        pendingBookSeek = nil
         if let file = currentItem {
             retire(file, generation: currentGeneration)
         }
@@ -352,7 +392,7 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
         observers.observe(AVPlayerItem.failedToPlayToEndTimeNotification) { [weak self] notification, at in
             guard let self, let file = notification.object as? AVPlayerItem, file === self.currentItem else { return }
             let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
-            self.callbacks.onFailed?(self.currentGeneration, error, at)
+            self.failed(error, at: at)
         }
         observers.observe(AVPlayerItem.playbackStalledNotification) { [weak self] notification, at in
             guard let self, let file = notification.object as? AVPlayerItem, file === self.currentItem else { return }
@@ -361,6 +401,7 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
         observers.observe(AVPlayerItem.newErrorLogEntryNotification) { [weak self] notification, at in
             guard let self, let file = notification.object as? AVPlayerItem, file === self.currentItem else { return }
             let generation = self.currentGeneration
+            guard #available(macOS 27, *) else { return }
             file.fetchErrorLog { [weak self] log in
                 guard let entry = log?.events.last else { return }
                 // Its comment and address are never looked at. This may not be the entry that this was told of.
@@ -423,12 +464,12 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
         guard file === currentItem else { return }
         switch file.status {
         case .readyToPlay:
-            guard !hasReportedReady else { return }
+            guard !bookFailed, !hasReportedReady else { return }
             hasReportedReady = true
             attachAudioMixIfNeeded(to: file)
             callbacks.onReady?(currentGeneration, makeReadyInfo(for: file), at)
         case .failed:
-            callbacks.onFailed?(currentGeneration, file.error, at)
+            failed(file.error, at: at)
         default:
             break
         }
@@ -441,8 +482,23 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
         callbacks.onDurationChanged?(currentGeneration, seconds)
     }
 
+    private func failed(_ error: Error?, at: Date) {
+        guard let bookLoader else {
+            callbacks.onFailed?(currentGeneration, error, at)
+            return
+        }
+        guard !bookFailed else { return }
+        bookFailed = true
+        pause()
+        bookLoader.cancel()
+        let problem = error as? BookStreamError ?? .decoding
+        callbacks.onLog?("book playback failed", at, ["why": .word(problem.logWord)])
+        callbacks.onFailed?(currentGeneration, problem, at)
+    }
+
     private func periodicTick() {
         guard isTold, player.timeControlStatus == .playing else { return }
+        if bookLoader != nil, pendingBookSeek == nil, currentTime.isFinite { lastBookPosition = currentTime }
         callbacks.onPeriodicPosition?(currentGeneration, currentTime)
     }
 

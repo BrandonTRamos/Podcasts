@@ -15,6 +15,11 @@ struct CatalogBook: Codable {
 struct BookCatalog: Codable {
     var books: [CatalogBook] = []
     var problem: BookProblem?
+    struct Track: Codable {
+        let file: String
+        let length: Int64
+    }
+    var tracks: [String: Track]? = [:]
     var items: [String: String] = [:]
 
     /// The library list is minified even without minified=1. Read each page's files in one
@@ -51,6 +56,13 @@ struct BookCatalog: Codable {
                 guard catalog.items[book.id] == nil else { throw BookProblem.unreachable }
                 catalog.items[book.id] = row.id
                 catalog.books.append(book)
+                if book.supported, let tracks = item.media.tracks, tracks.count == 1,
+                   let path = tracks.first?.contentUrl,
+                   let file = path.split(separator: "/").last.map(String.init), validID(file),
+                   path == "/api/items/\(row.id)/file/\(file)",
+                   let size = item.media.audioFiles?.first(where: { $0.exclude != true })?.metadata?.size, size > 0 {
+                    catalog.tracks?[book.id] = Track(file: file, length: size)
+                }
             }
             if catalog.books.count == result.total { return catalog }
             guard catalog.books.count < result.total else { throw BookProblem.unreachable }
@@ -70,13 +82,18 @@ private struct ExpandedBook: Decodable {
             let abridged: Bool?
         }
         struct File: Decodable {
-            struct Info: Decodable { let ext: String? }
+            struct Info: Decodable {
+                let ext: String?
+                let size: Int64?
+            }
             let metadata: Info?
             let codec: String?
             let exclude, isProtected: Bool?
         }
         let metadata: Metadata
         let duration: Double?
+        struct Track: Decodable { let contentUrl: String? }
+        let tracks: [Track]?
         let audioFiles: [File]?
     }
     let id, libraryId, mediaType: String
