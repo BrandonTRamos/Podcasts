@@ -39,7 +39,7 @@ enum DualEngineRoutingPolicy {
         availability: CustomEngineAvailability,
         fallbackLockedForLoad: Bool
     ) -> Decision {
-        guard effects.smartSpeed, !fallbackLockedForLoad else {
+        guard source.book == nil, effects.smartSpeed, !fallbackLockedForLoad else {
             return Decision(engine: .standard, fallbackReason: nil)
         }
         switch availability {

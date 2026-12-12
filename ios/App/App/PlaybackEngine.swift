@@ -45,10 +45,27 @@ enum PlaybackEngineTransportStatus: Equatable, Sendable {
     case playing
 }
 
-/// A single episode source loaded into a playback engine (either a remote stream URL or a local stored copy).
+/// Books expose only a per-load resource-loader URL to AVFoundation.
 struct PlaybackEngineSource: Equatable, Sendable {
     let url: URL
     let isCopy: Bool
+    let book: BookStream?
+
+    init(url: URL, isCopy: Bool) {
+        self.url = url
+        self.isCopy = isCopy
+        book = nil
+    }
+
+    init(book: BookStream) {
+        url = URL(string: "tincan-book://audio/\(UUID().uuidString).\(book.format.lowercased())")!
+        isCopy = false
+        self.book = book
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.url == rhs.url && lhs.isCopy == rhs.isCopy
+    }
 
     /// Sanitized source word for the playback log.
     var fromWord: StaticString { isCopy ? "stored" : "stream" }

@@ -34,10 +34,13 @@ actor Audiobookshelf {
     private let read: () throws -> String?
     private let write: (String) throws -> Void
     private let transport: () -> BookTransport
+    private let audioConfiguration: URLSessionConfiguration
+    private var audio: BookRangeSession?
     private var http: BookTransport
     private var generation = UUID()
     private var connection: Connection?
     private var access: String?
+    private var needsReconnect = false
     private var renewal: Task<String, Error>?
     private var catalog = BookCatalog()
     private var shelf: BookShelf {
@@ -57,7 +60,9 @@ actor Audiobookshelf {
     }
 
     init(folder: URL, read: @escaping () throws -> String?, write: @escaping (String) throws -> Void,
-         transport: @escaping () -> BookTransport = BookTransport.ephemeral) {
+         transport: @escaping () -> BookTransport = BookTransport.ephemeral,
+         audioConfiguration: URLSessionConfiguration = .ephemeral) {
+        self.audioConfiguration = audioConfiguration
         self.folder = folder
         self.read = read
         self.write = write
@@ -96,8 +101,11 @@ actor Audiobookshelf {
         renewal?.cancel()
         renewal = nil
         http.cancel()
+        audio?.cancel()
+        audio = nil
         http = transport()
         access = nil
+        needsReconnect = false
     }
 
     func disconnect() throws {
@@ -148,8 +156,9 @@ actor Audiobookshelf {
         }
     }
 
-    /// Concurrent artwork requests may discover the same expiry.
+    /// Concurrent artwork and audio requests may discover the same expiry.
     private func token(replacing rejected: String? = nil) async throws -> String {
+        guard !needsReconnect else { throw BookProblem.expired }
         if let access, access != rejected { return access }
         if let renewal { return try await renewal.value }
         guard var saved = connection, let origin = BookOrigin(saved.address) else { throw BookProblem.expired }
@@ -162,10 +171,16 @@ actor Audiobookshelf {
             request.setValue(saved.refreshToken, forHTTPHeaderField: "x-refresh-token")
             let (code, bytes) = try await http.send(request)
             guard epoch == generation else { throw CancellationError() }
-            if code == 401 || code == 403 { throw BookProblem.expired }
+            if code == 401 || code == 403 {
+                needsReconnect = true
+                throw BookProblem.expired
+            }
             guard code == 200 else { throw BookProblem.unreachable }
-            let user = try JSONDecoder().decode(Login.self, from: bytes).user
-            guard !user.accessToken.isEmpty, !user.refreshToken.isEmpty else { throw BookProblem.expired }
+            guard let user = try? JSONDecoder().decode(Login.self, from: bytes).user,
+                  !user.accessToken.isEmpty, !user.refreshToken.isEmpty else {
+                needsReconnect = true
+                throw BookProblem.expired
+            }
             saved.refreshToken = user.refreshToken
             try save(saved)
             access = user.accessToken
@@ -212,6 +227,57 @@ actor Audiobookshelf {
             try? persist(catalog, for: connection)
         }
         return shelf
+    }
+
+    func stream(id: String) throws -> BookStream {
+        guard let connection, let origin = BookOrigin(connection.address) else { throw BookStreamError.reconnect }
+        guard let item = catalog.items[id], let book = catalog.books.first(where: { $0.id == id }),
+              book.supported, let track = catalog.tracks?[id] else { throw BookStreamError.unsupported }
+        let request = try origin.request("/api/items/\(item)/file/\(track.file)")
+        let epoch = generation
+        return BookStream(format: book.format, length: track.length) { range in
+            do { return try await self.readAudio(request, epoch: epoch, range: range, length: track.length) }
+            catch BookProblem.expired { throw BookStreamError.reconnect }
+            catch is CancellationError { throw CancellationError() }
+            catch let failure as BookStreamError { throw failure }
+            catch { throw BookStreamError.network }
+        }
+    }
+
+    private func readAudio(_ request: URLRequest, epoch: UUID, range: Range<Int64>, length: Int64) async throws -> Data {
+        guard epoch == generation else { throw CancellationError() }
+        guard !range.isEmpty, range.lowerBound >= 0, range.upperBound <= length,
+              range.upperBound - range.lowerBound <= BookStream.chunkSize else { throw BookStreamError.range }
+        var bearer = try await token()
+        var copy = request
+        copy.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        var renewed = false
+        var prefix: Data?
+        while true {
+            guard epoch == generation else { throw CancellationError() }
+            try Task.checkCancellation()
+            let start = range.lowerBound + Int64(prefix?.count ?? 0)
+            copy.setValue("bytes=\(start)-\(range.upperBound - 1)", forHTTPHeaderField: "Range")
+            copy.setValue("Bearer " + bearer, forHTTPHeaderField: "Authorization")
+            do {
+                let audio = self.audio ?? BookRangeSession(configuration: audioConfiguration)
+                self.audio = audio
+                let bytes = try await audio.read(copy, range: start..<range.upperBound, length: length)
+                guard epoch == generation else { throw CancellationError() }
+                try Task.checkCancellation()
+                return prefix.map { $0 + bytes } ?? bytes
+            } catch is ExpiredBookToken {
+                guard !renewed else { throw BookStreamError.reconnect }
+                guard epoch == generation else { throw CancellationError() }
+                try Task.checkCancellation()
+                renewed = true
+                bearer = try await token(replacing: bearer)
+            } catch let interruption as InterruptedBookRead {
+                guard prefix == nil, interruption.prefix.count < range.count else { throw BookStreamError.network }
+                prefix = interruption.prefix
+                try await Task.sleep(for: .milliseconds(250))
+            }
+        }
     }
 
     func cover(id: String) async -> Data? {
