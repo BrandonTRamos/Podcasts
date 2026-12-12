@@ -37,7 +37,9 @@ export class FakeNativeAudio {
   readonly #changes: FakeNativeChanges
   /** The place as last stored, or as loaded or adopted. */
   #storedPlace = 0
+  #owner = ''
   #finishedOrTaken = 0
+  #bookChanges = 0
 
   constructor(changes: FakeNativeChanges) {
     this.#changes = changes
@@ -68,14 +70,22 @@ export class FakeNativeAudio {
       return this.#state()
     }
     return {
-      loadBook: ({ command: id, book, speed }) =>
+      loadBook: ({ command: id, book, owner, speed }) =>
         command('loadBook', id, () => {
           this.#storePlace()
           this.localCopy = null
           this.speed = speed
           this.voiceBoost = false
           this.smartSpeed = false
-          this.loaded = { book, position: 0, status: 'paused' }
+          this.#owner = owner
+          const saved = this.#changes.stored.findLast(
+            (change) => change.kind === 'book' && change.owner === owner && change.bookId === book.id,
+          )
+          this.#storedPlace = saved?.kind === 'book' ? saved.position : 0
+          this.loaded = {
+            book, position: this.#storedPlace, status: 'paused',
+            bookFinished: saved?.kind === 'book' && saved.finished,
+          }
         }),
       load: ({ command: id, episode, position, play, localCopy }) =>
         command('load', id, () => {
@@ -93,7 +103,7 @@ export class FakeNativeAudio {
         command(
           'seek',
           id,
-          () => this.#change(this.loaded?.book ? { position, lastBookSeek: position } : { position }),
+          () => this.#seek(position),
           ...target(item),
         ),
       adopt: ({ command: id, episodeId, position }) =>
@@ -194,7 +204,10 @@ export class FakeNativeAudio {
    */
   useControl(control: 'play' | 'pause' | 'skipBack' | 'skipForward' | 'next') {
     if (!this.loaded) throw new Error('The controls are off with nothing loaded')
-    if (control === 'play') return this.#report({ status: 'waiting' })
+    if (control === 'play') {
+      if (this.loaded.bookFinished) this.#play(null)
+      return this.#report({ status: 'waiting' })
+    }
     if (control === 'pause') return this.#report({ status: 'paused' })
     if (control === 'next') {
       if (this.loaded.book) return
@@ -207,14 +220,28 @@ export class FakeNativeAudio {
 
   /** The lock screen's scrubber is moved here. */
   scrubTo(position: number) {
-    this.#report({ position: Math.min(Math.max(position, 0), this.loaded?.duration ?? Infinity) })
+    this.#seek(Math.min(Math.max(position, 0), this.loaded?.duration ?? this.loaded?.book?.duration ?? Infinity))
+    this.#report({})
+  }
+
+  #seek(position: number) {
+    if (!this.loaded?.book) return this.#change({ position })
+    const end = this.loaded.duration ?? this.loaded.book.duration
+    this.#change({
+      position, lastBookSeek: position, bookFinished: false,
+      status: end > 0 && position >= end ? 'paused' : this.loaded.status,
+    })
+    this.#storePlace(true)
   }
 
   /** The episode plays to its end, and native code starts the next one queued, if any. */
   playToEnd() {
     if (!this.loaded) throw new Error('Nothing loaded')
-    if (this.loaded.book)
-      return this.#report({ status: 'paused', position: this.loaded.duration ?? this.loaded.book.duration })
+    if (this.loaded.book) {
+      this.#change({ status: 'paused', position: this.loaded.duration ?? this.loaded.book.duration, bookFinished: true })
+      this.#storePlace(true)
+      return this.#report({})
+    }
     const { id: episodeId, podcastId } = this.loaded.episode
     const position = this.loaded.duration ?? 0
     this.#storedPlace = position
@@ -322,7 +349,10 @@ export class FakeNativeAudio {
       this.#refuseAudio = false
       return this.#change({ status: 'paused' })
     }
-    if (this.loaded.position === this.loaded.duration) this.loaded.position = 0
+    if (this.loaded.bookFinished) {
+      this.#change({ position: 0, lastBookSeek: 0, bookFinished: false })
+      this.#storePlace(true)
+    } else if (this.loaded.episode && this.loaded.position === this.loaded.duration) this.loaded.position = 0
     this.#change({ status: 'waiting', bookProblem: undefined })
   }
 
@@ -346,15 +376,23 @@ export class FakeNativeAudio {
   }
 
   /** Stores the place, if it has moved. Nothing is stored for a failed episode. */
-  #storePlace() {
-    if (!this.loaded?.episode || this.loaded.status === 'failed' || this.loaded.position === this.#storedPlace) return
-    const { episode, position } = this.loaded
+  #storePlace(force = false) {
+    if (!this.loaded || this.loaded.status === 'failed' || (!force && this.loaded.position === this.#storedPlace)) return
+    const { position } = this.loaded
     this.#storedPlace = position
+    if (this.loaded.book) {
+      this.#bookChanges++
+      this.#changes.store({
+        kind: 'book', at: Date.now(), owner: this.#owner, bookId: this.loaded.book.id,
+        episodeId: '', podcastId: '', position, finished: !!this.loaded.bookFinished,
+      })
+      return
+    }
     this.#changes.store({
       kind: 'position',
       at: Date.now(),
-      episodeId: episode.id,
-      podcastId: episode.podcastId,
+      episodeId: this.loaded.episode.id,
+      podcastId: this.loaded.episode.podcastId,
       position,
     })
   }
@@ -379,6 +417,7 @@ export class FakeNativeAudio {
       command: this.#command,
       loaded: this.loaded ? { ...this.loaded } : undefined,
       finishedOrTaken: this.#finishedOrTaken,
+      bookChanges: this.#bookChanges,
       queued: this.queue.length,
     }
   }

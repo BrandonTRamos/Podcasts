@@ -36,7 +36,7 @@ export function assembleIphoneServices({
     books: bridge.books,
     auth: session.withTokens(auth),
     data,
-    player: createIphonePlayer(bridge, playbackLog, downloads.copiesKnown),
+    player: createIphonePlayer(bridge, playbackLog, downloads.copiesKnown, session.bookOwner),
     device: session.withWaiting(device),
     downloads,
   }

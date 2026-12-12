@@ -79,6 +79,7 @@ export function createIphonePlayer(
   { audio, changes }: Pick<NativeBridge, 'audio' | 'changes'>,
   log: PlaybackLog,
   copiesKnown: Promise<void>,
+  bookOwner: () => string | undefined,
 ): Player {
   let podcast = storedSettings()
   let bookSpeed = storedSpeed('bookSpeed')
@@ -111,6 +112,7 @@ export function createIphonePlayer(
   let knownTaken = new Set<string>()
   /** What native code last said of how many finished or taken episodes it has stored. */
   let finishedOrTaken = 0
+  let bookChanges = 0
   /** Those of the changes, and of any app's before it, that the backend has answered: they are to be removed from the phone. */
   const answered = new Set<string>()
   /** Goes up whenever what is being read may be out of date: changes were forgotten, or JavaScript may have been stopped. */
@@ -164,7 +166,8 @@ export function createIphonePlayer(
   function take(report: NativeAudioState) {
     if (report.queued === 0) hasEarlierQueue = false
     // At once: they are to reach the backend before any change that the listener makes here.
-    if (report.finishedOrTaken !== finishedOrTaken) void takeChanges()
+    if (report.finishedOrTaken !== finishedOrTaken || report.bookChanges !== bookChanges) void takeChanges()
+    bookChanges = report.bookChanges
     finishedOrTaken = report.finishedOrTaken
     show(report)
   }
@@ -197,6 +200,7 @@ export function createIphonePlayer(
       failed,
       bookProblem: loaded.bookProblem,
       lastBookSeek: loaded.lastBookSeek,
+      bookFinished: loaded.bookFinished,
       ...(loaded.book ? bookPreferences() : podcast),
       embeddedChapters: embeddedChapters(chapters, previousChapters),
     })
@@ -249,7 +253,7 @@ export function createIphonePlayer(
     if (!to) return
     let stored: StoredChanges
     try {
-      stored = await changes.read()
+      stored = await changes.read({ owner: bookOwner() })
       readingFails = false
     } catch (error) {
       if (!readingFails) log.record(`stored changes not read: ${refusal(error)}`)
@@ -271,6 +275,13 @@ export function createIphonePlayer(
 
   /** Gives the app a stored change. A kind that only a later version of the app knows, since replaced by this one, stays stored. */
   function give(change: StoredChange, to: PlayerApp) {
+    if (change.kind === 'book') {
+      if (change.owner === bookOwner()) {
+        given.add(change.id)
+        to.bookChanged(change)
+      }
+      return
+    }
     const { id, episodeId, podcastId } = change
     const episode = { id: episodeId, podcastId }
     const changedAt = new Date(change.at).toISOString()
@@ -505,9 +516,14 @@ export function createIphonePlayer(
       return () => void listeners.delete(listener)
     },
 
-    openBook(book) {
+    openBook(book, { place, play }) {
       whenJoined(() => {
-        if (state.book?.id === book.id) return
+        const owner = bookOwner()
+        if (!owner) return
+        if (state.book?.id === book.id) {
+          if (play) playOn()
+          return
+        }
         silent(false)
         last = null
         hasPlayed = false
@@ -517,14 +533,17 @@ export function createIphonePlayer(
           episode: null,
           book,
           playing: false,
-          position: 0,
+          // Show the shelf's last reading until native audio answers with the latest durable place.
+          position: place?.position ?? 0,
+          bookFinished: place?.finished,
           duration: book.duration || null,
           loading: false,
           failed: false,
           ...bookPreferences(),
           embeddedChapters: NO_CHAPTERS,
         })
-        void send('loadBook', (command) => audio.loadBook({ ...command, book, speed: bookSpeed })).then(takeChanges)
+        void send('loadBook', (command) => audio.loadBook({ ...command, book, owner, speed: bookSpeed })).then(takeChanges)
+        if (play) playOn()
       })
     },
     play(episode, startAt = 0) {

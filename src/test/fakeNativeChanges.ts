@@ -35,10 +35,11 @@ export class FakeNativeChanges {
   forPage(page: { open: boolean }): NativeChanges {
     const answer = async <T>(act: () => T): Promise<T> => (page.open ? act() : new Promise<T>(() => {}))
     return {
-      read: () =>
+      read: ({ owner }) =>
         answer(() => {
           if (this.refuseReading) throw new Error('Not read')
-          return { changes: this.stored.map((change) => ({ ...change })) }
+          const visible = this.stored.filter((change) => change.kind !== 'book' || change.owner === owner)
+          return { changes: visible.map((change) => ({ ...change })) }
         }).then(async (read) => {
           if (this.#heldReads) await new Promise<void>((resolve) => this.#heldReads!.push(resolve))
           return read

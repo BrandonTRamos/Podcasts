@@ -22,7 +22,7 @@ import type { PlayableEpisode, SkipSeconds } from '../services'
  */
 export interface NativeAudio {
   /** The native shelf resolves the opaque ID. Reopening a loaded book keeps its playback intent. */
-  loadBook(options: Command & { book: Book; speed: number }): Promise<NativeAudioState>
+  loadBook(options: Command & { book: Book; owner: string; speed: number }): Promise<NativeAudioState>
   /**
    * Loads the episode in place of whatever is loaded, at `position` seconds,
    * and plays it if `play`. If it is what is loaded, JavaScript hadn't heard
@@ -130,6 +130,8 @@ export interface NativeAudioState {
    * (`NativeChanges.read`).
    */
   finishedOrTaken: number
+  /** New book saves since launch, including a seek while paused. */
+  bookChanges: number
   /** How many episodes are in the queue that native code holds, whichever page gave it. */
   queued: number
 }
@@ -149,6 +151,7 @@ export type NativeLoaded = (
   duration?: number
   /** Last completed listener seek in recorded seconds. */
   lastBookSeek?: number
+  bookFinished?: boolean
   bookProblem?: BookPlaybackProblem
   /** The latest failure's domain and code, which hold no address. Missing if there was none. */
   error?: string

@@ -50,6 +50,7 @@ function onlyPositionMoved(from: PlayerState, to: PlayerState): boolean {
     from.failed === to.failed &&
     from.bookProblem === to.bookProblem &&
     from.lastBookSeek === to.lastBookSeek &&
+    from.bookFinished === to.bookFinished &&
     from.speed === to.speed &&
     from.skip === to.skip &&
     from.voiceBoost === to.voiceBoost &&

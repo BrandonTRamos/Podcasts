@@ -5,8 +5,8 @@
  * One stays stored until JavaScript removes it.
  */
 export interface NativeChanges {
-  /** Every change stored, in the order they happened. They stay stored. Rejects if they can't be read just now. */
-  read(): Promise<StoredChanges>
+  /** Episode changes and this owner's book changes, oldest first. Rejects when storage is unavailable. */
+  read(options: { owner?: string }): Promise<StoredChanges>
   /** Removes these changes, by their IDs, and no others. Any already gone are passed over. */
   remove(options: { ids: string[] }): Promise<void>
   /** Removes every change, or only those to this podcast's episodes. */
@@ -23,7 +23,16 @@ export interface StoredChanges {
  * `AnyStoredChange`, and whatever else it needs (`docs/iphone/listening-changes.md`).
  * A kind that JavaScript doesn't know is left stored.
  */
-export type StoredChange = StoredPosition | EpisodeFinished | EpisodeTaken
+export type StoredChange = StoredPosition | EpisodeFinished | EpisodeTaken | StoredBook
+
+/** Empty episode fields keep this kind readable by earlier builds. Only the named owner receives it. */
+export interface StoredBook extends AnyStoredChange {
+  kind: 'book'
+  owner: string
+  bookId: string
+  position: number
+  finished: boolean
+}
 
 interface AnyStoredChange {
   /** Unlike any other change's, whichever run of the app stored it. */

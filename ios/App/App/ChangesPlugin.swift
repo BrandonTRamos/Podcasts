@@ -14,7 +14,8 @@ public class ChangesPlugin: CAPPlugin, CAPBridgedPlugin {
     ]
 
     @objc func read(_ call: CAPPluginCall) {
-        perform(call) { ["changes": try $0.read()] }
+        let owner = call.getString("owner")
+        perform(call) { ["changes": try $0.read(owner: owner)] }
     }
 
     @objc func remove(_ call: CAPPluginCall) {

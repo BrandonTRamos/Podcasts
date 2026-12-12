@@ -562,7 +562,13 @@ function PlayPauseButton({ state, player, iconSize }: { state: LoadedState; play
           <PauseIcon size={iconSize} />
         </button>
       ) : (
-        <button type="button" className="play-pause" onClick={player.resume} disabled={state.failed} aria-label="Play">
+        <button
+          type="button"
+          className="play-pause"
+          onClick={player.resume}
+          disabled={state.failed}
+          aria-label={state.bookFinished ? 'Replay' : 'Play'}
+        >
           <PlayIcon size={iconSize} />
         </button>
       )}

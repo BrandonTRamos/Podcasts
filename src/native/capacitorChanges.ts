@@ -5,7 +5,7 @@ import type { NativeChanges } from './changes'
 export function capacitorChanges(): NativeChanges {
   const plugin = registerPlugin<NativeChanges>('Changes')
   return {
-    read: () => plugin.read(),
+    read: (options) => plugin.read(options),
     remove: (options) => plugin.remove(options),
     forget: (options) => plugin.forget(options),
   }
