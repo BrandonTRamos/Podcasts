@@ -1,20 +1,30 @@
 import { registerPlugin, type PluginListenerHandle } from '@capacitor/core'
-import type { BookService } from '../books'
+import type { BookService, Shelf } from '../books'
 import { stopping } from './capacitorEvents'
 
-interface BooksPlugin extends Omit<BookService, 'onExpiry'> {
+// Capacitor's JSValueEncoder omits empty arrays, so even a successful
+// BookShelf reply can be {} before the listener connects.
+type ShelfMethod = 'current' | 'connect' | 'refresh' | 'disconnect'
+
+interface BooksPlugin extends Record<ShelfMethod, () => Promise<Partial<Shelf>>> {
   join(): Promise<void>
+  cover: BookService['cover']
   addListener(event: 'expired', listener: () => void): Promise<PluginListenerHandle>
 }
 
 export function capacitorBooks(): BookService {
   const plugin = registerPlugin<BooksPlugin>('Books')
   const joined = plugin.join()
+  async function readShelf(method: ShelfMethod): Promise<Shelf> {
+    await joined
+    const shelf = await plugin[method]()
+    return { ...shelf, books: shelf.books ?? [] }
+  }
   return {
-    current: () => joined.then(() => plugin.current()),
-    connect: () => joined.then(() => plugin.connect()),
-    refresh: () => joined.then(() => plugin.refresh()),
-    disconnect: () => joined.then(() => plugin.disconnect()),
+    current: () => readShelf('current'),
+    connect: () => readShelf('connect'),
+    refresh: () => readShelf('refresh'),
+    disconnect: () => readShelf('disconnect'),
     cover: (options) => joined.then(() => plugin.cover(options)),
     onExpiry: (listener) => stopping(plugin.addListener('expired', listener)),
   }

@@ -33,8 +33,26 @@ The merge of [#173](https://github.com/BrandonTRamos/Podcasts/pull/173) into `ma
 
 **Failed.** No failures in these automated checks or deployment runs.
 
-### Owner checks pending
+### Initial handoff before owner testing
 
 **Unrun.** TestFlight availability, installation, Automatic Updates setting and iOS version remain unconfirmed. No owner observations or approved deferrals recorded.
 
 All physical checks above remain open, including listener login and relaunch, Library and themes, cellular streaming and chapter timing, locked playback and diagnostics, interruptions and session renewal, resume and sync recovery, format and Replay checks, Audiobookshelf history, podcast switching and queue isolation, disconnect and sign-out. Use isolated data for clean-client recovery and preserve the live installation and unsynced changes.
+
+### Owner observations, 2026-12-12 — TestFlight 45.1
+
+**Confirmed.** The owner confirmed Automatic Updates were off and updated to **45.1** (`1d361c64d892126daf805a38168460dcb7a66d8b`) on iOS **27.2.1**. TinCan opened on a podcast in Library. The owner confirmed the segment order of Podcasts, Audiobooks, In Progress. Whether that podcast matched the previous view and whether a fresh launch opens Latest remain unconfirmed.
+
+**Failed.** The first tap on Audiobooks, before connecting Audiobookshelf, removed the entire app interface including navigation. Only the dark grain background and iOS status bar remained.
+
+**Pending.** Retest the first tap on a build containing the fix. Listener login and all subsequent physical checks above remain open. No owner-approved deferrals.
+
+### Local diagnosis and regression, 2026-12-12
+
+**Reproduced.** An optimized Linux Swift probe used the app's shelf types and Capacitor 8.6.3's encoder and result serializer, with Linux adaptations for Combine and dates. The encoder drops empty arrays. An unconnected `BookShelf()` produced `{}`, and an empty connected shelf retained only its library name. The existing fake supplied `books: []` for empty shelves.
+
+A production-mode Vite build of the app in headless WebKit replayed these synthetic replies through Capacitor's iOS JavaScript bridge and the real Books adapter. From a restored podcast or from Latest, the first tap called `find` on the missing `books` field. React cleared the root and all five navigation buttons disappeared. Adding only `books: []` restored the connection prompt. A populated shelf also worked before the fix.
+
+**Fixed locally.** The Books adapter now restores the empty array for current, connect, refresh and disconnect. `npm test -- src/native/capacitorBooks.test.tsx` failed at `Audiobooks.tsx:117` before the fix and passed afterward, including an empty connection, failed refresh and disconnect. The WebKit replay kept all five navigation buttons and showed the correct prompt, empty state, populated shelf, storage error or unreachable message. These results do not establish a pass on the iPhone.
+
+**Passed locally.** On Node 24, `npm ci` left the lockfile unchanged. `npm run check` passed lint, both type checks and all 1,028 tests in 72 files. The focused adapter, Audiobooks, Background, BookState and Library suites passed all 69 tests. `npm run sync:iphone` built and synced the client with no tracked iOS changes. The macOS Swift suite and unsigned iPhone compilation for the fix were not run locally.
