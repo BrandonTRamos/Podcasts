@@ -1,7 +1,8 @@
+import type { createBookSync } from './iphoneBookSync'
 import type { Command, NativeAudioState, NativeChapter, NativeLoaded } from './native/audio'
 import type { NativeBridge } from './native/bridge'
 import { overHttps, refusal } from './native/calls'
-import type { StoredBook, StoredChange, StoredChanges } from './native/changes'
+import type { StoredChange, StoredChanges } from './native/changes'
 import {
   isSkipSeconds,
   PLAY_ON_GRACE_MS,
@@ -13,8 +14,6 @@ import {
 } from './playerSettings'
 import {
   type Chapter,
-  type DataApi,
-  type Device,
   type LoadedState,
   NO_CHAPTERS,
   type PlayableEpisode,
@@ -43,6 +42,11 @@ function embeddedChapters(read: NativeChapter[] | undefined, before: Chapter[]):
   const same = read.length === before.length &&
     read.every(({ start, title }, i) => start === before[i].start && title === before[i].title)
   return same ? before : read.map(({ start, title }) => ({ start, title }))
+}
+
+/** A stale command for one kind must never target the other, even with identical IDs. */
+function nativeTarget(item: LoadedState) {
+  return item.book ? { bookId: item.book.id } : { episodeId: item.episode.id }
 }
 
 /** The episode as native code is given it. Its artwork is for the lock screen. */
@@ -81,9 +85,7 @@ export function createIphonePlayer(
   { audio, changes }: Pick<NativeBridge, 'audio' | 'changes'>,
   log: PlaybackLog,
   copiesKnown: Promise<void>,
-  bookOwner: () => string | undefined,
-  data: DataApi,
-  device: Pick<Device, 'isOnline' | 'watchConnectivity'>,
+  books: ReturnType<typeof createBookSync>,
 ): Player {
   let podcast = storedSettings()
   let bookSpeed = storedSpeed('bookSpeed')
@@ -203,7 +205,6 @@ export function createIphonePlayer(
       loading: silent(status === 'waiting'),
       failed,
       bookProblem: loaded.bookProblem,
-      lastBookSeek: loaded.lastBookSeek,
       bookFinished: loaded.bookFinished,
       ...(loaded.book ? bookPreferences() : podcast),
       embeddedChapters: embeddedChapters(chapters, previousChapters),
@@ -257,7 +258,7 @@ export function createIphonePlayer(
     if (!to) return
     let stored: StoredChanges
     try {
-      stored = await changes.read({ owner: bookOwner() })
+      stored = await changes.read({ owner: books.owner() })
       readingFails = false
     } catch (error) {
       if (!readingFails) log.record(`stored changes not read: ${refusal(error)}`)
@@ -270,44 +271,22 @@ export function createIphonePlayer(
     removeChanges(stored.changes.map(({ id }) => id).filter((id) => answered.has(id)))
     // In the order they were made. Sent after a later one to the same episode, even one to another field, a change
     // would lose to it. Native code never stores one as made before another that it has stored for that episode.
-    const pending = new Map<string, StoredBook>()
-    for (const change of [...stored.changes].sort((a, b) => a.at - b.at)) {
+    const ordered = [...stored.changes].sort((a, b) => a.at - b.at)
+    for (const change of ordered) {
       if (!given.has(change.id)) give(change, to)
-      if (change.kind === 'book' && !change.synced && !pending.has(change.bookId)) pending.set(change.bookId, change)
     }
-    for (const change of pending.values()) void sendBook(change, to)
+    books.sendPending(ordered)
     adopt()
     giveQueue()
-  }
-
-  // The journal itself is the queue. After each answer, read it again: Swift can have
-  // saved more changes while JavaScript was suspended. Failures wait for the next read.
-  const sending = new Set<string>()
-  async function sendBook(change: StoredBook, to: PlayerApp) {
-    const { owner, bookId, position, finished, at, id } = change
-    const current = () => owner === bookOwner() && app === to
-    if (sending.has(bookId) || !current() || !device.isOnline()) return
-    sending.add(bookId)
-    try {
-      const winner = await data.saveBookState({ bookId, position, finished, at }, current)
-      if (!current()) return
-      refreshing?.add(bookId)
-      await changes.reconcile({ owner, states: [winner], answering: id })
-      readingsOutdated++
-    } catch {
-      return
-    } finally {
-      sending.delete(bookId)
-    }
-    void takeChanges()
   }
 
   /** Gives the app a stored change. A kind that only a later version of the app knows, since replaced by this one, stays stored. */
   function give(change: StoredChange, to: PlayerApp) {
     if (change.kind === 'book') {
-      if (change.owner === bookOwner()) {
+      if (change.owner === books.owner()) {
         given.add(change.id)
-        to.bookChanged(change)
+        const { bookId, position, finished, at } = change
+        to.bookChanged({ bookId, position, finished, at })
       }
       return
     }
@@ -420,7 +399,7 @@ export function createIphonePlayer(
   function playOn() {
     if ((!state.episode && !state.book) || state.playing) return
     if (state.failed) hasPlayed = false
-    const target = state.book ? { bookId: state.book.id } : { episodeId: state.episode.id }
+    const target = nativeTarget(state)
     const localCopy = state.episode ? localCopyOf(state.episode.id) : null
     update({ playing: true, loading: silent(true), failed: false })
     void send('play', (command) => audio.play({ ...command, ...target, localCopy }))
@@ -428,7 +407,7 @@ export function createIphonePlayer(
 
   function seekTo(seconds: number) {
     if (!state.episode && !state.book) return
-    const target = state.book ? { bookId: state.book.id } : { episodeId: state.episode.id }
+    const target = nativeTarget(state)
     const position = Math.min(Math.max(seconds, 0), fileDuration ?? (state.book?.duration || Infinity))
     update({ position })
     void send('seek', (command) => audio.seek({ ...command, ...target, position }))
@@ -436,7 +415,7 @@ export function createIphonePlayer(
 
   function stop() {
     if (!state.episode && !state.book) return
-    const target = state.book ? { bookId: state.book.id } : { episodeId: state.episode.id }
+    const target = nativeTarget(state)
     forget()
     void send('stop', (command) => audio.stop({ ...command, ...target })).then(takeChanges)
   }
@@ -480,46 +459,24 @@ export function createIphonePlayer(
       void takeChanges()
       if (document.visibilityState !== 'hidden') audio.getState().then(heard, () => {})
     }
-    const stopWatching = device.watchConnectivity(() => {
-      if (device.isOnline()) void takeChanges()
-    })
     const timer = setInterval(takeChanges, SAVE_INTERVAL_MS)
     document.addEventListener('visibilitychange', visibilityChanged)
     window.addEventListener('pagehide', takeChanges)
     return () => {
-      stopWatching()
       clearInterval(timer)
       document.removeEventListener('visibilitychange', visibilityChanged)
       window.removeEventListener('pagehide', takeChanges)
     }
   }
 
-  // Saves answered during a list can supersede an equal-time result for that book alone.
-  let refreshing: Set<string> | undefined
-  async function refreshBookStates() {
-    const to = app
-    const owner = bookOwner()
-    if (!to || !owner || !device.isOnline()) return
-    const superseded = (refreshing = new Set<string>())
-    try {
-      const all = await data.listBookStates()
-      if (refreshing !== superseded || to !== app || owner !== bookOwner()) return
-      const states = all.filter(({ bookId }) => !superseded.has(bookId))
-      if (!states.length) return
-      await changes.reconcile({ owner, states })
-      readingsOutdated++
-      void takeChanges()
-    } catch {
-      // Keep the journal's places until the next refresh.
-    } finally {
-      if (refreshing === superseded) refreshing = undefined
-    }
-  }
-
   return {
-    refreshBookStates,
+    refreshBookStates: books.refresh,
     connect(newApp) {
       app = newApp
+      const stopBookSync = books.connect(() => {
+        readingsOutdated++
+        void takeChanges()
+      })
       given = new Set()
       knownTaken = new Set()
       queueIsKnown = false
@@ -557,6 +514,7 @@ export function createIphonePlayer(
         waiting = null
         stopListening()
         stopWatchingPage()
+        stopBookSync()
         stopWhateverIsLoaded()
         // Without waiting for what is stored to be taken, as an empty one brings nothing back.
         void send('setQueue', (command) => audio.setQueue({ ...command, queue: [], known: [] }))
@@ -574,7 +532,7 @@ export function createIphonePlayer(
 
     openBook(book, { place, play }) {
       whenJoined(() => {
-        const owner = bookOwner()
+        const owner = books.owner()
         if (!owner) return
         if (state.book?.id === book.id) {
           if (play) playOn()

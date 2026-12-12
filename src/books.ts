@@ -17,10 +17,19 @@ export interface Shelf {
   books: Book[]
 }
 
-export interface NativeBooks {
+export interface BookService {
+  onExpiry(listener: () => void): () => void
   current(): Promise<Shelf>
   connect(): Promise<Shelf>
   refresh(): Promise<Shelf>
   disconnect(): Promise<Shelf>
   cover(options: { id: string }): Promise<{ image?: string }>
+}
+
+/** The listener's place in a recording, in absolute seconds, at the device's change time. */
+export interface BookState {
+  bookId: string
+  position: number
+  finished: boolean
+  at: number
 }

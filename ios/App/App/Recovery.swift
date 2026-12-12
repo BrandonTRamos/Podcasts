@@ -1,6 +1,6 @@
 import Foundation
 
-/// Decides what to do when the loaded episode's file fails, or goes nowhere.
+/// Decides what to do when the loaded recording fails, or goes nowhere.
 /// `QueuePlayer` does it. Nothing here waits for JavaScript, which may be stopped.
 struct Recovery {
     enum Step: Equatable {
@@ -46,6 +46,18 @@ struct Recovery {
         tries += 1
         if tries <= Self.waits.count { return .tryAgain(after: Self.waits[tries - 1]) }
         return network ? .tryAgain(after: Self.networkWait) : .giveUp
+    }
+
+    /// Each range has already had one quick retry. Allow longer drops even
+    /// during initial buffering, but never loop on a broken book or server.
+    mutating func bookFailed(_ error: BookStreamError?, wanted: Bool) -> Step {
+        guard wanted, error == .network else { return .giveUp }
+        playedOn = PlayedOn()
+        playedSeconds = 0
+        let waits = Self.waits + [Self.networkWait]
+        guard tries < waits.count else { return .giveUp }
+        defer { tries += 1 }
+        return .tryAgain(after: waits[tries])
     }
 
     /// How long to give a file that has just stopped, before loading it afresh. Nil to leave it alone: it has

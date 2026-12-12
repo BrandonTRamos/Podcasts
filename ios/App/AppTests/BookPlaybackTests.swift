@@ -195,7 +195,7 @@ final class BookPlaybackTests: XCTestCase {
 
 extension BookPlaybackTests {
     @MainActor
-    func testFailuresPreservePlaceAndExposeOnlySafeDiagnostics() async throws {
+    func testFailuresPreservePlaceAndKeepThePlaybackLogPrivate() async throws {
         for (problem, word) in [(BookStreamError.reconnect, "authorization"), (.range, "range"),
                                 (.network, "network"), (.decoding, "decoding")] {
             let server = RecordingServer()

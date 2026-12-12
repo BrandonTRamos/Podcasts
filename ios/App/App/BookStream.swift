@@ -21,3 +21,16 @@ struct BookStream: Sendable {
     var chapters: [FoundChapter] = []
     let read: @Sendable (Range<Int64>) async throws -> Data
 }
+
+/// Listener actions on the bridge. The playback log keeps the finer failure reason.
+enum BookPlaybackProblem: String {
+    case expired, unsupported, unavailable
+
+    init(_ failure: BookStreamError?) {
+        switch failure {
+        case .reconnect: self = .expired
+        case .unsupported: self = .unsupported
+        default: self = .unavailable
+        }
+    }
+}

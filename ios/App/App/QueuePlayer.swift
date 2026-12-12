@@ -106,14 +106,14 @@ final class QueuePlayer {
 
     private enum Recording {
         case episode(Item)
-        case book(CatalogBook, owner: String)
+        case book(BookPlayback)
 
         var episode: Item? {
             if case .episode(let item) = self { return item }
             return nil
         }
-        var book: CatalogBook? {
-            if case .book(let book, _) = self { return book }
+        var book: BookPlayback? {
+            if case .book(let book) = self { return book }
             return nil
         }
     }
@@ -142,13 +142,9 @@ final class QueuePlayer {
         var isAtEnd = false
         var hasFailed = false
         var place: Place
-        var nextCheckpoint: TimeInterval?
-        var seekingBook = false
-        var lastBookSeek: (seconds: Double, at: Date)?
         var recovery = Recovery()
         var duration: Double?
         var failure: Failure?
-        var bookProblem: String?
         /// The last that its line in the log gave.
         var networkError: String?
         /// When the player last paused with nobody here asking it to, if its file may be why (`pauseBeforeFailure`).
@@ -157,7 +153,6 @@ final class QueuePlayer {
         var stoppedBy: StaticString = "listener"
         /// Chapters reported to the app. Keep the book's raw fallback markers for duration corrections.
         var chapters: [EmbeddedChapter] = []
-        var embeddedBookMarkers: [FoundChapter] = []
         /// The file whose chapters were last asked for. Each is read once, but again if that failed.
         var chaptersFrom: URL?
     }
@@ -189,7 +184,6 @@ final class QueuePlayer {
     private static let tickSeconds = 10
     /// How often to store the place, in seconds: how much can be lost if the app is ended.
     private static let storeSeconds = 5
-    private static let bookCheckpointSeconds: TimeInterval = 60
     /// The player can say that it has paused just before it says that its file has failed. A pause this short a
     /// time before a failure, in seconds, was part of it: the episode is still wanted.
     private static let pauseBeforeFailure: TimeInterval = 1
@@ -197,24 +191,12 @@ final class QueuePlayer {
     /// is moved again before it plays.
     private static let closeEnough = 0.5
 
-    struct BookChange {
-        enum Reason { case position, seek, end }
-        let bookId: String
-        let position: Double
-        let duration: Double?
-        let at: Date
-        let reason: Reason
-    }
-
-    /// Native listening changes, independent of the web process and episode storage.
-    var onBookChange: ((BookChange) -> Void)?
-
     /// Called soon after the state changes, and as the position moves on, but never in the background: JavaScript
     /// is stopped there, and would be told of it all at once when the app comes back.
     var onChange: (@MainActor () -> Void)?
 
     private let coordinator: DualEngineCoordinator
-    private let uptime: () -> TimeInterval
+    private let clock: () -> ContinuousClock.Instant
     private let bookStream: (String) async throws -> BookStream
     private var resolving: Task<Void, Never>?
     private let log: PlaybackLog
@@ -289,10 +271,10 @@ final class QueuePlayer {
     #endif
 
     init(log: PlaybackLog, changes: StoredChanges, downloads: Downloader, coordinator: DualEngineCoordinator,
-         uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+         clock: @escaping () -> ContinuousClock.Instant = { .now },
          bookStream: @escaping (String) async throws -> BookStream) {
         self.coordinator = coordinator
-        self.uptime = uptime
+        self.clock = clock
         self.bookStream = bookStream
         self.log = log
         self.changes = changes
@@ -311,12 +293,13 @@ final class QueuePlayer {
 
     /// The loaded episode's, which a command for one episode has to be for (`AudioCommands`).
     var loadedId: String? { loaded?.recording.episode?.id }
-    var bookId: String? { loaded?.recording.book?.id }
+    private var activeBook: BookPlayback? { loaded?.recording.book }
+    var bookId: String? { activeBook?.metadata.id }
 
     func loadBook(_ book: CatalogBook, owner: String, speed: Float) {
-        if case .book(let current, let listener) = loaded?.recording, current.id == book.id, listener == owner { return }
+        if activeBook?.matches(id: book.id, owner: owner) == true { return }
         interruptions.forget()
-        replaceLoaded(with: .book(book, owner: owner), at: 0)
+        replaceLoaded(with: .book(BookPlayback(book, owner: owner)), at: 0)
         removeFile()
         coordinator.setAudioEffects(PlaybackEngineEffects())
         setSpeed(speed)
@@ -327,9 +310,9 @@ final class QueuePlayer {
 
     /// An unreadable journal is not an empty one. Retry must read it again before starting audio.
     private func restoreBookPlace() -> Bool {
-        guard case .book(let book, let owner) = loaded?.recording else { return true }
+        guard let book = activeBook else { return true }
         do {
-            if let saved = try changes.bookPlace(book.id, owner: owner) {
+            if let saved = try changes.bookPlace(book.metadata.id, owner: book.owner) {
                 loaded?.place = Place(at: saved.position)
                 loaded?.isAtEnd = saved.finished
             }
@@ -354,7 +337,7 @@ final class QueuePlayer {
             return
         }
         interruptions.forget()
-        let leavingBook = bookId != nil
+        let leavingBook = activeBook != nil
         replaceLoaded(with: .episode(item), at: position)
         if leavingBook { restorePodcastSettings() }
         // Only now, or the one being replaced would have the file of another fetched ahead as its place is stored.
@@ -445,11 +428,11 @@ final class QueuePlayer {
             // Asked for again, so it is dealt with from the start.
             loaded?.hasFailed = false
             loaded?.failure = nil
-            loaded?.bookProblem = nil
+            activeBook?.problem = nil
             loaded?.recovery = Recovery()
             guard restoreBookPlace() else { return }
         }
-        let replayBook = bookId != nil && loaded?.isAtEnd == true
+        let replayBook = activeBook != nil && loaded?.isAtEnd == true
         if !replayBook && loaded?.isAtEnd == true { move(to: 0) }
         if resolving == nil && (loaded?.hasMedia != true || coordinator.hasFailedLoad) { loadFile(resetFallback: false) }
         if replayBook {
@@ -484,7 +467,7 @@ final class QueuePlayer {
         // By the rate too, in case the player has started by itself.
         if loaded?.isWanted == true || coordinator.isRateNonZero {
             // Even a short listen can stop before the first periodic position arrives.
-            if bookId != nil { played() }
+            if activeBook != nil { played() }
             loaded?.stoppedBy = what
             loaded?.isWanted = false
             stopFile()
@@ -538,7 +521,7 @@ final class QueuePlayer {
     func setSpeed(_ wanted: Float) {
         guard wanted.isFinite else { return }
         speed = min(max(wanted, Self.speeds.lowerBound), Self.speeds.upperBound)
-        if bookId == nil { podcastSpeed = speed }
+        if activeBook == nil { podcastSpeed = speed }
         coordinator.setBaseSpeed(speed)
         changed()
     }
@@ -560,7 +543,7 @@ final class QueuePlayer {
         let previous = coordinator.effects
         let next = PlaybackEngineEffects(voiceBoost: voiceBoost, smartSpeed: smartSpeed)
         podcastEffects = next
-        guard bookId == nil else { return }
+        guard activeBook == nil else { return }
         if previous != next {
             record("audio effects", ["voiceBoost": .flag(voiceBoost), "smartSpeed": .flag(smartSpeed)])
         }
@@ -571,10 +554,13 @@ final class QueuePlayer {
 
     func seek(to seconds: Double) {
         guard loaded != nil, seconds.isFinite else { return }
-        let place = bookId == nil ? max(seconds, 0) : Place.within(seconds, length: loaded?.duration)
-        if bookId != nil {
-            if loaded?.seekingBook == false { storePlace() }
-            loaded?.seekingBook = true
+        let place: Double
+        if let book = activeBook {
+            place = Place.within(seconds, length: loaded?.duration)
+            if !book.seeking { storePlace() }
+            book.seeking = true
+        } else {
+            place = max(seconds, 0)
         }
         // Chosen in this file, it can be its end. Chosen before the file is ready, it can be past it.
         let isInFile = coordinator.isReady && (coordinator.duration.map { place <= $0 } ?? false)
@@ -586,8 +572,8 @@ final class QueuePlayer {
     /// Called on the main queue immediately after the journal accepted this place.
     /// Never interrupt listening or replace an outstanding deliberate seek.
     func adoptBook(_ state: StoredChanges.BookState, owner: String) {
-        guard case .book(let book, let listener) = loaded?.recording, book.id == state.bookId, listener == owner,
-              loaded?.isWanted == false, loaded?.seekingBook == false,
+        guard let book = activeBook, book.matches(id: state.bookId, owner: owner),
+              loaded?.isWanted == false, !book.seeking,
               position != state.position || loaded?.isAtEnd != state.finished else { return }
         loaded?.isAtEnd = state.finished
         adopt(state.position)
@@ -611,7 +597,7 @@ final class QueuePlayer {
         cancelRetry()
         removeFile()
         recordEngineSummary()
-        let leavingBook = bookId != nil
+        let leavingBook = activeBook != nil
         loaded = nil
         if leavingBook { restorePodcastSettings() }
         // Nothing more is to be stored for it: what is stored may be about to be forgotten.
@@ -632,13 +618,12 @@ final class QueuePlayer {
         ]
         switch loaded.recording {
         case .episode(let item): state["episode"] = item.episode
-        case .book(let book, _):
-            state["book"] = book.forPlayer
+        case .book(let book):
+            state["book"] = book.metadata.forPlayer
+            if let problem = book.problem { state["bookProblem"] = problem.rawValue }
             state["bookFinished"] = loaded.isAtEnd
         }
-        if let seek = loaded.lastBookSeek { state["lastBookSeek"] = seek.seconds }
         if let duration = loaded.duration { state["duration"] = duration }
-        if let problem = loaded.bookProblem { state["bookProblem"] = problem }
         if let failure = loaded.failure { state["error"] = failure.summary }
         if !loaded.chapters.isEmpty { state["chapters"] = loaded.chapters.map(\.forJavaScript) }
         all["loaded"] = state
@@ -887,7 +872,7 @@ final class QueuePlayer {
         // At the start, there is nowhere to move to first.
         loaded?.hasMedia = true
         loaded?.loadGeneration = result.generation
-        let inPlace = start == 0 && loaded?.seekingBook != true
+        let inPlace = start == 0 && activeBook?.seeking != true
         loaded?.isInPlace = inPlace
         lastTransportStatus = .paused
     }
@@ -897,11 +882,11 @@ final class QueuePlayer {
         resolving?.cancel()
         resolving = nil
         ahead = nil
-        if bookId != nil {
+        if let book = activeBook {
             loaded?.place.cancelMove()
-            loaded?.seekingBook = false
             loaded?.chaptersFrom = nil
-            loaded?.embeddedBookMarkers = []
+            book.seeking = false
+            book.embedded = []
         }
         loaded?.place.lostFile()
         loaded?.isTold = false
@@ -931,14 +916,14 @@ final class QueuePlayer {
             return
         }
         self.loaded?.isTold = true
-        if bookId != nil { self.loaded?.nextCheckpoint = uptime() + Self.bookCheckpointSeconds }
+        activeBook?.started(at: clock())
         coordinator.play(atRate: speed)
     }
 
     /// Moves the episode here. A file not ready for that is moved once it is: asking it to move before then, and to
     /// say when it has, may end the app (docs/iphone/native-audio.md).
     private func move(to seconds: Double, fit: Place.Fit = .unknown) {
-        if bookId == nil { loaded?.isAtEnd = false }
+        if activeBook == nil { loaded?.isAtEnd = false }
         guard let move = loaded?.place.move(to: seconds, fit: fit) else { return }
         guard loaded?.hasMedia == true, coordinator.isReady else {
             // Whatever it was about to play is not from here.
@@ -961,7 +946,7 @@ final class QueuePlayer {
     private func putInPlace(isPositionedAtStart: Bool = false) {
         guard let loaded, loaded.hasMedia, coordinator.isReady else { return }
         let place = position
-        if loaded.seekingBook {
+        if loaded.recording.book?.seeking == true {
             move(to: Place.within(place, length: loaded.duration), fit: .known)
             return
         }
@@ -987,17 +972,17 @@ final class QueuePlayer {
 
     private func moved(generation: Int?, _ move: Int, finished: Bool) {
         // The file has been replaced, or another move is still to be made.
-        let arrived = finished || bookId == nil
+        let arrived = finished || activeBook == nil
         guard generation == loaded?.loadGeneration, loaded?.place.arrived(move, finished: arrived) == true else { return }
-        if loaded?.seekingBook == true {
-            loaded?.seekingBook = false
+        if let book = activeBook, book.seeking {
+            book.seeking = false
             if finished {
                 let seconds = position
                 let at = Date()
                 loaded?.isAtEnd = false
-                loaded?.lastBookSeek = (seconds, at)
+                book.lastSeekAt = at
                 loaded?.place.takeChange()
-                reportBook(.seek, position: seconds, at: at)
+                storeBook(position: seconds, at: at)
                 if let duration = loaded?.duration, seconds >= duration {
                     // A scrub to the boundary can post the same end notification as natural playback.
                     loaded?.isWanted = false
@@ -1028,7 +1013,7 @@ final class QueuePlayer {
             durationChanged(generation: generation, duration: duration)
         }
         putInPlace(isPositionedAtStart: info.isPositionedAtStart)
-        if bookId != nil { selectBookChapters() } else { readChapters() }
+        if activeBook != nil { selectBookChapters() } else { readChapters() }
         changed()
     }
 
@@ -1055,13 +1040,9 @@ final class QueuePlayer {
     /// The asset duration can arrive after ready, even while a fallback read is in flight.
     private func selectBookChapters() {
         guard let loaded, let book = loaded.recording.book, loaded.hasBeenReady else { return }
-        let duration = loaded.duration ?? book.duration
-        guard duration > 0 else { return }
-        let catalog = EmbeddedChapters.forBook(coordinator.activeSource?.book?.chapters ?? [], duration: duration)
-        self.loaded?.chapters = catalog.isEmpty
-            ? EmbeddedChapters.forBook(loaded.embeddedBookMarkers, duration: duration)
-            : catalog
-        if catalog.isEmpty { readChapters() }
+        let chapters = book.chapters(catalog: coordinator.activeSource?.book?.chapters ?? [], duration: loaded.duration)
+        self.loaded?.chapters = chapters.selected
+        if chapters.needsEmbedded { readChapters() }
     }
 
     /// Reads the chapters held in the loaded file, once it is ready, off the main queue: playback never waits for it.
@@ -1091,8 +1072,8 @@ final class QueuePlayer {
         case .success(let found):
             let chapters: [EmbeddedChapter]
             let previous = loaded?.chapters
-            if bookId != nil {
-                loaded?.embeddedBookMarkers = found
+            if let book = activeBook {
+                book.embedded = found
                 selectBookChapters()
                 chapters = loaded?.chapters ?? []
             } else {
@@ -1133,8 +1114,8 @@ final class QueuePlayer {
         guard let loaded, generation == loaded.loadGeneration, loaded.hasMedia, !loaded.isAtEnd else { return }
         // A paused scrub to the end can produce the same notification as playback.
         // A completed rewind can also overtake a notification from before the seek.
-        if loaded.recording.book != nil {
-            guard isToPlayOn(after: at), !loaded.seekingBook, at >= (loaded.lastBookSeek?.at ?? .distantPast) else { return }
+        if let book = loaded.recording.book {
+            guard isToPlayOn(after: at), !book.seeking, at >= book.lastSeekAt else { return }
         }
         switch loaded.place.end(at: at, length: loaded.duration) {
         case .here:
@@ -1228,7 +1209,7 @@ final class QueuePlayer {
         loaded?.place.takeChange()
         let place = position
         if let item { hasFinished(item, position: place, at: at) }
-        else { reportBook(.end, position: place, at: at) }
+        else { storeBook(position: place, at: at, finished: true) }
         guard moveOn(after: "end") else {
             // Nothing follows, so nothing is to start later.
             interruptions.forget()
@@ -1269,15 +1250,12 @@ final class QueuePlayer {
         removeFile()
         storePlace()
         let step: Recovery.Step?
-        if loaded.recording.book != nil {
-            // The resource loader has already renewed or retried the byte range.
-            // A terminal denial must reach the listener even on a paused load.
-            switch error as? BookStreamError {
-            case .reconnect: self.loaded?.bookProblem = "expired"
-            case .unsupported: self.loaded?.bookProblem = "unsupported"
-            default: self.loaded?.bookProblem = "unavailable"
+        if let book = loaded.recording.book {
+            let problem = error as? BookStreamError
+            step = self.loaded?.recovery.bookFailed(problem, wanted: isWanted)
+            if step == .giveUp {
+                book.problem = BookPlaybackProblem(problem)
             }
-            step = .giveUp
         } else {
             step = self.loaded?.recovery.failed(wanted: isWanted, network: isNetwork)
         }
@@ -1353,8 +1331,12 @@ final class QueuePlayer {
         #endif
     }
 
-    private func networkChanged(isOnline: Bool) {
-        guard isOnline != self.isOnline else { return }
+    func networkChanged(isOnline: Bool) {
+        // A Wi-Fi to cellular handoff may produce two satisfied paths in a row.
+        guard isOnline != self.isOnline else {
+            if isOnline, activeBook != nil, retry != nil { tryAgain() }
+            return
+        }
         self.isOnline = isOnline
         record(isOnline ? "online" : "offline")
         guard isOnline else { return }
@@ -1389,9 +1371,8 @@ final class QueuePlayer {
         }
         engineCallbacks.onPeriodicPosition = { [weak self] _, _ in
             guard let self else { return }
-            if let deadline = self.loaded?.nextCheckpoint, self.status == .playing, self.uptime() >= deadline {
+            if self.status == .playing, self.activeBook?.checkpointDue(at: self.clock()) == true {
                 self.storePlace()
-                self.loaded?.nextCheckpoint = self.uptime() + Self.bookCheckpointSeconds
             } else {
                 self.played()
             }
@@ -1638,7 +1619,7 @@ final class QueuePlayer {
         timer.schedule(deadline: .now() + .seconds(Self.storeSeconds), repeating: .seconds(Self.storeSeconds))
         timer.setEventHandler { [weak self] in
             MainActor.assumeIsolated {
-                if self?.bookId == nil { self?.storePlace() }
+                if self?.activeBook == nil { self?.storePlace() }
             }
         }
         timer.resume()
@@ -1650,21 +1631,19 @@ final class QueuePlayer {
     private func storePlace() {
         // Where it is now, if it is playing, and not where it was last seen.
         played()
-        guard loaded?.hasFailed == false, loaded?.seekingBook != true,
+        guard loaded?.hasFailed == false, activeBook?.seeking != true,
               let place = loaded?.place.takeChange() else { return }
         if let item = loaded?.recording.episode {
             changes.addPosition(place.seconds, episodeId: item.id, podcastId: item.podcastId, at: place.at)
         } else {
-            reportBook(.position, position: place.seconds, at: place.at)
+            storeBook(position: place.seconds, at: place.at)
         }
     }
 
-    private func reportBook(_ reason: BookChange.Reason, position: Double, at: Date) {
-        guard let loaded, case .book(let book, let owner) = loaded.recording else { return }
+    private func storeBook(position: Double, at: Date, finished: Bool = false) {
+        guard let book = activeBook else { return }
         bookChanges += 1
-        changes.addBook(book.id, owner: owner, position: position, finished: reason == .end, at: at)
-        onBookChange?(BookChange(bookId: book.id, position: position, duration: loaded.duration ?? book.duration,
-                                 at: at, reason: reason))
+        changes.addBook(book.metadata.id, owner: book.owner, position: position, finished: finished, at: at)
     }
 
     // MARK: - The app
@@ -1717,7 +1696,7 @@ final class QueuePlayer {
     }
 
     private func showOnLockScreen() {
-        lockScreen.setHasNext(bookId == nil && queue.next(after: loadedId) != nil)
+        lockScreen.setHasNext(activeBook == nil && queue.next(after: loadedId) != nil)
         lockScreen.show(nowPlaying, artwork: loaded?.recording.episode?.artwork, book: bookId)
     }
 
@@ -1726,7 +1705,7 @@ final class QueuePlayer {
         let title: String, artist: String?, duration: Double?
         switch loaded.recording {
         case .episode(let item): (title, artist, duration) = (item.title, item.podcast, item.duration)
-        case .book(let book, _): (title, artist, duration) = (book.title, book.author, book.duration)
+        case .book(let book): (title, artist, duration) = (book.metadata.title, book.metadata.author, book.metadata.duration)
         }
         return NowPlaying(
             title: title, podcast: artist, position: position,

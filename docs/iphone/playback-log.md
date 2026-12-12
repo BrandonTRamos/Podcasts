@@ -11,6 +11,8 @@
 - JavaScript's own lines mustn't hold an error's message either. `refusal` in `src/native/calls.ts` gives only a code. `latestLog.ts` gives only names and codes from its own lists (`native-audio.md`, the Latest section). `withoutPrivate` is only for lines from before: it misses an address with no `https://`, for one.
 
 ## Reading it
+
+- **Books** use fixed failure reasons in the playback log. `book playback failed why=network` can precede a native retry. `authorization` calls for reconnecting. `range`, `unsupported` and `decoding` are terminal for that load. Keep the listener, book title, server address, track path and credentials out of every line.
 - `native` lines come from Swift, with the time that it happened. Their order among themselves is always right. **Where they meet JavaScript's lines is by time**, so it is a guess if the clock was changed.
 - `t=` is where the episode was as the line was written, usually a few milliseconds after the line's time. It is left out if the episode has been replaced since.
 - **`app to background` and `app to foreground` alone say that the app left or came back.** Around a launch, `app to foreground` can come too. `phone locked` isn't leaving, and "active" isn't in the log.
