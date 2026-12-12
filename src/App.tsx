@@ -8,6 +8,8 @@ import { THEME_KEY, useTheme } from './theme'
 
 type Session =
   | { status: 'loading' }
+  | { status: 'clearingBooks'; keepPodcasts?: boolean }
+  | { status: 'clearFailed' }
   | { status: 'signedOut' }
   | { status: 'signedIn' }
   /**
@@ -19,7 +21,7 @@ type Session =
   | { status: 'expired' }
 
 export function App({ services }: { services: Services }) {
-  const { auth, device, player } = services
+  const { auth, device, player, books } = services
   const [session, setSession] = useState<Session>({ status: 'loading' })
   const [theme, chooseTheme] = useTheme(device.storage)
   const data = useMemo(() => withLocalCopy(services.data, device), [services.data, device])
@@ -28,14 +30,27 @@ export function App({ services }: { services: Services }) {
     let cancelled = false
     auth
       .storedSession()
-      .catch((): StoredSession => ({ status: 'signedOut' }))
+      .catch((): StoredSession => ({ status: 'unconfirmed' }))
       .then((stored) => {
-        if (!cancelled) setSession({ status: stored.status })
+        if (!cancelled) setSession({ status: stored.status === 'signedOut' ? 'clearingBooks' : stored.status })
       })
     return () => {
       cancelled = true
     }
   }, [auth])
+
+  // The native player and shelf can survive this page. A new sign-in must
+  // wait for both to be cleared, even after a restart halfway through logout.
+  useEffect(() => {
+    if (session.status !== 'clearingBooks') return
+    let cancelled = false
+    if (player.getState().book) player.stop()
+    void books.disconnect().then(
+      () => { if (!cancelled) setSession({ status: session.keepPodcasts ? 'expired' : 'signedOut' }) },
+      () => { if (!cancelled) setSession({ status: 'clearFailed' }) },
+    )
+    return () => { cancelled = true }
+  }, [books, player, session])
 
   // Once the network is back, renew the session, or find it can't be. Also
   // on returning to the foreground, as the browser can think it online when
@@ -43,15 +58,21 @@ export function App({ services }: { services: Services }) {
   useEffect(() => {
     if (session.status !== 'unconfirmed') return
     let cancelled = false
+    let checking = false
     const check = () => {
-      if (!device.isOnline() || document.visibilityState === 'hidden') return
+      if (cancelled || checking || !device.isOnline() || document.visibilityState === 'hidden') return
+      checking = true
       auth
         .storedSession()
         .catch((): StoredSession => ({ status: 'unconfirmed' }))
         .then((stored) => {
+          checking = false
           if (cancelled) return
           if (stored.status === 'signedIn') setSession({ status: 'signedIn' })
-          else if (stored.status === 'signedOut') setSession({ status: 'expired' })
+          else if (stored.status === 'signedOut') {
+            cancelled = true
+            setSession({ status: 'clearingBooks', keepPodcasts: true })
+          }
         })
     }
     const stop = device.watchConnectivity(check)
@@ -66,12 +87,21 @@ export function App({ services }: { services: Services }) {
   // The page's loading screen stays up until it is known which screen to open on.
   // A layout effect, so the loading screen starts to go in the same step that
   // draws the screen under it, not some time after.
-  const loading = session.status === 'loading'
+  const loading = session.status === 'loading' || (session.status === 'clearingBooks' && !session.keepPodcasts)
   useLayoutEffect(() => {
     if (!loading) dismissSplash()
   }, [loading])
 
   if (loading) return null
+
+  if (session.status === 'clearFailed') {
+    return (
+      <main className="sign-in">
+        <p role="alert">Couldn’t clear book access. Try again before signing in.</p>
+        <button type="button" onClick={() => setSession({ status: 'clearingBooks' })}>Retry</button>
+      </main>
+    )
+  }
 
   if (session.status === 'signedOut') {
     return <SignInScreen signIn={auth.signIn} onSignedIn={() => setSession({ status: 'signedIn' })} />
@@ -79,6 +109,7 @@ export function App({ services }: { services: Services }) {
 
   return (
     <SignedInApp
+      books={session.status === 'expired' || session.status === 'clearingBooks' ? undefined : books}
       data={data}
       player={player}
       device={device}

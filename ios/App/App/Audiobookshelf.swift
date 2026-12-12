@@ -1,0 +1,360 @@
+import Foundation
+
+struct BookLibrary: Codable, Equatable {
+    let id: String
+    let name: String
+    let mediaType: String
+}
+
+/// Only this projection and thumbnail bytes cross the bridge.
+struct BookShelf: Codable {
+    var library: String?
+    var books: [CatalogBook] = []
+    var problem: BookProblem?
+}
+
+private struct Login: Decodable {
+    struct User: Decodable {
+        let id: String?
+        let accessToken: String
+        let refreshToken: String
+    }
+    let user: User
+}
+
+private struct Connection: Codable {
+    var cache = UUID()
+    let address: BookOrigin
+    let listener: String?
+    let library: BookLibrary
+    var refreshToken: String
+}
+
+/// One owner of all book requests and persistent state, including across page replacement.
+actor Audiobookshelf {
+    private let folder: URL
+    private let read: () throws -> String?
+    private let write: (String) throws -> Void
+    private let transport: () -> BookTransport
+    private let audioSession: BookRangeSession.SessionFactory
+    private var audio: BookRangeSession?
+    private var http: BookTransport
+    private var generation = UUID()
+    private var connection: Connection?
+    private var access: String?
+    private var needsReconnect = false
+    private let onExpiry: () -> Void
+    private let onReplacement: () -> Void
+    private var renewal: Task<String, Error>?
+    private var catalog = BookCatalog()
+    private var shelf: BookShelf {
+        BookShelf(library: connection?.library.name, books: catalog.books, problem: catalog.problem)
+    }
+
+    private func directory(_ saved: Connection) -> URL {
+        folder.appendingPathComponent(saved.cache.uuidString, isDirectory: true)
+    }
+
+    private func persist(_ value: BookCatalog, for saved: Connection) throws {
+        let url = directory(saved)
+        do {
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            try JSONEncoder().encode(value).write(to: url.appendingPathComponent("catalog.json"), options: .atomic)
+        } catch { throw BookProblem.storage }
+    }
+
+    init(folder: URL, read: @escaping () throws -> String?, write: @escaping (String) throws -> Void,
+         onExpiry: @escaping () -> Void = {}, onReplacement: @escaping () -> Void = {},
+         transport: @escaping () -> BookTransport = BookTransport.ephemeral,
+         audioSession: @escaping BookRangeSession.SessionFactory = BookRangeSession.makeSession) {
+        self.onExpiry = onExpiry
+        self.onReplacement = onReplacement
+        self.audioSession = audioSession
+        self.folder = folder
+        self.read = read
+        self.write = write
+        self.transport = transport
+        http = transport()
+    }
+
+    func current() -> BookShelf {
+        if connection == nil {
+            do {
+                if let text = try read(), !text.isEmpty {
+                    let saved = try JSONDecoder().decode(Connection.self, from: Data(text.utf8))
+                    connection = saved
+                    let file = directory(saved).appendingPathComponent("catalog.json")
+                    if let data = try? Data(contentsOf: file), let cached = try? JSONDecoder().decode(BookCatalog.self, from: data) {
+                        catalog = cached
+                        needsReconnect = cached.problem == .expired
+                    } else {
+                        catalog = BookCatalog(problem: .unreachable)
+                    }
+                }
+            } catch { return BookShelf(problem: .storage) }
+        }
+        return shelf
+    }
+
+    private func save(_ value: Connection) throws {
+        do {
+            try write(String(decoding: JSONEncoder().encode(value), as: UTF8.self))
+            connection = value
+        } catch { throw BookProblem.storage }
+    }
+
+    // Invalidate first. URLSession cancellation cannot recall a completion already queued.
+    private func invalidateRequests() {
+        generation = UUID()
+        renewal?.cancel()
+        renewal = nil
+        http.cancel()
+        audio?.cancel()
+        audio = nil
+        http = transport()
+        access = nil
+        needsReconnect = false
+    }
+
+    func disconnect() throws {
+        invalidateRequests()
+        try write("")
+        connection = nil
+        catalog = BookCatalog()
+        if FileManager.default.fileExists(atPath: folder.path) { try FileManager.default.removeItem(at: folder) }
+    }
+
+    func connect(address: String, username: String, password: String,
+                 choose: ([BookLibrary]) async -> BookLibrary?) async -> BookShelf {
+        invalidateRequests()
+        let attempt = generation
+        struct Libraries: Decodable { let libraries: [BookLibrary] }
+        do {
+            guard let origin = BookOrigin(address) else { throw BookProblem.invalid }
+            var request = try origin.request("/login")
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue("true", forHTTPHeaderField: "x-return-tokens")
+            request.httpBody = try JSONEncoder().encode(["username": username, "password": password])
+            let (status, data) = try await http.send(request)
+            guard attempt == generation, !Task.isCancelled else { return shelf }
+            if status == 401 || status == 403 { throw BookProblem.denied }
+            guard status == 200 else { throw BookProblem.unreachable }
+            let user = try JSONDecoder().decode(Login.self, from: data).user
+            guard !user.accessToken.isEmpty, !user.refreshToken.isEmpty else { throw BookProblem.denied }
+            var list = try origin.request("/api/libraries")
+            list.setValue("Bearer " + user.accessToken, forHTTPHeaderField: "Authorization")
+            let (code, bytes) = try await http.send(list)
+            guard attempt == generation, !Task.isCancelled else { return shelf }
+            guard code == 200 else { throw BookProblem.unreachable }
+            let choices = try JSONDecoder().decode(Libraries.self, from: bytes).libraries.filter { $0.mediaType == "book" }
+            guard !choices.isEmpty else { throw BookProblem.noLibraries }
+            guard let library = await choose(choices), choices.contains(library), attempt == generation, !Task.isCancelled else { return shelf }
+            let previous = connection
+            var next = Connection(address: origin, listener: user.id, library: library, refreshToken: user.refreshToken)
+            // A username can be reassigned. Only the authenticated server ID
+            // and selected library can authorize reusing a private cache.
+            if let previous, let id = user.id, !id.isEmpty, id == previous.listener,
+               previous.address == origin, previous.library.id == library.id {
+                next.cache = previous.cache
+            }
+            try save(next)
+            invalidateRequests()
+            access = user.accessToken
+            if previous?.cache != next.cache {
+                catalog = BookCatalog()
+                if let previous {
+                    onReplacement()
+                    try? FileManager.default.removeItem(at: directory(previous))
+                }
+            }
+            return await refresh()
+        } catch {
+            guard attempt == generation, !Task.isCancelled else { return shelf }
+            catalog.problem = error as? BookProblem ?? .unreachable
+            return shelf
+        }
+    }
+
+    private func requireReconnect() -> BookProblem {
+        if !needsReconnect, let connection {
+            needsReconnect = true
+            access = nil
+            catalog.problem = .expired
+            try? persist(catalog, for: connection)
+            onExpiry()
+        }
+        return .expired
+    }
+
+    /// Concurrent artwork and audio requests may discover the same expiry.
+    private func token(replacing rejected: String? = nil) async throws -> String {
+        guard !needsReconnect else { throw BookProblem.expired }
+        if let access, access != rejected { return access }
+        if let renewal { return try await renewal.value }
+        guard var saved = connection else { throw BookProblem.expired }
+        let epoch = generation
+        let task = Task { () throws -> String in
+            defer { if epoch == generation { renewal = nil } }
+            guard epoch == generation else { throw CancellationError() }
+            var request = try saved.address.request("/auth/refresh")
+            request.httpMethod = "POST"
+            request.setValue(saved.refreshToken, forHTTPHeaderField: "x-refresh-token")
+            let (code, bytes) = try await http.send(request)
+            guard epoch == generation else { throw CancellationError() }
+            if code == 401 || code == 403 {
+                throw requireReconnect()
+            }
+            guard code == 200 else { throw BookProblem.unreachable }
+            guard let user = try? JSONDecoder().decode(Login.self, from: bytes).user,
+                  !user.accessToken.isEmpty, !user.refreshToken.isEmpty else {
+                throw requireReconnect()
+            }
+            guard !needsReconnect else { throw BookProblem.expired }
+            if let id = user.id, let listener = saved.listener, listener != id { throw requireReconnect() }
+            saved.refreshToken = user.refreshToken
+            try save(saved)
+            access = user.accessToken
+            return user.accessToken
+        }
+        renewal = task
+        return try await task.value
+    }
+
+    private func authorized(_ request: URLRequest, epoch: UUID) async throws -> Data {
+        guard generation == epoch else { throw CancellationError() }
+        var bearer = try await token()
+        for attempt in 0...1 {
+            guard generation == epoch else { throw CancellationError() }
+            var copy = request
+            copy.setValue("Bearer " + bearer, forHTTPHeaderField: "Authorization")
+            let (code, data) = try await http.send(copy)
+            guard generation == epoch else { throw CancellationError() }
+            if code == 200 { return data }
+            if code == 401 && attempt == 0 {
+                bearer = try await token(replacing: bearer)
+                continue
+            }
+            if code == 401 || code == 403 { throw requireReconnect() }
+            throw BookProblem.unreachable
+        }
+        throw BookProblem.expired
+    }
+
+    func refresh() async -> BookShelf {
+        let epoch = generation
+        let cached = current()
+        guard let connection else { return cached }
+        do {
+            let catalog = try await BookCatalog.load(origin: connection.address, library: connection.library.id) { request in
+                try await self.authorized(request, epoch: epoch)
+            }
+            guard epoch == generation, !needsReconnect else { return shelf }
+            try persist(catalog, for: connection)
+            self.catalog = catalog
+        } catch {
+            guard epoch == generation, !needsReconnect else { return shelf }
+            catalog.problem = error as? BookProblem ?? .unreachable
+            try? persist(catalog, for: connection)
+        }
+        return shelf
+    }
+
+    func stream(id: String) throws -> BookStream {
+        guard let connection else { throw BookStreamError.reconnect }
+        guard let item = catalog.items[id], let book = catalog.books.first(where: { $0.id == id }),
+              book.supported, let track = catalog.tracks?[id] else { throw BookStreamError.unsupported }
+        let request = try connection.address.request("/api/items/\(item)/file/\(track.file)")
+        let epoch = generation
+        return BookStream(format: book.format, length: track.length, chapters: track.chapters ?? []) { range in
+            do { return try await self.readAudio(request, epoch: epoch, range: range, length: track.length) }
+            catch BookProblem.expired { throw BookStreamError.reconnect }
+            catch is CancellationError { throw CancellationError() }
+            catch let failure as BookStreamError { throw failure }
+            catch { throw BookStreamError.network }
+        }
+    }
+
+    private func readAudio(_ request: URLRequest, epoch: UUID, range: Range<Int64>, length: Int64) async throws -> Data {
+        guard epoch == generation else { throw CancellationError() }
+        guard !range.isEmpty, range.lowerBound >= 0, range.upperBound <= length,
+              range.upperBound - range.lowerBound <= BookStream.chunkSize else { throw BookStreamError.range }
+        var bearer = try await token()
+        var copy = request
+        copy.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        var renewed = false
+        var prefix: Data?
+        while true {
+            guard epoch == generation else { throw CancellationError() }
+            try Task.checkCancellation()
+            let start = range.lowerBound + Int64(prefix?.count ?? 0)
+            copy.setValue("bytes=\(start)-\(range.upperBound - 1)", forHTTPHeaderField: "Range")
+            copy.setValue("Bearer " + bearer, forHTTPHeaderField: "Authorization")
+            do {
+                let audio = self.audio ?? BookRangeSession(makeSession: audioSession)
+                self.audio = audio
+                let bytes = try await audio.read(copy, range: start..<range.upperBound, length: length)
+                guard epoch == generation else { throw CancellationError() }
+                try Task.checkCancellation()
+                return prefix.map { $0 + bytes } ?? bytes
+            } catch BookStreamError.reconnect {
+                guard epoch == generation else { throw CancellationError() }
+                throw requireReconnect()
+            } catch is ExpiredBookToken {
+                guard epoch == generation else { throw CancellationError() }
+                guard !renewed else { throw requireReconnect() }
+                try Task.checkCancellation()
+                renewed = true
+                bearer = try await token(replacing: bearer)
+            } catch let interruption as InterruptedBookRead {
+                guard prefix == nil, interruption.prefix.count < range.count else { throw BookStreamError.network }
+                prefix = interruption.prefix
+                try await Task.sleep(for: .milliseconds(250))
+            }
+        }
+    }
+
+    func cover(id: String) async -> Data? {
+        guard let connection, let item = catalog.items[id] else { return nil }
+        let file = directory(connection).appendingPathComponent(id)
+        if let cached = try? Data(contentsOf: file) { return cached }
+        do {
+            let request = try connection.address.request("/api/items/\(item)/cover?width=320&format=jpeg")
+            let epoch = generation
+            let data = try await authorized(request, epoch: epoch)
+            guard generation == epoch else { return nil }
+            guard !data.isEmpty, data.count <= 1_048_576 else { return nil }
+            try? data.write(to: file, options: .atomic)
+            return data
+        } catch { return nil }
+    }
+}
+
+/// The main queue orders bridge calls. Wait only until the preceding call
+/// enters the shelf actor. Network reads then overlap, and a disconnect can
+/// invalidate every suspended operation without waiting for any HTTP reply.
+@MainActor
+final class BookCommands {
+    private let books: Audiobookshelf
+    private var accepted: Task<Void, Never>?
+
+    init(_ books: Audiobookshelf) { self.books = books }
+
+    @discardableResult
+    func submit(_ action: @escaping (isolated Audiobookshelf) async -> Void) -> Task<Void, Never> {
+        let previous = accepted
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        accepted = Task { for await _ in started {} }
+        return Task { [books] in
+            await previous?.value
+            await books.accept(signal, action)
+        }
+    }
+}
+
+private extension Audiobookshelf {
+    func accept(_ signal: AsyncStream<Void>.Continuation, _ action: (isolated Audiobookshelf) async -> Void) async {
+        signal.finish()
+        if !Task.isCancelled { await action(self) }
+    }
+}

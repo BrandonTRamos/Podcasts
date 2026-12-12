@@ -22,7 +22,7 @@ Versions: `aws-amplify` 6.22.2, `@aws-amplify/auth` 6.21.2, `@aws-amplify/core` 
 ## What is kept
 - One generic-password item, with the service `com.brandontramos.tincan.sign-in` and the account `tokens`. **Changing either signs the owner out.** It gives no access group, so it is in the app's own, which needs no entitlement or new profile. It isn't sent to iCloud.
 - It is `AfterFirstUnlockThisDeviceOnly`: read and written, locked or not, once the phone has been unlocked since it was turned on. It isn't moved to a new phone, so the owner signs in there. Read: Apple's default is `WhenUnlocked`, which would stop a renewal being saved just after the phone locks.
-- Its text is JSON: `{"version":1,"tokens":{…}}`, with every key that Amplify uses. Only the keychain counts, **even with no tokens, as after signing out**. Build 8.1 marked the copy it made from web storage `copied: true`. That is now read like any other item, and is gone at the next write. A build that doesn't know the version leaves it alone.
+- Its text is JSON: `{"version":1,"tokens":{…}}`, with every key that Amplify uses. An optional `owner` field holds the Cognito subject for offline book changes. Only the keychain counts, **even with no tokens, as after signing out**. Build 8.1 marked the copy it made from web storage `copied: true`. That is now read like any other item, and is gone at the next write. A build that doesn't know the version leaves it alone.
 - One write replaces everything. It updates the item, or adds it, and never deletes it first. Amplify stores its tokens one after another without waiting, so they are saved together (tested).
 
 ## Missing and failed stay different
@@ -53,6 +53,14 @@ A failed copy left web storage as it was. The app went on from memory, and tried
 - If the keychain can't be written to, but says that it has nothing, that is enough.
 - After that, Amplify can't store anything until the next sign-in. A renewal that began before signing out, and ends after signing in again, is undone by its refresh token (tested). **Known and left:** if Cognito instead *refuses* such a late renewal, Amplify would delete the new tokens.
 - **Research: keychain items usually outlast deleting the app, but Apple doesn't promise it.** So to remove access, **sign out before deleting the app**. Never clear the keychain on a "first launch": cleared storage looks the same.
+
+## Audiobookshelf access
+
+The listener’s refresh credential lives in a separate Keychain service. Swift caches the catalog and covers under a random directory ID in that item. A successful reconnect reuses it only if the normalized HTTPS origin, authenticated listener ID and chosen library ID all match. Missing identity gets a fresh cache. A refresh denied during playback or a cover request marks the shelf expired, including across relaunch, and offers Reconnect.
+
+- Disconnecting Audiobookshelf stops the book, cancels reads and clears that item and its cache. Podcast playback and saved book places survive.
+- Explicit TinCan sign-out disconnects the shelf before ending the TinCan session. A definitive session loss on startup or after reconnect also clears book access before the sign-in form becomes available. A failed cleanup offers Retry. Unconfirmed sessions, including an unreadable Keychain, leave stored access alone.
+- Session expiry preserves unsent listening changes for reauthentication. Only the matching TinCan owner receives their book changes. Explicit TinCan sign-out retains its existing policy of forgetting listening changes.
 
 ## Keeping tokens private
 - **Only `iphoneSession.ts` may use `bridge.tokens`.** `assembleIphoneServices` (`src/iphoneAssembly.ts`) takes it out of the bridge before passing the rest on. That is kept by the types, not at run time: any script in the page could call the plugin. The page runs only the app's own code.

@@ -1,3 +1,4 @@
+import type { Book, BookPlaybackProblem } from '../books'
 import type { PlayableEpisode, SkipSeconds } from '../services'
 
 /**
@@ -13,13 +14,15 @@ import type { PlayableEpisode, SkipSeconds } from '../services'
  *
  * Native code moves on to the next episode by itself, and a command can be
  * given before JavaScript has heard of that. So each that is about the loaded
- * episode says which one it is for (`ForEpisode`), but for `pause`.
+ * recording says which one it is for (`ForItem`), except for `pause`.
  *
  * It outlasts the app's window too. A new window's page joins it just as one
  * loaded again does, and takes the place of the page before: only that newest
  * one hears of changes, and a command from any other is refused.
  */
 export interface NativeAudio {
+  /** The native shelf resolves the opaque ID. Reopening a loaded book keeps its playback intent. */
+  loadBook(options: Command & { book: Book; owner: string; speed: number }): Promise<NativeAudioState>
   /**
    * Loads the episode in place of whatever is loaded, at `position` seconds,
    * and plays it if `play`. If it is what is loaded, JavaScript hadn't heard
@@ -32,24 +35,24 @@ export interface NativeAudio {
    * afresh, where it was, if it failed. If there is a stored copy that isn't
    * what is loaded, that is loaded in its place.
    */
-  play(options: ForEpisode & Copy): Promise<NativeAudioState>
+  play(options: ForItem & Copy): Promise<NativeAudioState>
   /** Whatever is loaded, even if JavaScript hadn't heard that native code moved on to it: the listener wants silence. */
   pause(options: Command): Promise<NativeAudioState>
-  seek(options: ForEpisode & { position: number }): Promise<NativeAudioState>
+  seek(options: ForItem & { position: number }): Promise<NativeAudioState>
   /**
    * Moves to a place that was saved on another device, unless it is playing.
    * That is no change made here, so none is stored: with the time now, it
    * would win over anything changed elsewhere since.
    */
   adopt(options: ForEpisode & { position: number }): Promise<NativeAudioState>
-  /** The speed of this and every later episode. */
+  /** The speed for the active kind of recording. Books and podcasts remember separate speeds. */
   setSpeed(options: Command & { speed: number }): Promise<NativeAudioState>
   /** How many seconds the lock screen's skip buttons move by. Native code skips by them without JavaScript. */
   setSkip(options: Command & SkipSeconds): Promise<NativeAudioState>
   /** Native audio effects (Voice Boost and Smart Speed) applied to this and every later episode. */
   setAudioEffects(options: Command & { voiceBoost: boolean; smartSpeed: boolean }): Promise<NativeAudioState>
-  /** Stops, and forgets the episode: this one alone, or whatever is loaded if it names none. */
-  stop(options: Command & Partial<ForEpisode>): Promise<NativeAudioState>
+  /** Stops, and forgets the recording: this one alone, or whatever is loaded if it names none. */
+  stop(options: Command & Partial<ForItem>): Promise<NativeAudioState>
   /**
    * The upcoming queue, in the order it is to play, in place of the one
    * before. Native code moves on through it by itself, and stores each episode
@@ -82,6 +85,8 @@ export interface Command {
    */
   command: string
 }
+
+type ForItem = ForEpisode | (Command & { bookId: string })
 
 export interface ForEpisode extends Command {
   /**
@@ -125,13 +130,16 @@ export interface NativeAudioState {
    * (`NativeChanges.read`).
    */
   finishedOrTaken: number
+  /** New book saves since launch, including a seek while paused. */
+  bookChanges: number
   /** How many episodes are in the queue that native code holds, whichever page gave it. */
   queued: number
 }
 
-export interface NativeLoaded {
-  /** As it was given to `load`. */
-  episode: PlayableEpisode
+export type NativeLoaded = (
+  | { episode: PlayableEpisode; book?: undefined }
+  | { book: Book; episode?: undefined }
+) & {
   /**
    * `waiting` is told to play, with no sound yet or none just now: loading,
    * or waiting for the network. `failed` has given up on the file.
@@ -141,19 +149,20 @@ export interface NativeLoaded {
   position: number
   /** The file's own length in seconds. Missing until it is known. */
   duration?: number
+  bookFinished?: boolean
+  bookProblem?: BookPlaybackProblem
   /** The latest failure's domain and code, which hold no address. Missing if there was none. */
   error?: string
   /**
-   * The chapters held in the file itself, once read, off the main queue and
-   * without delaying the audio. Missing until then, and when it holds fewer
-   * than two. In order, one for each start, at most 100, with titles of at
-   * most 200 characters (`EmbeddedChapters.swift`). Read again from the
-   * stored copy when it takes the stream's place, as it can differ.
+   * Ordered chapters from native playback. For books, the catalog takes
+   * precedence over embedded markers. Episodes report embedded markers only
+   * (at most 100, titles up to 200 characters), read again for a stored copy.
+   * Missing until at least two distinct starts are available.
    */
   chapters?: NativeChapter[]
 }
 
-/** A chapter held in the audio file. */
+/** A chapter in recorded time. */
 export interface NativeChapter {
   /** Seconds from the start. */
   start: number

@@ -92,12 +92,12 @@ describe('what is playing', () => {
   it('has its artwork asked for over https, as its audio is, or none', async () => {
     const plain = await renderShow({ artworkUrl: 'http://cdn.example.com/show/artwork.jpg' })
     await playTo(plain, 750)
-    expect(plain.audio.loaded?.episode.artworkUrl).toBe('https://cdn.example.com/show/artwork.jpg')
+    expect(plain.audio.loaded?.episode?.artworkUrl).toBe('https://cdn.example.com/show/artwork.jpg')
     plain.unmount()
 
     const without = await renderShow({ artworkUrl: null })
     await playTo(without, 750)
-    expect(without.audio.loaded?.episode.artworkUrl).toBeNull()
+    expect(without.audio.loaded?.episode?.artworkUrl).toBeNull()
   })
 })
 

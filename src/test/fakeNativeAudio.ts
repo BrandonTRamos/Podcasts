@@ -18,6 +18,7 @@ export class FakeNativeAudio {
   /** Where the stored copy is that native code was last told of, for what is loaded. */
   localCopy: string | null = null
   speed = 1
+  #podcast = { speed: 1, smartSpeed: false, voiceBoost: false }
   /** What the lock screen's skip buttons move by, or null until native code is told. */
   skip: SkipSeconds | null = null
   voiceBoost = false
@@ -36,17 +37,36 @@ export class FakeNativeAudio {
   readonly #changes: FakeNativeChanges
   /** The place as last stored, or as loaded or adopted. */
   #storedPlace = 0
+  #owner = ''
   #finishedOrTaken = 0
+  #bookChanges = 0
 
   constructor(changes: FakeNativeChanges) {
     this.#changes = changes
+    changes.adopted = (owner, state) => {
+      if (owner !== this.#owner || this.loaded?.book?.id !== state.bookId || this.loaded.status !== 'paused') return
+      this.#storedPlace = state.position
+      this.#report({ position: state.position, bookFinished: state.finished })
+    }
+  }
+
+  /** Disconnect can arrive before a new page has joined native audio. */
+  stopBook() {
+    if (this.loaded?.book) this.#stop()
+  }
+
+  #stop() {
+    this.#storePlace()
+    this.loaded = null
+    Object.assign(this, this.#podcast)
   }
 
   /** The native audio as one page sees it, until that page is no longer open. */
   forPage(page: { open: boolean }): NativeAudio {
+    const target = (item: { episodeId?: string; bookId?: string }) => [item.episodeId, item.bookId] as const
     const gone = () => new Promise<NativeAudioState>(() => {})
     /** `episodeId` is which episode it is for, if it is for just one: checked when the command arrives, as native code does. */
-    const command = async (name: string, id: string, act: () => void, episodeId?: string) => {
+    const command = async (name: string, id: string, act: () => void, episodeId?: string, bookId?: string) => {
       const heldCommands = this.#heldCommands
       if (heldCommands) await new Promise<void>((resolve) => heldCommands.push(resolve))
       if (!page.open) return gone()
@@ -57,24 +77,51 @@ export class FakeNativeAudio {
         throw Object.assign(new Error('Not done: https://media.example.com/ep1.mp3'), { code: 'UNAVAILABLE' })
       }
       this.#command = id
-      if (episodeId === undefined || episodeId === this.loaded?.episode.id) act()
+      if (
+        bookId !== undefined
+          ? bookId === this.loaded?.book?.id
+          : episodeId === undefined || episodeId === this.loaded?.episode?.id
+      )
+        act()
       return this.#state()
     }
     return {
+      loadBook: ({ command: id, book, owner, speed }) =>
+        command('loadBook', id, () => {
+          this.#storePlace()
+          this.localCopy = null
+          this.speed = speed
+          this.voiceBoost = false
+          this.smartSpeed = false
+          this.#owner = owner
+          const saved = this.#changes.stored.findLast(
+            (change) => change.kind === 'book' && change.owner === owner && change.bookId === book.id,
+          )
+          this.#storedPlace = saved?.kind === 'book' ? saved.position : 0
+          this.loaded = {
+            book, position: this.#storedPlace, status: 'paused',
+            bookFinished: saved?.kind === 'book' && saved.finished,
+          }
+        }),
       load: ({ command: id, episode, position, play, localCopy }) =>
         command('load', id, () => {
           if (play) this.queue = this.queue.filter((queued) => queued.episode.id !== episode.id)
-          if (episode.id !== this.loaded?.episode.id) this.#load({ episode, position, localCopy }, play)
+          if (episode.id !== this.loaded?.episode?.id) this.#load({ episode, position, localCopy }, play)
           else if (play) this.#play(localCopy)
         }),
-      play: ({ command: id, episodeId, localCopy }) =>
-        command('play', id, () => this.#play(localCopy), episodeId),
+      play: ({ command: id, localCopy, ...item }) => command('play', id, () => this.#play(localCopy), ...target(item)),
       pause: ({ command: id }) =>
         command('pause', id, () => {
           this.#storePlace()
           if (this.loaded?.status !== 'failed') this.#change({ status: 'paused' })
         }),
-      seek: ({ command: id, episodeId, position }) => command('seek', id, () => this.#change({ position }), episodeId),
+      seek: ({ command: id, position, ...item }) =>
+        command(
+          'seek',
+          id,
+          () => this.#seek(position),
+          ...target(item),
+        ),
       adopt: ({ command: id, episodeId, position }) =>
         command(
           'adopt',
@@ -86,22 +133,25 @@ export class FakeNativeAudio {
           },
           episodeId,
         ),
-      setSpeed: ({ command: id, speed }) => command('setSpeed', id, () => void (this.speed = speed)),
+      setSpeed: ({ command: id, speed }) =>
+        command('setSpeed', id, () => {
+          this.speed = speed
+          if (!this.loaded?.book) this.#podcast.speed = speed
+        }),
       setSkip: ({ command: id, back, forward }) => command('setSkip', id, () => void (this.skip = { back, forward })),
       setAudioEffects: ({ command: id, voiceBoost, smartSpeed }) =>
         command('setAudioEffects', id, () => {
+          this.#podcast = { ...this.#podcast, voiceBoost, smartSpeed }
+          if (this.loaded?.book) return
           this.voiceBoost = voiceBoost
           this.smartSpeed = smartSpeed
         }),
-      stop: ({ command: id, episodeId }) =>
+      stop: ({ command: id, ...item }) =>
         command(
           'stop',
           id,
-          () => {
-            this.#storePlace()
-            this.loaded = null
-          },
-          episodeId,
+          () => this.#stop(),
+          ...target(item),
         ),
       setQueue: ({ command: id, queue, known }) =>
         command('setQueue', id, () => {
@@ -166,9 +216,13 @@ export class FakeNativeAudio {
    */
   useControl(control: 'play' | 'pause' | 'skipBack' | 'skipForward' | 'next') {
     if (!this.loaded) throw new Error('The controls are off with nothing loaded')
-    if (control === 'play') return this.#report({ status: 'waiting' })
+    if (control === 'play') {
+      if (this.loaded.bookFinished) this.#play(null)
+      return this.#report({ status: 'waiting' })
+    }
     if (control === 'pause') return this.#report({ status: 'paused' })
     if (control === 'next') {
+      if (this.loaded.book) return
       if (!this.#moveOn()) throw new Error('The next button is off with nothing else queued')
       return this.#report({})
     }
@@ -178,12 +232,28 @@ export class FakeNativeAudio {
 
   /** The lock screen's scrubber is moved here. */
   scrubTo(position: number) {
-    this.#report({ position: Math.min(Math.max(position, 0), this.loaded?.duration ?? Infinity) })
+    this.#seek(Math.min(Math.max(position, 0), this.loaded?.duration ?? this.loaded?.book?.duration ?? Infinity))
+    this.#report({})
+  }
+
+  #seek(position: number) {
+    if (!this.loaded?.book) return this.#change({ position })
+    const end = this.loaded.duration ?? this.loaded.book.duration
+    this.#change({
+      position, bookFinished: false,
+      status: end > 0 && position >= end ? 'paused' : this.loaded.status,
+    })
+    this.#storePlace(true)
   }
 
   /** The episode plays to its end, and native code starts the next one queued, if any. */
   playToEnd() {
-    if (!this.loaded) throw new Error('Nothing is loaded')
+    if (!this.loaded) throw new Error('Nothing loaded')
+    if (this.loaded.book) {
+      this.#change({ status: 'paused', position: this.loaded.duration ?? this.loaded.book.duration, bookFinished: true })
+      this.#storePlace(true)
+      return this.#report({})
+    }
     const { id: episodeId, podcastId } = this.loaded.episode
     const position = this.loaded.duration ?? 0
     this.#storedPlace = position
@@ -197,6 +267,11 @@ export class FakeNativeAudio {
   hearOfEnd({ id: episodeId, podcastId }: { id: string; podcastId: string }, position: number) {
     this.#store({ kind: 'finished', at: Date.now(), episodeId, podcastId, position })
     this.#report({})
+  }
+
+  failBook(bookProblem: NonNullable<NativeLoaded['bookProblem']>) {
+    if (!this.loaded?.book) throw new Error('No book loaded')
+    this.#report({ status: 'failed', bookProblem })
   }
 
   /** Native code gives up on the file. */
@@ -216,7 +291,7 @@ export class FakeNativeAudio {
   }
 
   /** A state from before the latest command arrives late. */
-  reportLate(state: Partial<NativeLoaded>) {
+  reportLate(state: Partial<Omit<NativeLoaded, 'book' | 'episode'>>) {
     if (!this.loaded) throw new Error('Nothing is loaded')
     const late = { ...this.#state(), command: 'an earlier command', loaded: { ...this.loaded, ...state } }
     this.#listeners.forEach((listener) => listener(late))
@@ -268,11 +343,14 @@ export class FakeNativeAudio {
     this.localCopy = localCopy
     // Queued again, the one left starts from where it was left, or from the start if it has ended.
     const left = this.loaded
-    if (left) {
+    if (left?.episode) {
       const from = left.position === left.duration ? 0 : left.position
-      this.queue = this.queue.map((queued) => (queued.episode.id === left.episode.id ? { ...queued, position: from } : queued))
+      this.queue = this.queue.map((queued) =>
+        queued.episode.id === left.episode?.id ? { ...queued, position: from } : queued,
+      )
     }
     this.#storedPlace = position
+    Object.assign(this, this.#podcast)
     this.loaded = { episode, status: play ? 'waiting' : 'paused', position }
   }
 
@@ -283,18 +361,22 @@ export class FakeNativeAudio {
       this.#refuseAudio = false
       return this.#change({ status: 'paused' })
     }
-    if (this.loaded.position === this.loaded.duration) this.loaded.position = 0
-    this.#change({ status: 'waiting' })
+    if (this.loaded.bookFinished) {
+      this.#change({ position: 0, bookFinished: false })
+      this.#storePlace(true)
+    } else if (this.loaded.episode && this.loaded.position === this.loaded.duration) this.loaded.position = 0
+    this.#change({ status: 'waiting', bookProblem: undefined })
   }
 
   /** Plays the next queued episode, passing over the one loaded. False if there is none. */
   #moveOn() {
+    if (this.loaded?.book) return false
     for (;;) {
       const next = this.queue.shift()
       if (!next) return false
       const { id: episodeId, podcastId } = next.episode
       this.#store({ kind: 'taken', at: Date.now(), episodeId, podcastId })
-      if (next.episode.id === this.loaded?.episode.id) continue
+      if (next.episode.id === this.loaded?.episode?.id) continue
       this.#load(next, true)
       return true
     }
@@ -306,18 +388,32 @@ export class FakeNativeAudio {
   }
 
   /** Stores the place, if it has moved. Nothing is stored for a failed episode. */
-  #storePlace() {
-    if (!this.loaded || this.loaded.status === 'failed' || this.loaded.position === this.#storedPlace) return
-    const { episode, position } = this.loaded
+  #storePlace(force = false) {
+    if (!this.loaded || this.loaded.status === 'failed' || (!force && this.loaded.position === this.#storedPlace)) return
+    const { position } = this.loaded
     this.#storedPlace = position
-    this.#changes.store({ kind: 'position', at: Date.now(), episodeId: episode.id, podcastId: episode.podcastId, position })
+    if (this.loaded.book) {
+      this.#bookChanges++
+      this.#changes.store({
+        kind: 'book', at: Date.now(), owner: this.#owner, bookId: this.loaded.book.id,
+        episodeId: '', podcastId: '', position, finished: !!this.loaded.bookFinished,
+      })
+      return
+    }
+    this.#changes.store({
+      kind: 'position',
+      at: Date.now(),
+      episodeId: this.loaded.episode.id,
+      podcastId: this.loaded.episode.podcastId,
+      position,
+    })
   }
 
-  #change(change: Partial<NativeLoaded>) {
+  #change(change: Partial<Omit<NativeLoaded, 'book' | 'episode'>>) {
     if (this.loaded) this.loaded = { ...this.loaded, ...change }
   }
 
-  #report(change: Partial<NativeLoaded>) {
+  #report(change: Partial<Omit<NativeLoaded, 'book' | 'episode'>>) {
     if (!this.loaded) throw new Error('Nothing is loaded')
     this.#change(change)
     this.#storePlace()
@@ -333,6 +429,7 @@ export class FakeNativeAudio {
       command: this.#command,
       loaded: this.loaded ? { ...this.loaded } : undefined,
       finishedOrTaken: this.#finishedOrTaken,
+      bookChanges: this.#bookChanges,
       queued: this.queue.length,
     }
   }

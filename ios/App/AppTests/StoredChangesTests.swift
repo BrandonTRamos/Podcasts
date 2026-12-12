@@ -67,6 +67,51 @@ final class StoredChangesTests: XCTestCase {
         """
     }
 
+    func testBookChangesSurviveInOrderOnlyForTheirOwnerAndIndependentOfEpisodes() throws {
+        let file = newFile()
+        let changes = store(file)
+        add(8, in: "one", to: changes, after: 30)
+        changes.addBook("one", owner: "A", position: 120.25, finished: true, at: noon)
+        changes.addBook("one", owner: "B", position: 81, finished: false, at: noon.addingTimeInterval(20))
+        changes.addBook("one", owner: "A", position: 0, finished: false, at: noon.addingTimeInterval(1))
+
+        let restarted = store(file)
+        let books = try restarted.read(owner: "A").filter { $0["kind"] as? String == "book" }
+        XCTAssertEqual(books.compactMap { $0["bookId"] as? String }, ["one", "one"])
+        XCTAssertEqual(books.compactMap { $0["position"] as? Double }, [120.25, 0])
+        XCTAssertEqual(books.compactMap { $0["finished"] as? Bool }, [true, false])
+        XCTAssertEqual(books.compactMap { $0["at"] as? Int }, [1794657600000, 1794657601000])
+        XCTAssertEqual(try given(restarted), ["one position 8.0"])
+        XCTAssertEqual(try restarted.read(owner: "B").last?["position"] as? Double, 81)
+    }
+
+    func testOnlyTheAnsweredBookChangeIsReplacedAndTheWinnerSurvivesRestart() throws {
+        let file = newFile()
+        let changes = store(file)
+        changes.addBook("one", owner: "A", position: 60, finished: false, at: noon)
+        let first = try XCTUnwrap(try changes.read(owner: "A").first?["id"] as? String)
+        changes.addBook("one", owner: "A", position: 8, finished: false, at: noon)
+        let second = try XCTUnwrap(try changes.read(owner: "A").last?["id"] as? String)
+        let winner = StoredChanges.BookState(bookId: "one", position: 90, finished: true, at: 1794657601000)
+        try changes.reconcile(owner: "A", states: [winner], answering: first)
+        XCTAssertEqual(try store(file).bookPlace("one", owner: "A")?.position, 8)
+        XCTAssertEqual(try changes.read(owner: "A").count, 1)
+        try changes.reconcile(owner: "A", states: [winner], answering: second)
+        let restarted = store(file)
+        XCTAssertEqual(try restarted.bookPlace("one", owner: "A")?.finished, true)
+        XCTAssertEqual(try restarted.read(owner: "A").first?["synced"] as? Bool, true)
+        XCTAssertNil(try restarted.bookPlace("one", owner: "B"))
+    }
+
+    func testRemoteClockDoesNotRedateAPendingChangeAfterRestart() throws {
+        let file = newFile()
+        let remote = StoredChanges.BookState(bookId: "one", position: 60, finished: false, at: 1794657601000)
+        try store(file).reconcile(owner: "A", states: [remote], answering: nil)
+        let restarted = store(file)
+        restarted.addBook("one", owner: "A", position: 20, finished: false, at: noon)
+        XCTAssertEqual(try restarted.read(owner: "A").last?["at"] as? Int, 1794657600000)
+    }
+
     func testOutlastsTheAppToTheDigitWithTheTimeItWasMade() throws {
         let file = newFile()
         add(750.123456789012, in: "a", to: store(file), after: 1.5)

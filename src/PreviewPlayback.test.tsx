@@ -69,8 +69,8 @@ describe('ephemeral playback from PreviewScreen', () => {
     expect(miniPlayer().querySelector('img')).toHaveAttribute('src', rome.artworkUrl)
     expect(within(miniPlayer()).getByRole('button', { name: 'Pause' })).toBeInTheDocument()
     // What the lock screen shows.
-    expect(native.audio.loaded?.episode.title).toBe(ep1.title)
-    expect(native.audio.loaded?.episode.podcastTitle).toBe(rome.title)
+    expect(native.audio.loaded?.episode?.title).toBe(ep1.title)
+    expect(native.audio.loaded?.episode?.podcastTitle).toBe(rome.title)
 
     // The playing row offers a Pause button that pauses playback.
     await user.click(within(row1).getByRole('button', { name: `Pause ${ep1.title}` }))

@@ -110,6 +110,14 @@ const schema = a
       changedAt: a.datetime(),
     }),
 
+    // One per opaque recording ID. The catalog and playback addresses stay on the phone.
+    BookState: a.model({
+      id: a.id().required(),
+      position: a.float().required(),
+      finished: a.boolean().required(),
+      changedAt: a.datetime(),
+    }),
+
     SubscribeStatus: a.enum([
       'pending',
       'subscribed',

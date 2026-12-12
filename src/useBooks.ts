@@ -1,0 +1,107 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { Player } from './services'
+import type { BookService, BookState, Shelf } from './books'
+
+export function useBooks(service: BookService | undefined, online: boolean, player: Player) {
+  // Settings and Library share this state. Disconnect supersedes even a refresh already returning to the page.
+  const [savedCatalog, setCatalog] = useState<Shelf>()
+  const catalog = service ? savedCatalog : undefined
+  const [busy, setBusy] = useState(true)
+  const [places, setPlaces] = useState(new Map<string, BookState>())
+  function bookChanged(change: BookState) {
+    setPlaces((current) => {
+      const previous = current.get(change.bookId)
+      if (previous && previous.at > change.at) return current
+      return new Map(current).set(change.bookId, change)
+    })
+  }
+  const generation = useRef(0)
+  const changingConnection = useRef(false)
+  async function run(action: 'refresh' | 'connect' | 'disconnect'): Promise<Shelf | undefined> {
+    if (!service) return action === 'disconnect' ? { books: [] } : undefined
+    const request = ++generation.current
+    changingConnection.current = action !== 'refresh'
+    setBusy(true)
+    if (action === 'disconnect' && player.getState().book) player.stop()
+    try {
+      const result = await service[action]()
+      if (generation.current === request) setCatalog(result)
+      return generation.current === request ? result : undefined
+    } catch {
+      if (generation.current === request) setCatalog((previous) => ({ books: [], ...previous, problem: 'storage' }))
+      return undefined
+    } finally {
+      if (generation.current === request) {
+        changingConnection.current = false
+        setBusy(false)
+      }
+    }
+  }
+  useEffect(() => {
+    const request = ++generation.current
+    if (!service) return
+    const invalidate = () => { generation.current++ }
+    // Playback and lock-screen artwork can discover expiry independently.
+    // Read the current shelf so an old notification can't expire a new login.
+    const checkExpiry = async () => {
+      const before = generation.current
+      if (changingConnection.current || document.visibilityState === 'hidden') return
+      const current = await service.current().catch(() => undefined)
+      if (before !== generation.current || current?.problem !== 'expired') return
+      invalidate()
+      setCatalog(current)
+      setBusy(false)
+    }
+    const stop = service.onExpiry(checkExpiry)
+    document.addEventListener('visibilitychange', checkExpiry)
+    void service
+      .current()
+      .then(
+        (value) => {
+          if (generation.current === request) setCatalog(value)
+        },
+        () => {
+          if (generation.current === request) setCatalog({ books: [], problem: 'storage' })
+        },
+      )
+      .finally(() => {
+        if (generation.current === request) setBusy(false)
+      })
+    return () => {
+      invalidate()
+      stop()
+      document.removeEventListener('visibilitychange', checkExpiry)
+    }
+  }, [service])
+  useEffect(() => {
+    if (!catalog?.library || !online) return
+    player.refreshBookStates()
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') player.refreshBookStates()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [catalog, online, player])
+  const refresh = async () => {
+    if (!busy && catalog?.library) await run('refresh')
+  }
+  const unfinished = useMemo(() => {
+    return (catalog?.books ?? [])
+      .filter((book) => book.supported && places.get(book.id)?.finished === false)
+      .sort((a, b) => places.get(b.id)!.at - places.get(a.id)!.at)
+  }, [catalog, places])
+  return {
+    catalog,
+    unfinished,
+    places,
+    bookChanged,
+    service,
+    busy: !!service && busy,
+    online,
+    refresh,
+    disconnect: async () => !!(await run('disconnect')),
+    connect: () => run('connect'),
+  }
+}
+
+export type Books = ReturnType<typeof useBooks>

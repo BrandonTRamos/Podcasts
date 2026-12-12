@@ -9,6 +9,7 @@
  * in-memory fakes for the rest.
  */
 
+import type { Book, BookPlaybackProblem, BookService, BookState } from './books'
 import type { DirectoryPodcast } from '../amplify/directory/directory'
 import type { DirectoryGenre } from '../amplify/directory/genres'
 import type { Cue } from '../amplify/episodeFiles/readTranscript'
@@ -18,6 +19,7 @@ export type { Cue, DirectoryGenre, DirectoryPodcast, FeedError }
 export { DIRECTORY_GENRES } from '../amplify/directory/genres'
 
 export interface User {
+  id: string
   email: string
 }
 
@@ -78,7 +80,7 @@ export interface Category {
   name: string
 }
 
-/** A stretch of an episode, from where it starts to where the next one does. */
+/** A stretch of a recording, from where it starts to where the next one does. */
 export interface Chapter {
   /** Seconds from the start. */
   start: number
@@ -111,6 +113,9 @@ export interface Episode {
    */
   hasTranscript?: boolean
 }
+
+/** Absolute recorded seconds and the device's change time in milliseconds. */
+export type { BookState }
 
 /** The listener's place in an episode and whether they have heard it. Synced across devices. */
 export interface EpisodeState {
@@ -253,6 +258,10 @@ export interface Observer<T> {
 }
 
 export interface DataApi {
+  /** The accepted place, or the newer place already saved for this book. */
+  saveBookState(change: BookState, stillSignedIn?: () => boolean): Promise<BookState>
+  listBookStates(): Promise<BookState[]>
+
   /** The library, kept current as podcasts are added. Returns a function that stops observing. */
   observePodcasts(observer: Observer<Podcast[]>): () => void
   /** The listener's categories, in no particular order, kept current as they change. */
@@ -411,8 +420,10 @@ export interface PlayableEpisode extends Omit<Episode, 'publishedAt'> {
   preview?: true
 }
 
-export interface LoadedState {
-  episode: PlayableEpisode
+export type LoadedState = (
+  | { episode: PlayableEpisode; book?: undefined }
+  | { episode: null; book: Book }
+) & {
   playing: boolean
   /** Seconds from the start. */
   position: number
@@ -423,7 +434,9 @@ export interface LoadedState {
    * position has not moved yet: it is playing in name only, and shown as loading.
    */
   loading: boolean
-  /** The publisher's file failed to load, or stopped loading part way. */
+  bookProblem?: BookPlaybackProblem
+  bookFinished?: boolean
+  /** The recording failed to load, or stopped loading part way. */
   failed: boolean
   /** The playback rate: 1 is normal speed. */
   speed: number
@@ -432,16 +445,13 @@ export interface LoadedState {
   voiceBoost: boolean
   /** Real-time native silence shortening. */
   smartSpeed: boolean
-  /**
-   * The chapters held in the loaded file itself, once read: none until then,
-   * and none if it holds none.
-   */
+  /** Embedded episode chapters, or the native player's selected catalog or embedded book chapters. */
   embeddedChapters: Chapter[]
 }
 
 /** The speed, skips and audio effects are the listener's choice for every episode, so they stay when none is loaded. */
 export type PlayerState =
-  | { episode: null; speed: number; skip: SkipSeconds; voiceBoost: boolean; smartSpeed: boolean }
+  | { episode: null; book?: undefined; speed: number; skip: SkipSeconds; voiceBoost: boolean; smartSpeed: boolean }
   | LoadedState
 
 /** Which episode something is about. */
@@ -478,6 +488,7 @@ export type LocalCopyOf = (episodeId: string) => string | null
 
 /** What the player asks of the app it serves, and tells it. */
 export interface PlayerApp {
+  bookChanged(change: BookState): void
   saveListeningState: SaveListeningState
   /**
    * The player has taken this episode from the upcoming queue, to play it or
@@ -512,6 +523,10 @@ export interface PlayerApp {
  * next launch. There is one for the app's whole lifetime.
  */
 export interface Player {
+  /** Reconcile the connected shelf with the last places saved on other devices. */
+  refreshBookStates(): void
+  /** Open a recording paused, keeping the current position and play intent if it is already loaded. */
+  openBook(book: Book, options: { play?: boolean; place?: BookState }): void
   /**
    * Serves the app from now on, through what it is given here; until then
    * nothing is to be asked of the player. Takes up whatever else the player
@@ -714,6 +729,7 @@ export interface Device {
 }
 
 export interface Services {
+  books: BookService
   auth: AuthService
   data: DataApi
   player: Player

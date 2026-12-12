@@ -39,7 +39,7 @@ export function chaptersInUse(found: FoundChapters, duration: number | null): Ch
  */
 export function useChapters(
   data: Pick<DataApi, 'getShowNotes' | 'getPublishedChapters'>,
-  episodeId: string,
+  episodeId: string | undefined,
   duration: number | null,
   embedded: Chapter[],
   preview?: { showNotes: string | null },
@@ -52,7 +52,7 @@ export function useChapters(
   )
   const [found, setFound] = useState<{ episodeId: string; chapters: FoundChapters } | null>(null)
   useEffect(() => {
-    if (isPreview) return
+    if (isPreview || episodeId === undefined) return
     let cancelled = false
     const sources: Record<Exclude<ChapterSource, 'embedded'>, () => Promise<Chapter[]>> = {
       published: () => data.getPublishedChapters(episodeId),
@@ -75,7 +75,7 @@ export function useChapters(
   }, [data, episodeId, isPreview])
   const answered: FoundChapters = isPreview
     ? { showNotes: previewChapters }
-    : found?.episodeId === episodeId
+    : found && found.episodeId === episodeId
       ? found.chapters
       : {}
   return chaptersInUse({ ...answered, embedded }, duration)

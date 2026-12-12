@@ -1,6 +1,6 @@
 import Foundation
 
-/// The listening changes made here that the backend doesn't have yet, as `src/native/changes.ts` describes them.
+/// Pending listening changes and one cached synced place per book, as `src/native/changes.ts` describes them.
 /// Each is on the phone's storage before `add` returns, if it can be, so it outlasts the app and a restart.
 ///
 /// The file has a change to a line, in the order they happened. A new one is added to its end. Any to be taken out
@@ -9,16 +9,33 @@ import Foundation
 /// docs/iphone/listening-changes.md before changing what a line holds.
 @MainActor
 final class StoredChanges {
+    private enum Recording: Hashable {
+        case episode(String)
+        case book(owner: String, id: String)
+    }
+
     /// What a change of any kind has, then what this version knows of some kinds.
     private struct Change: Codable {
         let id: String
         /// In whole milliseconds since 1970: JavaScript writes it as the backend needs it.
-        let at: Int
+        var at: Int
         let kind: String
         let episodeId: String
         let podcastId: String
         var position: Double?
 
+        var owner: String?
+        var bookId: String?
+        var finished: Bool?
+        /// An acknowledged place is still needed at load time, including offline.
+        var synced: Bool?
+
+        var recording: Recording {
+            if kind == Self.book, let owner, let bookId { return .book(owner: owner, id: bookId) }
+            return .episode(episodeId)
+        }
+
+        static let book = "book"
         static let position = "position"
         static let finished = "finished"
         static let taken = "taken"
@@ -42,8 +59,8 @@ final class StoredChanges {
     private let file: URL
     /// Every change, oldest first, once the file has been read. Until then, those made since, to go after them.
     private var entries: [Entry] = []
-    /// When each episode's latest change was made, by its ID, of those read or made in this run.
-    private var latest: [String: Int] = [:]
+    /// Latest change time per recording, including changes already acknowledged this run.
+    private var latest: [Recording: Int] = [:]
     /// The file has been read. One that can't be, as before the phone is first unlocked, is not an empty one.
     private var isRead = false
     /// The file still has changes that were to be removed.
@@ -58,6 +75,11 @@ final class StoredChanges {
     init(file: URL, report: @escaping (StaticString, Failure?) -> Void) {
         self.file = file
         self.report = report
+    }
+
+    /// Earlier builds require both episode fields to preserve an unknown kind when rewriting the file.
+    func addBook(_ id: String, owner: String, position: Double, finished: Bool, at: Date) {
+        add(Change.book, position, episodeId: "", podcastId: "", at: at, owner: owner, bookId: id, finished: finished)
     }
 
     /// The listener's place in the episode got here at this time.
@@ -82,11 +104,71 @@ final class StoredChanges {
         return Set(entries.map(\.change).filter { $0.kind == Change.taken && !known.contains($0.id) }.map(\.episodeId))
     }
 
-    /// Every change, oldest first, as JavaScript is given it.
-    func read() throws -> [[String: Any]] {
+    /// Read at load time, even if the page has not heard about the outgoing item's last save yet.
+    func bookPlace(_ id: String, owner: String) throws -> (position: Double, finished: Bool)? {
+        try orReport("listening changes not read") { try readFile() }
+        guard let change = entries.last(where: { $0.change.recording == .book(owner: owner, id: id) })?.change,
+              let position = change.position, let finished = change.finished else { return nil }
+        return (position, finished)
+    }
+
+    struct BookState: Decodable {
+        let bookId: String
+        let position: Double
+        let finished: Bool
+        let at: Int
+    }
+
+    /// Replace just the answered change and cache the winner in the same atomic rewrite.
+    /// A newer change may have arrived while the page was suspended. It stays in charge
+    /// until the backend has answered it too, even if both have the same timestamp.
+    @discardableResult
+    func reconcile(owner: String, states: [BookState], answering id: String?) throws -> [BookState] {
+        var applied: [BookState] = []
+        try orReport("book places not saved") {
+            try readFile()
+            var next = entries
+            if let id {
+                guard states.count == 1, let index = next.firstIndex(where: {
+                    $0.change.id == id && $0.change.recording == .book(owner: owner, id: states[0].bookId)
+                }) else { return }
+                next.remove(at: index)
+            }
+            for state in states {
+                let key = Recording.book(owner: owner, id: state.bookId)
+                if let previous = next.last(where: { $0.change.recording == key })?.change {
+                    guard previous.synced == true, previous.at <= state.at else { continue }
+                    if id == nil, previous.at == state.at, previous.position == state.position,
+                       previous.finished == state.finished {
+                        continue
+                    }
+                    next.removeAll { $0.change.recording == key }
+                }
+                applied.append(state)
+                let change = Change(id: UUID().uuidString, at: state.at, kind: Change.book, episodeId: "",
+                                    podcastId: "", position: state.position, owner: owner, bookId: state.bookId,
+                                    finished: state.finished, synced: true)
+                next.append(Entry(change: change, line: try JSONEncoder().encode(change), isWritten: false))
+            }
+            guard id != nil || !applied.isEmpty else { return }
+            let original = entries
+            entries = next
+            do { try writeAfresh() } catch {
+                entries = original
+                throw error
+            }
+        }
+        return applied
+    }
+
+    /// Episode changes and only this owner's book changes, oldest first.
+    func read(owner: String? = nil) throws -> [[String: Any]] {
         try orReport("listening changes not read") { try readFile() }
         write()
-        return entries.compactMap { (try? JSONSerialization.jsonObject(with: $0.line)) as? [String: Any] }
+        return entries.compactMap { entry in
+            if entry.change.kind == Change.book, owner == nil || entry.change.owner != owner { return nil }
+            return (try? JSONSerialization.jsonObject(with: entry.line)) as? [String: Any]
+        }
     }
 
     /// Removes the changes with these IDs, if they are still there.
@@ -116,14 +198,16 @@ final class StoredChanges {
 
     /// It is never made before one already made to the same episode. Sent to the backend after a later one, even one
     /// to another field, it would lose to it. An end can be heard of late, and the phone's clock can be put back.
-    private func add(_ kind: String, _ position: Double?, episodeId: String, podcastId: String, at date: Date) {
+    private func add(_ kind: String, _ position: Double?, episodeId: String, podcastId: String, at date: Date,
+                     owner: String? = nil, bookId: String? = nil, finished: Bool? = nil) {
         // First, for the times in it. If it can't be read, the change waits here, as one that can't be written does.
         try? orReport("listening changes not read") { try readFile() }
         let at = Int((date.timeIntervalSince1970 * 1000).rounded())
-        let change = Change(
-            id: UUID().uuidString, at: max(at, latest[episodeId] ?? at), kind: kind,
-            episodeId: episodeId, podcastId: podcastId, position: position
+        var change = Change(
+            id: UUID().uuidString, at: at, kind: kind,
+            episodeId: episodeId, podcastId: podcastId, position: position, owner: owner, bookId: bookId, finished: finished
         )
+        change.at = max(at, latest[change.recording] ?? at)
         do {
             insert(Entry(change: change, line: try JSONEncoder().encode(change), isWritten: false))
         } catch {
@@ -150,7 +234,10 @@ final class StoredChanges {
         let change = entry.change
         if let last = entries.last, change.replaces(last.change) { entries.removeLast() }
         entries.append(entry)
-        latest[change.episodeId] = max(change.at, latest[change.episodeId] ?? change.at)
+        // Only this device's own changes constrain the order of subsequent saves.
+        if change.synced != true {
+            latest[change.recording] = max(change.at, latest[change.recording] ?? change.at)
+        }
     }
 
     private func keep(_ isKept: (Change) -> Bool) throws {

@@ -9,12 +9,29 @@ public class ChangesPlugin: CAPPlugin, CAPBridgedPlugin {
     public let jsName = "Changes"
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "read", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "reconcile", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "remove", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "forget", returnType: CAPPluginReturnPromise)
     ]
 
     @objc func read(_ call: CAPPluginCall) {
-        perform(call) { ["changes": try $0.read()] }
+        let owner = call.getString("owner")
+        perform(call) { ["changes": try $0.read(owner: owner)] }
+    }
+
+    @objc func reconcile(_ call: CAPPluginCall) {
+        guard let owner = call.getString("owner"), !owner.isEmpty,
+              let values = call.getArray("states", JSObject.self),
+              let data = try? JSONSerialization.data(withJSONObject: values),
+              let states = try? JSONDecoder().decode([StoredChanges.BookState].self, from: data) else {
+            return call.reject("Missing book states or owner", "INVALID")
+        }
+        let id = call.getString("answering")
+        perform(call) { changes in
+            let accepted = try changes.reconcile(owner: owner, states: states, answering: id)
+            for state in accepted { AudioPlugin.adoptBook(state, owner: owner) }
+            return [:]
+        }
     }
 
     @objc func remove(_ call: CAPPluginCall) {

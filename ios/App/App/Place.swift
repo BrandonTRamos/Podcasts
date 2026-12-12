@@ -115,10 +115,21 @@ struct Place {
     }
 
     /// The player has made this move. False if it has been given another since, which is still to be made.
-    mutating func arrived(_ move: Int) -> Bool {
+    mutating func arrived(_ move: Int, finished: Bool = true) -> Bool {
         guard move == moves else { return false }
+        if !finished { cancelMove() }
         moving = nil
         return true
+    }
+
+    /// A seek that never landed must not change the book's listening position.
+    mutating func cancelMove() {
+        guard let moving else { return }
+        held = moving.from
+        seen = moving.from
+        fit = moving.fit
+        self.moving = nil
+        moves += 1
     }
 
     /// The player is playing, and says that it is here: that is taken from now on, unless it is still to move.

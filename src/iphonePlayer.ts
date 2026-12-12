@@ -1,3 +1,4 @@
+import type { createBookSync } from './iphoneBookSync'
 import type { Command, NativeAudioState, NativeChapter, NativeLoaded } from './native/audio'
 import type { NativeBridge } from './native/bridge'
 import { overHttps, refusal } from './native/calls'
@@ -7,6 +8,7 @@ import {
   PLAY_ON_GRACE_MS,
   SAVE_INTERVAL_MS,
   storedSettings,
+  storedSpeed,
   storeSetting,
   toSpeedStep,
 } from './playerSettings'
@@ -31,7 +33,7 @@ let commandsGiven = 0
 const READING_LATE_MS = 5_000
 
 /**
- * The chapters that native code has read from the loaded file, as the app is
+ * The chapters that native code reports for the loaded recording, as the app is
  * to have them. The same ones as `before` are kept as they were, as they come
  * with every report, about twice a second while playing.
  */
@@ -42,7 +44,10 @@ function embeddedChapters(read: NativeChapter[] | undefined, before: Chapter[]):
   return same ? before : read.map(({ start, title }) => ({ start, title }))
 }
 
-const preferences = ({ speed, skip, voiceBoost, smartSpeed }: PlayerState) => ({ speed, skip, voiceBoost, smartSpeed })
+/** A stale command for one kind must never target the other, even with identical IDs. */
+function nativeTarget(item: LoadedState) {
+  return item.book ? { bookId: item.book.id } : { episodeId: item.episode.id }
+}
 
 /** The episode as native code is given it. Its artwork is for the lock screen. */
 const forNative = (episode: PlayableEpisode): PlayableEpisode => ({
@@ -80,8 +85,11 @@ export function createIphonePlayer(
   { audio, changes }: Pick<NativeBridge, 'audio' | 'changes'>,
   log: PlaybackLog,
   copiesKnown: Promise<void>,
+  books: ReturnType<typeof createBookSync>,
 ): Player {
-  let state: PlayerState = { episode: null, ...storedSettings() }
+  let podcast = storedSettings()
+  let bookSpeed = storedSpeed('bookSpeed')
+  let state: PlayerState = { episode: null, ...podcast }
   const listeners = new Set<() => void>()
   let app: PlayerApp | null = null
   /** The last command given, until one is not done: what native code reports then is taken as it comes. */
@@ -110,6 +118,7 @@ export function createIphonePlayer(
   let knownTaken = new Set<string>()
   /** What native code last said of how many finished or taken episodes it has stored. */
   let finishedOrTaken = 0
+  let bookChanges = 0
   /** Those of the changes, and of any app's before it, that the backend has answered: they are to be removed from the phone. */
   const answered = new Set<string>()
   /** Goes up whenever what is being read may be out of date: changes were forgotten, or JavaScript may have been stopped. */
@@ -119,14 +128,18 @@ export function createIphonePlayer(
   /** Runs out when an episode that had played has been silent for long enough to show as loading. */
   let graceTimer: ReturnType<typeof setTimeout> | null = null
 
+  function bookPreferences() {
+    return { speed: bookSpeed, skip: podcast.skip, smartSpeed: false, voiceBoost: false }
+  }
+
   function set(next: PlayerState) {
     if (next.episode?.id !== state.episode?.id) log.loaded(next.episode?.id ?? null)
     state = next
     listeners.forEach((listener) => listener())
   }
 
-  function update(patch: Partial<Omit<LoadedState, 'episode'>>) {
-    if (state.episode) set({ ...state, ...patch })
+  function update(patch: Partial<Omit<LoadedState, 'episode' | 'book'>>) {
+    if (state.episode || state.book) set({ ...state, ...patch })
   }
 
   /** Gives native code a command. Resolves to whether it has been taken up. */
@@ -159,39 +172,46 @@ export function createIphonePlayer(
   function take(report: NativeAudioState) {
     if (report.queued === 0) hasEarlierQueue = false
     // At once: they are to reach the backend before any change that the listener makes here.
-    if (report.finishedOrTaken !== finishedOrTaken) void takeChanges()
+    if (report.finishedOrTaken !== finishedOrTaken || report.bookChanges !== bookChanges) void takeChanges()
+    bookChanges = report.bookChanges
     finishedOrTaken = report.finishedOrTaken
     show(report)
   }
 
   function show({ command, loaded }: NativeAudioState) {
     if (!loaded) {
-      if (state.episode) forget()
+      if (state.episode || state.book) forget()
       return
     }
-    const { episode, status, position, duration, chapters } = loaded
+    const { status, position, duration, chapters } = loaded
     const playing = status === 'playing' || status === 'waiting'
     // Native code has moved on to it or this page didn't load it, or it plays on as the one asked for wasn't loaded.
-    const joining = state.episode?.id !== episode.id
+    const joining = loaded.book ? state.book?.id !== loaded.book.id : state.episode?.id !== loaded.episode.id
     const before = joining ? null : last
+    const previousChapters = !joining && (state.episode || state.book) ? state.embeddedChapters : NO_CHAPTERS
     const failed = status === 'failed'
-    const failedBefore = !joining && state.episode !== null && state.failed
+    const failedBefore = !joining && (state.episode || state.book) && state.failed
     last = { command, playing, position }
     if (joining) joined(loaded)
     if (status === 'playing') hasPlayed = true
     fileDuration = duration ?? null
     set({
-      episode: joining || !state.episode ? episode : state.episode,
+      ...(loaded.book
+        ? { episode: null, book: joining ? loaded.book : state.book ?? loaded.book }
+        : { episode: joining ? loaded.episode : state.episode ?? loaded.episode }),
       playing,
       position,
-      duration: fileDuration ?? episode.durationSeconds,
+      duration: fileDuration ?? (loaded.book ? loaded.book.duration || null : loaded.episode.durationSeconds),
       loading: silent(status === 'waiting'),
       failed,
-      ...preferences(state),
-      embeddedChapters: embeddedChapters(chapters, joining || !state.episode ? NO_CHAPTERS : state.embeddedChapters),
+      bookProblem: loaded.bookProblem,
+      bookFinished: loaded.bookFinished,
+      ...(loaded.book ? bookPreferences() : podcast),
+      embeddedChapters: embeddedChapters(chapters, previousChapters),
     })
     if (failed && !failedBefore) {
-      log.record(`player failed at ${position.toFixed(1)}: ${loaded.error ?? 'no reason given'}`)
+      const reason = loaded.book ? loaded.bookProblem : loaded.error
+      log.record(`player failed at ${position.toFixed(1)}: ${reason ?? 'no reason given'}`)
     }
     // It moved with no command to move it, as the lock screen's controls do.
     const movedByItself = before !== null && before.command === command && before.position !== position
@@ -212,7 +232,7 @@ export function createIphonePlayer(
    * and a flash of loading would only be noise.
    */
   function silent(isSilent: boolean): boolean {
-    if (isSilent && hasPlayed && !(state.episode && state.loading)) {
+    if (isSilent && hasPlayed && !((state.episode || state.book) && state.loading)) {
       graceTimer ??= setTimeout(() => {
         graceTimer = null
         update({ loading: true })
@@ -238,7 +258,7 @@ export function createIphonePlayer(
     if (!to) return
     let stored: StoredChanges
     try {
-      stored = await changes.read()
+      stored = await changes.read({ owner: books.owner() })
       readingFails = false
     } catch (error) {
       if (!readingFails) log.record(`stored changes not read: ${refusal(error)}`)
@@ -251,15 +271,25 @@ export function createIphonePlayer(
     removeChanges(stored.changes.map(({ id }) => id).filter((id) => answered.has(id)))
     // In the order they were made. Sent after a later one to the same episode, even one to another field, a change
     // would lose to it. Native code never stores one as made before another that it has stored for that episode.
-    for (const change of [...stored.changes].sort((a, b) => a.at - b.at)) {
+    const ordered = [...stored.changes].sort((a, b) => a.at - b.at)
+    for (const change of ordered) {
       if (!given.has(change.id)) give(change, to)
     }
+    books.sendPending(ordered)
     adopt()
     giveQueue()
   }
 
   /** Gives the app a stored change. A kind that only a later version of the app knows, since replaced by this one, stays stored. */
   function give(change: StoredChange, to: PlayerApp) {
+    if (change.kind === 'book') {
+      if (change.owner === books.owner()) {
+        given.add(change.id)
+        const { bookId, position, finished, at } = change
+        to.bookChanged({ bookId, position, finished, at })
+      }
+      return
+    }
     const { id, episodeId, podcastId } = change
     const episode = { id: episodeId, podcastId }
     const changedAt = new Date(change.at).toISOString()
@@ -329,7 +359,7 @@ export function createIphonePlayer(
     last = null
     set({
       episode: null,
-      ...preferences(state),
+      ...podcast,
     })
   }
 
@@ -357,7 +387,7 @@ export function createIphonePlayer(
       duration: episode.durationSeconds,
       loading: play,
       failed: false,
-      ...preferences(state),
+      ...podcast,
       embeddedChapters: NO_CHAPTERS,
     })
     // Native code has then stored where the one before got to.
@@ -367,27 +397,27 @@ export function createIphonePlayer(
   }
 
   function playOn() {
-    if (!state.episode || state.playing) return
+    if ((!state.episode && !state.book) || state.playing) return
     if (state.failed) hasPlayed = false
-    const episodeId = state.episode.id
-    const localCopy = localCopyOf(episodeId)
+    const target = nativeTarget(state)
+    const localCopy = state.episode ? localCopyOf(state.episode.id) : null
     update({ playing: true, loading: silent(true), failed: false })
-    void send('play', (command) => audio.play({ ...command, episodeId, localCopy }))
+    void send('play', (command) => audio.play({ ...command, ...target, localCopy }))
   }
 
   function seekTo(seconds: number) {
-    if (!state.episode) return
-    const episodeId = state.episode.id
-    const position = Math.min(Math.max(seconds, 0), fileDuration ?? Infinity)
+    if (!state.episode && !state.book) return
+    const target = nativeTarget(state)
+    const position = Math.min(Math.max(seconds, 0), fileDuration ?? (state.book?.duration || Infinity))
     update({ position })
-    void send('seek', (command) => audio.seek({ ...command, episodeId, position }))
+    void send('seek', (command) => audio.seek({ ...command, ...target, position }))
   }
 
   function stop() {
-    if (!state.episode) return
-    const episodeId = state.episode.id
+    if (!state.episode && !state.book) return
+    const target = nativeTarget(state)
     forget()
-    void send('stop', (command) => audio.stop({ ...command, episodeId })).then(takeChanges)
+    void send('stop', (command) => audio.stop({ ...command, ...target })).then(takeChanges)
   }
 
   /** Even if it has not been joined yet, so this page doesn't know of anything loaded. */
@@ -414,7 +444,7 @@ export function createIphonePlayer(
   }
 
   function sendAudioEffects() {
-    const { voiceBoost, smartSpeed } = state
+    const { voiceBoost, smartSpeed } = podcast
     void send('setAudioEffects', (command) => audio.setAudioEffects({ ...command, voiceBoost, smartSpeed }))
   }
 
@@ -440,8 +470,13 @@ export function createIphonePlayer(
   }
 
   return {
+    refreshBookStates: books.refresh,
     connect(newApp) {
       app = newApp
+      const stopBookSync = books.connect(() => {
+        readingsOutdated++
+        void takeChanges()
+      })
       given = new Set()
       knownTaken = new Set()
       queueIsKnown = false
@@ -453,7 +488,9 @@ export function createIphonePlayer(
       const acts: (() => void)[] = []
       waiting = acts
       // They may have been chosen since the player was last connected.
-      set({ ...state, ...storedSettings() })
+      podcast = storedSettings()
+      bookSpeed = storedSpeed('bookSpeed')
+      set({ ...state, ...podcast })
       // Before asking for the state, so that no change after that is missed.
       const stopListening = audio.onState(heard)
       const joinWith = (report: NativeAudioState | null) => {
@@ -477,6 +514,7 @@ export function createIphonePlayer(
         waiting = null
         stopListening()
         stopWatchingPage()
+        stopBookSync()
         stopWhateverIsLoaded()
         // Without waiting for what is stored to be taken, as an empty one brings nothing back.
         void send('setQueue', (command) => audio.setQueue({ ...command, queue: [], known: [] }))
@@ -492,6 +530,36 @@ export function createIphonePlayer(
       return () => void listeners.delete(listener)
     },
 
+    openBook(book, { place, play }) {
+      whenJoined(() => {
+        const owner = books.owner()
+        if (!owner) return
+        if (state.book?.id === book.id) {
+          if (play) playOn()
+          return
+        }
+        silent(false)
+        last = null
+        hasPlayed = false
+        fileDuration = null
+        knownPlace = null
+        set({
+          episode: null,
+          book,
+          playing: false,
+          // Show the shelf's last reading until native audio answers with the latest durable place.
+          position: place?.position ?? 0,
+          bookFinished: place?.finished,
+          duration: book.duration || null,
+          loading: false,
+          failed: false,
+          ...bookPreferences(),
+          embeddedChapters: NO_CHAPTERS,
+        })
+        void send('loadBook', (command) => audio.loadBook({ ...command, book, owner, speed: bookSpeed })).then(takeChanges)
+        if (play) playOn()
+      })
+    },
     play(episode, startAt = 0) {
       whenJoined(() => {
         if (state.episode?.id === episode.id) {
@@ -504,19 +572,19 @@ export function createIphonePlayer(
     cue: (episode) =>
       whenJoined(() => {
         // Not from where the app asked: changes may have been taken since. One that has since finished starts over.
-        if (!state.episode) load(episode, app?.resumeFrom(episode.id) ?? 0, false)
+        if (!state.episode && !state.book) load(episode, app?.resumeFrom(episode.id) ?? 0, false)
       }),
     resume: () => whenJoined(playOn),
     pause: () =>
       whenJoined(() => {
-        if (!state.episode || state.failed) return
+        if ((!state.episode && !state.book) || state.failed) return
         silent(false)
         update({ playing: false, loading: false })
         void send('pause', audio.pause)
       }),
     seekTo: (seconds) => whenJoined(() => seekTo(seconds)),
-    skipBack: () => whenJoined(() => state.episode && seekTo(state.position - state.skip.back)),
-    skipForward: () => whenJoined(() => state.episode && seekTo(state.position + state.skip.forward)),
+    skipBack: () => whenJoined(() => (state.episode || state.book) && seekTo(state.position - state.skip.back)),
+    skipForward: () => whenJoined(() => (state.episode || state.book) && seekTo(state.position + state.skip.forward)),
     skipToNext: () =>
       whenJoined(() => {
         // As it is now: what is taken first can say that native code has moved on from it already.
@@ -533,22 +601,30 @@ export function createIphonePlayer(
 
     setSpeed(requested) {
       if (!Number.isFinite(requested)) return
-      set({ ...state, speed: toSpeedStep(requested) })
-      storeSetting('speed', state.speed)
+      const speed = toSpeedStep(requested)
+      if (state.book) bookSpeed = speed
+      else podcast.speed = speed
+      storeSetting(state.book ? 'bookSpeed' : 'speed', speed)
+      set({ ...state, speed })
       whenJoined(sendSpeed)
     },
     setSkip(direction: SkipDirection, seconds) {
       if (!isSkipSeconds(seconds)) return
-      set({ ...state, skip: { ...state.skip, [direction]: seconds } })
+      podcast.skip = { ...state.skip, [direction]: seconds }
+      set({ ...state, skip: podcast.skip })
       storeSetting('skip', state.skip)
       whenJoined(sendSkip)
     },
     setVoiceBoost(enabled) {
+      if (state.book) return
+      podcast.voiceBoost = enabled
       set({ ...state, voiceBoost: enabled })
       storeSetting('voiceBoost', enabled)
       whenJoined(sendAudioEffects)
     },
     setSmartSpeed(enabled) {
+      if (state.book) return
+      podcast.smartSpeed = enabled
       set({ ...state, smartSpeed: enabled })
       storeSetting('smartSpeed', enabled)
       whenJoined(sendAudioEffects)

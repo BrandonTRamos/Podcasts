@@ -15,6 +15,7 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "AudioPlugin"
     public let jsName = "Audio"
     public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "loadBook", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "load", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "play", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "pause", returnType: CAPPluginReturnPromise),
@@ -55,6 +56,25 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @MainActor private func tellOfChange() {
         notifyListeners("state", data: AudioPlugin.state)
+    }
+
+    /// The page may not yet know what is playing when it disconnects the shelf.
+    @MainActor static func stopBook() {
+        if player.bookId != nil { player.stop() }
+    }
+
+    @MainActor static func adoptBook(_ state: StoredChanges.BookState, owner: String) {
+        player.adoptBook(state, owner: owner)
+    }
+
+    @objc func loadBook(_ call: CAPPluginCall) {
+        guard let owner = call.getString("owner"), !owner.isEmpty,
+              let value = call.getObject("book"), let speed = call.getDouble("speed"),
+              let data = try? JSONSerialization.data(withJSONObject: value),
+              let book = try? JSONDecoder().decode(CatalogBook.self, from: data) else {
+            return call.reject("Missing book, owner or speed", "INVALID")
+        }
+        perform("loadBook", call) { $0.loadBook(book, owner: owner, speed: Float(speed)) }
     }
 
     @objc func load(_ call: CAPPluginCall) {
@@ -109,7 +129,7 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func play(_ call: CAPPluginCall) {
         let copy = Self.copy(call.getString("localCopy"))
-        performForEpisode("play", call) {
+        performForItem("play", call) {
             $0.setCopy(copy)
             $0.play(by: "app")
         }
@@ -125,7 +145,7 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("No position", "INVALID")
             return
         }
-        performForEpisode("seek", call) { $0.seek(to: position) }
+        performForItem("seek", call) { $0.seek(to: position) }
     }
 
     @objc func adopt(_ call: CAPPluginCall) {
@@ -162,7 +182,7 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func stop(_ call: CAPPluginCall) {
-        perform("stop", call, for: call.getString("episodeId")) { $0.stop() }
+        perform("stop", call, for: call.getString("episodeId"), book: call.getString("bookId")) { $0.stop() }
     }
 
     @objc func getState(_ call: CAPPluginCall) {
@@ -172,6 +192,16 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
     /// Where JavaScript says that the episode's stored copy is.
     private static func copy(_ address: String?) -> URL? {
         address.flatMap { URL(string: $0) }.flatMap { $0.isFileURL ? $0 : nil }
+    }
+
+    private func performForItem(
+        _ name: StaticString, _ call: CAPPluginCall, _ action: @escaping @MainActor (QueuePlayer) -> Void
+    ) {
+        if let book = call.getString("bookId") {
+            perform(name, call, book: book, action)
+        } else {
+            performForEpisode(name, call, action)
+        }
     }
 
     /// Does a command that is for one episode alone, which it has to name.
@@ -188,19 +218,19 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
     /// Does the command on the main queue, unless it is for an episode that isn't loaded (`AudioCommands`), then
     /// answers with the state. Capacitor calls this on one queue, so commands are done in the order given.
     private func perform(
-        _ name: StaticString, _ call: CAPPluginCall, for episode: String? = nil,
+        _ name: StaticString, _ call: CAPPluginCall, for episode: String? = nil, book: String? = nil,
         _ action: @escaping @MainActor (QueuePlayer) -> Void
     ) {
         let command = call.getString("command")
         DispatchQueue.main.async {
             let player = AudioPlugin.player
-            let loaded = player.loadedId
-            switch AudioPlugin.commands.take(command, from: self, for: episode, loaded: loaded) {
+            let loaded = book == nil ? player.loadedId : player.bookId
+            switch AudioPlugin.commands.take(command, from: self, for: book ?? episode, loaded: loaded) {
             case .act:
                 action(player)
             case .passOver:
                 PlaybackLog.shared.record(
-                    "not done, as another episode is loaded", about: .episode(episode), ["command": .word(name)]
+                    "not done, as another item is loaded", about: .episode(episode), ["command": .word(name)]
                 )
             case .refuse:
                 call.reject("A newer window has the player", "REPLACED")

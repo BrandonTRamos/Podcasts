@@ -13,6 +13,8 @@ type Tokens = Record<string, string>
 interface Item {
   version: 1
   tokens: Tokens
+  /** Cognito subject, available for offline listening even while token renewal has to wait. */
+  owner?: string
 }
 
 /** All that this says in the playback log. Each is written out, so that none can ever hold a token or a key. */
@@ -45,6 +47,7 @@ const LAST_RETRY_MS = 60_000
 export function createIphoneSession(native: NativeTokens, log: { record(line: Line): void }) {
   /** What Amplify has stored. Null until the keychain has been read. */
   let tokens: Tokens | null = null
+  let owner: string | undefined
   /** The keychain doesn't have the latest of them. */
   let unsaved = false
   let saving: ReturnType<typeof setTimeout> | undefined
@@ -89,6 +92,7 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
       // Signing out doesn't wait for a read, and this one could be from before it.
       if (tokens) return true
       tokens = item?.tokens ?? {}
+      owner = item?.owner
       accepted = { ...tokens }
     } catch (error) {
       say(error instanceof NotUnderstood ? 'sign-in item not understood' : 'sign-in not read from the keychain')
@@ -118,7 +122,7 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
       try {
         if (signedOut !== 'no' || !unsaved || !tokens) return
         unsaved = false
-        await inTime(native.write({ item: toItem(tokens) }))
+        await inTime(native.write({ item: toItem(tokens, owner) }))
       } catch {
         say('sign-in not saved to the keychain')
         unsaved = true
@@ -176,6 +180,7 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
       return await auth.signOut()
     } finally {
       signedOut = 'done'
+      owner = undefined
       refreshTokens(tokens).forEach((token) => ended.add(token))
       tokens = {}
       accepted = {}
@@ -188,6 +193,7 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
     signedOut = 'no'
     const result = await auth.signIn(email, password)
     if (result.ok) {
+      owner = result.user.id
       await accept()
     } else {
       signedOut = before
@@ -231,13 +237,26 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
 
   return {
     storage,
+    bookOwner: () => owner,
 
     /** Amplify's sign-in, which is asked nothing until the keychain has been read. */
     withTokens: (auth: AuthService): AuthService => ({
       signIn: (email, password) => signIn(auth, email, password),
       // One at a time, as asking twice has nothing more to do.
       signOut: () => (signingOut ??= signOut(auth).finally(() => (signingOut = null))),
-      storedSession: async () => ((await open()) ? auth.storedSession() : { status: 'unconfirmed' }),
+      async storedSession() {
+        if (!(await open())) return { status: 'unconfirmed' }
+        const session = await auth.storedSession()
+        // Stop outstanding book writes immediately. Journal entries still name
+        // their original owner and can be sent after that owner signs in again.
+        if (session.status === 'signedOut') owner = undefined
+        if (session.status === 'signedIn' && owner !== session.user.id && signedOut === 'no') {
+          owner = session.user.id
+          unsaved = true
+          await save()
+        }
+        return session
+      },
     }),
 
     /**
@@ -259,7 +278,7 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
   }
 }
 
-const toItem = (tokens: Tokens) => JSON.stringify({ version: 1, tokens } satisfies Item)
+const toItem = (tokens: Tokens, owner?: string) => JSON.stringify({ version: 1, tokens, owner } satisfies Item)
 
 const refreshTokens = (tokens: Tokens) =>
   Object.entries(tokens).flatMap(([key, token]) => (key.endsWith('.refreshToken') ? [token] : []))
@@ -295,9 +314,10 @@ function fromItem(text: string): Item {
 
 /** Whether this version of the app knows what it holds. A later one may have written it. */
 function isItem(item: unknown): item is Item {
-  const { version, tokens } = (item ?? {}) as Partial<Item>
+  const { version, tokens, owner } = (item ?? {}) as Partial<Item>
   return (
     version === 1 &&
+    (owner === undefined || typeof owner === 'string') &&
     typeof tokens === 'object' &&
     tokens !== null &&
     !Array.isArray(tokens) &&

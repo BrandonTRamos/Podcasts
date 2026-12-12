@@ -1,3 +1,4 @@
+import type { BookService } from '../books'
 import type { NativeAudio } from './audio'
 import type { NativeChanges } from './changes'
 import type { NativeDownloads } from './downloads'
@@ -11,6 +12,7 @@ import type { NativeTokens } from './tokens'
  * and its own file beside the fake.
  */
 export interface NativeBridge {
+  books: BookService
   audio: NativeAudio
   changes: NativeChanges
   downloads: NativeDownloads
