@@ -33,6 +33,7 @@ export function assembleIphoneServices({
   const device = { ...anyDevice, playbackLog }
   const downloads = createIphoneDownloads(bridge.downloads, device)
   return {
+    books: bridge.books,
     auth: session.withTokens(auth),
     data,
     player: createIphonePlayer(bridge, playbackLog, downloads.copiesKnown),

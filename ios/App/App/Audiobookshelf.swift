@@ -1,0 +1,231 @@
+import Foundation
+
+struct BookLibrary: Codable, Equatable {
+    let id: String
+    let name: String
+    let mediaType: String
+}
+
+/// Only this projection and thumbnail bytes cross the bridge.
+struct BookShelf: Codable {
+    var library: String?
+    var books: [CatalogBook] = []
+    var problem: BookProblem?
+}
+
+private struct Login: Decodable {
+    struct User: Decodable {
+        let accessToken: String
+        let refreshToken: String
+    }
+    let user: User
+}
+
+private struct Connection: Codable {
+    var cache = UUID()
+    let address: String
+    let library: BookLibrary
+    var refreshToken: String
+}
+
+/// One owner of all book requests and persistent state, including across page replacement.
+actor Audiobookshelf {
+    private let folder: URL
+    private let read: () throws -> String?
+    private let write: (String) throws -> Void
+    private let transport: () -> BookTransport
+    private var http: BookTransport
+    private var generation = UUID()
+    private var connection: Connection?
+    private var access: String?
+    private var renewal: Task<String, Error>?
+    private var catalog = BookCatalog()
+    private var shelf: BookShelf {
+        BookShelf(library: connection?.library.name, books: catalog.books, problem: catalog.problem)
+    }
+
+    private func directory(_ saved: Connection) -> URL {
+        folder.appendingPathComponent(saved.cache.uuidString, isDirectory: true)
+    }
+
+    private func persist(_ value: BookCatalog, for saved: Connection) throws {
+        let url = directory(saved)
+        do {
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            try JSONEncoder().encode(value).write(to: url.appendingPathComponent("catalog.json"), options: .atomic)
+        } catch { throw BookProblem.storage }
+    }
+
+    init(folder: URL, read: @escaping () throws -> String?, write: @escaping (String) throws -> Void,
+         transport: @escaping () -> BookTransport = BookTransport.ephemeral) {
+        self.folder = folder
+        self.read = read
+        self.write = write
+        self.transport = transport
+        http = transport()
+    }
+
+    func current() -> BookShelf {
+        if connection == nil {
+            do {
+                if let text = try read(), !text.isEmpty {
+                    let saved = try JSONDecoder().decode(Connection.self, from: Data(text.utf8))
+                    connection = saved
+                    let file = directory(saved).appendingPathComponent("catalog.json")
+                    if let data = try? Data(contentsOf: file), let cached = try? JSONDecoder().decode(BookCatalog.self, from: data) {
+                        catalog = cached
+                    } else {
+                        catalog = BookCatalog(problem: .unreachable)
+                    }
+                }
+            } catch { return BookShelf(problem: .storage) }
+        }
+        return shelf
+    }
+
+    private func save(_ value: Connection) throws {
+        do {
+            try write(String(decoding: JSONEncoder().encode(value), as: UTF8.self))
+            connection = value
+        } catch { throw BookProblem.storage }
+    }
+
+    // Invalidate first. URLSession cancellation cannot recall a completion already queued.
+    private func invalidateRequests() {
+        generation = UUID()
+        renewal?.cancel()
+        renewal = nil
+        http.cancel()
+        http = transport()
+        access = nil
+    }
+
+    func disconnect() throws {
+        invalidateRequests()
+        try write("")
+        connection = nil
+        catalog = BookCatalog()
+        if FileManager.default.fileExists(atPath: folder.path) { try FileManager.default.removeItem(at: folder) }
+    }
+
+    func connect(address: String, username: String, password: String,
+                 choose: ([BookLibrary]) async -> BookLibrary?) async -> BookShelf {
+        invalidateRequests()
+        let attempt = generation
+        struct Libraries: Decodable { let libraries: [BookLibrary] }
+        do {
+            guard let origin = BookOrigin(address) else { throw BookProblem.invalid }
+            var request = try origin.request("/login")
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue("true", forHTTPHeaderField: "x-return-tokens")
+            request.httpBody = try JSONEncoder().encode(["username": username, "password": password])
+            let (status, data) = try await http.send(request)
+            guard attempt == generation else { return shelf }
+            if status == 401 || status == 403 { throw BookProblem.denied }
+            guard status == 200 else { throw BookProblem.unreachable }
+            let user = try JSONDecoder().decode(Login.self, from: data).user
+            guard !user.accessToken.isEmpty, !user.refreshToken.isEmpty else { throw BookProblem.denied }
+            var list = try origin.request("/api/libraries")
+            list.setValue("Bearer " + user.accessToken, forHTTPHeaderField: "Authorization")
+            let (code, bytes) = try await http.send(list)
+            guard attempt == generation else { return shelf }
+            guard code == 200 else { throw BookProblem.unreachable }
+            let choices = try JSONDecoder().decode(Libraries.self, from: bytes).libraries.filter { $0.mediaType == "book" }
+            guard !choices.isEmpty else { throw BookProblem.noLibraries }
+            guard let library = await choose(choices), choices.contains(library), attempt == generation else { return shelf }
+            let previous = connection
+            try save(Connection(address: origin.address, library: library, refreshToken: user.refreshToken))
+            invalidateRequests()
+            access = user.accessToken
+            catalog = BookCatalog()
+            if let previous { try? FileManager.default.removeItem(at: directory(previous)) }
+            return await refresh()
+        } catch {
+            guard attempt == generation else { return shelf }
+            catalog.problem = error as? BookProblem ?? .unreachable
+            return shelf
+        }
+    }
+
+    /// Concurrent artwork requests may discover the same expiry.
+    private func token(replacing rejected: String? = nil) async throws -> String {
+        if let access, access != rejected { return access }
+        if let renewal { return try await renewal.value }
+        guard var saved = connection, let origin = BookOrigin(saved.address) else { throw BookProblem.expired }
+        let epoch = generation
+        let task = Task { () throws -> String in
+            defer { if epoch == generation { renewal = nil } }
+            guard epoch == generation else { throw CancellationError() }
+            var request = try origin.request("/auth/refresh")
+            request.httpMethod = "POST"
+            request.setValue(saved.refreshToken, forHTTPHeaderField: "x-refresh-token")
+            let (code, bytes) = try await http.send(request)
+            guard epoch == generation else { throw CancellationError() }
+            if code == 401 || code == 403 { throw BookProblem.expired }
+            guard code == 200 else { throw BookProblem.unreachable }
+            let user = try JSONDecoder().decode(Login.self, from: bytes).user
+            guard !user.accessToken.isEmpty, !user.refreshToken.isEmpty else { throw BookProblem.expired }
+            saved.refreshToken = user.refreshToken
+            try save(saved)
+            access = user.accessToken
+            return user.accessToken
+        }
+        renewal = task
+        return try await task.value
+    }
+
+    private func authorized(_ request: URLRequest, epoch: UUID) async throws -> Data {
+        guard generation == epoch else { throw CancellationError() }
+        var bearer = try await token()
+        for attempt in 0...1 {
+            guard generation == epoch else { throw CancellationError() }
+            var copy = request
+            copy.setValue("Bearer " + bearer, forHTTPHeaderField: "Authorization")
+            let (code, data) = try await http.send(copy)
+            guard generation == epoch else { throw CancellationError() }
+            if code == 200 { return data }
+            if code == 401 && attempt == 0 {
+                bearer = try await token(replacing: bearer)
+                continue
+            }
+            if code == 401 || code == 403 { throw BookProblem.expired }
+            throw BookProblem.unreachable
+        }
+        throw BookProblem.expired
+    }
+
+    func refresh() async -> BookShelf {
+        let epoch = generation
+        let cached = current()
+        guard let connection, let origin = BookOrigin(connection.address) else { return cached }
+        do {
+            let catalog = try await BookCatalog.load(origin: origin, library: connection.library.id) { request in
+                try await self.authorized(request, epoch: epoch)
+            }
+            guard epoch == generation else { return shelf }
+            try persist(catalog, for: connection)
+            self.catalog = catalog
+        } catch {
+            guard epoch == generation else { return shelf }
+            catalog.problem = error as? BookProblem ?? .unreachable
+            try? persist(catalog, for: connection)
+        }
+        return shelf
+    }
+
+    func cover(id: String) async -> Data? {
+        guard let connection, let origin = BookOrigin(connection.address), let item = catalog.items[id] else { return nil }
+        let file = directory(connection).appendingPathComponent(id)
+        if let cached = try? Data(contentsOf: file) { return cached }
+        do {
+            let request = try origin.request("/api/items/\(item)/cover?width=320&format=jpeg")
+            let epoch = generation
+            let data = try await authorized(request, epoch: epoch)
+            guard generation == epoch else { return nil }
+            guard !data.isEmpty, data.count <= 1_048_576 else { return nil }
+            try? data.write(to: file, options: .atomic)
+            return data
+        } catch { return nil }
+    }
+}

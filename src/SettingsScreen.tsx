@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { SettingsIcon } from './Icons'
+import { BookConnection } from './Audiobooks'
+import type { Books } from './useBooks'
 import { useSlidingPill } from './motion'
 import type { PlaybackLog } from './services'
 import { type Theme, THEMES } from './theme'
@@ -28,10 +30,12 @@ export function SettingsPill({
 
 /** How the app behaves on this device. Each setting is a section of its own. */
 export function SettingsScreen({
+  shelf,
   theme,
   onChooseTheme,
   playbackLog,
 }: {
+  shelf: Books
   theme: Theme
   onChooseTheme: (theme: Theme) => void
   playbackLog: PlaybackLog
@@ -62,6 +66,7 @@ export function SettingsScreen({
         </fieldset>
         <p className="settings-hint">System follows this device’s light or dark appearance.</p>
       </section>
+      <BookConnection shelf={shelf} />
       <CopyPlaybackLog log={playbackLog} />
     </main>
   )

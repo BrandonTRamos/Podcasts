@@ -9,6 +9,7 @@
  * in-memory fakes for the rest.
  */
 
+import type { NativeBooks } from './native/books'
 import type { DirectoryPodcast } from '../amplify/directory/directory'
 import type { DirectoryGenre } from '../amplify/directory/genres'
 import type { Cue } from '../amplify/episodeFiles/readTranscript'
@@ -714,6 +715,7 @@ export interface Device {
 }
 
 export interface Services {
+  books: NativeBooks
   auth: AuthService
   data: DataApi
   player: Player

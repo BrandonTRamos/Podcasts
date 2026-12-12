@@ -4,6 +4,7 @@ import { DownloadsScreen } from './DownloadsScreen'
 import type { EpisodeActions } from './EpisodeRow'
 import { EpisodeScreen } from './EpisodeScreen'
 import { LatestScreen } from './LatestScreen'
+import { useBooks } from './useBooks'
 import { FAVORITES_SECTION, LibraryScreen, type LibraryView, type OpenSections } from './LibraryScreen'
 import { createListeningStore, resumePosition } from './listening'
 import { useList } from './lists'
@@ -41,6 +42,7 @@ import {
   type PlayableEpisode,
   type Player,
   type PreviewEpisode,
+  type Services,
 } from './services'
 import type { Theme } from './theme'
 import { tellUpcoming } from './upcoming'
@@ -99,7 +101,7 @@ function storedView(storage: DeviceStorage): View | undefined {
   return {
     screen: view.screen,
     nowPlayingOpen: view.nowPlayingOpen === true,
-    libraryView: view.libraryView === 'inProgress' ? 'inProgress' : 'podcasts',
+    libraryView: view.libraryView === 'inProgress' || view.libraryView === 'audiobooks' ? view.libraryView : 'podcasts',
     podcastView: view.podcastView === 'recentlyAdded' ? 'recentlyAdded' : 'episodes',
   }
 }
@@ -150,6 +152,7 @@ type Screen =
     }
 
 export function SignedInApp({
+  books,
   data: dataApi,
   player,
   device,
@@ -160,6 +163,7 @@ export function SignedInApp({
   theme,
   onChooseTheme,
 }: {
+  books: Services['books']
   data: DataApi
   player: Player
   device: Device
@@ -209,6 +213,7 @@ export function SignedInApp({
   const [libraryView, setLibraryView] = useState<LibraryView>(restored?.libraryView ?? 'podcasts')
   const [listening] = useState(() => createListeningStore(backend, device.storage))
   const online = useOnline(device)
+  const shelf = useBooks(books, online)
   // Here rather than on the library, so an import carries on while the listener goes elsewhere.
   const opmlImport = useOpmlImport(backend)
   // Here rather than on Search, so navigating to a show or preview and coming back preserves results.
@@ -380,6 +385,7 @@ export function SignedInApp({
    * at once when offline, leaving what is shown as it is.
    */
   async function refreshAll() {
+    if (screen.name === 'library' && libraryView === 'audiobooks') return shelf.refresh()
     if (!device.isOnline()) throw new Error('Offline')
     listening.refresh()
     setRefreshed({ of: backend, data: { ...backend } })
@@ -549,7 +555,7 @@ export function SignedInApp({
   } else if (screen.name === 'downloads') {
     content = <DownloadsScreen actions={episodeActions} onRemove={removeDownload} />
   } else if (screen.name === 'settings') {
-    content = <SettingsScreen theme={theme} onChooseTheme={onChooseTheme} playbackLog={device.playbackLog} />
+    content = <SettingsScreen shelf={shelf} theme={theme} onChooseTheme={onChooseTheme} playbackLog={device.playbackLog} />
   } else if (screen.name === 'search') {
     content = (
       <SearchScreen
@@ -595,6 +601,7 @@ export function SignedInApp({
   } else {
     content = (
       <LibraryScreen
+        shelf={shelf}
         view={libraryView}
         onSelectView={setLibraryView}
         podcasts={podcasts}
@@ -604,7 +611,7 @@ export function SignedInApp({
         data={data}
         episodeActions={episodeActions}
         onOpenPodcast={openPodcast}
-        onSignOut={onSignOut}
+        onSignOut={async () => (await shelf.disconnect()) && onSignOut()}
         opmlImport={opmlImport.state}
         onImportOpml={(file) => void opmlImport.importFile(file)}
       />
