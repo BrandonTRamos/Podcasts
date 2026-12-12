@@ -247,6 +247,9 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
       async storedSession() {
         if (!(await open())) return { status: 'unconfirmed' }
         const session = await auth.storedSession()
+        // Stop outstanding book writes immediately. Journal entries still name
+        // their original owner and can be sent after that owner signs in again.
+        if (session.status === 'signedOut') owner = undefined
         if (session.status === 'signedIn' && owner !== session.user.id && signedOut === 'no') {
           owner = session.user.id
           unsaved = true

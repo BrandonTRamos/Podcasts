@@ -222,6 +222,8 @@ extension BookStreamTests {
                 XCTFail("Delivered unauthorized audio")
             } catch { XCTAssertEqual(error as? BookStreamError, .reconnect) }
             await fulfillment(of: [renewal, reads], timeout: 2)
+            let shelf = await app.current()
+            XCTAssertEqual(shelf.problem, .expired)
         }
     }
 }

@@ -9,8 +9,7 @@
  * in-memory fakes for the rest.
  */
 
-import type { BookState, StoredBook } from './native/changes'
-import type { Book, BookPlaybackProblem, NativeBooks } from './native/books'
+import type { Book, BookPlaybackProblem, BookService, BookState } from './books'
 import type { DirectoryPodcast } from '../amplify/directory/directory'
 import type { DirectoryGenre } from '../amplify/directory/genres'
 import type { Cue } from '../amplify/episodeFiles/readTranscript'
@@ -436,7 +435,6 @@ export type LoadedState = (
    */
   loading: boolean
   bookProblem?: BookPlaybackProblem
-  lastBookSeek?: number
   bookFinished?: boolean
   /** The recording failed to load, or stopped loading part way. */
   failed: boolean
@@ -490,7 +488,7 @@ export type LocalCopyOf = (episodeId: string) => string | null
 
 /** What the player asks of the app it serves, and tells it. */
 export interface PlayerApp {
-  bookChanged(change: StoredBook): void
+  bookChanged(change: BookState): void
   saveListeningState: SaveListeningState
   /**
    * The player has taken this episode from the upcoming queue, to play it or
@@ -528,7 +526,7 @@ export interface Player {
   /** Reconcile the connected shelf with the last places saved on other devices. */
   refreshBookStates(): void
   /** Open a recording paused, keeping the current position and play intent if it is already loaded. */
-  openBook(book: Book, options: { play?: boolean; place?: StoredBook }): void
+  openBook(book: Book, options: { play?: boolean; place?: BookState }): void
   /**
    * Serves the app from now on, through what it is given here; until then
    * nothing is to be asked of the player. Takes up whatever else the player
@@ -731,7 +729,7 @@ export interface Device {
 }
 
 export interface Services {
-  books: NativeBooks
+  books: BookService
   auth: AuthService
   data: DataApi
   player: Player

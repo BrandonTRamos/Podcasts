@@ -1,3 +1,5 @@
+import type { BookState } from '../books'
+
 /**
  * The listening changes that native code has made and stored on the phone
  * (`ChangesPlugin.swift`). It stores each as it happens, whether or not
@@ -29,16 +31,11 @@ export interface StoredChanges {
 export type StoredChange = StoredPosition | EpisodeFinished | EpisodeTaken | StoredBook
 
 /** Empty episode fields keep this kind readable by earlier builds. Only the named owner receives it. */
-export interface StoredBook extends AnyStoredChange {
+export interface StoredBook extends AnyStoredChange, BookState {
   kind: 'book'
   synced?: boolean
   owner: string
-  bookId: string
-  position: number
-  finished: boolean
 }
-
-export type BookState = Pick<StoredBook, 'bookId' | 'position' | 'finished' | 'at'>
 
 interface AnyStoredChange {
   /** Unlike any other change's, whichever run of the app stored it. */

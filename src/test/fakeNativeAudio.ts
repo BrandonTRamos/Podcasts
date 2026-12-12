@@ -50,6 +50,17 @@ export class FakeNativeAudio {
     }
   }
 
+  /** Disconnect can arrive before a new page has joined native audio. */
+  stopBook() {
+    if (this.loaded?.book) this.#stop()
+  }
+
+  #stop() {
+    this.#storePlace()
+    this.loaded = null
+    Object.assign(this, this.#podcast)
+  }
+
   /** The native audio as one page sees it, until that page is no longer open. */
   forPage(page: { open: boolean }): NativeAudio {
     const target = (item: { episodeId?: string; bookId?: string }) => [item.episodeId, item.bookId] as const
@@ -139,11 +150,7 @@ export class FakeNativeAudio {
         command(
           'stop',
           id,
-          () => {
-            this.#storePlace()
-            this.loaded = null
-            Object.assign(this, this.#podcast)
-          },
+          () => this.#stop(),
           ...target(item),
         ),
       setQueue: ({ command: id, queue, known }) =>
@@ -233,7 +240,7 @@ export class FakeNativeAudio {
     if (!this.loaded?.book) return this.#change({ position })
     const end = this.loaded.duration ?? this.loaded.book.duration
     this.#change({
-      position, lastBookSeek: position, bookFinished: false,
+      position, bookFinished: false,
       status: end > 0 && position >= end ? 'paused' : this.loaded.status,
     })
     this.#storePlace(true)
@@ -355,7 +362,7 @@ export class FakeNativeAudio {
       return this.#change({ status: 'paused' })
     }
     if (this.loaded.bookFinished) {
-      this.#change({ position: 0, lastBookSeek: 0, bookFinished: false })
+      this.#change({ position: 0, bookFinished: false })
       this.#storePlace(true)
     } else if (this.loaded.episode && this.loaded.position === this.loaded.duration) this.loaded.position = 0
     this.#change({ status: 'waiting', bookProblem: undefined })

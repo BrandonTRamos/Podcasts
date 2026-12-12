@@ -1,17 +1,29 @@
-import type { Book, NativeBooks, Shelf } from '../native/books'
+import type { Book, BookService, Shelf } from '../books'
 
 type Recording = Book & { cover?: string }
 
 /** The native picker chooses the listener's Fiction library. Swift tests exercise actual HTTP pagination. */
 export class FakeNativeBooks {
   delay?: Promise<void>
+  private expired?: () => void
+  hidden = false
+
+  expire() {
+    this.cache = { ...this.cache, problem: 'expired' }
+    if (!this.hidden) this.expired?.()
+  }
+
   pages: Recording[][] = []
   problem?: Shelf['problem']
   private cache: Omit<Shelf, 'books'> & { books: Recording[] } = { books: [] }
 
-  forPage(page: { open: boolean }): NativeBooks {
+  forPage(page: { open: boolean }, stopBook: () => void): BookService {
     const gone = () => new Promise<never>(() => {})
     return {
+      onExpiry: (listener) => {
+        this.expired = () => { if (page.open) listener() }
+        return () => { this.expired = undefined }
+      },
       current: async () => (page.open ? this.cache : gone()),
       connect: async () => {
         if (!page.open) return gone()
@@ -20,6 +32,7 @@ export class FakeNativeBooks {
       },
       disconnect: async () => {
         if (!page.open) return gone()
+        stopBook()
         this.cache = { books: [] }
         return this.cache
       },

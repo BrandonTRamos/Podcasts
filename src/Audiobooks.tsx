@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Dialog, DialogActions } from './Dialog'
 import { formatDuration } from './format'
-import type { Book, NativeBooks } from './native/books'
+import type { Book, BookService } from './books'
 import type { Books } from './useBooks'
 
 const problems = {
@@ -46,13 +46,14 @@ export function BookConnection({ shelf }: { shelf: Books }) {
   )
 }
 
-export function BookCover({ book, service, size }: { book: Book; service: NativeBooks; size?: 'mini' | 'hero' }) {
-  const [image, setImage] = useState<string>()
+export function BookCover({ book, service, size }: { book: Book; service?: BookService; size?: 'mini' | 'hero' }) {
+  const [cover, setCover] = useState<{ book: Book; image?: string }>()
+  const image = cover?.book === book ? cover.image : undefined
   useEffect(() => {
     let current = true
-    void service.cover({ id: book.id }).then(
+    void service?.cover({ id: book.id }).then(
       (result) => {
-        if (current) setImage(result.image)
+        if (current) setCover({ book, image: result.image })
       },
       () => {},
     )
@@ -62,7 +63,7 @@ export function BookCover({ book, service, size }: { book: Book; service: Native
   }, [book, service])
   const artwork = size ? `artwork artwork-${size}` : ''
   return image ? (
-    <img className={artwork} alt={book.title + ' cover'} src={image} onError={() => setImage(undefined)} />
+    <img className={artwork} alt={book.title + ' cover'} src={image} onError={() => setCover(undefined)} />
   ) : (
     <span className={`cover-fallback ${artwork}`} aria-hidden="true">
       {book.title}

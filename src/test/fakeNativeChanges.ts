@@ -1,4 +1,5 @@
-import type { BookState, NativeChanges, StoredChange } from '../native/changes'
+import type { BookState } from '../books'
+import type { NativeChanges, StoredChange } from '../native/changes'
 
 export type NewChange = StoredChange extends infer Change ? (Change extends StoredChange ? Omit<Change, 'id'> : never) : never
 

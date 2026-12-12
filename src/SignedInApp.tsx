@@ -63,6 +63,7 @@ const VIEW_KEY = 'view'
 interface View {
   screen: Screen
   nowPlayingOpen: boolean
+  bookLoaded?: boolean
   libraryView: LibraryView
   podcastView: PodcastView
 }
@@ -101,6 +102,7 @@ function storedView(storage: DeviceStorage): View | undefined {
   return {
     screen: view.screen,
     nowPlayingOpen: view.nowPlayingOpen === true,
+    bookLoaded: view.bookLoaded === true,
     libraryView: view.libraryView === 'inProgress' || view.libraryView === 'audiobooks' ? view.libraryView : 'podcasts',
     podcastView: view.podcastView === 'recentlyAdded' ? 'recentlyAdded' : 'episodes',
   }
@@ -163,7 +165,7 @@ export function SignedInApp({
   theme,
   onChooseTheme,
 }: {
-  books: Services['books']
+  books?: Services['books']
   data: DataApi
   player: Player
   device: Device
@@ -199,7 +201,9 @@ export function SignedInApp({
   }, [device.playbackLog, restored])
   const [screen, setScreen] = useState<Screen>(restored?.screen ?? tabScreens.latest)
   /** Now playing takes the place of the current screen; closing it goes back there. */
-  const [nowPlayingOpen, setNowPlayingOpen] = useState(restored?.nowPlayingOpen ?? false)
+  const [nowPlayingOpen, setNowPlayingOpen] = useState<boolean | 'book'>(
+    restored?.nowPlayingOpen && restored.bookLoaded ? 'book' : restored?.nowPlayingOpen ?? false,
+  )
   const podcasts = useList(data, data.observePodcasts)
   const podcastById = useMemo(() => {
     const byId = new Map(podcasts.status === 'loaded' ? podcasts.items.map((p) => [p.id, p]) : [])
@@ -259,14 +263,15 @@ export function SignedInApp({
 
   // The episode loaded when the app last closed is ready to play again, paused
   // where the listener left it, its file already loaded so it starts at once.
-  const [lastEpisode] = useState(() => storedLastEpisode(device.storage))
+  const [lastEpisode] = useState(() => restored?.bookLoaded ? undefined : storedLastEpisode(device.storage))
   useEffect(() => {
     if (lastEpisode) player.cue(lastEpisode, resumePosition(listening.get(lastEpisode.id)) ?? 0)
   }, [player, listening, lastEpisode])
   const trackedLoaded = trackedEpisode(loaded)
   useEffect(() => {
     if (trackedLoaded) writeJson(device.storage, LAST_EPISODE_KEY, trackedLoaded)
-  }, [device.storage, trackedLoaded])
+    else if (playerState.book) device.storage.remove(LAST_EPISODE_KEY)
+  }, [device.storage, trackedLoaded, playerState.book])
 
   // The queue is kept current for as long as the app is open, so the player
   // is told of an episode queued on another device in time to move on to it.
@@ -348,14 +353,20 @@ export function SignedInApp({
 
   // Kept only while the app is hidden: one closed in plain sight was closed by
   // the listener, and opens on Latest.
-  const view = useRef<View>({ screen, nowPlayingOpen, libraryView, podcastView })
+  // Only native audio can restore a book. Keep no book metadata in the screen snapshot.
+  const showingNowPlaying = nowPlayingOpen === 'book'
+    ? !!playerState.book
+    : nowPlayingOpen && !!(playerState.episode || playerState.book)
+  const view = useRef<View>({ screen, nowPlayingOpen: showingNowPlaying, libraryView, podcastView })
   useEffect(() => {
-    view.current = { screen, nowPlayingOpen, libraryView, podcastView }
-  }, [screen, nowPlayingOpen, libraryView, podcastView])
+    view.current = { screen, nowPlayingOpen: showingNowPlaying, libraryView, podcastView }
+  }, [screen, showingNowPlaying, libraryView, podcastView])
   useEffect(() => {
     const keepWhileHidden = () => {
       if (document.visibilityState === 'hidden') {
-        writeJson(device.storage, VIEW_KEY, sanitiseViewForStorage(view.current, player.getState().episode, { name: 'search' }))
+        const { book, episode } = player.getState()
+        const snapshot = book ? { ...view.current, bookLoaded: true } : view.current
+        writeJson(device.storage, VIEW_KEY, sanitiseViewForStorage(snapshot, episode, { name: 'search' }))
       } else device.storage.remove(VIEW_KEY)
     }
     // Showing now, so what an earlier launch kept has served.
@@ -465,8 +476,6 @@ export function SignedInApp({
             : 'library'
           : under.name
 
-  const showingNowPlaying = nowPlayingOpen && !!(playerState.episode || playerState.book)
-
   const screenKey = showingNowPlaying
     ? 'now-playing'
     : screen.name === 'podcast'
@@ -498,7 +507,7 @@ export function SignedInApp({
   const returningFromNowPlaying = nav.transition === 'sheet-down'
 
   let content
-  if (nowPlayingOpen && (playerState.episode || playerState.book)) {
+  if (showingNowPlaying && (playerState.episode || playerState.book)) {
     const loadedEpisode = playerState.episode
     const preview = loadedEpisode && isPreviewEpisode(loadedEpisode) ? previewFromPlayer(loadedEpisode, previews) : undefined
     content = (
@@ -607,7 +616,7 @@ export function SignedInApp({
         shelf={shelf}
         onOpenBook={(book, play) => {
           player.openBook(book, { play, place: shelf.places.get(book.id) })
-          setNowPlayingOpen(true)
+          setNowPlayingOpen('book')
         }}
         view={libraryView}
         onSelectView={setLibraryView}

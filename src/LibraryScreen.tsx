@@ -1,6 +1,6 @@
 import { type ChangeEvent, type FormEvent, Fragment, type RefObject, useEffect, useMemo, useRef, useState } from 'react'
 import { Audiobooks, BooksInProgress } from './Audiobooks'
-import type { Book } from './native/books'
+import type { Book } from './books'
 import type { Books } from './useBooks'
 import { Dialog, DialogActions } from './Dialog'
 import { Artwork } from './ScreenHeader'

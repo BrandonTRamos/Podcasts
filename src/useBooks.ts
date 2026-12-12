@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { StoredBook } from './native/changes'
 import type { Player } from './services'
-import type { NativeBooks, Shelf } from './native/books'
+import type { BookService, BookState, Shelf } from './books'
 
-export function useBooks(service: NativeBooks, online: boolean, player: Player) {
+export function useBooks(service: BookService | undefined, online: boolean, player: Player) {
   // Settings and Library share this state. Disconnect supersedes even a refresh already returning to the page.
-  const [catalog, setCatalog] = useState<Shelf>()
+  const [savedCatalog, setCatalog] = useState<Shelf>()
+  const catalog = service ? savedCatalog : undefined
   const [busy, setBusy] = useState(true)
-  const [places, setPlaces] = useState(new Map<string, StoredBook>())
-  function bookChanged(change: StoredBook) {
+  const [places, setPlaces] = useState(new Map<string, BookState>())
+  function bookChanged(change: BookState) {
     setPlaces((current) => {
       const previous = current.get(change.bookId)
       if (previous && previous.at > change.at) return current
@@ -16,8 +16,11 @@ export function useBooks(service: NativeBooks, online: boolean, player: Player) 
     })
   }
   const generation = useRef(0)
-  async function run(action: 'refresh' | 'connect' | 'disconnect') {
+  const changingConnection = useRef(false)
+  async function run(action: 'refresh' | 'connect' | 'disconnect'): Promise<Shelf | undefined> {
+    if (!service) return action === 'disconnect' ? { books: [] } : undefined
     const request = ++generation.current
+    changingConnection.current = action !== 'refresh'
     setBusy(true)
     if (action === 'disconnect' && player.getState().book) player.stop()
     try {
@@ -28,11 +31,29 @@ export function useBooks(service: NativeBooks, online: boolean, player: Player) 
       if (generation.current === request) setCatalog((previous) => ({ books: [], ...previous, problem: 'storage' }))
       return undefined
     } finally {
-      if (generation.current === request) setBusy(false)
+      if (generation.current === request) {
+        changingConnection.current = false
+        setBusy(false)
+      }
     }
   }
   useEffect(() => {
     const request = ++generation.current
+    if (!service) return
+    const invalidate = () => { generation.current++ }
+    // Playback and lock-screen artwork can discover expiry independently.
+    // Read the current shelf so an old notification can't expire a new login.
+    const checkExpiry = async () => {
+      const before = generation.current
+      if (changingConnection.current || document.visibilityState === 'hidden') return
+      const current = await service.current().catch(() => undefined)
+      if (before !== generation.current || current?.problem !== 'expired') return
+      invalidate()
+      setCatalog(current)
+      setBusy(false)
+    }
+    const stop = service.onExpiry(checkExpiry)
+    document.addEventListener('visibilitychange', checkExpiry)
     void service
       .current()
       .then(
@@ -46,6 +67,11 @@ export function useBooks(service: NativeBooks, online: boolean, player: Player) 
       .finally(() => {
         if (generation.current === request) setBusy(false)
       })
+    return () => {
+      invalidate()
+      stop()
+      document.removeEventListener('visibilitychange', checkExpiry)
+    }
   }, [service])
   useEffect(() => {
     if (!catalog?.library || !online) return
@@ -70,7 +96,7 @@ export function useBooks(service: NativeBooks, online: boolean, player: Player) 
     places,
     bookChanged,
     service,
-    busy,
+    busy: !!service && busy,
     online,
     refresh,
     disconnect: async () => !!(await run('disconnect')),

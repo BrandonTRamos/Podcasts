@@ -43,6 +43,7 @@ final class LockScreen {
 
 @MainActor
 final class QueuePlayerTests: XCTestCase {
+    private let start = ContinuousClock.now
     private var elapsed: TimeInterval = 0
     private let standard = FakePlaybackEngine(kind: .standard)
     private let custom = FakePlaybackEngine(kind: .sampleBuffer)
@@ -57,7 +58,7 @@ final class QueuePlayerTests: XCTestCase {
         log: PlaybackLog(), changes: changes, downloads: Downloader(),
         coordinator: DualEngineCoordinator(standardEngine: standard, makeCustomEngine: { [custom] in custom },
                                            customEngineAvailability: { _ in .supported }),
-        uptime: { [unowned self] in self.elapsed },
+        clock: { [unowned self] in self.start.advanced(by: .seconds(self.elapsed)) },
         bookStream: { [weak self] id in
             if let stream = self?.catalogStream { return stream }
             if id == "unreachable" { throw BookStreamError.network }
@@ -312,28 +313,26 @@ final class QueuePlayerTests: XCTestCase {
 
     func testOnlySuccessfulAbsoluteBookSeeksReachListeningChangesEvenWhileInterrupted() async throws {
         player.setQueue([.init(item: episode("next"), position: 0)], known: [])
-        var heard: [QueuePlayer.BookChange] = []
-        player.onBookChange = { heard.append($0) }
         _ = try await openBook("one")
         let remote = player.lockScreen
         let session = player.session
         session.tell(.interrupted(isClear: true), Date())
         session.tell(.resumeRecommended(true), Date())
         XCTAssertEqual(remote.now?.rate, 0)
-        XCTAssertTrue(heard.isEmpty)
+        XCTAssertTrue(try changes.read(owner: "A").isEmpty)
         standard.deferSeeks = true
         remote.use(.seek(to: 1234))
         remote.use(.seek(to: 456))
-        XCTAssertTrue(heard.isEmpty)
+        XCTAssertTrue(try changes.read(owner: "A").isEmpty)
         standard.finishSeek(success: false)
-        XCTAssertTrue(heard.isEmpty)
+        XCTAssertTrue(try changes.read(owner: "A").isEmpty)
         standard.finishSeek(success: true)
-        XCTAssertEqual(heard.map(\.position), [456])
-        XCTAssertEqual(heard.first?.bookId, "one")
-        XCTAssertEqual(heard.first?.duration, 3662)
-        XCTAssertEqual(heard.first?.reason, .seek)
+        XCTAssertEqual(try changes.read(owner: "A").compactMap { $0["position"] as? Double }, [456])
+        XCTAssertEqual(try changes.read(owner: "A").first?["bookId"] as? String, "one")
+        XCTAssertEqual(remote.now?.duration, 3662)
+        XCTAssertEqual(try changes.read(owner: "A").first?["finished"] as? Bool, false)
         let report = player.state["loaded"] as? [String: Any]
-        XCTAssertEqual(report?["lastBookSeek"] as? Double, 456)
+        XCTAssertEqual(report?["position"] as? Double, 456)
         remote.use(.seek(to: 2000))
         standard.finishSeek(success: false)
         XCTAssertEqual(remote.now?.position, 456)
@@ -345,7 +344,7 @@ final class QueuePlayerTests: XCTestCase {
         session.tell(.outputDisconnected, Date())
         session.tell(.resumeRecommended(true), Date())
         XCTAssertEqual(remote.now?.rate, 0)
-        XCTAssertEqual(heard.map(\.position), [456])
+        XCTAssertEqual(try changes.read(owner: "A").compactMap { $0["position"] as? Double }, [456])
         XCTAssertEqual(player.state["queued"] as? Int, 1)
     }
 
@@ -403,8 +402,6 @@ final class QueuePlayerTests: XCTestCase {
 
     func testEarlySeekWhileOpeningAndShortEndStayOnTheBook() async throws {
         player.setQueue([.init(item: episode("next"), position: 7)], known: [])
-        var heard: [QueuePlayer.BookChange] = []
-        player.onBookChange = { heard.append($0) }
         player.loadBook(book("one"), owner: "A", speed: 1)
         player.seek(to: 0)
         player.play(by: "app")
@@ -416,12 +413,12 @@ final class QueuePlayerTests: XCTestCase {
         standard.duration = 0.2
         standard.callbacks.onReady?(generation, PlaybackEngineReadyInfo(duration: 0.2), Date())
         XCTAssertEqual(standard.transportStatus, .playing)
-        XCTAssertEqual(heard.first?.reason, .seek)
+        XCTAssertEqual(try changes.read(owner: "A").first?["finished"] as? Bool, false)
         standard.currentTime = 0.2
         standard.callbacks.onEnded?(generation, Date())
         XCTAssertEqual(player.lockScreen.now?.rate, 0)
-        XCTAssertEqual(heard.last?.reason, .end)
-        XCTAssertEqual(heard.last?.position, 0.2)
+        XCTAssertEqual(try changes.read(owner: "A").last?["finished"] as? Bool, true)
+        XCTAssertEqual(try changes.read(owner: "A").last?["position"] as? Double, 0.2)
         XCTAssertEqual(player.state["queued"] as? Int, 1)
     }
 
@@ -435,12 +432,10 @@ final class QueuePlayerTests: XCTestCase {
     }
 
     func testPausedSeekToEndIsNotNaturalCompletion() async throws {
-        var heard: [QueuePlayer.BookChange] = []
-        player.onBookChange = { heard.append($0) }
         let generation = try await openBook("one")
         player.lockScreen.use(.seek(to: 4000))
         standard.callbacks.onEnded?(generation, Date())
-        XCTAssertEqual(heard.map(\.reason), [.seek])
+        XCTAssertEqual(try changes.read(owner: "A").compactMap { $0["finished"] as? Bool }, [false])
         XCTAssertEqual(player.lockScreen.now?.position, 3662)
         XCTAssertEqual(player.lockScreen.now?.rate, 0)
     }
@@ -473,5 +468,103 @@ final class QueuePlayerTests: XCTestCase {
             XCTAssertEqual(player.state["finishedOrTaken"] as? Int, 0)
             XCTAssertEqual(try changes.read().first?["position"] as? Double, 49)
         }
+    }
+}
+
+extension QueuePlayerTests {
+    func testLockedNetworkFailureAfterBothHTTPAttemptsReloadsAtTheLastConfirmedPlace() async throws {
+        let server = RecordingServer()
+        let attempts = expectation(description: "Both byte requests lost the connection")
+        attempts.expectedFulfillmentCount = 2
+        server.respond = { call in
+            attempts.fulfill()
+            call.client?.urlProtocol(call, didFailWithError: URLError(.networkConnectionLost))
+        }
+        let (shelf, id) = try await server.connect()
+        catalogStream = try await shelf.stream(id: id)
+        player.setQueue([.init(item: episode("next"), position: 7)], known: [])
+        let generation = try await openBook(id)
+        let remote = player.lockScreen
+        remote.use(.play)
+        standard.currentTime = 187.5
+        standard.callbacks.onPeriodicPosition?(generation, 187.5)
+        player.enterBackground()
+        standard.deferSeeks = true
+        remote.use(.seek(to: 2500))
+        let source = try XCTUnwrap(standard.loadedSources.last?.book)
+        do {
+            _ = try await source.read(100..<110)
+            XCTFail("Delivered unavailable bytes")
+        } catch {
+            XCTAssertEqual(error as? BookStreamError, .network)
+            standard.callbacks.onFailed?(generation, error, Date())
+        }
+        await fulfillment(of: [attempts], timeout: 2)
+        standard.finishSeek(success: false)
+        standard.deferSeeks = false
+        XCTAssertEqual((player.state["loaded"] as? [String: Any])?["status"] as? String, "waiting")
+        for _ in 0..<100 where standard.loadedGenerations.last == generation {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let retry = try XCTUnwrap(standard.loadedGenerations.last)
+        XCTAssertNotEqual(retry, generation)
+        XCTAssertEqual(standard.loadedPositions.last, 187.5)
+        standard.isReady = true
+        standard.callbacks.onReady?(retry, PlaybackEngineReadyInfo(duration: 3662), Date())
+        XCTAssertEqual(standard.transportStatus, .playing)
+        XCTAssertEqual(remote.now?.position, 187.5)
+        XCTAssertEqual(player.state["queued"] as? Int, 1)
+        XCTAssertEqual(player.state["finishedOrTaken"] as? Int, 0)
+    }
+}
+
+extension QueuePlayerTests {
+    func testBookPathChangesRetryImmediatelyButEventuallyOfferRetryAndNeverAdvance() async throws {
+        player.setQueue([.init(item: episode("next"), position: 7)], known: [])
+        var generation = try await openBook("one")
+        player.lockScreen.use(.play)
+        for attempt in 1...4 {
+            standard.callbacks.onFailed?(generation, BookStreamError.network, Date())
+            // The interface can change from Wi-Fi to cellular without an unsatisfied path.
+            player.networkChanged(isOnline: true)
+            for _ in 0..<50 where standard.loadedGenerations.last == generation {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            XCTAssertEqual(standard.loadedGenerations.count, attempt + 1)
+            generation = try XCTUnwrap(standard.loadedGenerations.last)
+        }
+        standard.callbacks.onFailed?(generation, BookStreamError.network, Date())
+        player.networkChanged(isOnline: true)
+        let report = player.state["loaded"] as? [String: Any]
+        XCTAssertEqual(report?["status"] as? String, "failed")
+        XCTAssertEqual(report?["bookProblem"] as? String, "unavailable")
+        XCTAssertEqual(player.state["queued"] as? Int, 1)
+    }
+
+    func testPausingStoppingAndSwitchingCancelBookRetriesAndPermanentFailuresNeverRetry() async throws {
+        for problem in [BookStreamError.reconnect, .range, .unsupported, .decoding] {
+            let generation = try await openBook("failure-" + problem.logWord.description)
+            player.play(by: "app")
+            standard.callbacks.onFailed?(generation, problem, Date())
+            XCTAssertEqual((player.state["loaded"] as? [String: Any])?["status"] as? String, "failed")
+        }
+        for action in ["pause", "stop", "switch"] {
+            let generation = try await openBook(action)
+            player.play(by: "app")
+            player.networkChanged(isOnline: false)
+            standard.callbacks.onFailed?(generation, BookStreamError.network, Date())
+            switch action {
+            case "pause": player.lockScreen.use(.pause)
+            case "stop": player.stop()
+            default: player.load(episode("podcast"), at: 12, play: true)
+            }
+            let count = standard.loadedGenerations.count
+            player.networkChanged(isOnline: true)
+            try await Task.sleep(for: .milliseconds(30))
+            XCTAssertEqual(standard.loadedGenerations.count, count)
+        }
+        try await Task.sleep(for: .milliseconds(1050))
+        XCTAssertEqual(player.loadedId, "podcast")
+        XCTAssertEqual(standard.loadedPositions.last, 12)
     }
 }

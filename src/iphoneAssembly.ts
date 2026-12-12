@@ -1,3 +1,4 @@
+import { createBookSync } from './iphoneBookSync'
 import { createIphoneDownloads } from './iphoneDownloads'
 import { createIphoneLog } from './iphoneLog'
 import { createIphonePlayer } from './iphonePlayer'
@@ -30,14 +31,15 @@ export function assembleIphoneServices({
   const playbackLog = createIphoneLog(bridge.log, logText)
   const session = createIphoneSession(tokens, playbackLog)
   const { auth, data } = backend(session, playbackLog)
-  const device = { ...anyDevice, playbackLog }
+  const device = session.withWaiting({ ...anyDevice, playbackLog })
+  const bookSync = createBookSync(bridge.changes, data, device, session.bookOwner)
   const downloads = createIphoneDownloads(bridge.downloads, device)
   return {
     books: bridge.books,
     auth: session.withTokens(auth),
     data,
-    player: createIphonePlayer(bridge, playbackLog, downloads.copiesKnown, session.bookOwner, data, device),
-    device: session.withWaiting(device),
+    player: createIphonePlayer(bridge, playbackLog, downloads.copiesKnown, bookSync),
+    device,
     downloads,
   }
 }

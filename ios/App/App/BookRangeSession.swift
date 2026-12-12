@@ -15,10 +15,7 @@ final class BookRangeSession {
     }
 
     init(makeSession: SessionFactory) {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.urlCache = nil
-        configuration.httpCookieStorage = nil
-        configuration.urlCredentialStorage = nil
+        let configuration = BookTransport.configuration()
         configuration.timeoutIntervalForRequest = 15
         session = makeSession(configuration, delegate)
     }
@@ -38,7 +35,7 @@ final class BookRangeSession {
     }
 }
 
-private final class RangeDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+private final class RangeDelegate: BookRedirects, URLSessionDataDelegate, @unchecked Sendable {
     private final class Transfer {
         let range: Range<Int64>
         let length: Int64
@@ -65,12 +62,6 @@ private final class RangeDelegate: NSObject, URLSessionDataDelegate, @unchecked 
             }
         }
         task.resume()
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask,
-                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
-                    completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(nil)
     }
 
     private func reject(_ task: URLSessionTask, _ error: Error) {
@@ -120,7 +111,7 @@ private final class RangeDelegate: NSObject, URLSessionDataDelegate, @unchecked 
         read.data.append(data)
     }
 
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+    override func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let read = lock.withLock({ reads.removeValue(forKey: task.taskIdentifier) }) else { return }
         if (error as? URLError)?.code == .cancelled {
             read.continuation.resume(throwing: CancellationError())

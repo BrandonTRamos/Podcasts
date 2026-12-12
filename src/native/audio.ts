@@ -1,4 +1,4 @@
-import type { Book, BookPlaybackProblem } from './books'
+import type { Book, BookPlaybackProblem } from '../books'
 import type { PlayableEpisode, SkipSeconds } from '../services'
 
 /**
@@ -149,8 +149,6 @@ export type NativeLoaded = (
   position: number
   /** The file's own length in seconds. Missing until it is known. */
   duration?: number
-  /** Last completed listener seek in recorded seconds. */
-  lastBookSeek?: number
   bookFinished?: boolean
   bookProblem?: BookPlaybackProblem
   /** The latest failure's domain and code, which hold no address. Missing if there was none. */

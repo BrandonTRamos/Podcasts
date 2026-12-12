@@ -51,7 +51,7 @@ export class FakeNativeBridge {
       this.log.forgetListeners()
     }
     return {
-      books: this.books.forPage(page),
+      books: this.books.forPage(page, () => this.audio.stopBook()),
       audio: this.audio.forPage(page),
       changes: this.changes.forPage(page),
       downloads: this.downloads.forPage(page),
@@ -63,6 +63,7 @@ export class FakeNativeBridge {
   /** The app goes to the background, where no part of native code may tell JavaScript anything, or comes back. */
   background(hidden: boolean) {
     this.audio.background(hidden)
+    this.books.hidden = hidden
     this.downloads.background(hidden)
     this.log.background(hidden)
   }

@@ -1,8 +1,15 @@
 # Listening changes stored on the phone, and the queue (tickets 09, 10 and 11, 2026-11-29)
 
-The first half is what ticket 09 built, then comes what ticket 11 built, then what ticket 10 built. **The Swift file store, `Place`, `EpisodeSource` and `UpcomingQueue` have unit tests, and `QueuePlayer` has none. Build 8.1 ran on a phone, but none of this was checked there. The owner accepted it untried.**
+The original sections cover episode changes and the queue. The Swift file store, `Place`, `EpisodeSource`, `UpcomingQueue` and `QueuePlayer` have unit tests. Build 8.1 ran on a phone, but the owner accepted those changes without a phone check.
 
-## How a change gets to the backend
+## Books
+
+- `QueuePlayer` saves a separate place per book and TinCan owner. `BookPlayback` schedules a checkpoint every 60 seconds with Swift’s monotonic `ContinuousClock`. A pause, completed seek, interruption, background transition, switch or end can store a change sooner. The journal records device time for ADR 1. A failed move retains the last confirmed place.
+- A change to `bookChanges` prompts another read. `iphoneBookSync.ts` sends the oldest pending change per book, then asks for the journal again. Acknowledging one change and caching the winning state happen in one rewrite. Later pending changes take precedence over a cached answer. A new sign-in can only replay its own book changes.
+- A book never takes a podcast from the queue. A surviving native player can restore book Now Playing. After full eviction the app falls back to the underlying screen. The screen snapshot keeps only a flag for the book, and loading one removes the previous episode from `lastEpisode`.
+- See [native audio](native-audio.md) for retries and [sign-in](sign-in.md) for clearing access.
+
+## How an episode change gets to the backend
 1. `QueuePlayer.storePlace` stores the place (`StoredChanges`), if it has moved since it was last stored, or since the episode was loaded or moved by `adopt`. `hasFinished` and `wasTaken` store each end, and each episode taken from the queue, as it happens.
 2. `takeChanges` in `iphonePlayer.ts` reads what is stored and gives the app each change it hasn't had, with its own time: at launch (before anything else), as the app is hidden or shown, every 60 s, and after a pause, another episode, a stop or a move that JavaScript didn't ask for. It also does so at once whenever `finishedOrTaken` in native code's state changes: something has finished or been taken from the queue. It sends no more often while playing, as each save is a write to the backend.
 3. The listening store sends it, as it does any other change.
@@ -20,7 +27,7 @@ The first half is what ticket 09 built, then comes what ticket 11 built, then wh
 
 **A change's time** is when the player was last seen to get to the place (`Place.takeChange`), and not when the app hears that it stopped. iOS could stop the audio and suspend the app before the app hears of it, so it might hear only hours later. If the player still said that it was playing then, and at a slightly different place, the time would be wrong. Only a phone could show whether it does. JavaScript is given whole milliseconds and writes the time with `toISOString()`, the one form used. If the backend compares them as text, `…:00Z` would come after `…:00.500Z`.
 
-**Signing out** stops native audio, then forgets every stored change (`forgetAll`). **Unsubscribing** forgets the podcast's (`forgetPodcast`). `stop` stores the place, so **call `forgetPodcast` after it**. An answer already on its way from before either is thrown away and read again. If the app ends after signing out but before they are forgotten, or they can't be, they go to the next sign-in. There is only one account, so that does no harm. A session that has expired is not a sign-out, and keeps everything. If unsubscribing fails, up to 60 s of the place in that podcast is lost.
+**Signing out** stops native audio, then forgets every stored change (`forgetAll`). **Unsubscribing** forgets the podcast's (`forgetPodcast`). `stop` stores the place, so **call `forgetPodcast` after it**. An answer already on its way from before either is thrown away and read again. If the app ends before the removal succeeds, episode changes may still be there at the next sign-in. A refused session keeps pending changes but clears Audiobookshelf access. Book changes are filtered by owner. If unsubscribing fails, up to 60 s of the place in that podcast is lost.
 
 ## The file
 `Application Support/listening-changes.jsonl`, with `.completeUntilFirstUserAuthentication`, kept out of backups. One change a line, oldest first:
@@ -32,6 +39,7 @@ The first half is what ticket 09 built, then comes what ticket 11 built, then wh
 | `position` | The place moved here | the position, and never "unplayed" |
 | `finished` | It played to its end, which is `position` | the position and "played", in one change |
 | `taken` (no `position`) | It left the queue, as it started or was passed over | out of the queue (`takenFromQueue`) |
+| `book` | Absolute `position`, `finished`, opaque `bookId` and `owner`, with empty episode and podcast IDs | The owner’s place. A cached winner has `synced: true` and needs no further write |
 
 Keys come in any order. Blank lines are normal: each write starts a new line, which ends one that was cut short.
 
@@ -39,7 +47,7 @@ Keys come in any order. Blank lines are normal: each write starts a new line, wh
 - **A new kind has the first five fields**, then its own. `podcastId` is needed because `update` needs it, and the library may not have loaded. Store no titles or addresses.
 - A line without those five fields is taken as cut short. It is left out the next time that the file is written afresh.
 - A kind or field that this version doesn't know is kept as it is, and JavaScript leaves it there. So an older build from TestFlight can't lose what a newer one stored.
-- **Only a position directly after another for the same episode replaces it.** Nothing else is ever replaced, reordered or dropped for its age or the file's size. Any other kind between two positions keeps both.
+- **Only a position directly after another for the same episode replaces it.** Pending book changes remain separate until acknowledged. Any other kind between two positions keeps both.
 - **Within an episode, `at` never goes down.** A change that would be earlier than one already stored gets that one's time (`StoredChanges.add`). This covers everything read or stored in this run, even what has been removed since. An equal time is accepted by the backend.
 - IDs are random, and not a count, so a removal can't take out a change made after the file was written afresh.
 
@@ -98,12 +106,12 @@ An episode that had been replaced by then (`Left`) is finished in the same cases
 - Signing out or unsubscribing before the backend has answered, on purpose.
 
 **Known and left**
-- After a launch, the app opens with the last episode that JavaScript knew of (`lastEpisode`). If the app ended after moving on while locked, that is an earlier one, perhaps finished, and it opens at 0:00. The one that was playing is in In Progress, once the backend has its place. Opening that one instead would need its title and address, which must not be stored here. The queue's copy in web storage may still have them.
+- When an episode was loaded, the app cues the last one that JavaScript knew of (`lastEpisode`). If the app ended after moving on while locked, that is an earlier one, perhaps finished, and it opens at 0:00. The one that was playing is in In Progress, once the backend has its place. Opening that one instead would need its title and address, which must not be stored here. The queue's copy in web storage may still have them.
 - If the app ends after the backend has answered but before the change is removed, the next launch takes it again. With no network then, the app shows it over any later change until the backend answers. The backend is never wrong.
 - While an unsubscribe is under way, native code can still move on to a queued episode from that podcast, and store that. The web's player could do the same.
 
 ## The queue in native code (ticket 10)
-**This hasn't been tried on a phone, including with it locked.** `UpcomingQueue.swift` decides the order, and `Place.End` whether anything plays after an end. `QueuePlayer` does it, and has no unit tests.
+**This hasn't been tried on a phone, including with it locked.** `UpcomingQueue.swift` decides the order, and `Place.End` whether anything plays after an end. `QueuePlayerTests.swift` exercises the player with stand-ins for the audio session, engines and lock screen.
 
 **Moving on**
 - **Apple's player never moves on by itself**: `actionAtItemEnd` stays `.pause`. At the end, native code asks for background time, then stores what happened, then changes the player's file. `startIfAble` starts it once it is ready and in place. Background time is held all through that (`isMovingOn`, then `changed`).
@@ -122,7 +130,7 @@ An episode that had been replaced by then (`Left`) is finished in the same cases
 - **What was taken can't come back.** Each queue says which stored changes it takes account of (`known`), and native code leaves out whatever any other one took, even in an earlier run. An episode that is really queued again comes in a queue that knows it was taken, so it stays. A change is removed only once the backend has answered, so a page that iOS loads again, or the next launch, has it too.
 - **A queued episode that was left** starts from where it was left, or from 0 if it had finished, until the next queue says otherwise. The next queue is made after that place has been taken.
 - Native code removes an episode that the listener plays (`load` with `play`) before JavaScript's new queue comes.
-- **A command given before JavaScript hears that native code has moved on does nothing** (`ForEpisode`, in `capacitor-and-swift.md`), **except pause**, which pauses the next one where it starts: the listener wants silence. Before the review, one more skip forward as an episode ended moved the next one, and its place was saved there. Play could give it the stored copy of the one before. The tests hold back native code's reports (`holdReports`). **The cost is that any other press is lost**, and the listener presses again. If the next episode is from a podcast being unsubscribed from, `stop` leaves it playing: see "Known and left".
+- **A command given before JavaScript hears that native code has moved on does nothing** (`ForItem`, in `capacitor-and-swift.md`), **except pause**, which pauses the next one where it starts: the listener wants silence. Before the review, one more skip forward as an episode ended moved the next one, and its place was saved there. Play could give it the stored copy of the one before. The tests hold back native code's reports (`holdReports`). **The cost is that any other press is lost**, and the listener presses again. If the next episode is from a podcast being unsubscribed from, `stop` leaves it playing: see "Known and left".
 - **A queue change made on another device while the phone is locked isn't seen until JavaScript next runs.** That is accepted (README). The queue doesn't outlast the app, as iOS won't start it again to play.
 
 **The next button** is on when there is an episode to move on to. One that is only the loaded episode doesn't count, as next would do nothing. (The web app's was on then too.) See `native-audio.md` for what iOS may draw.
@@ -167,7 +175,7 @@ Found before ticket 10 and not used: zero tolerance [can take longer](https://de
 | `ended, but already moved elsewhere` | Not finished |
 | `past the end, so moved back to=S from=stored\|stream` | The place was at or past this file's end, and it is to play |
 | `ended with nothing played, so moved back to=S` | Not finished. The same, but its length wasn't known, or was wrong |
-| `not done, as another episode is loaded command=…` | JavaScript asked for this before it heard that native code had moved on. The line names the episode that it was for. It should be rare: if not, look at why JavaScript hears so late |
+| `not done, as another item is loaded command=…` | JavaScript asked for this before it heard that native code had moved on. Episode commands name the episode. Book commands omit the ID. It should be rare: if not, look at why JavaScript hears so late |
 | `asked for the next by=remote\|app` | The listener pressed next |
 | `taken from the queue` | One line for each episode, named, with those passed over too |
 | `moved on after=end\|skip fetched-ahead=…` | **One for each advance.** It names the new episode, and `t` is where it starts |
