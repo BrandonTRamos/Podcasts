@@ -15,7 +15,7 @@ public class BooksPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "disconnect", returnType: CAPPluginReturnPromise)
     ]
 
-    private static let books: Audiobookshelf = {
+    static let books: Audiobookshelf = {
         let item = TokenItem(keychain: .phone, service: .audiobookshelf)
         let folder = URL.cachesDirectory.appendingPathComponent("Audiobookshelf", isDirectory: true)
         return Audiobookshelf(folder: folder, read: {
@@ -36,6 +36,7 @@ public class BooksPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func disconnect(_ call: CAPPluginCall) {
         Task {
             do {
+                await AudioPlugin.stopBook()
                 try await Self.books.disconnect()
                 call.resolve(with: BookShelf())
             } catch { call.reject("Could not clear books", "STORAGE") }

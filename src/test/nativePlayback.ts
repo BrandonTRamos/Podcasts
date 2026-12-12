@@ -43,7 +43,7 @@ export async function download(app: { user: User; native: FakeNativeBridge }, ti
 export function playback({ audio }: Pick<FakeNativeBridge, 'audio'>) {
   const { loaded } = audio
   return {
-    address: loaded ? (audio.localCopy ?? loaded.episode.enclosureUrl) : null,
+    address: loaded?.episode ? (audio.localCopy ?? loaded.episode.enclosureUrl) : null,
     position: loaded?.position ?? 0,
     playing: loaded?.status === 'playing' || loaded?.status === 'waiting',
     loads: audio.calls.filter((call) => call === 'load').length,

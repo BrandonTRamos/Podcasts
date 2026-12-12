@@ -7,6 +7,7 @@ import {
   PLAY_ON_GRACE_MS,
   SAVE_INTERVAL_MS,
   storedSettings,
+  storedSpeed,
   storeSetting,
   toSpeedStep,
 } from './playerSettings'
@@ -41,8 +42,6 @@ function embeddedChapters(read: NativeChapter[] | undefined, before: Chapter[]):
     read.every(({ start, title }, i) => start === before[i].start && title === before[i].title)
   return same ? before : read.map(({ start, title }) => ({ start, title }))
 }
-
-const preferences = ({ speed, skip, voiceBoost, smartSpeed }: PlayerState) => ({ speed, skip, voiceBoost, smartSpeed })
 
 /** The episode as native code is given it. Its artwork is for the lock screen. */
 const forNative = (episode: PlayableEpisode): PlayableEpisode => ({
@@ -81,7 +80,9 @@ export function createIphonePlayer(
   log: PlaybackLog,
   copiesKnown: Promise<void>,
 ): Player {
-  let state: PlayerState = { episode: null, ...storedSettings() }
+  let podcast = storedSettings()
+  let bookSpeed = storedSpeed('bookSpeed')
+  let state: PlayerState = { episode: null, ...podcast }
   const listeners = new Set<() => void>()
   let app: PlayerApp | null = null
   /** The last command given, until one is not done: what native code reports then is taken as it comes. */
@@ -119,14 +120,18 @@ export function createIphonePlayer(
   /** Runs out when an episode that had played has been silent for long enough to show as loading. */
   let graceTimer: ReturnType<typeof setTimeout> | null = null
 
+  function bookPreferences() {
+    return { speed: bookSpeed, skip: podcast.skip, smartSpeed: false, voiceBoost: false }
+  }
+
   function set(next: PlayerState) {
     if (next.episode?.id !== state.episode?.id) log.loaded(next.episode?.id ?? null)
     state = next
     listeners.forEach((listener) => listener())
   }
 
-  function update(patch: Partial<Omit<LoadedState, 'episode'>>) {
-    if (state.episode) set({ ...state, ...patch })
+  function update(patch: Partial<Omit<LoadedState, 'episode' | 'book'>>) {
+    if (state.episode || state.book) set({ ...state, ...patch })
   }
 
   /** Gives native code a command. Resolves to whether it has been taken up. */
@@ -166,32 +171,37 @@ export function createIphonePlayer(
 
   function show({ command, loaded }: NativeAudioState) {
     if (!loaded) {
-      if (state.episode) forget()
+      if (state.episode || state.book) forget()
       return
     }
-    const { episode, status, position, duration, chapters } = loaded
+    const { status, position, duration, chapters } = loaded
     const playing = status === 'playing' || status === 'waiting'
     // Native code has moved on to it or this page didn't load it, or it plays on as the one asked for wasn't loaded.
-    const joining = state.episode?.id !== episode.id
+    const joining = loaded.book ? state.book?.id !== loaded.book.id : state.episode?.id !== loaded.episode.id
     const before = joining ? null : last
     const failed = status === 'failed'
-    const failedBefore = !joining && state.episode !== null && state.failed
+    const failedBefore = !joining && (state.episode || state.book) && state.failed
     last = { command, playing, position }
     if (joining) joined(loaded)
     if (status === 'playing') hasPlayed = true
     fileDuration = duration ?? null
     set({
-      episode: joining || !state.episode ? episode : state.episode,
+      ...(loaded.book
+        ? { episode: null, book: joining ? loaded.book : state.book ?? loaded.book }
+        : { episode: joining ? loaded.episode : state.episode ?? loaded.episode }),
       playing,
       position,
-      duration: fileDuration ?? episode.durationSeconds,
+      duration: fileDuration ?? (loaded.book ? loaded.book.duration || null : loaded.episode.durationSeconds),
       loading: silent(status === 'waiting'),
       failed,
-      ...preferences(state),
+      bookProblem: loaded.bookProblem,
+      lastBookSeek: loaded.lastBookSeek,
+      ...(loaded.book ? bookPreferences() : podcast),
       embeddedChapters: embeddedChapters(chapters, joining || !state.episode ? NO_CHAPTERS : state.embeddedChapters),
     })
     if (failed && !failedBefore) {
-      log.record(`player failed at ${position.toFixed(1)}: ${loaded.error ?? 'no reason given'}`)
+      const reason = loaded.book ? loaded.bookProblem : loaded.error
+      log.record(`player failed at ${position.toFixed(1)}: ${reason ?? 'no reason given'}`)
     }
     // It moved with no command to move it, as the lock screen's controls do.
     const movedByItself = before !== null && before.command === command && before.position !== position
@@ -212,7 +222,7 @@ export function createIphonePlayer(
    * and a flash of loading would only be noise.
    */
   function silent(isSilent: boolean): boolean {
-    if (isSilent && hasPlayed && !(state.episode && state.loading)) {
+    if (isSilent && hasPlayed && !((state.episode || state.book) && state.loading)) {
       graceTimer ??= setTimeout(() => {
         graceTimer = null
         update({ loading: true })
@@ -329,7 +339,7 @@ export function createIphonePlayer(
     last = null
     set({
       episode: null,
-      ...preferences(state),
+      ...podcast,
     })
   }
 
@@ -357,7 +367,7 @@ export function createIphonePlayer(
       duration: episode.durationSeconds,
       loading: play,
       failed: false,
-      ...preferences(state),
+      ...podcast,
       embeddedChapters: NO_CHAPTERS,
     })
     // Native code has then stored where the one before got to.
@@ -367,27 +377,27 @@ export function createIphonePlayer(
   }
 
   function playOn() {
-    if (!state.episode || state.playing) return
+    if ((!state.episode && !state.book) || state.playing) return
     if (state.failed) hasPlayed = false
-    const episodeId = state.episode.id
-    const localCopy = localCopyOf(episodeId)
+    const target = state.book ? { bookId: state.book.id } : { episodeId: state.episode.id }
+    const localCopy = state.episode ? localCopyOf(state.episode.id) : null
     update({ playing: true, loading: silent(true), failed: false })
-    void send('play', (command) => audio.play({ ...command, episodeId, localCopy }))
+    void send('play', (command) => audio.play({ ...command, ...target, localCopy }))
   }
 
   function seekTo(seconds: number) {
-    if (!state.episode) return
-    const episodeId = state.episode.id
-    const position = Math.min(Math.max(seconds, 0), fileDuration ?? Infinity)
+    if (!state.episode && !state.book) return
+    const target = state.book ? { bookId: state.book.id } : { episodeId: state.episode.id }
+    const position = Math.min(Math.max(seconds, 0), fileDuration ?? (state.book?.duration || Infinity))
     update({ position })
-    void send('seek', (command) => audio.seek({ ...command, episodeId, position }))
+    void send('seek', (command) => audio.seek({ ...command, ...target, position }))
   }
 
   function stop() {
-    if (!state.episode) return
-    const episodeId = state.episode.id
+    if (!state.episode && !state.book) return
+    const target = state.book ? { bookId: state.book.id } : { episodeId: state.episode.id }
     forget()
-    void send('stop', (command) => audio.stop({ ...command, episodeId })).then(takeChanges)
+    void send('stop', (command) => audio.stop({ ...command, ...target })).then(takeChanges)
   }
 
   /** Even if it has not been joined yet, so this page doesn't know of anything loaded. */
@@ -414,7 +424,7 @@ export function createIphonePlayer(
   }
 
   function sendAudioEffects() {
-    const { voiceBoost, smartSpeed } = state
+    const { voiceBoost, smartSpeed } = podcast
     void send('setAudioEffects', (command) => audio.setAudioEffects({ ...command, voiceBoost, smartSpeed }))
   }
 
@@ -453,7 +463,9 @@ export function createIphonePlayer(
       const acts: (() => void)[] = []
       waiting = acts
       // They may have been chosen since the player was last connected.
-      set({ ...state, ...storedSettings() })
+      podcast = storedSettings()
+      bookSpeed = storedSpeed('bookSpeed')
+      set({ ...state, ...podcast })
       // Before asking for the state, so that no change after that is missed.
       const stopListening = audio.onState(heard)
       const joinWith = (report: NativeAudioState | null) => {
@@ -492,6 +504,28 @@ export function createIphonePlayer(
       return () => void listeners.delete(listener)
     },
 
+    openBook(book) {
+      whenJoined(() => {
+        if (state.book?.id === book.id) return
+        silent(false)
+        last = null
+        hasPlayed = false
+        fileDuration = null
+        knownPlace = null
+        set({
+          episode: null,
+          book,
+          playing: false,
+          position: 0,
+          duration: book.duration || null,
+          loading: false,
+          failed: false,
+          ...bookPreferences(),
+          embeddedChapters: NO_CHAPTERS,
+        })
+        void send('loadBook', (command) => audio.loadBook({ ...command, book, speed: bookSpeed })).then(takeChanges)
+      })
+    },
     play(episode, startAt = 0) {
       whenJoined(() => {
         if (state.episode?.id === episode.id) {
@@ -504,19 +538,19 @@ export function createIphonePlayer(
     cue: (episode) =>
       whenJoined(() => {
         // Not from where the app asked: changes may have been taken since. One that has since finished starts over.
-        if (!state.episode) load(episode, app?.resumeFrom(episode.id) ?? 0, false)
+        if (!state.episode && !state.book) load(episode, app?.resumeFrom(episode.id) ?? 0, false)
       }),
     resume: () => whenJoined(playOn),
     pause: () =>
       whenJoined(() => {
-        if (!state.episode || state.failed) return
+        if ((!state.episode && !state.book) || state.failed) return
         silent(false)
         update({ playing: false, loading: false })
         void send('pause', audio.pause)
       }),
     seekTo: (seconds) => whenJoined(() => seekTo(seconds)),
-    skipBack: () => whenJoined(() => state.episode && seekTo(state.position - state.skip.back)),
-    skipForward: () => whenJoined(() => state.episode && seekTo(state.position + state.skip.forward)),
+    skipBack: () => whenJoined(() => (state.episode || state.book) && seekTo(state.position - state.skip.back)),
+    skipForward: () => whenJoined(() => (state.episode || state.book) && seekTo(state.position + state.skip.forward)),
     skipToNext: () =>
       whenJoined(() => {
         // As it is now: what is taken first can say that native code has moved on from it already.
@@ -533,22 +567,30 @@ export function createIphonePlayer(
 
     setSpeed(requested) {
       if (!Number.isFinite(requested)) return
-      set({ ...state, speed: toSpeedStep(requested) })
-      storeSetting('speed', state.speed)
+      const speed = toSpeedStep(requested)
+      if (state.book) bookSpeed = speed
+      else podcast.speed = speed
+      storeSetting(state.book ? 'bookSpeed' : 'speed', speed)
+      set({ ...state, speed })
       whenJoined(sendSpeed)
     },
     setSkip(direction: SkipDirection, seconds) {
       if (!isSkipSeconds(seconds)) return
-      set({ ...state, skip: { ...state.skip, [direction]: seconds } })
+      podcast.skip = { ...state.skip, [direction]: seconds }
+      set({ ...state, skip: podcast.skip })
       storeSetting('skip', state.skip)
       whenJoined(sendSkip)
     },
     setVoiceBoost(enabled) {
+      if (state.book) return
+      podcast.voiceBoost = enabled
       set({ ...state, voiceBoost: enabled })
       storeSetting('voiceBoost', enabled)
       whenJoined(sendAudioEffects)
     },
     setSmartSpeed(enabled) {
+      if (state.book) return
+      podcast.smartSpeed = enabled
       set({ ...state, smartSpeed: enabled })
       storeSetting('smartSpeed', enabled)
       whenJoined(sendAudioEffects)

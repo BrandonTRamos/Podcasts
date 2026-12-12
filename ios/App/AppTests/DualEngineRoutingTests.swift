@@ -765,7 +765,7 @@ final class DualEngineRoutingTests: XCTestCase {
 // MARK: - Lightweight fake engine conformer
 
 @MainActor
-private final class FakePlaybackEngine: PlaybackEngine {
+final class FakePlaybackEngine: PlaybackEngine {
     let kind: PlaybackEngineKind
     var callbacks = PlaybackEngineCallbacks()
 
@@ -793,7 +793,7 @@ private final class FakePlaybackEngine: PlaybackEngine {
     var promotedTokens: [Int] = []
     var pendingStretchSummary: PlaybackEngineStretchSummary?
 
-    private var prefetchedToken: Int?
+    private(set) var prefetchedToken: Int?
 
     init(kind: PlaybackEngineKind) {
         self.kind = kind
@@ -823,9 +823,18 @@ private final class FakePlaybackEngine: PlaybackEngine {
         isRateNonZero = false
     }
 
+    var deferSeeks = false
+    private var seeks: [(Double, @MainActor (Bool) -> Void)] = []
+
     func seek(to seconds: Double, completion: @escaping @MainActor (Bool) -> Void) {
-        currentTime = seconds
-        completion(true)
+        seeks.append((seconds, completion))
+        if !deferSeeks { finishSeek(success: true) }
+    }
+
+    func finishSeek(success: Bool) {
+        let (seconds, completion) = seeks.removeFirst()
+        if success { currentTime = seconds }
+        completion(success)
     }
 
     func setBaseSpeed(_ baseSpeed: Float) {

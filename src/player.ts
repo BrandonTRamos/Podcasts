@@ -20,19 +20,19 @@ export function usePlayer(player: Player, app: PlayerApp) {
 /** Only the seek bar needs every tick. Hold its last position while the page is hidden. */
 function playerSnapshots(player: Player) {
   let controls = player.getState()
-  let position = controls.episode ? controls.position : 0
+  let position = controls.episode || controls.book ? controls.position : 0
   return {
     controls() {
       const current = player.getState()
       if (current !== controls && !onlyPositionMoved(controls, current)) {
         controls = current
-        position = current.episode ? current.position : 0
+        position = current.episode || current.book ? current.position : 0
       }
       return controls
     },
     position() {
       const current = player.getState()
-      if (current.episode && document.visibilityState !== 'hidden') position = current.position
+      if ((current.episode || current.book) && document.visibilityState !== 'hidden') position = current.position
       return position
     },
   }
@@ -40,13 +40,16 @@ function playerSnapshots(player: Player) {
 
 /** Whether nothing differs between the two states but how far the same episode has played. */
 function onlyPositionMoved(from: PlayerState, to: PlayerState): boolean {
-  if (!from.episode || !to.episode) return false
+  if ((!from.episode && !from.book) || (!to.episode && !to.book)) return false
   return (
     from.episode === to.episode &&
+    from.book === to.book &&
     from.playing === to.playing &&
     from.loading === to.loading &&
     from.duration === to.duration &&
     from.failed === to.failed &&
+    from.bookProblem === to.bookProblem &&
+    from.lastBookSeek === to.lastBookSeek &&
     from.speed === to.speed &&
     from.skip === to.skip &&
     from.voiceBoost === to.voiceBoost &&

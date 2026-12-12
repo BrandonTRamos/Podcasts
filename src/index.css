@@ -2920,7 +2920,18 @@ button.chapter-row[aria-current='true'] {
   margin-bottom: 0.5rem;
 }
 
-.book-grid .cover-fallback {
+.artwork.cover-fallback {
+  display: grid;
+  place-items: center;
+  overflow-wrap: anywhere;
+}
+
+.artwork-mini.cover-fallback {
+  font-size: 0.625rem;
+  padding: 0.125rem;
+}
+
+.cover-fallback {
   background: var(--accent);
   color: var(--on-accent);
   font-weight: 700;

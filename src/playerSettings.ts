@@ -31,6 +31,7 @@ export function toSpeedStep(speed: number): number {
 
 const storageKeys = {
   speed: 'tincan.playbackSpeed',
+  bookSpeed: 'tincan.bookSpeed',
   skip: 'tincan.skipSeconds',
   voiceBoost: 'tincan.voiceBoost',
   smartSpeed: 'tincan.smartSpeed',
@@ -62,17 +63,21 @@ function storedSkip(): SkipSeconds {
   }
 }
 
+export function storedSpeed(key: 'speed' | 'bookSpeed') {
+  const speed = Number(read(key))
+  return Number.isFinite(speed) && speed > 0 ? toSpeedStep(speed) : 1
+}
+
 export function storedSettings() {
-  const speed = Number(read('speed'))
   return {
-    speed: Number.isFinite(speed) && speed > 0 ? toSpeedStep(speed) : 1,
+    speed: storedSpeed('speed'),
     skip: storedSkip(),
     voiceBoost: read('voiceBoost') === 'true',
     smartSpeed: read('smartSpeed') === 'true',
   }
 }
 
-export function storeSetting<K extends keyof typeof storageKeys>(key: K, value: ReturnType<typeof storedSettings>[K]) {
+export function storeSetting<K extends keyof typeof storageKeys>(key: K, value: (ReturnType<typeof storedSettings> & { bookSpeed: number })[K]) {
   try {
     localStorage.setItem(storageKeys[key], JSON.stringify(value))
   } catch {

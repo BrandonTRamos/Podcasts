@@ -260,7 +260,7 @@ describe('an episode that finished', () => {
     await act(async () => app.player.skipToNext())
     await act(async () => app.audio.playTo(5, 3600))
 
-    await act(async () => app.audio.hearOfEnd(episode, 3600))
+    await act(async () => app.audio.hearOfEnd(episode!, 3600))
 
     expect(phone.saved('One')).toMatchObject({ played: true })
     expect(miniPlayer()).toHaveTextContent('Two')

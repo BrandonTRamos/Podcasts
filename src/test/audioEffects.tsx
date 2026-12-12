@@ -165,7 +165,7 @@ export function audioEffectChecks(name: 'Voice Boost' | 'Smart Speed') {
 
     await openPreview(user, previewShow.title)
     await user.click(within(episodeRow(previewEpisode.title)).getByRole('button', { name: previewEpisode.title }))
-    await waitFor(() => expect(native.audio.loaded?.episode.id).toBe(previewEp.id))
+    await waitFor(() => expect(native.audio.loaded?.episode?.id).toBe(previewEp.id))
     act(() => native.audio.playTo(45, 1800))
 
     await user.click(within(miniPlayer()).getByRole('button', { name: new RegExp(previewEpisode.title) }))

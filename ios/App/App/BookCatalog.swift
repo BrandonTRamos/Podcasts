@@ -9,6 +9,11 @@ struct CatalogBook: Codable {
     let edition: String
     let format: String
     let supported: Bool
+
+    var forPlayer: [String: Any] {
+        ["id": id, "title": title, "author": author, "duration": duration, "edition": edition,
+         "format": format, "supported": supported]
+    }
 }
 
 /// Keep server IDs native, separate from the public book. Never persist the expanded response.

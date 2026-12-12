@@ -213,7 +213,7 @@ export function SignedInApp({
   const [libraryView, setLibraryView] = useState<LibraryView>(restored?.libraryView ?? 'podcasts')
   const [listening] = useState(() => createListeningStore(backend, device.storage))
   const online = useOnline(device)
-  const shelf = useBooks(books, online)
+  const shelf = useBooks(books, online, player)
   // Here rather than on the library, so an import carries on while the listener goes elsewhere.
   const opmlImport = useOpmlImport(backend)
   // Here rather than on Search, so navigating to a show or preview and coming back preserves results.
@@ -464,7 +464,7 @@ export function SignedInApp({
             : 'library'
           : under.name
 
-  const showingNowPlaying = nowPlayingOpen && playerState.episode !== null
+  const showingNowPlaying = nowPlayingOpen && !!(playerState.episode || playerState.book)
 
   const screenKey = showingNowPlaying
     ? 'now-playing'
@@ -497,11 +497,12 @@ export function SignedInApp({
   const returningFromNowPlaying = nav.transition === 'sheet-down'
 
   let content
-  if (nowPlayingOpen && playerState.episode) {
+  if (nowPlayingOpen && (playerState.episode || playerState.book)) {
     const loadedEpisode = playerState.episode
-    const preview = isPreviewEpisode(loadedEpisode) ? previewFromPlayer(loadedEpisode, previews) : undefined
+    const preview = loadedEpisode && isPreviewEpisode(loadedEpisode) ? previewFromPlayer(loadedEpisode, previews) : undefined
     content = (
       <NowPlayingScreen
+        shelf={shelf}
         data={data}
         state={playerState}
         position={position}
@@ -510,6 +511,7 @@ export function SignedInApp({
         onClose={() => setNowPlayingOpen(false)}
         // The player doesn't keep when an episode came out, so its screen goes without the date.
         onOpenShowNotes={() => {
+          if (!loadedEpisode) return
           if (preview) {
             const { episode, podcastTitle, artworkUrl } = preview
             openPreviewEpisode(episode, { podcastTitle, artworkUrl }, true)
@@ -602,6 +604,10 @@ export function SignedInApp({
     content = (
       <LibraryScreen
         shelf={shelf}
+        onOpenBook={(book) => {
+          player.openBook(book)
+          setNowPlayingOpen(true)
+        }}
         view={libraryView}
         onSelectView={setLibraryView}
         podcasts={podcasts}
@@ -623,7 +629,7 @@ export function SignedInApp({
       className={
         showingNowPlaying
           ? 'app-shell'
-          : playerState.episode
+          : playerState.episode || playerState.book
             ? 'app-shell with-tab-bar with-mini-player'
             : 'app-shell with-tab-bar'
       }
@@ -656,7 +662,9 @@ export function SignedInApp({
       )}
       {!showingNowPlaying && (
         <div className="bottom-bars" data-returning={returningFromNowPlaying || undefined}>
-          {playerState.episode && <MiniPlayer state={playerState} player={player} onOpen={() => setNowPlayingOpen(true)} />}
+          {(playerState.episode || playerState.book) && (
+            <MiniPlayer shelf={shelf} state={playerState} player={player} onOpen={() => setNowPlayingOpen(true)} />
+          )}
           <TabBar current={tab} onSelect={(name) => setScreen(tabScreens[name])} />
         </div>
       )}

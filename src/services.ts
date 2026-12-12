@@ -9,7 +9,7 @@
  * in-memory fakes for the rest.
  */
 
-import type { NativeBooks } from './native/books'
+import type { Book, BookPlaybackProblem, NativeBooks } from './native/books'
 import type { DirectoryPodcast } from '../amplify/directory/directory'
 import type { DirectoryGenre } from '../amplify/directory/genres'
 import type { Cue } from '../amplify/episodeFiles/readTranscript'
@@ -412,8 +412,10 @@ export interface PlayableEpisode extends Omit<Episode, 'publishedAt'> {
   preview?: true
 }
 
-export interface LoadedState {
-  episode: PlayableEpisode
+export type LoadedState = (
+  | { episode: PlayableEpisode; book?: undefined }
+  | { episode: null; book: Book }
+) & {
   playing: boolean
   /** Seconds from the start. */
   position: number
@@ -424,7 +426,9 @@ export interface LoadedState {
    * position has not moved yet: it is playing in name only, and shown as loading.
    */
   loading: boolean
-  /** The publisher's file failed to load, or stopped loading part way. */
+  bookProblem?: BookPlaybackProblem
+  lastBookSeek?: number
+  /** The recording failed to load, or stopped loading part way. */
   failed: boolean
   /** The playback rate: 1 is normal speed. */
   speed: number
@@ -442,7 +446,7 @@ export interface LoadedState {
 
 /** The speed, skips and audio effects are the listener's choice for every episode, so they stay when none is loaded. */
 export type PlayerState =
-  | { episode: null; speed: number; skip: SkipSeconds; voiceBoost: boolean; smartSpeed: boolean }
+  | { episode: null; book?: undefined; speed: number; skip: SkipSeconds; voiceBoost: boolean; smartSpeed: boolean }
   | LoadedState
 
 /** Which episode something is about. */
@@ -513,6 +517,8 @@ export interface PlayerApp {
  * next launch. There is one for the app's whole lifetime.
  */
 export interface Player {
+  /** Open a recording paused, keeping the current position and play intent if it is already loaded. */
+  openBook(book: Book): void
   /**
    * Serves the app from now on, through what it is given here; until then
    * nothing is to be asked of the player. Takes up whatever else the player

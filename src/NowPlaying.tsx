@@ -1,4 +1,6 @@
 import { type CSSProperties, type RefObject, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { BookCover, BookDetails } from './Audiobooks'
+import type { Books } from './useBooks'
 import { Dialog, DialogActions } from './Dialog'
 import { ChapterListDialog } from './ChapterList'
 import { useChapters } from './chapterSources'
@@ -13,24 +15,51 @@ import { useRetainedPresence } from './motion'
 import { MAX_SPEED, MIN_SPEED, SKIP_CHOICES, SPEED_STEP } from './playerSettings'
 import type { Chapter, DataApi, LoadedState, Player, SkipDirection } from './services'
 
-/** Stays at the foot of every screen but now playing while an episode is loaded. */
-export function MiniPlayer({ state, player, onOpen }: { state: LoadedState; player: Player; onOpen: () => void }) {
+/** Stays at the foot of every screen but now playing while a recording is loaded. */
+export function MiniPlayer({
+  state,
+  player,
+  onOpen,
+  shelf,
+}: {
+  state: LoadedState
+  player: Player
+  onOpen: () => void
+  shelf: Books
+}) {
+  const { episode, book } = state
+  const author = book ? book.author : episode.podcastTitle
   return (
     <section className="mini-player" aria-label="Mini player">
       <button type="button" className="mini-player-open" onClick={onOpen} aria-description="Opens now playing">
-        <Artwork url={state.episode.artworkUrl} size="mini" />
+        {book ? (
+          <BookCover key={book.id} book={book} service={shelf.service} size="mini" />
+        ) : (
+          <Artwork url={episode.artworkUrl} size="mini" />
+        )}
         <span className="mini-player-text">
-          <span className="mini-player-title">{state.episode.title}</span>
-          {state.episode.podcastTitle && <span className="mini-player-podcast">{state.episode.podcastTitle}</span>}
+          <span className="mini-player-title">{(book ?? episode).title}</span>
+          {author && <span className="mini-player-podcast">{author}</span>}
         </span>
       </button>
-      {state.failed ? <FailedMessage /> : <PlayPauseButton state={state} player={player} iconSize={24} />}
+      {state.failed ? (
+        book ? (
+          <button type="button" onClick={onOpen}>
+            View error
+          </button>
+        ) : (
+          <FailedMessage />
+        )
+      ) : (
+        <PlayPauseButton state={state} player={player} iconSize={24} />
+      )}
     </section>
   )
 }
 
 /** The focused view of what is playing, with the full set of controls. */
 export function NowPlayingScreen({
+  shelf,
   data,
   state,
   position,
@@ -41,6 +70,7 @@ export function NowPlayingScreen({
   onOpenQueue,
   preview,
 }: {
+  shelf: Books
   /** Where the episode's chapters come from: its published chapters and its show notes. */
   data: Pick<DataApi, 'getShowNotes' | 'getPublishedChapters'>
   state: LoadedState
@@ -55,14 +85,16 @@ export function NowPlayingScreen({
   /** Present for a preview episode: uses in-memory show notes for chapters and skips backend lookups. */
   preview?: { showNotes: string | null }
 }) {
-  const { episode, duration, failed } = state
+  const { episode, book, duration, failed } = state
+  const [details, showDetails] = useState(false)
+  const author = book ? book.author : episode.podcastTitle
   // The slider stays out of the way until the speed shown is tapped.
   const [speedOpen, setSpeedOpen] = useState(false)
   // Holding a skip button asks how far it should skip.
   const [choosingSkip, setChoosingSkip] = useState<SkipDirection | null>(null)
   const holdBack = useLongPress(() => setChoosingSkip('back'))
   const holdForward = useLongPress(() => setChoosingSkip('forward'))
-  const chapters = useChapters(data, episode.id, duration, state.embeddedChapters, preview)
+  const chapters = useChapters(data, episode?.id, duration, state.embeddedChapters, preview)
   const chapter = useSyncExternalStore(player.subscribe, () => chapterIndexAt(chapters, position()))
   // The chapter's title opens the list of chapters, and has focus back once it closes.
   const [chapterListOpen, setChapterListOpen] = useState(false)
@@ -94,24 +126,34 @@ export function NowPlayingScreen({
   return (
     <main className="now-playing">
       <nav>
-        <button type="button" className="icon-button now-playing-close" onClick={onClose} aria-label="Close now playing">
+        <button
+          type="button"
+          className="icon-button now-playing-close"
+          onClick={onClose}
+          aria-label="Close now playing"
+        >
           <ChevronDownIcon size={22} />
         </button>
-        <button type="button" className="now-playing-notes" onClick={onOpenShowNotes}>
+        <button type="button" className="now-playing-notes" onClick={book ? () => showDetails(true) : onOpenShowNotes}>
           <InfoIcon size={18} />
-          Show notes
+          {book ? 'Book details' : 'Show notes'}
         </button>
       </nav>
+      {book && details && <BookDetails recording={book} close={() => showDetails(false)} />}
       <header className="now-playing-header tray">
         <div className="now-playing-cover">
-          <Cover chapter={chapters[chapter]} artworkUrl={episode.artworkUrl} online={online} />
+          {book ? (
+            <BookCover key={book.id} book={book} service={shelf.service} size="hero" />
+          ) : (
+            <Cover chapter={chapters[chapter]} artworkUrl={episode.artworkUrl} online={online} />
+          )}
         </div>
         <div className="now-playing-titles">
-          {episode.podcastTitle && <p className="podcast-author">{episode.podcastTitle}</p>}
-          <h1>{episode.title}</h1>
+          {author && <p className="podcast-author">{author}</p>}
+          <h1>{(book ?? episode).title}</h1>
         </div>
       </header>
-      {failed && <FailedMessage />}
+      {failed && (book ? <BookError state={state} player={player} shelf={shelf} /> : <FailedMessage />)}
       <div className="now-playing-deck tray">
         <div className="now-playing-card">
           <Seek
@@ -160,10 +202,12 @@ export function NowPlayingScreen({
             >
               {formatSpeed(state.speed)}
             </button>
-            <button type="button" onClick={onOpenQueue}>
-              <QueueIcon size={18} />
-              Queue
-            </button>
+            {episode && (
+              <button type="button" onClick={onOpenQueue}>
+                <QueueIcon size={18} />
+                Queue
+              </button>
+            )}
           </div>
           <Collapsible open={speedOpen} id="speed-controls" className="speed-drawer">
             <div className="speed-controls">
@@ -190,27 +234,29 @@ export function NowPlayingScreen({
                   1×
                 </button>
               </div>
-              <div className="speed-effects">
-                {audioEffects.map((effect) => (
-                  <label key={effect.id} className="speed-effect">
-                    <span className="speed-effect-copy">
-                      <span className="speed-effect-name">{effect.name}</span>
-                      <span id={effect.id} className="speed-effect-hint">
-                        {effect.hint}
+              {episode && (
+                <div className="speed-effects">
+                  {audioEffects.map((effect) => (
+                    <label key={effect.id} className="speed-effect">
+                      <span className="speed-effect-copy">
+                        <span className="speed-effect-name">{effect.name}</span>
+                        <span id={effect.id} className="speed-effect-hint">
+                          {effect.hint}
+                        </span>
                       </span>
-                    </span>
-                    <input
-                      type="checkbox"
-                      role="switch"
-                      className="switch"
-                      aria-label={effect.name}
-                      aria-describedby={effect.id}
-                      checked={effect.enabled}
-                      onChange={(e) => effect.onChange(e.target.checked)}
-                    />
-                  </label>
-                ))}
-              </div>
+                      <input
+                        type="checkbox"
+                        role="switch"
+                        className="switch"
+                        aria-label={effect.name}
+                        aria-describedby={effect.id}
+                        checked={effect.enabled}
+                        onChange={(e) => effect.onChange(e.target.checked)}
+                      />
+                    </label>
+                  ))}
+                </div>
+              )}
             </div>
           </Collapsible>
         </div>
@@ -439,6 +485,31 @@ function SkipDialog({
 /** Two decimals always, so the readout keeps its width as the slider moves: 1.00×, 1.05×. */
 function formatSpeed(speed: number) {
   return `${speed.toFixed(2)}×`
+}
+
+function BookError({ state, player, shelf }: { state: LoadedState; player: Player; shelf: Books }) {
+  const expired = state.bookProblem === 'expired'
+  async function reconnect() {
+    const result = await shelf.connect()
+    if (!result || result.problem || player.getState().book?.id !== state.book?.id) return
+    if (result.books.some((book) => book.id === state.book?.id)) player.resume()
+    else player.stop()
+  }
+  if (state.bookProblem === 'unsupported') {
+    return (
+      <p role="alert" className="player-error">
+        Unsupported recording. Choose another edition or refresh the library.
+      </p>
+    )
+  }
+  return (
+    <div role="alert" className="player-error">
+      {expired ? 'Your Audiobookshelf session expired.' : 'This audiobook is unavailable.'}{' '}
+      <button type="button" disabled={shelf.busy} onClick={expired ? reconnect : player.resume}>
+        {expired ? 'Reconnect Audiobookshelf' : 'Retry'}
+      </button>
+    </div>
+  )
 }
 
 function FailedMessage() {
