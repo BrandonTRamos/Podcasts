@@ -1,6 +1,5 @@
 import {
   isPreviewEpisode,
-  type Episode,
   type PlayableEpisode,
   type PreviewEpisode,
 } from './services'
@@ -17,64 +16,15 @@ export interface PreviewEpisodeEntry extends PreviewEpisodeContext {
 }
 
 /**
- * In-memory session store for preview episodes played or opened while signed in.
- * Never persisted to device storage: cleared automatically when the session ends.
+ * A reloaded page can rejoin native playback without the original feed data.
+ * Only recover the public player fields. The preview stays in memory.
  */
-export interface PreviewSession {
-  /** Remembers a preview episode and its show header so Now Playing can use its notes and artwork. */
-  remember(episode: PreviewEpisode, context: PreviewEpisodeContext): void
-  /** Converts a preview `Episode` into a `PlayableEpisode` using remembered show metadata when present. */
-  toPlayable(episode: Episode): PlayableEpisode
-  /** The in-memory show notes for a loaded preview episode, or undefined when the episode is from the library. */
-  nowPlayingPreview(loaded: PlayableEpisode): { showNotes: string | null } | undefined
-  /**
-   * Resolves a loaded preview episode back to its remembered `PreviewEpisode` and header context,
-   * falling back to the fields the player carries (for example after an iPhone page reload).
-   */
-  resolveFromPlayer(loaded: PlayableEpisode): PreviewEpisodeEntry
-}
-
-export function createPreviewSession(): PreviewSession {
-  const entries = new Map<string, PreviewEpisodeEntry>()
-  return {
-    remember(episode, context) {
-      entries.set(episode.id, { episode, ...context })
-    },
-    toPlayable(episode) {
-      const entry = entries.get(episode.id)
-      return {
-        id: episode.id,
-        podcastId: episode.podcastId,
-        title: episode.title,
-        enclosureUrl: episode.enclosureUrl,
-        durationSeconds: episode.durationSeconds,
-        podcastTitle: entry?.podcastTitle ?? null,
-        artworkUrl: entry?.artworkUrl ?? null,
-        preview: true,
-      }
-    },
-    nowPlayingPreview(loaded) {
-      if (!isPreviewEpisode(loaded)) return undefined
-      return { showNotes: entries.get(loaded.id)?.episode.showNotes ?? null }
-    },
-    resolveFromPlayer(loaded) {
-      const entry = entries.get(loaded.id)
-      if (entry) return entry
-      return {
-        episode: {
-          id: loaded.id,
-          podcastId: loaded.podcastId,
-          guid: loaded.id,
-          title: loaded.title,
-          publishedAt: null,
-          durationSeconds: loaded.durationSeconds,
-          enclosureUrl: loaded.enclosureUrl,
-          showNotes: null,
-        },
-        podcastTitle: loaded.podcastTitle ?? '',
-        artworkUrl: loaded.artworkUrl,
-      }
-    },
+export function previewFromPlayer(loaded: PlayableEpisode, previews: Map<string, PreviewEpisodeEntry>): PreviewEpisodeEntry {
+  const { id, podcastId, title, durationSeconds, enclosureUrl, podcastTitle, artworkUrl } = loaded
+  return previews.get(id) ?? {
+    episode: { id, podcastId, guid: id, title, publishedAt: null, durationSeconds, enclosureUrl, showNotes: null },
+    podcastTitle: podcastTitle ?? '',
+    artworkUrl,
   }
 }
 

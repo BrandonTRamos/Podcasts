@@ -11,19 +11,12 @@ import {
   FakeNativeBridge,
 } from './test/fakes'
 import { chooseLibraryAction, openLibrary, setIphoneVisibility } from './test/ui'
+import { owner, first, show } from './test/shows'
 
 // The listening changes that the iPhone's native code stores on the phone, so
 // that they outlast JavaScript being stopped and the app being ended. The app
 // runs over a fake of that native code. Times are on one day, and held still.
 
-const owner = { email: 'owner@example.com', password: 'correct horse battery' }
-const show = { title: 'The Example Show', artworkUrl: 'https://cdn.example.com/show/artwork.jpg' }
-const first = {
-  title: 'Episode 1: The Beginning',
-  publishedAt: '2026-11-03T08:00:00.000Z',
-  durationSeconds: 2700,
-  enclosureUrl: 'https://media.example.com/show/ep1.mp3',
-}
 const second = {
   title: 'Episode 2: The Sequel',
   publishedAt: '2026-11-10T08:00:00.000Z',

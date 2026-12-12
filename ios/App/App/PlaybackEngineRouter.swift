@@ -30,7 +30,7 @@ enum DualEngineRoutingPolicy {
         /// Non-nil only on the first unsupported-source fallback for a load, so the caller records one sanitized log line.
         let fallbackReason: PlaybackEngineFallbackReason?
         /// True when the load should remain locked to the standard engine for its remainder.
-        let locksFallback: Bool
+        var locksFallback: Bool { fallbackReason != nil }
     }
 
     static func decide(
@@ -39,19 +39,16 @@ enum DualEngineRoutingPolicy {
         availability: CustomEngineAvailability,
         fallbackLockedForLoad: Bool
     ) -> Decision {
-        guard effects.smartSpeed else {
-            return Decision(engine: .standard, fallbackReason: nil, locksFallback: false)
-        }
-        guard !fallbackLockedForLoad else {
-            return Decision(engine: .standard, fallbackReason: nil, locksFallback: false)
+        guard effects.smartSpeed, !fallbackLockedForLoad else {
+            return Decision(engine: .standard, fallbackReason: nil)
         }
         switch availability {
         case .supported:
-            return Decision(engine: .sampleBuffer, fallbackReason: nil, locksFallback: false)
+            return Decision(engine: .sampleBuffer, fallbackReason: nil)
         case .unavailable:
-            return Decision(engine: .standard, fallbackReason: nil, locksFallback: false)
+            return Decision(engine: .standard, fallbackReason: nil)
         case .unsupported(let reason):
-            return Decision(engine: .standard, fallbackReason: reason, locksFallback: true)
+            return Decision(engine: .standard, fallbackReason: reason)
         }
     }
 }
@@ -187,12 +184,7 @@ final class DualEngineCoordinator {
         if resetFallback {
             fallbackLockedForLoad = false
         }
-        let decision = DualEngineRoutingPolicy.decide(
-            effects: effects,
-            source: source,
-            availability: customEngineAvailability(source),
-            fallbackLockedForLoad: fallbackLockedForLoad
-        )
+        let decision = route(source, locked: fallbackLockedForLoad)
         let chosenKind = resolveTargetKind(for: decision.engine)
         let outgoingKind = activeKind
         if outgoingKind != chosenKind {
@@ -200,23 +192,10 @@ final class DualEngineCoordinator {
             outgoing.pause()
             outgoing.unload()
         }
-        if decision.locksFallback {
-            fallbackLockedForLoad = true
-        }
-        if let reason = decision.fallbackReason {
-            stretchStats.recordFallback()
-            onFallbackLogged?(Self.fallbackLogDetails(reason: reason, source: source), date)
-        } else if resetFallback || outgoingKind != chosenKind {
-            onEngineSelected?(Self.selectionLogDetails(engine: chosenKind, source: source), date)
-        }
+        record(decision, source: source, selection: resetFallback || outgoingKind != chosenKind ? chosenKind : nil, at: date)
         activeKind = chosenKind
         activeSource = source
-        lastLoadPosition = start
-        currentGeneration += 1
-        let incoming = activeEngine
-        incoming.setBaseSpeed(baseSpeed)
-        incoming.setAudioEffects(effects)
-        incoming.load(source: source, at: start, generation: currentGeneration)
+        loadActive(source, at: start, effects: effects)
         return PlaybackEngineLoadResult(
             engine: chosenKind,
             generation: currentGeneration,
@@ -257,19 +236,8 @@ final class DualEngineCoordinator {
             activeEngine.setAudioEffects(newEffects)
             return .updatedInPlace(engine: activeKind)
         }
-        let decision = DualEngineRoutingPolicy.decide(
-            effects: newEffects,
-            source: source,
-            availability: customEngineAvailability(source),
-            fallbackLockedForLoad: fallbackLockedForLoad
-        )
-        if decision.locksFallback {
-            fallbackLockedForLoad = true
-        }
-        if let reason = decision.fallbackReason {
-            stretchStats.recordFallback()
-            onFallbackLogged?(Self.fallbackLogDetails(reason: reason, source: source), date)
-        }
+        let decision = route(source, locked: fallbackLockedForLoad)
+        record(decision, source: source, selection: nil, at: date)
         let targetKind = resolveTargetKind(for: decision.engine)
         if targetKind == activeKind {
             activeEngine.setAudioEffects(newEffects)
@@ -279,33 +247,13 @@ final class DualEngineCoordinator {
         let shouldResume = isWanted ?? playbackIntentProvider?() ?? isPlaybackIntended
         let outgoingKind = activeKind
         let outgoingEngine = activeEngine
-        if let summary = outgoingEngine.takeStretchSummary(at: date) {
-            stretchStats.merge(summary)
-        }
-        if let combined = stretchStats.takeSummary(defaultEngine: outgoingKind) {
-            callbacks.onStretchSummary?(combined, date)
-        }
+        if let summary = takeStretchSummary(at: date) { callbacks.onStretchSummary?(summary, date) }
         outgoingEngine.pause()
         outgoingEngine.unload()
-        activeKind = targetKind
-        isPlaybackIntended = shouldResume
-        lastLoadPosition = exactPosition
-        currentGeneration += 1
-        let incoming = activeEngine
-        incoming.setBaseSpeed(baseSpeed)
-        incoming.setAudioEffects(newEffects)
-        incoming.load(source: source, at: exactPosition, generation: currentGeneration)
-        onEngineSelected?(Self.selectionLogDetails(engine: targetKind, source: source), date)
-        let handoff = PlaybackEngineHandoff(
-            from: outgoingKind,
-            to: targetKind,
-            position: exactPosition,
-            resumePlayback: shouldResume,
-            generation: currentGeneration,
-            fallbackReason: nil
-        )
-        onEngineSwitched?(handoff, date)
-        return .handedOff(handoff)
+        return .handedOff(handoff(
+            from: outgoingKind, to: targetKind, source: source, position: exactPosition,
+            resume: shouldResume, effects: newEffects, fallback: nil, at: date
+        ))
     }
 
     func play(atRate speed: Float) {
@@ -353,7 +301,7 @@ final class DualEngineCoordinator {
         if let summary = activeEngine.takeStretchSummary(at: date) {
             stretchStats.merge(summary)
         }
-        return stretchStats.takeSummary(defaultEngine: activeKind)
+        return stretchStats.takeSummary()
     }
 
     func prefetchNext(source: PlaybackEngineSource, at position: Double, token: Int) -> Bool {
@@ -373,12 +321,7 @@ final class DualEngineCoordinator {
         at position: Double,
         atDate date: Date = Date()
     ) -> (generation: Int, promoted: PlaybackEnginePromotedPrefetch)? {
-        let decision = DualEngineRoutingPolicy.decide(
-            effects: effects,
-            source: source,
-            availability: customEngineAvailability(source),
-            fallbackLockedForLoad: false
-        )
+        let decision = route(source, locked: false)
         let targetKind = resolveTargetKind(for: decision.engine)
         guard targetKind == activeKind else {
             activeEngine.clearPrefetchedNext()
@@ -388,13 +331,8 @@ final class DualEngineCoordinator {
         guard let promoted = activeEngine.promotePrefetchedNext(token: token, generation: nextGeneration) else {
             return nil
         }
-        fallbackLockedForLoad = decision.locksFallback
-        if let reason = decision.fallbackReason {
-            stretchStats.recordFallback()
-            onFallbackLogged?(Self.fallbackLogDetails(reason: reason, source: source), date)
-        } else {
-            onEngineSelected?(Self.selectionLogDetails(engine: targetKind, source: source), date)
-        }
+        fallbackLockedForLoad = false
+        record(decision, source: source, selection: targetKind, at: date)
         currentGeneration = nextGeneration
         activeSource = source
         lastLoadPosition = position.isFinite ? max(position, 0) : 0
@@ -404,6 +342,53 @@ final class DualEngineCoordinator {
     }
 
     // MARK: - Internal helpers
+
+    private func route(_ source: PlaybackEngineSource, locked: Bool) -> DualEngineRoutingPolicy.Decision {
+        DualEngineRoutingPolicy.decide(
+            effects: effects, source: source, availability: customEngineAvailability(source),
+            fallbackLockedForLoad: locked
+        )
+    }
+
+    private func record(
+        _ decision: DualEngineRoutingPolicy.Decision, source: PlaybackEngineSource,
+        selection: PlaybackEngineKind?, at date: Date
+    ) {
+        if let reason = decision.fallbackReason {
+            fallbackLockedForLoad = true
+            stretchStats.recordFallback()
+            onFallbackLogged?(Self.fallbackLogDetails(reason: reason, source: source), date)
+        } else if let selection {
+            onEngineSelected?(Self.selectionLogDetails(engine: selection, source: source), date)
+        }
+    }
+
+    private func loadActive(_ source: PlaybackEngineSource, at position: Double, effects: PlaybackEngineEffects) {
+        lastLoadPosition = position
+        currentGeneration += 1
+        let engine = activeEngine
+        engine.setBaseSpeed(baseSpeed)
+        engine.setAudioEffects(effects)
+        engine.load(source: source, at: position, generation: currentGeneration)
+    }
+
+    @discardableResult
+    private func handoff(
+        from: PlaybackEngineKind, to: PlaybackEngineKind, source: PlaybackEngineSource,
+        position: Double, resume: Bool, effects: PlaybackEngineEffects,
+        fallback: PlaybackEngineFallbackReason?, at date: Date
+    ) -> PlaybackEngineHandoff {
+        activeKind = to
+        isPlaybackIntended = resume
+        loadActive(source, at: position, effects: effects)
+        if fallback == nil { onEngineSelected?(Self.selectionLogDetails(engine: to, source: source), date) }
+        let handoff = PlaybackEngineHandoff(
+            from: from, to: to, position: position, resumePlayback: resume,
+            generation: currentGeneration, fallbackReason: fallback
+        )
+        onEngineSwitched?(handoff, date)
+        return handoff
+    }
 
     private func resolveTargetKind(for desired: PlaybackEngineKind) -> PlaybackEngineKind {
         guard desired == .sampleBuffer else { return .standard }
@@ -505,21 +490,9 @@ final class DualEngineCoordinator {
         stretchStats.recordFallback()
         customEngine?.pause()
         customEngine?.unload()
-        activeKind = .standard
-        isPlaybackIntended = shouldResume
-        lastLoadPosition = exactPosition
-        currentGeneration += 1
-        standardEngine.setBaseSpeed(baseSpeed)
-        standardEngine.setAudioEffects(effects)
-        standardEngine.load(source: source, at: exactPosition, generation: currentGeneration)
-        let handoff = PlaybackEngineHandoff(
-            from: .sampleBuffer,
-            to: .standard,
-            position: exactPosition,
-            resumePlayback: shouldResume,
-            generation: currentGeneration,
-            fallbackReason: reason
+        handoff(
+            from: .sampleBuffer, to: .standard, source: source, position: exactPosition,
+            resume: shouldResume, effects: effects, fallback: reason, at: date
         )
-        onEngineSwitched?(handoff, date)
     }
 }

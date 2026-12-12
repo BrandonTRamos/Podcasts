@@ -5,31 +5,13 @@ import { App } from './App'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { download as downloadWhole } from './test/nativePlayback'
 import { openShowNotes } from './test/ui'
+import { owner, first, second, elsewhere } from './test/shows'
 
 // Managing downloads from the downloads screen. The iPhone suites
 // (IphoneDownloadManagement, IphoneDownloads) cover the rest.
 
-const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 const show = { title: 'The Example Show' }
 const other = { title: 'Another Show' }
-const first = {
-  title: 'Episode 1: The Beginning',
-  publishedAt: '2026-11-03T08:00:00.000Z',
-  durationSeconds: 2700,
-  enclosureUrl: 'https://media.example.com/show/ep1.mp3',
-}
-const second = {
-  title: 'Episode 2: The Sequel',
-  publishedAt: '2026-11-10T08:00:00.000Z',
-  durationSeconds: 3723,
-  enclosureUrl: 'https://media.example.com/show/ep2.mp3',
-}
-const elsewhere = {
-  title: 'Elsewhere 1: Hello',
-  publishedAt: '2026-11-05T08:00:00.000Z',
-  durationSeconds: 1800,
-  enclosureUrl: 'https://media.example.com/other/1.mp3',
-}
 
 /** Two shows, and the app open on an iPhone, already signed in, at the library. Native code downloads. */
 async function setUpIphone() {

@@ -5,21 +5,7 @@ import { App } from './App'
 import { fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { download, playback } from './test/nativePlayback'
 import { chooseAction, openLibrary, openShowNotes } from './test/ui'
-
-const owner = { email: 'owner@example.com', password: 'correct horse battery' }
-const show = { title: 'The Example Show', artworkUrl: 'https://cdn.example.com/show/artwork.jpg' }
-const first = {
-  title: 'Episode 1: The Beginning',
-  publishedAt: '2026-11-03T08:00:00.000Z',
-  durationSeconds: 2700,
-  enclosureUrl: 'https://media.example.com/show/ep1.mp3',
-}
-const second = {
-  title: 'Episode 2: The Sequel',
-  publishedAt: '2026-11-10T08:00:00.000Z',
-  durationSeconds: 3723,
-  enclosureUrl: 'https://media.example.com/show/ep2.mp3',
-}
+import { owner, first, show, second } from './test/shows'
 
 /** The same backend, with the owner signed in to the app on an iPhone at the show's page. Native code downloads. */
 async function setUpIphone() {

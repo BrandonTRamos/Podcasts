@@ -29,35 +29,28 @@ export function toSpeedStep(speed: number): number {
   return Math.min(MAX_SPEED, Math.max(MIN_SPEED, snapped))
 }
 
-const SPEED_KEY = 'tincan.playbackSpeed'
-
-/** The speed last chosen on this device, or normal speed. */
-export function storedSpeed(): number {
-  try {
-    const speed = Number(localStorage.getItem(SPEED_KEY))
-    return Number.isFinite(speed) && speed > 0 ? toSpeedStep(speed) : 1
-  } catch {
-    return 1
-  }
+const storageKeys = {
+  speed: 'tincan.playbackSpeed',
+  skip: 'tincan.skipSeconds',
+  voiceBoost: 'tincan.voiceBoost',
+  smartSpeed: 'tincan.smartSpeed',
 }
 
-export function storeSpeed(speed: number) {
+function read(key: keyof typeof storageKeys) {
   try {
-    localStorage.setItem(SPEED_KEY, String(speed))
+    return localStorage.getItem(storageKeys[key])
   } catch {
-    // Storage can be unavailable (private browsing); the speed then lasts until the app closes.
+    return null
   }
 }
-
-const SKIP_KEY = 'tincan.skipSeconds'
 
 export const isSkipSeconds = (seconds: unknown): seconds is number =>
   typeof seconds === 'number' && Number.isInteger(seconds) && seconds > 0
 
 /** The skips last chosen on this device, or the defaults. */
-export function storedSkip(): SkipSeconds {
+function storedSkip(): SkipSeconds {
   try {
-    const stored: unknown = JSON.parse(localStorage.getItem(SKIP_KEY) ?? 'null')
+    const stored: unknown = JSON.parse(read('skip') ?? 'null')
     if (typeof stored !== 'object' || stored === null) return DEFAULT_SKIP
     const { back, forward } = stored as Record<string, unknown>
     return {
@@ -69,48 +62,20 @@ export function storedSkip(): SkipSeconds {
   }
 }
 
-export function storeSkip(skip: SkipSeconds) {
-  try {
-    localStorage.setItem(SKIP_KEY, JSON.stringify(skip))
-  } catch {
-    // As with the speed, the skips then last until the app closes.
+export function storedSettings() {
+  const speed = Number(read('speed'))
+  return {
+    speed: Number.isFinite(speed) && speed > 0 ? toSpeedStep(speed) : 1,
+    skip: storedSkip(),
+    voiceBoost: read('voiceBoost') === 'true',
+    smartSpeed: read('smartSpeed') === 'true',
   }
 }
 
-function storedFlag(key: string): boolean {
+export function storeSetting<K extends keyof typeof storageKeys>(key: K, value: ReturnType<typeof storedSettings>[K]) {
   try {
-    return localStorage.getItem(key) === 'true'
+    localStorage.setItem(storageKeys[key], JSON.stringify(value))
   } catch {
-    return false
+    // The choice lasts until the app closes if storage is unavailable.
   }
-}
-
-function storeFlag(key: string, enabled: boolean) {
-  try {
-    localStorage.setItem(key, String(enabled))
-  } catch {
-    // Storage can be unavailable; the choice then lasts until the app closes.
-  }
-}
-
-const VOICE_BOOST_KEY = 'tincan.voiceBoost'
-
-/** Whether Voice Boost was last turned on on this device, defaulting to off. */
-export function storedVoiceBoost(): boolean {
-  return storedFlag(VOICE_BOOST_KEY)
-}
-
-export function storeVoiceBoost(enabled: boolean) {
-  storeFlag(VOICE_BOOST_KEY, enabled)
-}
-
-const SMART_SPEED_KEY = 'tincan.smartSpeed'
-
-/** Whether Smart Speed was last turned on on this device, defaulting to off. */
-export function storedSmartSpeed(): boolean {
-  return storedFlag(SMART_SPEED_KEY)
-}
-
-export function storeSmartSpeed(enabled: boolean) {
-  storeFlag(SMART_SPEED_KEY, enabled)
 }

@@ -14,9 +14,11 @@ export function decodeEntities(text: string): string {
 /** A timestamp as a pattern: m:ss or h:mm:ss, including minutes beyond 59 in the two-part form. */
 export const TIMESTAMP = String.raw`\d+:[0-5]\d:[0-5]\d|\d+:[0-5]\d`
 
+const WHOLE_TIMESTAMP = new RegExp(`^(?:${TIMESTAMP})$`)
+
 /** Whole m:ss or h:mm:ss values, as seconds; null for anything else. */
 export function timestampSeconds(text: string): number | null {
-  if (!new RegExp(`^(?:${TIMESTAMP})$`).test(text)) return null
+  if (!WHOLE_TIMESTAMP.test(text)) return null
   const seconds = text.split(':').reduce((total, part) => total * 60 + Number(part), 0)
   return Number.isSafeInteger(seconds) ? seconds : null
 }

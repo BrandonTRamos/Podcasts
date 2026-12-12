@@ -16,29 +16,10 @@ export const FEED_DEADLINE_MS = 10 * 60_000
 /** Larger files are refused unread. A real export of hundreds of podcasts is well under 1 MB. */
 export const MAX_OPML_BYTES = 5 * 1024 * 1024
 
-/** How one feed of an import ended. */
-export type ImportOutcome = 'added' | 'skipped' | 'failed'
-
-/** One feed of an import, in the file's order; its outcome is null while still to do or under way. */
-interface ImportResult {
-  feed: OpmlFeed
-  outcome: ImportOutcome | null
-}
-
 export type ImportState =
   | { status: 'idle' | 'reading' | 'tooLarge' | 'invalid' | 'empty' }
-  | { status: 'importing' | 'finished'; results: ImportResult[] }
-
-const outcomeOf: Record<Awaited<ReturnType<typeof subscribeAndSettle>>['status'], ImportOutcome> = {
-  subscribed: 'added',
-  alreadySubscribed: 'skipped',
-  invalidUrl: 'failed',
-  unreachable: 'failed',
-  notAFeed: 'failed',
-  failed: 'failed',
-  offline: 'failed',
-  lost: 'failed',
-}
+  | { status: 'importing'; done: number; total: number }
+  | { status: 'finished'; added: number; skipped: number; failed: OpmlFeed[] }
 
 /**
  * Imports an OPML file: subscribes to every feed in it, a few at a time, so a
@@ -73,21 +54,26 @@ export function useOpmlImport(data: Pick<DataApi, 'subscribeToFeed' | 'observeSu
         if (!feeds) return setState({ status: 'invalid' })
         if (feeds.length === 0) return setState({ status: 'empty' })
 
-        const results: ImportResult[] = feeds.map((feed) => ({ feed, outcome: null }))
-        const report = (status: 'importing' | 'finished') =>
-          setState({ status, results: results.map((result) => ({ ...result })) })
-        report('importing')
-        let next = 0
+        // Only progress counts change during the import. Keep the failures
+        // in file order even when the parallel subscriptions finish out of order.
+        const total = feeds.length
+        const pending = feeds.values()
+        const failed = new Set<OpmlFeed>()
+        let added = 0
+        let skipped = 0
+        setState({ status: 'importing', done: 0, total })
         async function worker() {
-          while (next < results.length && mounted.current) {
-            const result = results[next++]
-            const { status } = await subscribeAndSettle(data, result.feed.feedUrl, { deadlineMs: FEED_DEADLINE_MS })
-            result.outcome = outcomeOf[status]
-            report('importing')
+          for (const feed of pending) {
+            if (!mounted.current) return
+            const { status } = await subscribeAndSettle(data, feed.feedUrl, { deadlineMs: FEED_DEADLINE_MS })
+            if (status === 'subscribed') added++
+            else if (status === 'alreadySubscribed') skipped++
+            else failed.add(feed)
+            setState({ status: 'importing', done: added + skipped + failed.size, total })
           }
         }
         await Promise.all(Array.from({ length: IMPORT_CONCURRENCY }, worker))
-        report('finished')
+        setState({ status: 'finished', added, skipped, failed: feeds.filter((feed) => failed.has(feed)) })
       } finally {
         running.current = false
       }

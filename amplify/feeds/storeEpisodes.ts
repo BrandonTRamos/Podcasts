@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { newestFirst } from '../data/latestEpisodes'
 import type { EpisodeRecord, FeedStore } from './feedStore'
 import type { ParsedEpisode } from './parseFeed'
 
@@ -32,12 +33,6 @@ export async function storeEpisode(store: FeedStore, podcastId: string, parsed: 
   const existing = await store.getEpisode(episode.id)
   if (!existing) await store.createEpisode(episode)
   else if (!sameEpisode(existing, episode)) await store.updateEpisode(episode)
-}
-
-/** Dated episodes newest first, then undated ones in feed order (most feeds list newest first). */
-export function newestFirst(episodes: ParsedEpisode[]): ParsedEpisode[] {
-  const time = (episode: ParsedEpisode) => (episode.publishedAt ? Date.parse(episode.publishedAt) : -Infinity)
-  return [...episodes].sort((a, b) => time(b) - time(a) || 0)
 }
 
 /** Stable per podcast and GUID, whatever characters the GUID contains. */

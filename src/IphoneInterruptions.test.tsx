@@ -4,20 +4,12 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { App } from './App'
 import { fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { openLibrary, setIphoneVisibility } from './test/ui'
+import { owner, first, show } from './test/shows'
 
 // The iPhone app when a call, an alarm or another app takes the audio, or the
 // output is lost. Native code decides what to do, without JavaScript
 // (`Interruptions.swift`, which has its own tests). These are what the app
 // then shows and saves. It can't tell one of these from another.
-
-const owner = { email: 'owner@example.com', password: 'correct horse battery' }
-const show = { title: 'The Example Show', artworkUrl: 'https://cdn.example.com/show/artwork.jpg' }
-const first = {
-  title: 'Episode 1: The Beginning',
-  publishedAt: '2026-11-03T08:00:00.000Z',
-  durationSeconds: 2700,
-  enclosureUrl: 'https://media.example.com/show/ep1.mp3',
-}
 
 /** Plays the episode on to this position, with now playing open. */
 async function renderPlaying(position: number) {

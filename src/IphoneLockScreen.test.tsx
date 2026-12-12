@@ -5,22 +5,13 @@ import { App } from './App'
 import { LONG_PRESS_MS } from './longPress'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { playTo as playOnTo } from './test/nativePlayback'
-import { openLibrary, setIphoneVisibility } from './test/ui'
+import { openExampleShow, setIphoneVisibility } from './test/ui'
+import { owner, first, show } from './test/shows'
 
 // The iPhone app's lock screen, Control Center, and headphone and Bluetooth
 // buttons. Native code does all of it, without JavaScript: these are what it
 // is told beforehand, and what the app shows afterwards.
 
-const owner = { email: 'owner@example.com', password: 'correct horse battery' }
-const show = { title: 'The Example Show', artworkUrl: 'https://cdn.example.com/show/artwork.jpg' }
-const first = {
-  title: 'Episode 1: The Beginning',
-  publishedAt: '2026-11-03T08:00:00.000Z',
-  durationSeconds: 2700,
-  enclosureUrl: 'https://media.example.com/show/ep1.mp3',
-}
-
-type User = ReturnType<typeof userEvent.setup>
 type Running = Awaited<ReturnType<typeof renderShow>>
 
 async function renderShow({ artworkUrl = show.artworkUrl }: { artworkUrl?: string | null } = {}) {
@@ -34,16 +25,8 @@ async function renderShow({ artworkUrl = show.artworkUrl }: { artworkUrl?: strin
 async function launch(data: FakeDataApi, native = new FakeNativeBridge(), device = new FakeDevice()) {
   const { unmount } = render(<App services={fakeIphoneServices({ auth: fakeAuth(owner), data, native, device })} />)
   const user = userEvent.setup()
-  await openShow(user)
+  await openExampleShow(user)
   return { data, native, audio: native.audio, device, user, unmount }
-}
-
-async function openShow(user: User) {
-  await openLibrary(user)
-  // The mini player names the show too.
-  const podcasts = await screen.findByRole('list', { name: 'Podcasts' })
-  await user.click(within(podcasts).getByRole('button', { name: /The Example Show/ }))
-  await screen.findByRole('list', { name: 'Episodes' })
 }
 
 /** Plays the episode from the show's list, on to this position, and opens now playing. */

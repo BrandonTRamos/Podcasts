@@ -7,24 +7,12 @@ import { MAX_SPEED, MIN_SPEED, PLAY_ON_GRACE_MS } from './playerSettings'
 import { fakeAuth, type FakeDataApi, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { failFile, loadLength, playback, playTo } from './test/nativePlayback'
 import { openLibrary } from './test/ui'
+import { owner, first, second } from './test/shows'
 
-const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 const show = {
   title: 'The Example Show',
   author: 'Example Media',
   artworkUrl: 'https://cdn.example.com/show/artwork.jpg',
-}
-const first = {
-  title: 'Episode 1: The Beginning',
-  publishedAt: '2026-11-03T08:00:00.000Z',
-  durationSeconds: 2700,
-  enclosureUrl: 'https://media.example.com/show/ep1.mp3',
-}
-const second = {
-  title: 'Episode 2: The Sequel',
-  publishedAt: '2026-11-10T08:00:00.000Z',
-  durationSeconds: 3723,
-  enclosureUrl: 'https://media.example.com/show/ep2.mp3',
 }
 
 /** Signs the owner in to a library holding one show with two episodes. */

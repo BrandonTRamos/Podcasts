@@ -6,32 +6,14 @@ import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices
 import { storedAt } from './test/fakeNativeDownloads'
 import { download as downloadWhole, startDownload as startDownloadOf } from './test/nativePlayback'
 import { chooseAction, chooseLibraryAction, openActions, setIphoneVisibility } from './test/ui'
+import { owner, first, second, elsewhere } from './test/shows'
 
 // Managing downloads in the iPhone app, over a fake of its native code and of
 // iOS's background downloads: what is stored, freeing it, and what is found
 // when TinCan is opened.
 
-const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 const show = { title: 'The Example Show' }
 const other = { title: 'Another Show' }
-const first = {
-  title: 'Episode 1: The Beginning',
-  publishedAt: '2026-11-03T08:00:00.000Z',
-  durationSeconds: 2700,
-  enclosureUrl: 'https://media.example.com/show/ep1.mp3',
-}
-const second = {
-  title: 'Episode 2: The Sequel',
-  publishedAt: '2026-11-10T08:00:00.000Z',
-  durationSeconds: 3723,
-  enclosureUrl: 'https://media.example.com/show/ep2.mp3',
-}
-const elsewhere = {
-  title: 'Elsewhere 1: Hello',
-  publishedAt: '2026-11-05T08:00:00.000Z',
-  durationSeconds: 1800,
-  enclosureUrl: 'https://media.example.com/other/1.mp3',
-}
 
 type User = ReturnType<typeof userEvent.setup>
 type Running = Awaited<ReturnType<typeof launch>>

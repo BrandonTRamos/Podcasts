@@ -1,11 +1,12 @@
-import { type CSSProperties, type RefObject, useEffect, useRef, useState } from 'react'
+import { type CSSProperties, type RefObject, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Dialog, DialogActions } from './Dialog'
 import { ChapterListDialog } from './ChapterList'
 import { useChapters } from './chapterSources'
 import { chapterIndexAt, nextChapterStart, previousChapterStart } from './chapters'
 import { pictureAddress } from './webAddresses'
 import { formatClock } from './format'
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, InfoIcon, PauseIcon, PlayIcon, QueueIcon, SkipBackIcon, SkipForwardIcon } from './Icons'
-import { Artwork } from './LibraryScreen'
+import { Artwork } from './ScreenHeader'
 import { useLongPress } from './longPress'
 import { AnimatedOverlay, Collapsible } from './Motion'
 import { useRetainedPresence } from './motion'
@@ -32,6 +33,7 @@ export function MiniPlayer({ state, player, onOpen }: { state: LoadedState; play
 export function NowPlayingScreen({
   data,
   state,
+  position,
   player,
   online,
   onClose,
@@ -42,6 +44,7 @@ export function NowPlayingScreen({
   /** Where the episode's chapters come from: its published chapters and its show notes. */
   data: Pick<DataApi, 'getShowNotes' | 'getPublishedChapters'>
   state: LoadedState
+  position: () => number
   player: Player
   /** Offline, a chapter's picture can't load, so the podcast's artwork shows in its place. */
   online: boolean
@@ -52,7 +55,7 @@ export function NowPlayingScreen({
   /** Present for a preview episode: uses in-memory show notes for chapters and skips backend lookups. */
   preview?: { showNotes: string | null }
 }) {
-  const { episode, position, duration, failed } = state
+  const { episode, duration, failed } = state
   // The slider stays out of the way until the speed shown is tapped.
   const [speedOpen, setSpeedOpen] = useState(false)
   // Holding a skip button asks how far it should skip.
@@ -60,6 +63,7 @@ export function NowPlayingScreen({
   const holdBack = useLongPress(() => setChoosingSkip('back'))
   const holdForward = useLongPress(() => setChoosingSkip('forward'))
   const chapters = useChapters(data, episode.id, duration, state.embeddedChapters, preview)
+  const chapter = useSyncExternalStore(player.subscribe, () => chapterIndexAt(chapters, position()))
   // The chapter's title opens the list of chapters, and has focus back once it closes.
   const [chapterListOpen, setChapterListOpen] = useState(false)
   const chapterListButton = useRef<HTMLButtonElement>(null)
@@ -100,7 +104,7 @@ export function NowPlayingScreen({
       </nav>
       <header className="now-playing-header tray">
         <div className="now-playing-cover">
-          <Cover chapter={chapters[chapterIndexAt(chapters, position)]} artworkUrl={episode.artworkUrl} online={online} />
+          <Cover chapter={chapters[chapter]} artworkUrl={episode.artworkUrl} online={online} />
         </div>
         <div className="now-playing-titles">
           {episode.podcastTitle && <p className="podcast-author">{episode.podcastTitle}</p>}
@@ -110,35 +114,14 @@ export function NowPlayingScreen({
       {failed && <FailedMessage />}
       <div className="now-playing-deck tray">
         <div className="now-playing-card">
-          <div className="seek">
-            {chapters.length > 0 && (
-              <ChapterSteps
-                chapters={chapters}
-                position={position}
-                disabled={failed}
-                onSeek={player.seekTo}
-                onOpenList={() => setChapterListOpen(true)}
-                listButton={chapterListButton}
-              />
-            )}
-            <input
-              type="range"
-              className="seek-bar"
-              style={seekBarStyle(chapters, duration, position)}
-              aria-label="Seek"
-              aria-valuetext={`${formatClock(position)} of ${duration === null ? 'unknown length' : formatClock(duration)}`}
-              min={0}
-              max={duration ?? 0}
-              step={1}
-              value={Math.min(position, duration ?? 0)}
-              disabled={failed || duration === null}
-              onChange={(e) => player.seekTo(Number(e.target.value))}
-            />
-            <p className="seek-times">
-              <span>{formatClock(position)}</span>
-              <span>{duration === null ? '--:--' : formatClock(duration)}</span>
-            </p>
-          </div>
+          <Seek
+            player={player}
+            state={state}
+            position={position}
+            chapters={chapters}
+            listButton={chapterListButton}
+            onOpenList={() => setChapterListOpen(true)}
+          />
           <div className="transport">
             <button
               type="button"
@@ -237,7 +220,7 @@ export function NowPlayingScreen({
           <ChapterListDialog
             chapters={chapters}
             duration={duration}
-            position={position}
+            playing={chapter}
             disabled={failed}
             onChoose={(chapter) => {
               player.seekTo(chapter.start)
@@ -285,6 +268,53 @@ function Cover({ chapter, artworkUrl, online }: { chapter: Chapter | undefined; 
       referrerPolicy="no-referrer"
       onError={() => setFailed((before) => new Set(before).add(picture))}
     />
+  )
+}
+
+function Seek({ player, state, position: readPosition, chapters, onOpenList, listButton }: {
+  player: Player
+  state: LoadedState
+  position: () => number
+  chapters: Chapter[]
+  onOpenList: () => void
+  listButton: RefObject<HTMLButtonElement | null>
+}) {
+  const { duration, failed } = state
+  const position = useSyncExternalStore(player.subscribe, readPosition)
+  const elapsed = formatClock(position)
+  const length = duration === null ? null : formatClock(duration)
+  const marks = useMemo(() => chapterMarks(chapters, duration), [chapters, duration])
+  const style = { ...rangeProgress(position, 0, duration ?? 0), '--chapter-marks': marks }
+  return (
+    <div className="seek">
+      {chapters.length > 0 && (
+        <ChapterSteps
+          chapters={chapters}
+          position={position}
+          disabled={failed}
+          onSeek={player.seekTo}
+          onOpenList={onOpenList}
+          listButton={listButton}
+        />
+      )}
+      <input
+        type="range"
+        className="seek-bar"
+        style={style}
+        aria-label="Seek"
+        aria-valuetext={`${elapsed} of ${length ?? 'unknown length'}`}
+        min={0}
+        max={duration ?? 0}
+        step={1}
+        value={Math.min(position, duration ?? 0)}
+        disabled={failed || duration === null}
+        onChange={(e) => player.seekTo(Number(e.target.value))}
+      />
+      <p className="seek-times">
+        <span>{elapsed}</span>
+        <span>{length ?? '--:--'}</span>
+      </p>
+    </div>
   )
 }
 
@@ -369,15 +399,6 @@ function chapterMarks(chapters: Chapter[], duration: number | null): string | un
   return marks.length > 0 ? marks.join(', ') : undefined
 }
 
-/** Elapsed fill and chapter notches layered onto the seek bar's track. */
-function seekBarStyle(chapters: Chapter[], duration: number | null, position: number): CSSProperties {
-  const marks = chapterMarks(chapters, duration)
-  return {
-    ...rangeProgress(Math.min(position, duration ?? 0), 0, duration ?? 0),
-    ...(marks ? { '--chapter-marks': marks } : undefined),
-  } as CSSProperties
-}
-
 /**
  * Asks how many seconds a skip button should move by, over the screen. Picking
  * one closes it; so do Cancel, Escape and a tap outside it.
@@ -394,39 +415,24 @@ function SkipDialog({
   onChoose: (seconds: number) => void
   onClose: () => void
 }) {
-  useEffect(() => {
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-    document.addEventListener('keydown', closeOnEscape)
-    return () => document.removeEventListener('keydown', closeOnEscape)
-  }, [onClose])
-
   const title = direction === 'back' ? 'Skip back by' : 'Skip forward by'
   return (
-    <div className="dialog-backdrop" onClick={(event) => event.target === event.currentTarget && onClose()}>
-      <section className="dialog" role="dialog" aria-modal="true" aria-labelledby="skip-dialog-title">
-        <h2 id="skip-dialog-title">{title}</h2>
-        <div className="skip-choices" role="group" aria-label={title}>
-          {SKIP_CHOICES.map((choice) => (
-            <button
-              key={choice}
-              type="button"
-              aria-pressed={choice === seconds}
-              aria-label={`${choice} seconds`}
-              onClick={() => onChoose(choice)}
-            >
-              {choice}s
-            </button>
-          ))}
-        </div>
-        <div className="dialog-actions">
-          <button type="button" onClick={onClose}>
-            Cancel
+    <Dialog id="skip-dialog-title" title={title} onClose={onClose}>
+      <div className="skip-choices" role="group" aria-label={title}>
+        {SKIP_CHOICES.map((choice) => (
+          <button
+            key={choice}
+            type="button"
+            aria-pressed={choice === seconds}
+            aria-label={`${choice} seconds`}
+            onClick={() => onChoose(choice)}
+          >
+            {choice}s
           </button>
-        </div>
-      </section>
-    </div>
+        ))}
+      </div>
+      <DialogActions onClose={onClose} />
+    </Dialog>
   )
 }
 

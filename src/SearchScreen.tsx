@@ -1,12 +1,11 @@
 import { type FormEvent, type MouseEvent, useEffect } from 'react'
-import { Artwork } from './LibraryScreen'
+import { Artwork } from './ScreenHeader'
 import {
   directorySubscribeErrors,
   type PodcastSearchController,
   type SearchListing,
 } from './podcastSearch'
-import { DIRECTORY_GENRES, type DataApi, type DirectoryGenre, type DirectoryPodcast, type Podcast } from './services'
-import type { LoadState } from './SignedInApp'
+import { DIRECTORY_GENRES, type DataApi, type DirectoryGenre, type DirectoryPodcast } from './services'
 import { failureMessage, useSubscribe } from './subscribing'
 
 const genreNames: Record<DirectoryGenre, string> = {
@@ -55,13 +54,13 @@ function wording(listing: SearchListing) {
  */
 export function SearchScreen({
   data,
-  podcasts,
+  inLibrary,
   search,
   onOpenPodcast,
   onOpenPreview,
 }: {
   data: DataApi
-  podcasts: LoadState<Podcast>
+  inLibrary: (id: string) => boolean
   search: PodcastSearchController
   onOpenPodcast: (podcastId: string) => void
   onOpenPreview: (podcast: DirectoryPodcast) => void
@@ -77,10 +76,6 @@ export function SearchScreen({
     event.preventDefault()
     submit()
   }
-
-  /** Whether the podcast is in the library: when the library has loaded, it is the judge. */
-  const inLibrary = (podcastId: string) =>
-    podcasts.status !== 'loaded' || podcasts.items.some((podcast) => podcast.id === podcastId)
 
   const { listing, load } = shown
   const words = wording(listing)

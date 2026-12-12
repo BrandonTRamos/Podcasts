@@ -30,8 +30,6 @@ struct RenderTimelineMap: Sendable {
 
     var count: Int { entries.count }
     var isEmpty: Bool { entries.isEmpty }
-    var lastRenderEnd: Double? { entries.last?.renderEnd }
-    var lastMediaEnd: Double? { entries.last?.mediaEnd }
 
     /// Appends a contiguous rendered PCM block using exact integer sample counts at `sampleRate` to avoid
     /// cumulative floating-point drift across thousands of chunks.

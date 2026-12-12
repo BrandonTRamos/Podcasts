@@ -1,38 +1,18 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import { DownloadedBadge } from './DownloadControl'
-import { ShowNotesButton, UnavailableOffline } from './EpisodeRow'
+import { useDownloadUpdates } from './downloads'
+import { type EpisodeActions, ShowNotesButton, UnavailableOffline } from './EpisodeRow'
 import { formatDuration } from './format'
 import { ArrowDownIcon, ArrowUpIcon } from './Icons'
-import type { ListeningStatus } from './listening'
 import { animates } from './motion'
-import type { Episode } from './services'
 
 /** The episodes lined up to play after the current one, in order, for reordering and removing. */
-export function QueueScreen({
-  queue,
-  status,
-  podcastTitleOf,
-  onPlay,
-  onOpen,
-  onMove,
-  onRemove,
-  downloaded,
-  unavailable,
-}: {
-  queue: Episode[]
-  status: ListeningStatus
-  podcastTitleOf: (podcastId: string) => string | undefined
-  onPlay: (episode: Episode) => void
-  /** Opens the episode's own screen, with its show notes. */
-  onOpen: (episode: Episode) => void
-  /** Moves the episode to this place in the queue, counting from 0. */
-  onMove: (episodeId: string, index: number) => void
-  onRemove: (episodeId: string) => void
-  /** Whether the episode is stored on this device. */
-  downloaded: (episodeId: string) => boolean
-  /** Whether the episode can't play now: the device is offline and it is not downloaded. */
-  unavailable: (episodeId: string) => boolean
-}) {
+export function QueueScreen({ actions }: { actions: EpisodeActions }) {
+  const { listening, downloads, online, onOpen, onPlay, podcastOf } = actions
+  useSyncExternalStore(listening.subscribe, listening.getVersion)
+  useDownloadUpdates(downloads)
+  const queue = listening.queue()
+  const status = listening.queueStatus()
   const listRef = useRef<HTMLOListElement>(null)
   const positionsBefore = useRef<Map<string, number> | null>(null)
 
@@ -65,12 +45,12 @@ export function QueueScreen({
 
   function moveEpisode(episodeId: string, index: number) {
     snapshotPositions()
-    onMove(episodeId, index)
+    listening.moveInQueue(episodeId, index)
   }
 
   function removeEpisode(episodeId: string) {
     snapshotPositions()
-    onRemove(episodeId)
+    listening.dequeue(episodeId)
   }
 
   return (
@@ -83,12 +63,14 @@ export function QueueScreen({
         ) : (
           <ol ref={listRef} className="queued" aria-label="Queued episodes">
             {queue.map((episode, index) => {
-              const podcastTitle = podcastTitleOf(episode.podcastId)
+              const podcastTitle = podcastOf(episode.podcastId)?.title
+              const downloaded = downloads.get(episode.id).status === 'downloaded'
+              const unavailable = !online && !downloaded
               return (
                 <li key={episode.id} data-queue-id={episode.id}>
                   <div className="queued-episode">
                     <h2>
-                      <button type="button" className="plain" onClick={() => onPlay(episode)} disabled={unavailable(episode.id)}>
+                      <button type="button" className="plain" onClick={() => onPlay(episode)} disabled={unavailable}>
                         {episode.title}
                       </button>
                     </h2>
@@ -100,8 +82,8 @@ export function QueueScreen({
                         {episode.durationSeconds !== null && formatDuration(episode.durationSeconds)}
                       </p>
                     </div>
-                    {downloaded(episode.id) && <DownloadedBadge />}
-                    {unavailable(episode.id) && <UnavailableOffline />}
+                    {downloaded && <DownloadedBadge />}
+                    {unavailable && <UnavailableOffline />}
                   </div>
                   <div className="queued-actions">
                     <button

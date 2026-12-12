@@ -3,14 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from './App'
 import { fakeAuth, fakeDataApi, fakeIphoneServices } from './test/fakes'
+import { owner, rome } from './test/shows'
 
-const owner = { email: 'owner@example.com', password: 'correct horse battery' }
-const rome = {
-  title: 'The History of Rome',
-  author: 'Mike Duncan',
-  artworkUrl: 'https://cdn.example.com/rome/artwork.jpg',
-  feedUrl: 'https://feeds.example.com/history-of-rome.xml',
-}
 const romeDaily = { title: 'Rome Daily', author: null, artworkUrl: null, feedUrl: 'https://feeds.example.com/rome-daily.xml' }
 const cooking = { title: 'Cooking Hour', author: 'Chef', artworkUrl: null, feedUrl: 'https://feeds.example.com/cooking.xml' }
 

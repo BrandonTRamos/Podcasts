@@ -25,13 +25,13 @@ export interface LibrarySection {
  * category shows, even with no podcasts yet; Other shows only when it holds some.
  */
 export function librarySections(podcasts: Podcast[], categories: Category[]): LibrarySection[] {
-  const sorted = inListOrder(podcasts)
-  const known = new Set(categories.map((category) => category.id))
-  const sections: LibrarySection[] = byName(categories).map((category) => ({
-    category,
-    podcasts: sorted.filter((podcast) => podcast.categoryId === category.id),
-  }))
-  const other = sorted.filter((podcast) => podcast.categoryId === null || !known.has(podcast.categoryId))
+  const groups = new Map(categories.map(({ id }) => [id, [] as Podcast[]]))
+  const other: Podcast[] = []
+  for (const podcast of inListOrder(podcasts)) {
+    const group = podcast.categoryId === null ? other : groups.get(podcast.categoryId) ?? other
+    group.push(podcast)
+  }
+  const sections: LibrarySection[] = byName(categories).map((category) => ({ category, podcasts: groups.get(category.id)! }))
   if (other.length > 0) sections.push({ category: null, podcasts: other })
   return sections
 }

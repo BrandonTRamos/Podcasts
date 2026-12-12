@@ -1,4 +1,5 @@
-import { type FormEvent, useEffect, useState } from 'react'
+import { type FormEvent, useState } from 'react'
+import { Dialog, DialogActions } from './Dialog'
 import { categoryNameProblem } from './categories'
 import type { Category } from './services'
 
@@ -33,14 +34,6 @@ export function CategoryDialog({
     status: 'editing',
   })
 
-  useEffect(() => {
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-    document.addEventListener('keydown', closeOnEscape)
-    return () => document.removeEventListener('keydown', closeOnEscape)
-  }, [onClose])
-
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
     const problem = categoryNameProblem(name, categories, renaming)
@@ -55,32 +48,22 @@ export function CategoryDialog({
   }
 
   return (
-    <div className="dialog-backdrop" onClick={(event) => event.target === event.currentTarget && onClose()}>
-      <section className="dialog" role="dialog" aria-modal="true" aria-labelledby="category-dialog-title">
-        <h2 id="category-dialog-title">{title}</h2>
-        <form onSubmit={(event) => void handleSubmit(event)} noValidate>
-          <label>
-            Name
-            <input
-              type="text"
-              autoComplete="off"
-              autoFocus
-              placeholder="News, Movies…"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </label>
-          {step.status === 'refused' && <p role="alert">{step.message}</p>}
-          <div className="dialog-actions">
-            <button type="button" onClick={onClose}>
-              Cancel
-            </button>
-            <button type="submit" className="primary" disabled={step.status === 'saving'}>
-              {action}
-            </button>
-          </div>
-        </form>
-      </section>
-    </div>
+    <Dialog id="category-dialog-title" title={title} onClose={onClose}>
+      <form onSubmit={(event) => void handleSubmit(event)} noValidate>
+        <label>
+          Name
+          <input
+            type="text"
+            autoComplete="off"
+            autoFocus
+            placeholder="News, Movies…"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+        </label>
+        {step.status === 'refused' && <p role="alert">{step.message}</p>}
+        <DialogActions onClose={onClose} submit={action} busy={step.status === 'saving'} />
+      </form>
+    </Dialog>
   )
 }

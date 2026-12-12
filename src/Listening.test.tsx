@@ -6,28 +6,9 @@ import type { DataApi } from './services'
 import { fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { loadLength, playback, playTo } from './test/nativePlayback'
 import { chooseAction, openLibrary, saveOn, setIphoneVisibility } from './test/ui'
+import { owner, first, show, second, third } from './test/shows'
 
-const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 const feedUrl = 'https://feeds.example.com/show.xml'
-const show = { title: 'The Example Show', artworkUrl: 'https://cdn.example.com/show/artwork.jpg' }
-const first = {
-  title: 'Episode 1: The Beginning',
-  publishedAt: '2026-11-03T08:00:00.000Z',
-  durationSeconds: 2700,
-  enclosureUrl: 'https://media.example.com/show/ep1.mp3',
-}
-const second = {
-  title: 'Episode 2: The Sequel',
-  publishedAt: '2026-11-10T08:00:00.000Z',
-  durationSeconds: 3723,
-  enclosureUrl: 'https://media.example.com/show/ep2.mp3',
-}
-const third = {
-  title: 'Episode 3: The Finale',
-  publishedAt: '2026-11-12T08:00:00.000Z',
-  durationSeconds: 7200,
-  enclosureUrl: 'https://media.example.com/show/ep3.mp3',
-}
 
 /** A backend holding one show with two episodes. */
 function backendWithShow() {
@@ -239,6 +220,23 @@ describe('played state', () => {
     expect(within(device.row(second.title)).queryByText('Played')).not.toBeInTheDocument()
     expect(device.row(second.title)).toHaveTextContent('1 hr 2 min')
     expect(within(device.row('Undated')).queryByText('New')).not.toBeInTheDocument()
+  })
+
+  it('updates New across the three-day boundary while another episode is playing', async () => {
+    setToday('2026-11-13T07:59:59.000Z')
+    const device = await openShowOnIphone(backendWithShow().data)
+    await device.tap(first.title)
+    await playTo(device.native, 10, 2700)
+    expect(within(device.row(second.title)).getByText('New')).toBeInTheDocument()
+
+    vi.setSystemTime(Date.parse('2026-11-13T08:00:00.000Z'))
+    await playTo(device.native, 11, 2700)
+    expect(within(device.row(second.title)).queryByText('New')).not.toBeInTheDocument()
+
+    // The device clock can be corrected in either direction.
+    vi.setSystemTime(Date.parse('2026-11-13T07:59:59.000Z'))
+    await playTo(device.native, 12, 2700)
+    expect(within(device.row(second.title)).getByText('New')).toBeInTheDocument()
   })
 
   it('calls an episode new only for three days after it came out', async () => {

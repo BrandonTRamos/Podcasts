@@ -9,6 +9,14 @@
  * in-memory fakes for the rest.
  */
 
+import type { DirectoryPodcast } from '../amplify/directory/directory'
+import type { DirectoryGenre } from '../amplify/directory/genres'
+import type { Cue } from '../amplify/episodeFiles/readTranscript'
+import type { FeedError } from '../amplify/feeds/feedStore'
+
+export type { Cue, DirectoryGenre, DirectoryPodcast, FeedError }
+export { DIRECTORY_GENRES } from '../amplify/directory/genres'
+
 export interface User {
   email: string
 }
@@ -34,9 +42,6 @@ export interface AuthService {
   signIn(email: string, password: string): Promise<SignInResult>
   signOut(): Promise<SignOutResult>
 }
-
-/** Why the latest refresh of a podcast's feed failed. */
-export type FeedError = 'invalidUrl' | 'unreachable' | 'notAFeed' | 'failed'
 
 export interface Podcast {
   id: string
@@ -107,15 +112,6 @@ export interface Episode {
   hasTranscript?: boolean
 }
 
-/** A stretch of a transcript. Plain text: nothing in it is markup. */
-export interface Cue {
-  /** Seconds from the start; null when the file gives no time. */
-  startSeconds: number | null
-  /** Who speaks it, when the file names them. */
-  speaker?: string
-  text: string
-}
-
 /** The listener's place in an episode and whether they have heard it. Synced across devices. */
 export interface EpisodeState {
   episodeId: string
@@ -151,10 +147,7 @@ export interface QueuedEpisode {
 }
 
 /** An episode started but not finished, with the listening state that says so. */
-export interface InProgressEpisode {
-  episode: Episode
-  state: SavedEpisodeState
-}
+export type InProgressEpisode = QueuedEpisode
 
 /** The whole queue, as one delivery of it shows it. */
 export interface QueueSnapshot {
@@ -179,42 +172,6 @@ export type SubscribeRequestState =
   | { status: 'pending' }
   | { status: 'subscribed' | 'alreadySubscribed'; podcastId: string }
   | { status: 'invalidUrl' | 'unreachable' | 'notAFeed' | 'failed' }
-
-/** A podcast as the public directory lists it. */
-export interface DirectoryPodcast {
-  title: string
-  author: string | null
-  artworkUrl: string | null
-  /** Public, from the directory. What subscribing to the result subscribes to; never shown. */
-  feedUrl: string
-  /** Its ID in the library, if it was already there when searched; null if not. */
-  podcastId: string | null
-}
-
-/** The genres the directory's charts can be browsed by. */
-export const DIRECTORY_GENRES = [
-  'arts',
-  'business',
-  'comedy',
-  'education',
-  'fiction',
-  'government',
-  'healthFitness',
-  'history',
-  'kidsFamily',
-  'leisure',
-  'music',
-  'news',
-  'religionSpirituality',
-  'science',
-  'societyCulture',
-  'sports',
-  'technology',
-  'trueCrime',
-  'tvFilm',
-] as const
-
-export type DirectoryGenre = (typeof DIRECTORY_GENRES)[number]
 
 /** What the directory answers a search or a chart with. */
 export type PodcastSearch =
@@ -247,15 +204,8 @@ export function isPreviewEpisode(episode: Pick<PlayableEpisode, 'podcastId'> & {
 }
 
 /** An episode listed in a podcast preview: readable and playable ephemerally, never stored in the library. */
-export interface PreviewEpisode {
-  id: string
-  podcastId: string
+export interface PreviewEpisode extends Omit<Episode, 'hasTranscript'> {
   guid: string
-  title: string
-  publishedAt: string | null
-  durationSeconds: number | null
-  /** The audio file on the publisher's host. Streamed from there directly. */
-  enclosureUrl: string
   /** Untrusted HTML or plain text from the feed, to sanitise before display. */
   showNotes: string | null
 }
@@ -454,18 +404,9 @@ export interface SkipSeconds {
 export type SkipDirection = keyof SkipSeconds
 
 /** What the player needs to play an episode and show what is playing. */
-export interface PlayableEpisode {
-  id: string
-  podcastId: string
-  title: string
-  /** On the publisher's host. Streamed from there when there is no stored copy. */
-  enclosureUrl: string
-  /** From the feed; stands in until the file says how long it is. */
-  durationSeconds: number | null
+export interface PlayableEpisode extends Omit<Episode, 'publishedAt'> {
   podcastTitle: string | null
   artworkUrl: string | null
-  /** As the episode's own (`Episode.hasTranscript`), so its screen opened from now playing offers it. */
-  hasTranscript?: boolean
   /** True for an ephemeral preview episode from an unsubscribed podcast. */
   preview?: true
 }

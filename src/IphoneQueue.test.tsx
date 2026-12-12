@@ -4,31 +4,18 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import type { EpisodeStateChange } from './services'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
-import { chooseAction, chooseLibraryAction, openLibrary, setIphoneVisibility } from './test/ui'
+import { chooseAction, chooseLibraryAction, openExampleShow, openLibrary, setIphoneVisibility } from './test/ui'
+import { owner, first, show, third } from './test/shows'
 
 // The iPhone app's queue. Native code holds it, and moves on through it
 // whether or not JavaScript is running: these are what it is told, and what
 // the app does with what it reports.
 
-const owner = { email: 'owner@example.com', password: 'correct horse battery' }
-const show = { title: 'The Example Show', artworkUrl: 'https://cdn.example.com/show/artwork.jpg' }
-const first = {
-  title: 'Episode 1: The Beginning',
-  publishedAt: '2026-11-03T08:00:00.000Z',
-  durationSeconds: 2700,
-  enclosureUrl: 'https://media.example.com/show/ep1.mp3',
-}
 const second = {
   title: 'Episode 2: The Sequel',
   publishedAt: '2026-11-10T08:00:00.000Z',
   durationSeconds: 3600,
   enclosureUrl: 'http://media.example.com/show/ep2.mp3',
-}
-const third = {
-  title: 'Episode 3: The Finale',
-  publishedAt: '2026-11-12T08:00:00.000Z',
-  durationSeconds: 7200,
-  enclosureUrl: 'https://media.example.com/show/ep3.mp3',
 }
 
 type User = ReturnType<typeof userEvent.setup>
@@ -53,16 +40,8 @@ function open({ data, native, device }: Phone) {
 /** Launches the app, or loads its page again, and opens the show. */
 async function launch(phone: Phone) {
   const app = open(phone)
-  await openShow(app.user)
+  await openExampleShow(app.user)
   return app
-}
-
-async function openShow(user: User) {
-  await openLibrary(user)
-  // The mini player names the show too.
-  const podcasts = await screen.findByRole('list', { name: 'Podcasts' })
-  await user.click(within(podcasts).getByRole('button', { name: /The Example Show/ }))
-  await screen.findByRole('list', { name: 'Episodes' })
 }
 
 function row(title: string) {

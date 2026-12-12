@@ -13,24 +13,17 @@ struct TrimmedPCMBlock: Equatable, Sendable {
     /// Exact source media frame index corresponding to output sample `0`.
     let mediaStartFrame: Int64
     /// Total source frames accounted for by this block (`Int64(frameCount) + trimmedFrames`).
-    let sourceFramesConsumed: Int64
+    var sourceFramesConsumed: Int64 { Int64(frameCount) + trimmedFrames }
     /// Number of excess silent source frames removed immediately before (or at EOF after) this block.
     let trimmedFrames: Int64
     /// Number of silence cuts performed for this emission (`0` or `1`).
-    let cutCount: Int
+    var cutCount: Int { trimmedFrames > 0 ? 1 : 0 }
 
     var frameCount: Int { channels.first?.count ?? 0 }
     var mediaEndFrame: Int64 { mediaStartFrame + Int64(frameCount) }
 
     static func passthrough(_ chunk: PCMChunk) -> TrimmedPCMBlock {
-        TrimmedPCMBlock(
-            channels: chunk.channels,
-            format: chunk.format,
-            mediaStartFrame: chunk.mediaStartFrame,
-            sourceFramesConsumed: Int64(chunk.frameCount),
-            trimmedFrames: 0,
-            cutCount: 0
-        )
+        TrimmedPCMBlock(channels: chunk.channels, format: chunk.format, mediaStartFrame: chunk.mediaStartFrame, trimmedFrames: 0)
     }
 }
 
@@ -59,20 +52,8 @@ final class LookaheadSilenceTrimmer {
     static let preSpeechGuardSeconds: Double = 0.020
     /// Crossfade duration across every cut boundary (`8 ms`, within the spec's `5 ms`–`10 ms` range).
     static let crossfadeSeconds: Double = 0.008
-    /// Nominal lookahead window budget in seconds (`~0.5 s`–`1.0 s`).
-    static let lookaheadSeconds: Double = 0.750
-
     static let silenceThresholdDb: Double = SmartSpeedController.silenceThresholdDb
     static let speechThresholdDb: Double = SmartSpeedController.speechThresholdDb
-
-    private enum SilenceMode {
-        case none
-        /// Accumulating a pause whose length has not yet exceeded `head + guard`.
-        case accumulating
-        /// Sustained silence confirmed: `headBody` already emitted, `fadeOutTail` saved, excess middle frames
-        /// being dropped while retaining the latest `guard + fade` silent frames in `tailRing`.
-        case cutting
-    }
 
     let format: PCMFormat
     private let channelCount: Int
@@ -86,26 +67,14 @@ final class LookaheadSilenceTrimmer {
     private var analysisChannels: [[Float]]
     private var analysisReadOffset: Int = 0
     private var analysisStartFrame: Int64 = 0
-    private var hasStartFrame: Bool = false
 
-    /// Hysteresis classification state across consecutive `20 ms` windows.
-    private var isInSilence: Bool = false
-    private var silenceMode: SilenceMode = .none
-
-    /// Buffered silent samples while in `.accumulating` mode (`<= head + guard`).
-    private var pendingSilenceChannels: [[Float]]
-    private var pendingSilenceStartFrame: Int64 = 0
-
-    /// Saved crossfade tail from the end of kept head silence while in `.cutting` mode (`activeFadeFrames` long).
-    private var fadeOutTail: [[Float]]
-    private var fadeOutStartFrame: Int64 = 0
-    private var activeFadeFrames: Int = 0
-
-    /// Sliding buffer of the most recent `guardFrames + activeFadeFrames` silent samples while in `.cutting` mode.
-    private var tailRingChannels: [[Float]]
-    private var tailRingReadOffset: Int = 0
-    private var tailRingEndFrame: Int64 = 0
-    private var droppedSinceCutStart: Int64 = 0
+    /// The most recent silent frames stay in the analysis buffer. During a short
+    /// pause we retain all of them. Once the head is committed only the fade
+    /// and guard are needed, regardless of how long the pause lasts.
+    private var heldFrames = 0
+    private var fadeOut: [[Float]] = []
+    private var fadeStart: Int64 = 0
+    private var gains: [(out: Float, in: Float)] = []
 
     private static let compactionThreshold = 4096
 
@@ -117,9 +86,6 @@ final class LookaheadSilenceTrimmer {
         self.guardFrames = max(1, Int((Self.preSpeechGuardSeconds * self.sampleRate).rounded()))
         self.baseSpeed = (baseSpeed.isFinite && baseSpeed > 0) ? baseSpeed : 1.0
         self.analysisChannels = Array(repeating: [], count: self.channelCount)
-        self.pendingSilenceChannels = Array(repeating: [], count: self.channelCount)
-        self.fadeOutTail = Array(repeating: [], count: self.channelCount)
-        self.tailRingChannels = Array(repeating: [], count: self.channelCount)
     }
 
     /// Head silence frames kept at the start of every pause (`200 ms × baseSpeed`).
@@ -143,420 +109,149 @@ final class LookaheadSilenceTrimmer {
     func reset() {
         for ch in 0..<channelCount {
             analysisChannels[ch].removeAll(keepingCapacity: true)
-            pendingSilenceChannels[ch].removeAll(keepingCapacity: true)
-            fadeOutTail[ch].removeAll(keepingCapacity: true)
-            tailRingChannels[ch].removeAll(keepingCapacity: true)
         }
         analysisReadOffset = 0
         analysisStartFrame = 0
-        hasStartFrame = false
-        isInSilence = false
-        silenceMode = .none
-        pendingSilenceStartFrame = 0
-        fadeOutStartFrame = 0
-        activeFadeFrames = 0
-        tailRingReadOffset = 0
-        tailRingEndFrame = 0
-        droppedSinceCutStart = 0
+        heldFrames = 0
+        fadeOut = []
+        fadeStart = 0
     }
 
-    /// Feeds one decoded non-interleaved Float32 PCM chunk into the lookahead trimmer and returns any
-    /// emitted output blocks (empty while accumulating a lookahead pause or dropping excess silence).
+    /// Accept arbitrary chunk sizes and carry incomplete analysis windows into the next call.
     func process(_ chunk: PCMChunk) -> [TrimmedPCMBlock] {
-        guard chunk.format == format,
-              chunk.channels.count == channelCount,
-              chunk.frameCount > 0 else {
-            return []
-        }
-        let incomingFrames = chunk.frameCount
-        for ch in 0..<channelCount where chunk.channels[ch].count != incomingFrames {
-            return []
-        }
+        let frames = chunk.frameCount
+        guard chunk.format == format, chunk.channels.count == channelCount, frames > 0,
+              chunk.channels.allSatisfy({ $0.count == frames }) else { return [] }
 
-        if !hasStartFrame {
+        if chunk.mediaStartFrame != analysisStartFrame + Int64(availableAnalysisFrames) {
+            // A seek or discontinuity must never join audio across the gap.
+            reset()
             analysisStartFrame = chunk.mediaStartFrame
-            hasStartFrame = true
-        } else {
-            let expectedNext = analysisStartFrame + Int64(availableAnalysisFrames)
-            if chunk.mediaStartFrame != expectedNext {
-                // Unexpected timeline discontinuity: reset staging cleanly to the new source frame.
-                reset()
-                analysisStartFrame = chunk.mediaStartFrame
-                hasStartFrame = true
-            }
         }
-
         for ch in 0..<channelCount {
             analysisChannels[ch].append(contentsOf: chunk.channels[ch])
         }
 
-        var output: [TrimmedPCMBlock] = []
-        while availableAnalysisFrames >= windowFrames {
-            let startFrame = analysisStartFrame
-            let offset = analysisReadOffset
-            let dbfs = windowRmsDb(offset: offset, count: windowFrames)
-            classifyAndConsumeWindow(
-                offset: offset,
-                count: windowFrames,
-                mediaStartFrame: startFrame,
-                dbfs: dbfs,
-                into: &output
-            )
-            analysisReadOffset += windowFrames
-            analysisStartFrame += Int64(windowFrames)
-        }
-        compactAnalysisIfNeeded()
-        return output
+        return consumeWindows(atEnd: false)
     }
 
-    /// Flushes any remaining partial analysis window and buffered lookahead/tail frames at true EOF.
+    /// At true EOF classify the last partial window too. It may contain the first
+    /// speech after a long pause.
     func flush() -> [TrimmedPCMBlock] {
-        var output: [TrimmedPCMBlock] = []
-
-        // Classify any trailing partial (< 20 ms) window so zero trailing speech frames are lost.
-        let remaining = availableAnalysisFrames
-        if remaining > 0 {
-            let startFrame = analysisStartFrame
-            let offset = analysisReadOffset
-            let dbfs = windowRmsDb(offset: offset, count: remaining)
-            classifyAndConsumeWindow(
-                offset: offset,
-                count: remaining,
-                mediaStartFrame: startFrame,
-                dbfs: dbfs,
-                into: &output
-            )
-            analysisReadOffset += remaining
-            analysisStartFrame += Int64(remaining)
-        }
-
-        // Finalize any buffered silence at EOF.
-        switch silenceMode {
-        case .none:
-            break
-        case .accumulating:
-            let pendingCount = pendingSilenceChannels[0].count
-            if pendingCount > 0 {
-                appendOrCoalesce(
-                    channels: pendingSilenceChannels,
-                    mediaStartFrame: pendingSilenceStartFrame,
-                    trimmedFrames: 0,
-                    cutCount: 0,
-                    into: &output
-                )
-            }
-        case .cutting:
-            // Trailing silence exceeded head + guard and no speech followed: emit the saved head fade-out
-            // smoothly ramped to zero so EOF ends cleanly after `headFrames` of trailing silence, and account
-            // for all remaining dropped trailing frames.
-            let fade = activeFadeFrames
-            let tailDropped = droppedSinceCutStart + Int64(guardFrames)
-            if fade > 0 {
-                var faded = Array(repeating: [Float](repeating: 0, count: fade), count: channelCount)
-                for i in 0..<fade {
-                    let t = (Double(i) + 0.5) / Double(fade)
-                    let gain = Float(0.5 * (1.0 + cos(Double.pi * t)))
-                    for ch in 0..<channelCount {
-                        faded[ch][i] = fadeOutTail[ch][i] * gain
-                    }
-                }
-                appendOrCoalesce(
-                    channels: faded,
-                    mediaStartFrame: fadeOutStartFrame,
-                    trimmedFrames: tailDropped,
-                    cutCount: 1,
-                    into: &output
-                )
-            } else if tailDropped > 0 {
-                output.append(
-                    TrimmedPCMBlock(
-                        channels: Array(repeating: [], count: channelCount),
-                        format: format,
-                        mediaStartFrame: fadeOutStartFrame,
-                        sourceFramesConsumed: tailDropped,
-                        trimmedFrames: tailDropped,
-                        cutCount: 1
-                    )
-                )
-            }
-        }
-
+        let output = consumeWindows(atEnd: true)
         reset()
         return output
     }
 
-    // MARK: - Window classification & silence state machine
+    private var availableAnalysisFrames: Int { analysisChannels[0].count - analysisReadOffset }
 
-    private var availableAnalysisFrames: Int {
-        analysisChannels[0].count - analysisReadOffset
-    }
-
-    private var availableTailRingFrames: Int {
-        tailRingChannels[0].count - tailRingReadOffset
-    }
-
-    private func classifyAndConsumeWindow(
-        offset: Int,
-        count: Int,
-        mediaStartFrame: Int64,
-        dbfs: Double,
-        into output: inout [TrimmedPCMBlock]
-    ) {
-        if dbfs.isNaN || dbfs > Self.speechThresholdDb {
-            isInSilence = false
-        } else if dbfs < Self.silenceThresholdDb {
-            isInSilence = true
+    private func consumeWindows(atEnd: Bool) -> [TrimmedPCMBlock] {
+        var output: [TrimmedPCMBlock] = []
+        var speechStart = analysisReadOffset
+        // Emit adjacent speech windows in one copy.
+        func emitSpeech() {
+            guard speechStart < analysisReadOffset else { return }
+            let start = analysisStartFrame - Int64(analysisReadOffset - speechStart)
+            emit(analysisChannels, range: speechStart..<analysisReadOffset, at: start, into: &output)
         }
 
-        if isInSilence {
-            handleSilentWindow(offset: offset, count: count, mediaStartFrame: mediaStartFrame, into: &output)
-        } else {
-            handleSpeechWindow(offset: offset, count: count, mediaStartFrame: mediaStartFrame, into: &output)
+        while availableAnalysisFrames >= (atEnd ? 1 : windowFrames) {
+            let count = min(availableAnalysisFrames, windowFrames)
+            let range = analysisReadOffset..<(analysisReadOffset + count)
+            let db = SmartSpeedController.rmsDb(channels: analysisChannels, offset: analysisReadOffset, count: count)
+            // Stay in the previous state between the thresholds. NaN always passes through.
+            if db < Self.silenceThresholdDb || (heldFrames > 0 && db <= Self.speechThresholdDb) {
+                emitSpeech()
+                bufferSilence(range, into: &output)
+                speechStart = range.upperBound
+            } else if heldFrames > 0 {
+                finishPause(atEnd: false, into: &output)
+            }
+            analysisReadOffset = range.upperBound
+            analysisStartFrame += Int64(count)
         }
+        emitSpeech()
+        if atEnd && heldFrames > 0 { finishPause(atEnd: true, into: &output) }
+        // Keep both the tail of the pause and the next incomplete analysis window.
+        let discard = analysisReadOffset - heldFrames
+        if discard >= Self.compactionThreshold || discard == analysisChannels[0].count {
+            for ch in analysisChannels.indices { analysisChannels[ch].removeFirst(discard) }
+            analysisReadOffset -= discard
+        }
+        return output
     }
 
-    private func handleSilentWindow(
-        offset: Int,
-        count: Int,
-        mediaStartFrame: Int64,
-        into output: inout [TrimmedPCMBlock]
-    ) {
-        switch silenceMode {
-        case .none:
-            silenceMode = .accumulating
-            pendingSilenceStartFrame = mediaStartFrame
-            for ch in 0..<channelCount {
-                pendingSilenceChannels[ch].removeAll(keepingCapacity: true)
-                pendingSilenceChannels[ch].append(contentsOf: analysisChannels[ch][offset..<(offset + count)])
-            }
-            maybeTransitionToCutting(into: &output)
-
-        case .accumulating:
-            for ch in 0..<channelCount {
-                pendingSilenceChannels[ch].append(contentsOf: analysisChannels[ch][offset..<(offset + count)])
-            }
-            maybeTransitionToCutting(into: &output)
-
-        case .cutting:
-            let keepCount = guardFrames + activeFadeFrames
-            for ch in 0..<channelCount {
-                tailRingChannels[ch].append(contentsOf: analysisChannels[ch][offset..<(offset + count)])
-            }
-            let excess = availableTailRingFrames - keepCount
-            if excess > 0 {
-                tailRingReadOffset += excess
-                droppedSinceCutStart += Int64(excess)
-            }
-            tailRingEndFrame = mediaStartFrame + Int64(count)
-            compactTailRingIfNeeded()
-        }
-    }
-
-    private func maybeTransitionToCutting(into output: inout [TrimmedPCMBlock]) {
+    private func bufferSilence(_ range: Range<Int>, into output: inout [TrimmedPCMBlock]) {
+        // After a cut, advancing the read offset slides the held window forward
+        // without copying discarded frames into a second buffer.
+        guard fadeOut.isEmpty else { return }
+        heldFrames += range.count
         let head = headFrames
-        let keepTotal = head + guardFrames
-        let pendingCount = pendingSilenceChannels[0].count
-        guard pendingCount > keepTotal else { return }
+        guard heldFrames > head + guardFrames else { return }
 
+        // Freeze the head length at the moment the cut starts. The listener can
+        // change speed while we are waiting for speech to resume.
+        let first = range.upperBound - heldFrames
+        let start = analysisStartFrame - Int64(range.lowerBound - first)
         let fade = fadeFrames
-        let headBodyCount = max(0, head - fade)
-        let tailKeepCount = guardFrames + fade
-
-        // 1. Emit the untouched head body `[0 ..< headBodyCount)`.
-        if headBodyCount > 0 {
-            var body = Array(repeating: [Float](), count: channelCount)
-            for ch in 0..<channelCount {
-                body[ch] = Array(pendingSilenceChannels[ch][0..<headBodyCount])
-            }
-            appendOrCoalesce(
-                channels: body,
-                mediaStartFrame: pendingSilenceStartFrame,
-                trimmedFrames: 0,
-                cutCount: 0,
-                into: &output
-            )
-        }
-
-        // 2. Save the fade-out tail `[headBodyCount ..< head)` (`fade` frames) for blending across the splice.
-        activeFadeFrames = head - headBodyCount
-        fadeOutStartFrame = pendingSilenceStartFrame + Int64(headBodyCount)
-        for ch in 0..<channelCount {
-            fadeOutTail[ch] = Array(pendingSilenceChannels[ch][headBodyCount..<head])
-        }
-
-        // 3. Seed the sliding tail ring with the last `guard + fade` frames of pending silence.
-        let tailStart = pendingCount - tailKeepCount
-        tailRingReadOffset = 0
-        for ch in 0..<channelCount {
-            tailRingChannels[ch] = Array(pendingSilenceChannels[ch][tailStart..<pendingCount])
-            pendingSilenceChannels[ch].removeAll(keepingCapacity: true)
-        }
-        tailRingEndFrame = pendingSilenceStartFrame + Int64(pendingCount)
-        droppedSinceCutStart = Int64(pendingCount - keepTotal)
-        silenceMode = .cutting
+        let body = head - fade
+        emit(analysisChannels, range: first..<(first + body), at: start, into: &output)
+        fadeOut = analysisChannels.map { Array($0[(first + body)..<(first + head)]) }
+        fadeStart = start + Int64(body)
+        heldFrames = guardFrames + fade
     }
 
-    private func handleSpeechWindow(
-        offset: Int,
-        count: Int,
-        mediaStartFrame: Int64,
-        into output: inout [TrimmedPCMBlock]
+    private func finishPause(atEnd: Bool, into output: inout [TrimmedPCMBlock]) {
+        let first = analysisReadOffset - heldFrames
+        let start = analysisStartFrame - Int64(heldFrames)
+        if fadeOut.isEmpty {
+            // A short pause passes through bit for bit.
+            emit(analysisChannels, range: first..<analysisReadOffset, at: start, into: &output)
+        } else {
+            // The distance between the two fade starts is exactly the discarded
+            // middle, independent of how often the sliding buffer was compacted.
+            let fade = fadeOut[0].count
+            let dropped = start - fadeStart
+            if gains.count != fade {
+                gains = (0..<fade).map { i in
+                    let cosine = cos(Double.pi * ((Double(i) + 0.5) / Double(fade)))
+                    return (Float(0.5 * (1.0 + cosine)), Float(0.5 * (1.0 - cosine)))
+                }
+            }
+            // Mix one channel at a time so the output array stays uniquely owned.
+            let weights = gains
+            func blend(_ tail: inout [Float], with samples: [Float]) {
+                for i in tail.indices {
+                    let a = tail[i] * weights[i].out
+                    tail[i] = atEnd ? a : a + samples[first + i] * weights[i].in
+                }
+                if !atEnd { tail.append(contentsOf: samples[(first + fade)..<analysisReadOffset]) }
+            }
+            for ch in 0..<channelCount { blend(&fadeOut[ch], with: analysisChannels[ch]) }
+
+            // With no speech after this pause, fade to zero and drop the guard too.
+            let trimmed = atEnd ? dropped + Int64(guardFrames) : dropped
+            emit(fadeOut, at: atEnd ? fadeStart : start, trimmed: trimmed, into: &output)
+            fadeOut = []
+        }
+        heldFrames = 0
+    }
+
+    /// Append contiguous samples directly to the output buffer. A cut always
+    /// starts a separate block so the render-to-media timeline stays exact.
+    private func emit(
+        _ channels: [[Float]], range: Range<Int>? = nil, at start: Int64,
+        trimmed: Int64 = 0, into output: inout [TrimmedPCMBlock]
     ) {
-        switch silenceMode {
-        case .none:
-            break
-
-        case .accumulating:
-            // Brief natural pause (<= head + guard): emit completely untouched.
-            if pendingSilenceChannels[0].count > 0 {
-                appendOrCoalesce(
-                    channels: pendingSilenceChannels,
-                    mediaStartFrame: pendingSilenceStartFrame,
-                    trimmedFrames: 0,
-                    cutCount: 0,
-                    into: &output
-                )
-                for ch in 0..<channelCount {
-                    pendingSilenceChannels[ch].removeAll(keepingCapacity: true)
-                }
-            }
-            silenceMode = .none
-
-        case .cutting:
-            // Speech resumed after a sustained silence: cosine-crossfade `fadeOutTail` into the `activeFadeFrames`
-            // preceding the `guardFrames` pre-speech guard, then emit `crossfade + guard` as a fresh post-cut block.
-            let fade = activeFadeFrames
-            let tailCount = availableTailRingFrames
-            let spliceLength = tailCount // == fade + guardFrames
-            var spliced = Array(repeating: [Float](repeating: 0, count: spliceLength), count: channelCount)
-            let ringBase = tailRingReadOffset
-
-            for i in 0..<min(fade, spliceLength) {
-                let t = (Double(i) + 0.5) / Double(fade)
-                let fadeIn = Float(0.5 * (1.0 - cos(Double.pi * t)))
-                let fadeOut = Float(0.5 * (1.0 + cos(Double.pi * t)))
-                for ch in 0..<channelCount {
-                    let a = fadeOutTail[ch][i]
-                    let b = tailRingChannels[ch][ringBase + i]
-                    spliced[ch][i] = a * fadeOut + b * fadeIn
-                }
-            }
-            if spliceLength > fade {
-                for ch in 0..<channelCount {
-                    for i in fade..<spliceLength {
-                        spliced[ch][i] = tailRingChannels[ch][ringBase + i]
-                    }
-                }
-            }
-
-            let spliceStartFrame = tailRingEndFrame - Int64(spliceLength)
-            let dropped = droppedSinceCutStart
-            // Post-cut block starts a fresh timeline segment (do not coalesce across the cut boundary!).
-            output.append(
-                TrimmedPCMBlock(
-                    channels: spliced,
-                    format: format,
-                    mediaStartFrame: spliceStartFrame,
-                    sourceFramesConsumed: Int64(spliceLength) + dropped,
-                    trimmedFrames: dropped,
-                    cutCount: 1
-                )
-            )
-
+        let frames = range ?? channels[0].indices
+        guard !frames.isEmpty else { return }
+        if trimmed == 0, let last = output.indices.last, output[last].mediaEndFrame == start {
             for ch in 0..<channelCount {
-                fadeOutTail[ch].removeAll(keepingCapacity: true)
-                tailRingChannels[ch].removeAll(keepingCapacity: true)
+                output[last].channels[ch].append(contentsOf: channels[ch][frames])
             }
-            tailRingReadOffset = 0
-            activeFadeFrames = 0
-            droppedSinceCutStart = 0
-            silenceMode = .none
-        }
-
-        // Emit the speech window untouched (coalesced onto the previous contiguous block when possible).
-        var speech = Array(repeating: [Float](), count: channelCount)
-        for ch in 0..<channelCount {
-            speech[ch] = Array(analysisChannels[ch][offset..<(offset + count)])
-        }
-        appendOrCoalesce(
-            channels: speech,
-            mediaStartFrame: mediaStartFrame,
-            trimmedFrames: 0,
-            cutCount: 0,
-            into: &output
-        )
-    }
-
-    /// Appends `channels` onto the last emitted block if it is immediately contiguous on the source timeline
-    /// and this emission introduces no new cut; otherwise starts a new `TrimmedPCMBlock`.
-    private func appendOrCoalesce(
-        channels: [[Float]],
-        mediaStartFrame: Int64,
-        trimmedFrames: Int64,
-        cutCount: Int,
-        into output: inout [TrimmedPCMBlock]
-    ) {
-        let frames = channels.first?.count ?? 0
-        guard frames > 0 else { return }
-
-        if trimmedFrames == 0, cutCount == 0,
-           let lastIndex = output.indices.last,
-           output[lastIndex].mediaEndFrame == mediaStartFrame {
-            var updated = output[lastIndex]
-            for ch in 0..<channelCount {
-                updated.channels[ch].append(contentsOf: channels[ch])
-            }
-            output[lastIndex] = TrimmedPCMBlock(
-                channels: updated.channels,
-                format: format,
-                mediaStartFrame: updated.mediaStartFrame,
-                sourceFramesConsumed: updated.sourceFramesConsumed + Int64(frames),
-                trimmedFrames: updated.trimmedFrames,
-                cutCount: updated.cutCount
-            )
-            return
-        }
-
-        output.append(
-            TrimmedPCMBlock(
-                channels: channels,
-                format: format,
-                mediaStartFrame: mediaStartFrame,
-                sourceFramesConsumed: Int64(frames) + trimmedFrames,
-                trimmedFrames: trimmedFrames,
-                cutCount: cutCount
-            )
-        )
-    }
-
-    // MARK: - vDSP RMS & buffer compaction
-
-    private func windowRmsDb(offset: Int, count: Int) -> Double {
-        SmartSpeedController.rmsDb(channels: analysisChannels, offset: offset, count: count)
-    }
-
-    private func compactAnalysisIfNeeded() {
-        let count = analysisChannels[0].count
-        if analysisReadOffset == count {
-            for ch in 0..<channelCount {
-                analysisChannels[ch].removeAll(keepingCapacity: true)
-            }
-            analysisReadOffset = 0
-        } else if analysisReadOffset >= Self.compactionThreshold {
-            for ch in 0..<channelCount {
-                analysisChannels[ch].removeFirst(analysisReadOffset)
-            }
-            analysisReadOffset = 0
-        }
-    }
-
-    private func compactTailRingIfNeeded() {
-        let count = tailRingChannels[0].count
-        if tailRingReadOffset >= Self.compactionThreshold || tailRingReadOffset == count {
-            for ch in 0..<channelCount {
-                tailRingChannels[ch].removeFirst(tailRingReadOffset)
-            }
-            tailRingReadOffset = 0
+        } else {
+            let samples = frames == channels[0].indices ? channels : channels.map { Array($0[frames]) }
+            output.append(TrimmedPCMBlock(channels: samples, format: format, mediaStartFrame: start, trimmedFrames: trimmed))
         }
     }
 }

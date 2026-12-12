@@ -3,7 +3,8 @@ import { withUrlsRedactedFromErrors } from './feedUrl'
 import { fetchFeed } from './fetchFeed'
 import { wordMatcher } from './matchWords'
 import type { ParsedEpisode } from './parseFeed'
-import { episodeId, newestFirst } from './storeEpisodes'
+import { newestFirst } from '../data/latestEpisodes'
+import { episodeId } from './storeEpisodes'
 
 export interface SearchEpisodesEvent {
   arguments: { podcastId: string; term: string }
@@ -53,7 +54,7 @@ export function createSearchEpisodesHandler({ store }: { store: FeedStore }) {
       const fetched = podcast && (await fetchFeed(podcast.feedUrl))
       if (!fetched?.ok) return { outcome: 'feedUnavailable', episodes: [], more: false }
 
-      const found = newestFirst(fetched.feed.episodes).filter((episode) => matches(searchedText(episode)))
+      const found = newestFirst(fetched.feed.episodes.filter((episode) => matches(searchedText(episode))))
       return {
         outcome: 'found',
         episodes: found.slice(0, EPISODE_SEARCH_LIMIT).map(({ guid, title, publishedAt, durationSeconds, enclosureUrl }) => ({

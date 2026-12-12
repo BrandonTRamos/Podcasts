@@ -7,37 +7,37 @@
   font-family: system-ui, -apple-system, sans-serif;
   color-scheme: light dark;
   line-height: 1.4;
-  --bg: #ffffff;
-  --ink: #14263d;
-  --muted: #56636f;
-  --line: #e3e9ee;
-  --fill: #eef2f5;
-  --accent: #1f3a5f;
-  --on-accent: #f4e9cd;
-  --track: #c5cfd8;
+  --bg: light-dark(#ffffff, #0f1826);
+  --ink: light-dark(#14263d, #eef2f5);
+  --muted: light-dark(#56636f, #a9b6c2);
+  --line: light-dark(#e3e9ee, #24364c);
+  --fill: light-dark(#eef2f5, #1a2a3f);
+  --accent: light-dark(#1f3a5f, #f4e9cd);
+  --on-accent: light-dark(#f4e9cd, #1f3a5f);
+  --track: light-dark(#c5cfd8, #56636f);
   /* A favorite's star. */
-  --star: #d4900f;
+  --star: light-dark(#d4900f, #f2c14e);
   /* How strongly the page's grain shows. */
   --grain: 0.09;
   --shadow: 0 8px 28px rgb(20 38 61 / 0.18);
   --cover-shadow: 0 8px 20px rgb(20 38 61 / 0.15);
   --play-shadow: 0 6px 16px rgb(31 58 95 / 0.26);
-  --switch-checked-thumb: #ffffff;
+  --switch-checked-thumb: light-dark(#ffffff, #14263d);
   /*
    * A tray: a plain panel over the page's grain, holding a screen's title or one of its sections.
    * A card: a row of a list, raised a little on its tray. Each has its own fill and rule for what is on it.
    */
-  --tray: #eaeff3;
-  --tray-fill: rgb(20 38 61 / 0.08);
-  --tray-line: rgb(20 38 61 / 0.1);
-  --card: #ffffff;
+  --tray: light-dark(#eaeff3, #152136);
+  --tray-fill: light-dark(rgb(20 38 61 / 0.08), rgb(255 255 255 / 0.07));
+  --tray-line: light-dark(rgb(20 38 61 / 0.1), rgb(255 255 255 / 0.09));
+  --card: light-dark(#ffffff, #1d2d45);
   --card-shadow: 0 0 0 1px rgb(20 38 61 / 0.05), 0 1px 2px rgb(20 38 61 / 0.07);
-  --card-fill: #eef2f5;
-  --card-line: #e3e9ee;
+  --card-fill: light-dark(#eef2f5, rgb(255 255 255 / 0.08));
+  --card-line: light-dark(#e3e9ee, rgb(255 255 255 / 0.1));
   /* The floating tab bar: frosted, so the screen shows through as it scrolls underneath. */
-  --tabbar-bg: rgb(255 255 255 / 0.78);
-  --tabbar-border: rgb(20 38 61 / 0.1);
-  --tab-pill: rgb(20 38 61 / 0.07);
+  --tabbar-bg: light-dark(rgb(255 255 255 / 0.78), rgb(26 42 63 / 0.78));
+  --tabbar-border: light-dark(rgb(20 38 61 / 0.1), rgb(255 255 255 / 0.08));
+  --tab-pill: light-dark(rgb(20 38 61 / 0.07), rgb(255 255 255 / 0.09));
   --tabbar-h: 3.875rem;
   --pill-h: 2.5rem;
   --pill-top: calc(env(safe-area-inset-top) + 0.625rem);
@@ -57,61 +57,23 @@
   color-scheme: light;
 }
 
-/* Dark: chosen in settings, or followed from the device when no theme is chosen. Keep the two lists alike. */
+/* Shadow dimensions and grain opacity also vary by theme. */
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --bg: #0f1826;
-  --ink: #eef2f5;
-  --muted: #a9b6c2;
-  --line: #24364c;
-  --fill: #1a2a3f;
-  --accent: #f4e9cd;
-  --on-accent: #1f3a5f;
-  --track: #56636f;
-  --star: #f2c14e;
   --grain: 0.085;
   --shadow: 0 8px 28px rgb(0 0 0 / 0.5);
   --cover-shadow: 0 8px 22px rgb(0 0 0 / 0.45);
   --play-shadow: 0 6px 18px rgb(0 0 0 / 0.42);
-  --switch-checked-thumb: #14263d;
-  --tray: #152136;
-  --tray-fill: rgb(255 255 255 / 0.07);
-  --tray-line: rgb(255 255 255 / 0.09);
-  --card: #1d2d45;
   --card-shadow: 0 0 0 1px rgb(255 255 255 / 0.06), 0 1px 2px rgb(0 0 0 / 0.25);
-  --card-fill: rgb(255 255 255 / 0.08);
-  --card-line: rgb(255 255 255 / 0.1);
-  --tabbar-bg: rgb(26 42 63 / 0.78);
-  --tabbar-border: rgb(255 255 255 / 0.08);
-  --tab-pill: rgb(255 255 255 / 0.09);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
-    --bg: #0f1826;
-    --ink: #eef2f5;
-    --muted: #a9b6c2;
-    --line: #24364c;
-    --fill: #1a2a3f;
-    --accent: #f4e9cd;
-    --on-accent: #1f3a5f;
-    --track: #56636f;
-    --star: #f2c14e;
     --grain: 0.085;
     --shadow: 0 8px 28px rgb(0 0 0 / 0.5);
     --cover-shadow: 0 8px 22px rgb(0 0 0 / 0.45);
     --play-shadow: 0 6px 18px rgb(0 0 0 / 0.42);
-    --switch-checked-thumb: #14263d;
-    --tray: #152136;
-    --tray-fill: rgb(255 255 255 / 0.07);
-    --tray-line: rgb(255 255 255 / 0.09);
-    --card: #1d2d45;
     --card-shadow: 0 0 0 1px rgb(255 255 255 / 0.06), 0 1px 2px rgb(0 0 0 / 0.25);
-    --card-fill: rgb(255 255 255 / 0.08);
-    --card-line: rgb(255 255 255 / 0.1);
-    --tabbar-bg: rgb(26 42 63 / 0.78);
-    --tabbar-border: rgb(255 255 255 / 0.08);
-    --tab-pill: rgb(255 255 255 / 0.09);
   }
 }
 
@@ -200,7 +162,8 @@ button:not(.plain):not(:disabled):active {
   transform: scale(0.96);
 }
 
-button:disabled {
+button:disabled,
+.seek-bar:disabled {
   opacity: 0.45;
   cursor: default;
 }
@@ -241,24 +204,24 @@ button.plain {
   white-space: normal;
 }
 
-input[type='text'],
-input[type='url'],
-input[type='search'],
-input[type='email'],
-input[type='password'] {
-  box-sizing: border-box;
-  width: 100%;
+input:is([type='text'], [type='url'], [type='search'], [type='email'], [type='password']),
+.category-picker select {
   min-width: 0;
-  height: 2.75rem;
-  padding: 0 0.75rem;
   border: 0;
   border-radius: 0.625rem;
   background: var(--fill);
   color: var(--ink);
-  /* At least 16px, below which iOS zooms the page in when a field is focused. */
+  /* At least 16px to prevent iOS from zooming on focus. */
   font: inherit;
   font-size: 1rem;
   font-weight: 400;
+}
+
+input:is([type='text'], [type='url'], [type='search'], [type='email'], [type='password']) {
+  box-sizing: border-box;
+  width: 100%;
+  height: 2.75rem;
+  padding: 0 0.75rem;
 }
 
 input:focus-visible {
@@ -438,21 +401,26 @@ button.back > span {
   background: var(--fill);
 }
 
-.segmented-pill {
+.segmented-pill,
+.tab-bar-pill {
   position: absolute;
   left: 0;
-  top: 0.25rem;
-  bottom: 0.25rem;
   width: var(--pill-w, 0);
   border-radius: 999px;
-  background: var(--bg);
-  box-shadow: 0 1px 4px rgb(0 0 0 / 0.15);
-  transform: translate3d(var(--pill-x, 0), 0, 0);
   opacity: 0;
   pointer-events: none;
 }
 
-.segmented[data-pill='ready'] .segmented-pill {
+.segmented-pill {
+  top: 0.25rem;
+  bottom: 0.25rem;
+  background: var(--bg);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.15);
+  transform: translate3d(var(--pill-x, 0), 0, 0);
+}
+
+.segmented[data-pill='ready'] .segmented-pill,
+.tab-bar[data-pill='ready'] .tab-bar-pill {
   opacity: 1;
 }
 
@@ -536,7 +504,9 @@ button.back > span {
 .episodes,
 .queued,
 .downloads-list,
-.search-results {
+.search-results,
+.show-notes-links ul,
+.transcript-cues {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -597,13 +567,23 @@ button.back > span {
 .episode-row,
 .queued li,
 .downloads-list li,
-.search-results li {
-  box-sizing: border-box;
+.search-results li,
+.show-notes-card,
+.now-playing-card,
+.speed-controls {
   border-radius: 1rem;
   background: var(--card);
   box-shadow: var(--card-shadow);
   --fill: var(--card-fill);
   --line: var(--card-line);
+}
+
+.podcasts button,
+.episode-row,
+.queued li,
+.downloads-list li,
+.search-results li {
+  box-sizing: border-box;
 }
 
 .episodes > li + li,
@@ -613,15 +593,19 @@ button.back > span {
   margin-top: 0.5rem;
 }
 
-.podcasts button {
+.podcasts button,
+.search-results li {
   display: grid;
-  grid-template-columns: auto 1fr;
   grid-template-rows: auto auto;
   column-gap: 0.75rem;
-  align-content: center;
   align-items: center;
-  width: 100%;
   padding: 0.625rem 0.75rem;
+}
+
+.podcasts button {
+  grid-template-columns: auto 1fr;
+  align-content: center;
+  width: 100%;
 }
 
 /*
@@ -697,7 +681,8 @@ button.category-toggle {
   font-weight: 400;
 }
 
-.category-heading .more-actions .icon-button {
+.category-heading .more-actions .icon-button,
+.episode-row .more-actions .icon-button {
   margin-right: -0.75rem;
   color: var(--muted);
 }
@@ -877,17 +862,21 @@ button.category-toggle {
 }
 
 /* A long title (a private feed's, say, with an email in it) wraps anywhere and stops at three lines. */
-.podcast header h1 {
+.podcast header h1,
+.show-description-body.clamped {
   display: -webkit-box;
-  margin: 0.125rem 0 0.125rem;
   overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
+.podcast header h1 {
+  margin: 0.125rem 0 0.125rem;
   font-size: 1.1875rem;
   line-height: 1.25;
   letter-spacing: -0.01em;
   overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
 }
 
 .podcast header .podcast-author {
@@ -919,24 +908,8 @@ button.category-toggle {
   overflow-wrap: anywhere;
 }
 
-.show-description-body.clamped {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
-}
-
 .show-description-body p {
   margin-block: 0.5rem;
-}
-
-.show-description-body > :first-child {
-  margin-top: 0;
-}
-
-.show-description-body > :last-child {
-  margin-bottom: 0;
 }
 
 button.show-description-toggle {
@@ -968,7 +941,9 @@ button.show-description-toggle {
   margin: 0;
 }
 
-.podcast-actions .unsubscribe > button {
+.podcast-actions .unsubscribe > button,
+.preview-subscribe button.primary,
+.search-results button.primary {
   min-height: 2.25rem;
   padding: 0 0.875rem;
   font-size: 0.875rem;
@@ -1003,12 +978,6 @@ button.show-description-toggle {
   gap: 0.25rem;
 }
 
-.preview-subscribe button.primary {
-  min-height: 2.25rem;
-  padding: 0 0.875rem;
-  font-size: 0.875rem;
-}
-
 .preview-subscribe p[role='alert'] {
   max-width: 12rem;
   margin: 0.25rem 0 0;
@@ -1026,7 +995,8 @@ button.show-description-toggle {
   gap: 0.5rem;
 }
 
-.category-picker {
+.category-picker,
+.unsubscribe {
   margin-top: 0.625rem;
 }
 
@@ -1039,29 +1009,12 @@ button.show-description-toggle {
 
 .category-picker select {
   flex: 1 1 auto;
-  min-width: 0;
   max-width: 100%;
   height: 2.25rem;
   padding: 0 0.625rem;
-  border: 0;
-  border-radius: 0.625rem;
-  background: var(--fill);
-  color: var(--ink);
-  /* At least 16px, below which iOS zooms the page in when a field is focused. */
-  font: inherit;
-  font-size: 1rem;
-  font-weight: 400;
 }
 
-.category-picker p {
-  margin: 0.5rem 0 0;
-  font-size: 0.875rem;
-}
-
-.unsubscribe {
-  margin-top: 0.625rem;
-}
-
+.category-picker p,
 .unsubscribe p {
   margin: 0.5rem 0 0;
   font-size: 0.875rem;
@@ -1161,31 +1114,45 @@ button.show-description-toggle {
  * Over the latest episodes: quick filters, one on at a time, filled in as the
  * notes' pills are. On a narrow screen the row scrolls rather than wraps.
  */
-.quick-filters {
+.quick-filters,
+.genres {
   display: flex;
-  gap: 0.25rem;
-  margin: 0 -0.625rem 0.625rem;
-  padding: 0 0.625rem;
   overflow-x: auto;
   scrollbar-width: none;
 }
 
-.quick-filters::-webkit-scrollbar {
+.quick-filters {
+  gap: 0.25rem;
+  margin: 0 -0.625rem 0.625rem;
+  padding: 0 0.625rem;
+}
+
+.quick-filters::-webkit-scrollbar,
+.genres::-webkit-scrollbar {
   display: none;
 }
 
 /* Drawn small, so all four fit across a phone; they share out any room left over. */
+.quick-filters button,
+.genres button,
+.show-notes-sections button {
+  color: var(--ink);
+  transition: background-color 200ms ease, color 200ms ease;
+}
+
 .quick-filters button {
   flex: 1 0 auto;
   gap: 0.25rem;
   min-height: 2rem;
   padding: 0 0.5rem;
-  color: var(--ink);
   font-size: 0.8125rem;
-  transition: background-color 200ms ease, color 200ms ease;
 }
 
-.quick-filters button[aria-pressed='true'] {
+.quick-filters button[aria-pressed='true'],
+button.add-pill.added,
+.genres button[aria-pressed='true'],
+.show-notes-sections button[aria-pressed='true'],
+.skip-choices button[aria-pressed='true'] {
   background: var(--accent);
   color: var(--on-accent);
 }
@@ -1214,7 +1181,8 @@ button.show-description-toggle {
   min-width: 0;
 }
 
-.episode-search input {
+.episode-search input,
+input.transcript-search {
   height: 2.5rem;
 }
 
@@ -1312,12 +1280,6 @@ input.switch:checked::after {
   margin-right: -0.25rem;
 }
 
-/* Added: filled, where Add is an outline. */
-button.add-pill.added {
-  background: var(--accent);
-  color: var(--on-accent);
-}
-
 .episode-row h2,
 .queued h2,
 .downloads-list h3 {
@@ -1337,14 +1299,18 @@ button.add-pill.added {
   font-size: 0.8125rem;
 }
 
-.episode-line {
+.episode-line,
+.episode-download {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.25rem 0.375rem;
   margin-top: 0.5rem;
   color: var(--muted);
   font-size: 0.875rem;
+}
+
+.episode-line {
+  gap: 0.25rem 0.375rem;
 }
 
 /* A dot between each of the line's facts. */
@@ -1353,18 +1319,7 @@ button.add-pill.added {
   margin-right: 0.375rem;
 }
 
-button.play-circle {
-  width: 2rem;
-  height: 2rem;
-  min-height: 0;
-  margin-right: 0.25rem;
-  padding: 0;
-  border-radius: 50%;
-  background: none;
-  box-shadow: inset 0 0 0 1.5px var(--accent);
-}
-
-/* An episode's show notes: a small "i", the size of the play button it often sits beside. */
+button.play-circle,
 button.show-notes-button {
   width: 2rem;
   height: 2rem;
@@ -1372,6 +1327,11 @@ button.show-notes-button {
   padding: 0;
   border-radius: 50%;
   background: none;
+}
+
+button.play-circle {
+  margin-right: 0.25rem;
+  box-shadow: inset 0 0 0 1.5px var(--accent);
 }
 
 /* Beside the play button: drawn smaller than its tap area, so pulled in to sit as close as the line's other facts. */
@@ -1426,11 +1386,6 @@ button.show-notes-button {
   position: relative;
 }
 
-.episode-row .more-actions .icon-button {
-  margin-right: -0.75rem;
-  color: var(--muted);
-}
-
 .more-actions-panel {
   position: absolute;
   z-index: 5;
@@ -1474,13 +1429,7 @@ button.show-notes-button {
 }
 
 .episode-download {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   gap: 0.5rem;
-  margin-top: 0.5rem;
-  color: var(--muted);
-  font-size: 0.875rem;
 }
 
 .episode-download p {
@@ -1554,38 +1503,19 @@ button.show-notes-button {
 
 /* The charts to browse: one row that scrolls sideways out to its tray's edges, the chart showing filled in. */
 .genres {
-  display: flex;
   gap: 0.5rem;
   margin: 0 -0.625rem;
   padding: 0.125rem 0.625rem;
-  overflow-x: auto;
-  scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
-}
-
-.genres::-webkit-scrollbar {
-  display: none;
 }
 
 .genres button {
   flex: none;
-  color: var(--ink);
-  transition: background-color 200ms ease, color 200ms ease;
-}
-
-.genres button[aria-pressed='true'] {
-  background: var(--accent);
-  color: var(--on-accent);
 }
 
 .search-results li {
   position: relative;
-  display: grid;
   grid-template-columns: auto 1fr auto;
-  grid-template-rows: auto auto;
-  column-gap: 0.75rem;
-  align-items: center;
-  padding: 0.625rem 0.75rem;
   cursor: pointer;
 }
 
@@ -1602,12 +1532,6 @@ button.search-result-open::after {
   content: '';
   position: absolute;
   inset: 0;
-}
-
-.search-results button.primary {
-  min-height: 2.25rem;
-  padding: 0 0.875rem;
-  font-size: 0.875rem;
 }
 
 .search-result-action {
@@ -1659,28 +1583,14 @@ button.search-result-open::after {
   margin-bottom: 0.625rem;
 }
 
-.show-notes-sections button {
-  color: var(--ink);
-  transition: background-color 200ms ease, color 200ms ease;
-}
-
-.show-notes-sections button[aria-pressed='true'] {
-  background: var(--accent);
-  color: var(--on-accent);
-}
-
 /* The notes' card: raised on its tray, as a list's rows are. */
 .show-notes-card {
   overflow: hidden;
   padding: 1rem 1.125rem;
-  border-radius: 1rem;
-  background: var(--card);
-  box-shadow: var(--card-shadow);
-  --fill: var(--card-fill);
-  --line: var(--card-line);
 }
 
-.show-notes {
+.show-notes,
+.transcript {
   font-size: 0.9375rem;
   line-height: 1.55;
   overflow-wrap: anywhere;
@@ -1691,21 +1601,17 @@ button.search-result-open::after {
 }
 
 /* The card's own padding is the room above the first line and under the last. */
+.show-description-body > :first-child,
 .show-notes > :first-child {
   margin-top: 0;
 }
 
+.show-description-body > :last-child,
 .show-notes > :last-child {
   margin-bottom: 0;
 }
 
 /* The notes' links by themselves: one to a row, what the notes call it over where it leads. */
-.show-notes-links ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
 .show-notes-links li {
   display: grid;
   gap: 0.125rem;
@@ -1714,7 +1620,8 @@ button.search-result-open::after {
   overflow-wrap: anywhere;
 }
 
-.show-notes-links li:first-child {
+.show-notes-links li:first-child,
+.transcript-cues li:first-child {
   padding-top: 0;
 }
 
@@ -1734,8 +1641,8 @@ button.search-result-open::after {
   font-size: 0.8125rem;
 }
 
-button.show-notes-timestamp {
-  display: inline;
+button.show-notes-timestamp,
+button.transcript-time {
   min-height: 0;
   padding: 0;
   border-radius: 0;
@@ -1745,21 +1652,13 @@ button.show-notes-timestamp {
   text-underline-offset: 0.15em;
 }
 
-/* The transcript: one cue to a row, its time and speaker over its text. */
-.transcript {
-  font-size: 0.9375rem;
-  line-height: 1.55;
-  overflow-wrap: anywhere;
+button.show-notes-timestamp {
+  display: inline;
 }
 
+/* The transcript: one cue to a row, its time and speaker over its text. */
 .transcript > p {
   margin: 0;
-}
-
-.transcript-cues {
-  list-style: none;
-  margin: 0;
-  padding: 0;
 }
 
 .transcript-cues li {
@@ -1770,25 +1669,14 @@ button.show-notes-timestamp {
   padding-block: 0.5rem;
 }
 
-.transcript-cues li:first-child {
-  padding-top: 0;
-}
-
 .transcript-cues li:last-child {
   padding-bottom: 0;
 }
 
 button.transcript-time {
-  min-height: 0;
-  padding: 0;
-  border-radius: 0;
-  background: none;
   color: var(--accent);
-  font: inherit;
   font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
-  text-decoration: underline;
-  text-underline-offset: 0.15em;
 }
 
 .transcript-speaker {
@@ -1809,10 +1697,6 @@ button.transcript-time {
 }
 
 /* Searching the transcript: the field over the cues, the count under it, and each match marked in the cues. */
-input.transcript-search {
-  height: 2.5rem;
-}
-
 .transcript > p.transcript-search-status {
   margin: 0.375rem 0.125rem 0.5rem;
   color: var(--muted);
@@ -1851,12 +1735,16 @@ input.transcript-search {
 }
 
 /* The bars at the foot of every screen but now playing: the mini player, when something is loaded, over the floating tabs. They float over the screen, so only the bars themselves take taps. */
-.bottom-bars {
+.bottom-bars,
+.top-bars {
   position: fixed;
   z-index: 10;
   inset-inline: 0;
-  bottom: var(--tabbar-gap);
   pointer-events: none;
+}
+
+.bottom-bars {
+  bottom: var(--tabbar-gap);
 }
 
 .bottom-bars > * {
@@ -1918,20 +1806,21 @@ button.mini-player-open {
   min-width: 0;
 }
 
-.mini-player-title {
+.mini-player-title,
+.mini-player-podcast {
   overflow: hidden;
-  font-size: 0.9375rem;
-  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.mini-player-title {
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
 .mini-player-podcast {
-  overflow: hidden;
   font-size: 0.8125rem;
   opacity: 0.8;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .mini-player .play-pause {
@@ -1952,16 +1841,10 @@ button.mini-player-open {
   margin: 0;
 }
 
-.tab-bar {
-  position: relative;
-  display: flex;
-  gap: 0.125rem;
-  box-sizing: border-box;
-  height: var(--tabbar-h);
-  max-width: calc(var(--page) - 2rem);
-  margin: 0 1rem;
-  padding: 0 0.375rem;
-  align-items: center;
+.tab-bar,
+.settings-pill,
+.now-playing-close,
+.now-playing-notes {
   border: 1px solid var(--tabbar-border);
   border-radius: 999px;
   background: var(--tabbar-bg);
@@ -1972,21 +1855,23 @@ button.mini-player-open {
   user-select: none;
 }
 
-.tab-bar-pill {
-  position: absolute;
-  left: 0;
-  top: 50%;
-  width: var(--pill-w, 0);
-  height: 3.125rem;
-  border-radius: 999px;
-  background: var(--tab-pill);
-  transform: translate3d(var(--pill-x, 0), -50%, 0);
-  opacity: 0;
-  pointer-events: none;
+.tab-bar {
+  position: relative;
+  display: flex;
+  gap: 0.125rem;
+  box-sizing: border-box;
+  height: var(--tabbar-h);
+  max-width: calc(var(--page) - 2rem);
+  margin: 0 1rem;
+  padding: 0 0.375rem;
+  align-items: center;
 }
 
-.tab-bar[data-pill='ready'] .tab-bar-pill {
-  opacity: 1;
+.tab-bar-pill {
+  top: 50%;
+  height: 3.125rem;
+  background: var(--tab-pill);
+  transform: translate3d(var(--pill-x, 0), -50%, 0);
 }
 
 .tab-bar[data-pill-hidden='true'] .tab-bar-pill {
@@ -2035,22 +1920,19 @@ button.mini-player-open {
   background: none;
 }
 
-.tab-bar button:active {
+.tab-bar button:active,
+.settings-pill:active {
   transform: scale(0.95);
 }
 
 /* The settings pill: floats at the top right of the page, frosted like the tab bar. Only the pill takes taps. */
 .top-bars {
-  position: fixed;
-  z-index: 10;
-  inset-inline: 0;
   top: var(--pill-top);
   display: flex;
   justify-content: flex-end;
   box-sizing: border-box;
   max-width: calc(var(--page) - 2rem);
   margin: 0 1rem;
-  pointer-events: none;
 }
 
 @media (min-width: 40rem) {
@@ -2059,22 +1941,23 @@ button.mini-player-open {
   }
 }
 
-.settings-pill {
-  gap: 0.375rem;
+.settings-pill,
+.now-playing-close,
+.now-playing-notes {
   min-height: 0;
   height: var(--pill-h);
+}
+
+.settings-pill,
+.now-playing-notes {
+  gap: 0.375rem;
   padding: 0 0.875rem 0 0.75rem;
-  border: 1px solid var(--tabbar-border);
-  border-radius: 999px;
-  background: var(--tabbar-bg);
-  -webkit-backdrop-filter: saturate(180%) blur(20px);
-  backdrop-filter: saturate(180%) blur(20px);
-  box-shadow: var(--shadow);
-  color: var(--muted);
   font-size: 0.8125rem;
+}
+
+.settings-pill {
+  color: var(--muted);
   pointer-events: auto;
-  -webkit-user-select: none;
-  user-select: none;
   transition: color 200ms ease, transform 120ms ease;
 }
 
@@ -2082,10 +1965,6 @@ button.mini-player-open {
   background-image: linear-gradient(var(--tab-pill), var(--tab-pill));
   color: var(--ink);
   font-weight: 800;
-}
-
-.settings-pill:active {
-  transform: scale(0.95);
 }
 
 /* Settings */
@@ -2150,17 +2029,7 @@ button.mini-player-open {
 
 .now-playing-close,
 .now-playing-notes {
-  min-height: 0;
-  height: var(--pill-h);
-  border: 1px solid var(--tabbar-border);
-  border-radius: 999px;
-  background: var(--tabbar-bg);
-  -webkit-backdrop-filter: saturate(180%) blur(20px);
-  backdrop-filter: saturate(180%) blur(20px);
-  box-shadow: var(--shadow);
   color: var(--ink);
-  -webkit-user-select: none;
-  user-select: none;
 }
 
 button.now-playing-close {
@@ -2170,9 +2039,6 @@ button.now-playing-close {
 }
 
 .now-playing-notes {
-  gap: 0.375rem;
-  padding: 0 0.875rem 0 0.75rem;
-  font-size: 0.8125rem;
   font-weight: 600;
 }
 
@@ -2243,11 +2109,6 @@ button.now-playing-close {
 
 .now-playing-card {
   padding: 0.875rem 0.875rem 1rem;
-  border-radius: 1rem;
-  background: var(--card);
-  box-shadow: var(--card-shadow);
-  --fill: var(--card-fill);
-  --line: var(--card-line);
 }
 
 .seek {
@@ -2340,11 +2201,6 @@ button.chapter-title {
   border-radius: 50%;
   background: var(--accent);
   box-shadow: 0 1px 4px rgb(20 38 61 / 0.25);
-}
-
-.seek-bar:disabled {
-  opacity: 0.45;
-  cursor: default;
 }
 
 .seek-times {
@@ -2468,11 +2324,6 @@ button.chapter-row[aria-current='true'] {
   font-variant-numeric: tabular-nums;
 }
 
-.skip-choices button[aria-pressed='true'] {
-  background: var(--accent);
-  color: var(--on-accent);
-}
-
 .transport .play-pause {
   width: 4rem;
   height: 4rem;
@@ -2594,11 +2445,6 @@ button.chapter-row[aria-current='true'] {
   gap: 0.625rem;
   min-width: 0;
   padding: 0.75rem 0.875rem;
-  border-radius: 1rem;
-  background: var(--card);
-  box-shadow: var(--card-shadow);
-  --fill: var(--card-fill);
-  --line: var(--card-line);
 }
 
 .speed-slider-row {
@@ -2664,26 +2510,14 @@ button.chapter-row[aria-current='true'] {
 .connection-notice {
   margin: 0;
   padding: 0.5rem 1rem;
-  background: #fdf3d8;
-  color: #4a3b00;
+  background: light-dark(#fdf3d8, #3d3416);
+  color: light-dark(#4a3b00, #f5e7b8);
   font-size: 0.875rem;
   text-align: center;
 }
 
 .connection-notice p {
   margin: 0 0 0.25rem;
-}
-
-:root[data-theme='dark'] .connection-notice {
-  background: #3d3416;
-  color: #f5e7b8;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) .connection-notice {
-    background: #3d3416;
-    color: #f5e7b8;
-  }
 }
 
 /*

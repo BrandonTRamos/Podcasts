@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { EpisodeRowMain } from './EpisodeRow'
 import { formatDuration } from './format'
-import { ChevronLeftIcon } from './Icons'
-import { Artwork } from './LibraryScreen'
+import { BackButton, PodcastHeading } from './ScreenHeader'
 import { directorySubscribeErrors } from './podcastSearch'
 import type { PreviewEpisodeContext } from './previewSession'
 import type { DataApi, DirectoryPodcast, PodcastPreview, PreviewEpisode } from './services'
@@ -115,19 +114,10 @@ export function PreviewScreen({
 
   return (
     <main className="podcast preview">
-      <nav>
-        <button type="button" className="back" onClick={onBack} aria-label="Back to Search">
-          <ChevronLeftIcon size={18} />
-          <span>Search</span>
-        </button>
-      </nav>
+      <BackButton label="Search" onBack={onBack} />
       <div className="tray">
         <header>
-          <Artwork url={artworkUrl} size="large" />
-          <div className="podcast-heading">
-            <h1>{title}</h1>
-            {author && <p className="podcast-author">{author}</p>}
-          </div>
+          <PodcastHeading artworkUrl={artworkUrl} title={title} author={author} />
           <div className="preview-subscribe">
             <button
               type="button"
@@ -168,7 +158,6 @@ export function PreviewScreen({
                       unavailable={unavailable}
                       onTitleClick={() => (playing ? onPause() : onPlayEpisode(episode, context))}
                       titleDisabled={!playing && unavailable}
-                      onPlay={() => onPlayEpisode(episode, context)}
                       onPause={onPause}
                       onOpen={(ep) => onOpenEpisode(ep, context)}
                       lineDetails={episode.durationSeconds !== null && <span>{formatDuration(episode.durationSeconds)}</span>}

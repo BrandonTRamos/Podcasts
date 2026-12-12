@@ -8,79 +8,48 @@ const failureMessages: Record<DownloadFailure, string> = {
   other: 'This episode couldn’t be downloaded.',
 }
 
-/**
- * An episode's download: a button to start it, word while a copy is prepared
- * for a host that blocks direct download, its progress while it runs, a
- * button to resume it once interrupted, a badge once it is stored, and word
- * when its stored file has gone.
- */
-export function DownloadControl({ download, onDownload }: { download: DownloadState; onDownload: () => void }) {
-  switch (download.status) {
-    case 'none':
-      return (
-        <div className="episode-download">
-          <button type="button" onClick={onDownload}>
-            Download
-          </button>
-        </div>
-      )
-    case 'downloading':
-      return (
-        <div className="episode-download">
-          <DownloadProgress bytes={download.bytes} total={download.total} />
-        </div>
-      )
-    case 'interrupted':
-      return (
-        <div className="episode-download">
-          <DownloadProgress bytes={download.bytes} total={download.total} />
-          <span>Download interrupted</span>
-          <button type="button" onClick={onDownload}>
-            Resume download
-          </button>
-        </div>
-      )
-    case 'downloaded':
-      return (
-        <div className="episode-download">
-          <DownloadedBadge />
-        </div>
-      )
-    case 'lost':
-      return (
-        <div className="episode-download">
-          <DownloadLost />
-          <button type="button" onClick={onDownload}>
-            Download again
-          </button>
-        </div>
-      )
-    case 'failed':
-      return (
-        <div className="episode-download">
-          <p role="alert">{failureMessages[download.reason]}</p>
-          <button type="button" onClick={onDownload}>
-            Try again
-          </button>
-        </div>
-      )
-  }
+const downloadLabels: Partial<Record<DownloadState['status'], string>> = {
+  none: 'Download',
+  interrupted: 'Resume download',
+  lost: 'Download again',
+  failed: 'Try again',
 }
 
-/** How much of a download is stored: a bar and percent of a known size, or the bytes so far of an unknown one. */
-export function DownloadProgress({ bytes, total }: { bytes: number; total: number | null }) {
-  if (!total) {
-    return (
-      <span className="download-progress">
-        <progress aria-label="Download progress" />
-        <span>{formatSize(bytes)}</span>
-      </span>
-    )
-  }
+/** Downloads offers removal and shows file sizes. Elsewhere a stored copy gets a badge. */
+export function DownloadControl({ download, onDownload, onRemove }: {
+  download: DownloadState
+  onDownload?: () => void
+  onRemove?: () => void
+}) {
+  const { status } = download
+  const label = downloadLabels[status]
+  return (
+    <div className="episode-download">
+      {(status === 'downloading' || status === 'interrupted') && (
+        <DownloadProgress bytes={download.bytes} total={download.total} />
+      )}
+      {status === 'interrupted' && <span>Download interrupted</span>}
+      {status === 'downloaded' && (onRemove ? <span>{formatSize(download.bytes)}</span> : <DownloadedBadge />)}
+      {status === 'lost' && !onRemove && (
+        <p className="episode-download-lost">This episode’s download is no longer on this device.</p>
+      )}
+      {status === 'failed' && <p role="alert">{failureMessages[download.reason]}</p>}
+      {label && onDownload && <button type="button" onClick={onDownload}>{label}</button>}
+      {onRemove && (
+        <button type="button" onClick={onRemove}>
+          {status === 'lost' ? 'Dismiss' : status === 'downloaded' ? 'Delete download' : 'Cancel download'}
+        </button>
+      )}
+    </div>
+  )
+}
+
+/** Unknown size gets an indeterminate progress bar and the bytes so far. */
+function DownloadProgress({ bytes, total }: { bytes: number; total: number | null }) {
   return (
     <span className="download-progress">
-      <progress aria-label="Download progress" max={total} value={Math.min(bytes, total)} />
-      <span>{percentOf(bytes, total)}%</span>
+      <progress aria-label="Download progress" max={total || undefined} value={total ? Math.min(bytes, total) : undefined} />
+      <span>{total ? `${percentOf(bytes, total)}%` : formatSize(bytes)}</span>
     </span>
   )
 }
@@ -88,9 +57,4 @@ export function DownloadProgress({ bytes, total }: { bytes: number; total: numbe
 /** Marks an episode whose whole file is stored on this device. */
 export function DownloadedBadge() {
   return <span className="episode-downloaded">Downloaded</span>
-}
-
-/** Says a downloaded episode's file has gone from the device since: most likely the OS cleared it to free space. */
-export function DownloadLost() {
-  return <p className="episode-download-lost">This episode’s download is no longer on this device.</p>
 }

@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { DownloadControl } from './DownloadControl'
-import { EpisodeMeta, UnavailableOffline } from './EpisodeRow'
-import { ChevronLeftIcon, PlayIcon } from './Icons'
-import { type ListeningStore, useEpisodeStates } from './listening'
-import type { DataApi, DownloadState, Episode } from './services'
+import { useDownloadUpdates } from './downloads'
+import { type EpisodeActions, EpisodeMeta, UnavailableOffline } from './EpisodeRow'
+import { BackButton } from './ScreenHeader'
+import { PlayIcon } from './Icons'
+import { useEpisodeStates } from './listening'
+import type { DataApi, Episode } from './services'
 import { ShowNotes, type ShowNotesState } from './ShowNotes'
 import { TranscriptView } from './Transcript'
 import { useTranscript } from './useTranscript'
@@ -13,33 +15,28 @@ export function EpisodeScreen({
   data,
   episode,
   podcastTitle,
-  listening,
+  actions,
   backLabel,
   onBack,
-  onPlay,
   onSeek,
-  download,
-  onDownload,
-  unavailable,
   preview,
 }: {
   data: Pick<DataApi, 'getShowNotes' | 'getTranscript'>
   episode: Episode
   podcastTitle: string | undefined
-  listening: ListeningStore
+  actions: EpisodeActions
   /** Where going back leads, as the back button shows it. */
   backLabel: string
   onBack: () => void
-  onPlay: (episode: Episode) => void
   onSeek: (episode: Episode, seconds: number) => void
-  download?: DownloadState
-  onDownload?: (episode: Episode) => void
-  /** It can't play now: the device is offline and it is not downloaded. */
-  unavailable: boolean
   /** Present for a preview episode: uses in-memory show notes with no backend lookup, listening-state wait, download, or transcript. */
   preview?: { showNotes: string | null }
 }) {
+  const { listening, downloads, online, onPlay } = actions
+  useDownloadUpdates(downloads)
   const isPreview = preview !== undefined
+  const download = isPreview ? undefined : downloads.get(episode.id)
+  const unavailable = !online && download?.status !== 'downloaded'
   const [notes, setNotes] = useState<ShowNotesState>({ status: 'loading' })
   // Wait for the listening state on library episodes, so playing from here still resumes.
   const observedStates = useEpisodeStates(listening, isPreview ? null : episode.podcastId)
@@ -48,7 +45,7 @@ export function EpisodeScreen({
   // Kept here, not in the transcript's card, which goes when another pill is chosen.
   const [transcriptSearch, setTranscriptSearch] = useState('')
   const seekDisabled = statesStatus === 'loading' || unavailable
-  const seek = (seconds: number) => onSeek(episode, seconds)
+  const seek = useCallback((seconds: number) => onSeek(episode, seconds), [episode, onSeek])
 
   useEffect(() => {
     if (isPreview) return
@@ -66,12 +63,7 @@ export function EpisodeScreen({
 
   return (
     <main className="episode">
-      <nav>
-        <button type="button" className="back" onClick={onBack} aria-label={`Back to ${backLabel}`}>
-          <ChevronLeftIcon size={18} />
-          <span>{backLabel}</span>
-        </button>
-      </nav>
+      <BackButton label={backLabel} onBack={onBack} />
       <header className="tray">
         <h1>{episode.title}</h1>
         <EpisodeMeta episode={episode} podcastTitle={podcastTitle} />
@@ -79,13 +71,13 @@ export function EpisodeScreen({
           type="button"
           className="primary episode-play"
           onClick={() => onPlay(episode)}
-          disabled={statesStatus === 'loading' || unavailable}
+          disabled={seekDisabled}
         >
           <PlayIcon size={18} />
           Play
         </button>
         {unavailable && <UnavailableOffline />}
-        {!isPreview && download && onDownload && <DownloadControl download={download} onDownload={() => onDownload(episode)} />}
+        {download && <DownloadControl download={download} onDownload={() => downloads.download(episode)} />}
       </header>
       {statesStatus === 'failed' && <p role="alert">Couldn’t load what you’ve played.</p>}
       <ShowNotes

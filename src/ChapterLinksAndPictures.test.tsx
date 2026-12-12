@@ -6,15 +6,9 @@ import type { Chapter } from './services'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { loadLength, playTo } from './test/nativePlayback'
 import { openLibrary } from './test/ui'
+import { owner, episode } from './test/shows'
 
-const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 const show = { title: 'The Example Show', author: 'Example Media', artworkUrl: 'https://cdn.example.com/show/artwork.jpg' }
-const episode = {
-  title: 'Episode 12: Open Podcasts',
-  publishedAt: '2026-11-03T08:00:00.000Z',
-  durationSeconds: 3600,
-  enclosureUrl: 'https://media.example.com/show/ep12.mp3',
-}
 
 const coldOpen = 'https://cdn.example.com/chapters/cold-open.jpg'
 const interview = 'https://cdn.example.com/chapters/interview.png'

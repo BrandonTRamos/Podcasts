@@ -1,30 +1,36 @@
-import type { ReactNode } from 'react'
+import { memo, type ReactNode } from 'react'
 import { DownloadControl, DownloadedBadge } from './DownloadControl'
 import { formatDate, formatDuration } from './format'
 import { InfoIcon, PauseIcon, PlayIcon } from './Icons'
-import { Artwork } from './LibraryScreen'
-import type { QueuePlace } from './listening'
+import { Artwork } from './ScreenHeader'
+import type { ListeningStore } from './listening'
 import { MoreActions } from './MoreActions'
-import type { DownloadState, Episode, EpisodeState } from './services'
+import type { Downloads, DownloadState, Episode, EpisodeState, Player, Podcast } from './services'
 
-/** What a listener can do with an episode in a list. */
+interface RowProps {
+  episode: Episode
+  actions: EpisodeActions
+  isNew?: boolean
+  showPodcast?: boolean
+  canAdd?: boolean
+}
+
+/** Shared by episode lists. Rows read their own listening and download snapshots. */
 export interface EpisodeActions {
+  listening: ListeningStore
+  podcastOf: (id: string) => Podcast | undefined
+  downloads: Downloads
+  playingId: string | null
+  online: boolean
   onPlay: (episode: Episode) => void
-  /** Pauses what is playing. */
-  onPause: () => void
-  /** Whether it is the episode playing now. */
-  isPlaying: (episodeId: string) => boolean
-  /** Opens the episode's own screen, with its show notes. */
+  player: Pick<Player, 'pause' | 'subscribe'>
   onOpen: (episode: Episode) => void
-  onQueue: (episode: Episode, where: QueuePlace) => void
-  /** Marking an episode unplayed also takes it back to the start. */
-  onMarkPlayed: (episode: Episode, played: boolean) => void
-  /** Downloads it to this device, or resumes its download. */
-  onDownload: (episode: Episode) => void
-  /** Its download on this device. */
-  downloadOf: (episodeId: string) => DownloadState
-  /** Whether it can't play now: the device is offline and it is not downloaded. */
-  unavailable: (episodeId: string) => boolean
+  setAdded: (episode: Episode, added: boolean) => void
+}
+
+export function EpisodeRow(props: RowProps) {
+  const { actions, episode } = props
+  return <Row {...props} state={actions.listening.get(episode.id)} download={actions.downloads.get(episode.id)} />
 }
 
 /**
@@ -37,57 +43,35 @@ export interface EpisodeActions {
  * On its podcast's own screen it has an Add button as well, which puts it in
  * the podcast's Recently Added, or, once added, takes it back out.
  */
-export function EpisodeRow({
-  episode,
-  state,
-  podcastTitle,
-  artworkUrl,
-  isNew = false,
-  onSetAdded,
-  onPlay,
-  onPause,
-  isPlaying,
-  onOpen,
-  onQueue,
-  onMarkPlayed,
-  onDownload,
-  downloadOf,
-  unavailable: unavailableNow,
-}: {
-  episode: Episode
+const Row = memo(function Row({ episode, state, actions, download, showPodcast, isNew = false, canAdd }: RowProps & {
   state: EpisodeState | undefined
-  podcastTitle?: string
-  /** Its podcast's artwork, shown at the start of the row; left out, the row has none. */
-  artworkUrl?: string | null
-  /** Whether to call it new (see `newEpisodeIds`), which shows unless it is started or played. */
-  isNew?: boolean
-  /** Adds it to its podcast's Recently Added, or takes it out. Left out, the row has no Add button. */
-  onSetAdded?: (episode: Episode, added: boolean) => void
-} & EpisodeActions) {
+  download: DownloadState
+}) {
+  const { listening, onPlay, player, onOpen, downloads, setAdded } = actions
+  const podcast = showPodcast ? actions.podcastOf(episode.podcastId) : undefined
   const played = state?.played ?? false
-  const unavailable = unavailableNow(episode.id)
-  const download = downloadOf(episode.id)
-  const withArtwork = artworkUrl !== undefined
+  const unavailable = !actions.online && download.status !== 'downloaded'
   const added = state?.addedAt != null
+  const togglePlayed = () =>
+    listening.update(episode.id, episode.podcastId, played ? { played: false, positionSeconds: 0 } : { played: true })
   const className = [
     'episode-row',
-    withArtwork && 'episode-row-with-artwork',
-    onSetAdded && 'episode-row-with-add',
+    showPodcast && 'episode-row-with-artwork',
+    canAdd && 'episode-row-with-add',
     played && 'episode-row-played',
   ]
     .filter(Boolean)
     .join(' ')
   return (
     <li className={className}>
-      {withArtwork && <Artwork url={artworkUrl} />}
+      {showPodcast && <Artwork url={podcast?.artworkUrl ?? null} />}
       <EpisodeRowMain
         episode={episode}
-        podcastTitle={podcastTitle}
-        playing={isPlaying(episode.id)}
+        podcastTitle={podcast?.title}
+        playing={actions.playingId === episode.id}
         unavailable={unavailable}
         onTitleClick={() => onPlay(episode)}
-        onPlay={() => onPlay(episode)}
-        onPause={onPause}
+        onPause={player.pause}
         onOpen={onOpen}
         lineDetails={
           <>
@@ -98,80 +82,40 @@ export function EpisodeRow({
         }
         footer={
           download.status !== 'none' && download.status !== 'downloaded' ? (
-            <DownloadControl download={download} onDownload={() => onDownload(episode)} />
+            <DownloadControl download={download} onDownload={() => downloads.download(episode)} />
           ) : undefined
         }
       />
-      {onSetAdded && (
+      {canAdd && (
         <button
           type="button"
           className={added ? 'add-pill added' : 'add-pill outline'}
           aria-label={`Add ${episode.title}`}
           aria-pressed={added}
-          onClick={() => onSetAdded(episode, !added)}
+          onClick={() => setAdded(episode, !added)}
         >
           {added ? 'Added' : 'Add'}
         </button>
       )}
       <MoreActions>
-        <button type="button" onClick={() => onMarkPlayed(episode, !played)}>
+        <button type="button" onClick={togglePlayed}>
           {played ? 'Mark unplayed' : 'Mark played'}
         </button>
-        <button type="button" onClick={() => onQueue(episode, 'next')}>
+        <button type="button" onClick={() => listening.enqueue(episode, 'next')}>
           Play next
         </button>
-        <button type="button" onClick={() => onQueue(episode, 'last')}>
+        <button type="button" onClick={() => listening.enqueue(episode, 'last')}>
           Add to queue
         </button>
         {download.status === 'none' && (
-          <button type="button" onClick={() => onDownload(episode)}>
+          <button type="button" onClick={() => downloads.download(episode)}>
             Download
           </button>
         )}
       </MoreActions>
     </li>
   )
-}
-
-/**
- * The play/pause circle button beside an episode's show-notes icon: pauses
- * while playing, and otherwise offers a pointer/thumb target alongside the
- * episode's title button.
- */
-export function PlayCircleButton({
-  title,
-  playing,
-  unavailable,
-  onPlay,
-  onPause,
-}: {
-  title: string
-  playing: boolean
-  unavailable: boolean
-  onPlay: () => void
-  onPause: () => void
-}) {
-  if (playing) {
-    return (
-      <button type="button" className="play-circle" onClick={onPause} aria-label={`Pause ${title}`}>
-        <PauseIcon size={16} />
-      </button>
-    )
-  }
-  // A second way to the title's action for a pointer or a thumb; the title carries it for everyone else.
-  return (
-    <button
-      type="button"
-      className="play-circle"
-      tabIndex={-1}
-      aria-hidden="true"
-      onClick={onPlay}
-      disabled={unavailable}
-    >
-      <PlayIcon size={16} />
-    </button>
-  )
-}
+})
 
 /**
  * The shared core of an episode row: its metadata line, tappable title,
@@ -185,7 +129,6 @@ export function EpisodeRowMain<E extends Episode>({
   unavailable,
   onTitleClick,
   titleDisabled = unavailable,
-  onPlay,
   onPause,
   onOpen,
   lineDetails,
@@ -197,7 +140,6 @@ export function EpisodeRowMain<E extends Episode>({
   unavailable: boolean
   onTitleClick: () => void
   titleDisabled?: boolean
-  onPlay: () => void
   onPause: () => void
   onOpen: (episode: E) => void
   lineDetails?: ReactNode
@@ -212,7 +154,16 @@ export function EpisodeRowMain<E extends Episode>({
         </button>
       </h2>
       <div className="episode-line">
-        <PlayCircleButton title={episode.title} playing={playing} unavailable={unavailable} onPlay={onPlay} onPause={onPause} />
+        {playing ? (
+          <button type="button" className="play-circle" onClick={onPause} aria-label={`Pause ${episode.title}`}>
+            <PauseIcon size={16} />
+          </button>
+        ) : (
+          // A second pointer target for the title action. The title carries it for everyone else.
+          <button type="button" className="play-circle" tabIndex={-1} aria-hidden="true" onClick={onTitleClick} disabled={unavailable}>
+            <PlayIcon size={16} />
+          </button>
+        )}
         <ShowNotesButton episode={episode} onOpen={onOpen} />
         {lineDetails}
       </div>
@@ -282,19 +233,11 @@ function ListeningProgress({
 }) {
   const duration = episode.durationSeconds
   const length = duration !== null && <span>{formatDuration(duration)}</span>
-  if (state?.played) {
+  if (state?.played || !state || state.positionSeconds <= 0) {
     return (
       <>
         {length}
-        <span className="episode-played">Played</span>
-      </>
-    )
-  }
-  if (!state || state.positionSeconds <= 0) {
-    return (
-      <>
-        {length}
-        {isNew && <span className="episode-new">New</span>}
+        {state?.played ? <span className="episode-played">Played</span> : isNew && <span className="episode-new">New</span>}
       </>
     )
   }

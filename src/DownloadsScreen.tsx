@@ -1,6 +1,6 @@
-import { DownloadProgress } from './DownloadControl'
-import { storedBytes } from './downloads'
-import { ShowNotesButton } from './EpisodeRow'
+import { DownloadControl } from './DownloadControl'
+import { useDownloadUpdates } from './downloads'
+import { type EpisodeActions, ShowNotesButton } from './EpisodeRow'
 import { formatSize } from './format'
 import type { Episode, StoredDownload } from './services'
 
@@ -10,28 +10,48 @@ import type { Episode, StoredDownload } from './services'
  * played or deleted; and those the device has cleared since, which can be
  * downloaded again or dismissed.
  */
-export function DownloadsScreen({
-  downloads,
-  podcastTitleOf,
-  onPlay,
-  onOpen,
-  onDownload,
-  onRemove,
-}: {
-  downloads: StoredDownload[]
-  podcastTitleOf: (podcastId: string) => string | undefined
-  onPlay: (episode: Episode) => void
-  /** Opens the episode's own screen, with its show notes. */
-  onOpen: (episode: Episode) => void
-  /** Downloads it, again or from where it stopped. */
-  onDownload: (episode: Episode) => void
+export function DownloadsScreen({ actions, onRemove }: {
+  actions: EpisodeActions
   /** Deletes what is stored of it, cancelling its download if running, and forgets it. */
   onRemove: (episodeId: string) => void
 }) {
-  const inProgress = downloads.filter(({ state }) => state.status === 'downloading' || state.status === 'interrupted')
-  const downloaded = downloads.filter(({ state }) => state.status === 'downloaded')
-  const lost = downloads.filter(({ state }) => state.status === 'lost')
-  const used = downloads.reduce((sum, { state }) => sum + storedBytes(state), 0)
+  useDownloadUpdates(actions.downloads)
+  const downloads = actions.downloads.list()
+  const downloading: StoredDownload[] = []
+  const downloaded: StoredDownload[] = []
+  const lost: StoredDownload[] = []
+  let used = 0
+  for (const download of downloads) {
+    const { state } = download
+    if (state.status === 'lost') lost.push(download)
+    else {
+      used += state.bytes
+      if (state.status === 'downloaded') downloaded.push(download)
+      else downloading.push(download)
+    }
+  }
+
+  function section(title: string, label: string, files: StoredDownload[], hint?: string) {
+    if (!files.length) return null
+    return (
+      <section className="tray">
+        <h2>{title}</h2>
+        {hint && <p>{hint}</p>}
+        <ul className="downloads-list" aria-label={label}>
+          {files.map(({ episodeId, episode, state }) => (
+            <li key={episodeId}>
+              <DownloadHeading episode={episode} actions={actions} playable={state.status === 'downloaded'} />
+              <DownloadControl
+                download={state}
+                onDownload={episode ? () => actions.downloads.download(episode) : undefined}
+                onRemove={() => onRemove(episodeId)}
+              />
+            </li>
+          ))}
+        </ul>
+      </section>
+    )
+  }
 
   return (
     <main className="downloads">
@@ -44,109 +64,27 @@ export function DownloadsScreen({
         )}
       </div>
 
-      {inProgress.length > 0 && (
-        <section className="tray">
-          <h2>Downloading</h2>
-          <ul className="downloads-list" aria-label="Downloads in progress">
-            {inProgress.map((download) => {
-              const { episodeId, episode, state } = download
-              if (state.status !== 'downloading' && state.status !== 'interrupted') return null
-              return (
-                <li key={episodeId}>
-                  <DownloadHeading episode={episode} podcastTitleOf={podcastTitleOf} onOpen={onOpen} />
-                  <div className="episode-download">
-                    <DownloadProgress bytes={state.bytes} total={state.total} />
-                    {state.status === 'interrupted' && (
-                      <>
-                        <span>Download interrupted</span>
-                        {episode && (
-                          <button type="button" onClick={() => onDownload(episode)}>
-                            Resume download
-                          </button>
-                        )}
-                      </>
-                    )}
-                    <button type="button" onClick={() => onRemove(episodeId)}>
-                      Cancel download
-                    </button>
-                  </div>
-                </li>
-              )
-            })}
-          </ul>
-        </section>
-      )}
-
-      {downloaded.length > 0 && (
-        <section className="tray">
-          <h2>Downloaded</h2>
-          <ul className="downloads-list" aria-label="Downloaded episodes">
-            {downloaded.map((download) => (
-              <li key={download.episodeId}>
-                <DownloadHeading episode={download.episode} podcastTitleOf={podcastTitleOf} onPlay={onPlay} onOpen={onOpen} />
-                <div className="episode-download">
-                  <span>{formatSize(storedBytes(download.state))}</span>
-                  <button type="button" onClick={() => onRemove(download.episodeId)}>
-                    Delete download
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {lost.length > 0 && (
-        <section className="tray">
-          <h2>Lost</h2>
-          <p>These were downloaded, but this device has since cleared them, most likely to free space.</p>
-          <ul className="downloads-list" aria-label="Lost downloads">
-            {lost.map((download) => {
-              const { episodeId, episode } = download
-              return (
-                <li key={episodeId}>
-                  <DownloadHeading episode={episode} podcastTitleOf={podcastTitleOf} onOpen={onOpen} />
-                  <div className="episode-download">
-                    {episode && (
-                      <button type="button" onClick={() => onDownload(episode)}>
-                        Download again
-                      </button>
-                    )}
-                    <button type="button" onClick={() => onRemove(episodeId)}>
-                      Dismiss
-                    </button>
-                  </div>
-                </li>
-              )
-            })}
-          </ul>
-        </section>
+      {section('Downloading', 'Downloads in progress', downloading)}
+      {section('Downloaded', 'Downloaded episodes', downloaded)}
+      {section(
+        'Lost', 'Lost downloads', lost,
+        'These were downloaded, but this device has since cleared them, most likely to free space.',
       )}
     </main>
   )
 }
 
-/**
- * A download's episode title and podcast, as far as they are known, with the
- * way to its show notes; the title plays it when given `onPlay`.
- */
-function DownloadHeading({
-  episode,
-  podcastTitleOf,
-  onPlay,
-  onOpen,
-}: {
+function DownloadHeading({ episode, actions, playable }: {
   episode: Episode | null
-  podcastTitleOf: (podcastId: string) => string | undefined
-  onPlay?: (episode: Episode) => void
-  onOpen: (episode: Episode) => void
+  actions: EpisodeActions
+  playable: boolean
 }) {
-  const podcastTitle = episode && podcastTitleOf(episode.podcastId)
+  const podcastTitle = episode && actions.podcastOf(episode.podcastId)?.title
   return (
     <>
       <h3>
-        {episode && onPlay ? (
-          <button type="button" className="plain" onClick={() => onPlay(episode)}>
+        {episode && playable ? (
+          <button type="button" className="plain" onClick={() => actions.onPlay(episode)}>
             {episode.title}
           </button>
         ) : (
@@ -155,7 +93,7 @@ function DownloadHeading({
       </h3>
       {episode && (
         <div className="episode-facts">
-          <ShowNotesButton episode={episode} onOpen={onOpen} />
+          <ShowNotesButton episode={episode} onOpen={actions.onOpen} />
           {podcastTitle && (
             <p className="episode-meta">
               <span>{podcastTitle}</span>
