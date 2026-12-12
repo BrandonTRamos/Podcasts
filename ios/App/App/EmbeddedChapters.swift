@@ -1,13 +1,13 @@
 import Foundation
 
-/// One chapter as the audio file gave it (`ChapterReader`).
-struct FoundChapter {
+/// A marker from the catalog or the audio file, before the recording length is known.
+struct FoundChapter: Codable, Sendable {
     /// Seconds from the start, as the file says.
     let start: Double
     let title: String?
 }
 
-/// A chapter held in the loaded file, as JavaScript is told of it (`NativeChapter` in `src/native/audio.ts`).
+/// A chapter of the loaded recording, as JavaScript is told of it (`NativeChapter` in `src/native/audio.ts`).
 struct EmbeddedChapter: Equatable {
     /// Seconds from the start.
     let start: Double
@@ -25,20 +25,35 @@ enum EmbeddedChapters {
     /// Starts that are seconds from the start, in order, one chapter for each, the first 100. Titles are trimmed and
     /// cut to 200 characters, and one with none is named by its place. Fewer than two is none.
     static func reported(_ found: [FoundChapter]) -> [EmbeddedChapter] {
+        let kept = ordered(found).prefix(mostChapters)
+        guard kept.count >= 2 else { return [] }
+        return kept.enumerated().map { index, chapter in
+            let title = String(trimmed(chapter.title ?? "").prefix(longestTitle))
+            return EmbeddedChapter(start: chapter.start, title: title.isEmpty ? "Chapter \(index + 1)" : trimmed(title))
+        }
+    }
+
+    /// A usable source has at least two distinct starts, like an episode. Books keep
+    /// their full table of contents and replace purely numeric labels in playback order.
+    static func forBook(_ found: [FoundChapter], duration: Double) -> [EmbeddedChapter] {
+        let kept = ordered(found.filter { $0.start < duration })
+        guard kept.count >= 2 else { return [] }
+        return kept.enumerated().map { index, chapter in
+            let title = trimmed(chapter.title ?? "")
+            let numbered = title.allSatisfy { $0.isNumber }
+            return EmbeddedChapter(start: chapter.start, title: numbered ? "Chapter \(index + 1)" : title)
+        }
+    }
+
+    private static func ordered(_ found: [FoundChapter]) -> [FoundChapter] {
         var starts = Set<Double>()
-        let kept = found
+        return found
             .filter { $0.start.isFinite && $0.start >= 0 }
             .enumerated()
             // By start, and by the file's order between those that start together.
             .sorted { ($0.element.start, $0.offset) < ($1.element.start, $1.offset) }
             .map(\.element)
             .filter { starts.insert($0.start).inserted }
-            .prefix(mostChapters)
-        guard kept.count >= 2 else { return [] }
-        return kept.enumerated().map { index, chapter in
-            let title = String(trimmed(chapter.title ?? "").prefix(longestTitle))
-            return EmbeddedChapter(start: chapter.start, title: title.isEmpty ? "Chapter \(index + 1)" : trimmed(title))
-        }
     }
 
     private static func trimmed(_ text: String) -> String {

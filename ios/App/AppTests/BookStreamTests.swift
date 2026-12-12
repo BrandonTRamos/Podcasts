@@ -11,6 +11,7 @@ final class RecordingServer {
     var protected = false
     var count = 1
     var trackPath = "/api/items/book/file/42"
+    var chapters = "null"
 
     var renew: () async throws -> (Int, Data) = { XCTFail("Unexpected renewal"); return (401, Data()) }
     var respond: (RecordingProtocol) -> Void = { _ in XCTFail("Unexpected range") }
@@ -36,6 +37,7 @@ final class RecordingServer {
                     let files = Array(repeating: file, count: self.count).joined(separator: ",")
                     body = #"""
                     {"libraryItems":[{"id":"book","libraryId":"a","mediaType":"book","media":{"metadata":{"title":"Tone"},
+                      "chapters":\#(self.chapters),
                       "tracks":[{"contentUrl":"\#(self.trackPath)"}],"audioFiles":[\#(files)]}}]}
                     """#
                 default: XCTFail("Unexpected API or listening session"); throw URLError(.badURL)

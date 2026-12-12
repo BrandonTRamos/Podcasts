@@ -6,7 +6,7 @@ import { pictureAddress, shortAddress, webAddress } from './webAddresses'
 import { formatClock, formatDuration } from './format'
 
 /**
- * Every chapter of the episode, over the screen, each with its start and
+ * Every chapter of the recording, over the screen, each with its start and
  * length, and the one playing marked. It opens on that one, or on the first
  * before any plays. Choosing one goes to its start. Close, Escape and a tap outside it
  * close it without going anywhere.
@@ -18,6 +18,7 @@ export function ChapterListDialog({
   chapters,
   duration,
   playing,
+  exactLengths,
   disabled,
   onChoose,
   onClose,
@@ -27,6 +28,7 @@ export function ChapterListDialog({
   /** The file's length, or null while it isn't known. */
   duration: number | null
   playing: number
+  exactLengths: boolean
   /** While the file has failed, no chapter can be chosen. */
   disabled: boolean
   onChoose: (chapter: Chapter) => void
@@ -34,6 +36,7 @@ export function ChapterListDialog({
 }) {
   // Focus, and so the browser's scroll, goes to the chapter playing as the list opens.
   const list = useRef<HTMLOListElement>(null)
+  const formatLength = exactLengths ? formatClock : formatDuration
   useEffect(() => {
     const rows = list.current
     ;(rows?.querySelector<HTMLButtonElement>('[aria-current="true"]') ?? rows?.querySelector('button'))?.focus()
@@ -44,7 +47,7 @@ export function ChapterListDialog({
       <ol className="chapter-list" ref={list}>
         {chapters.map((chapter, i) => {
           const end = chapters[i + 1]?.start ?? duration
-          const length = end === null ? null : formatDuration(end - chapter.start)
+          const length = end === null ? null : formatLength(end - chapter.start)
           const start = formatClock(chapter.start)
           const picture = pictureAddress(chapter.picture)
           const link = webAddress(chapter.link)

@@ -23,6 +23,7 @@ struct BookCatalog: Codable {
     struct Track: Codable {
         let file: String
         let length: Int64
+        let chapters: [FoundChapter]?
     }
     var tracks: [String: Track]? = [:]
     var items: [String: String] = [:]
@@ -66,7 +67,7 @@ struct BookCatalog: Codable {
                    let file = path.split(separator: "/").last.map(String.init), validID(file),
                    path == "/api/items/\(row.id)/file/\(file)",
                    let size = item.media.audioFiles?.first(where: { $0.exclude != true })?.metadata?.size, size > 0 {
-                    catalog.tracks?[book.id] = Track(file: file, length: size)
+                    catalog.tracks?[book.id] = Track(file: file, length: size, chapters: item.media.chapters?.markers)
                 }
             }
             if catalog.books.count == result.total { return catalog }
@@ -95,6 +96,24 @@ private struct ExpandedBook: Decodable {
             let codec: String?
             let exclude, isProtected: Bool?
         }
+        // Bad chapter metadata must not prevent loading the recording or the rest of its page.
+        struct Chapters: Decodable {
+            private enum Field: String, CodingKey { case start, title }
+            var markers: [FoundChapter] = []
+
+            init(from decoder: Decoder) throws {
+                guard var list = try? decoder.unkeyedContainer() else { return }
+                while !list.isAtEnd {
+                    let entry = try list.superDecoder()
+                    guard let fields = try? entry.container(keyedBy: Field.self),
+                          let start = try? fields.decode(Double.self, forKey: .start), start.isFinite, start >= 0
+                    else { continue }
+                    let title = try? fields.decode(String.self, forKey: .title)
+                    markers.append(FoundChapter(start: start, title: title))
+                }
+            }
+        }
+        let chapters: Chapters?
         let metadata: Metadata
         let duration: Double?
         struct Track: Decodable { let contentUrl: String? }
