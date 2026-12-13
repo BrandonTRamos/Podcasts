@@ -1,5 +1,7 @@
 # TinCan
 
+[Architecture guide](docs/architecture.html) · Download and open the HTML file in a browser for system diagrams, data flows and the table inventory.
+
 A single-user podcast player: an iPhone app around web code ("iPhone app", below). The web app is retired, and the iPhone app is the only client (`docs/adr/0003-the-iphone-app-is-the-only-client.md`). React + TypeScript client (Vite), AWS Amplify Gen 2 backend (Cognito, AppSync + DynamoDB). See `.scratch/tincan-podcast-app/spec.md`.
 
 **Production:** AWS Amplify Hosting app `TinCan`, id `d1s9jkcv1hp6j9`, us-east-1. Its address, https://main.d1s9jkcv1hp6j9.amplifyapp.com, shows the retirement page ("Pipeline").

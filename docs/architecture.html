@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TinCan · Architecture of the Podcasts app</title>
+<style>
+  :root { --ink:#162c3a; --paper:#faf8f1; --line:#cbd2cd; --sea:#006962; --rust:#a13d19; --mint:#95ead2 }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--paper); color:var(--ink); font:16px/1.55 system-ui,sans-serif; overflow-wrap:anywhere }
+  main { width:min(1080px,92%); margin:auto }
+  nav,footer,.brand,.refs { display:flex; align-items:center; flex-wrap:wrap; gap:.6rem 1.3rem }
+  nav,footer { padding:1.4rem 0 }
+  .brand { margin-right:auto; font-size:1.2rem; font-weight:800; gap:.5rem }
+  a { color:var(--sea); text-underline-offset:4px; text-decoration-thickness:1px }
+  a:hover,a:focus-visible { color:var(--rust) }
+  nav a,.refs,footer { font-size:.9rem; font-weight:600 }
+  header { background:var(--ink); color:white; padding:clamp(20px,3vw,32px); border-radius:22px; position:relative }
+  h1,h2,h3,p,figure,ol { margin:0 }
+  h1,h2 { font-family:Georgia,serif; font-weight:normal; line-height:1.12; letter-spacing:-.035em }
+  h1 { font-size:clamp(2.4rem,5vw,3.9rem); margin:.25em 0 }
+  h2 { font-size:clamp(2rem,4vw,3rem); margin:.25em 0 .45em }
+  h3 { font-size:1.15rem; line-height:1.35; margin-bottom:.4em }
+  .tag,small { display:block; font:700 .78rem/1.4 ui-monospace,monospace; color:var(--rust); text-transform:uppercase; letter-spacing:.09em }
+  header .tag,header strong { color:var(--mint) }
+  header p { max-width:min(42rem,72%); font-size:1.1rem; color:#e3ecf0 }
+  .wave { width:22%; position:absolute; top:10%; right:4% }
+  .stats { display:flex; gap:1rem 3rem; flex-wrap:wrap; margin-top:1rem; padding-top:.75rem; border-top:1px solid #55717b }
+  .stats span { display:flex; align-items:center; gap:.65rem }
+  .stats strong { font:normal 2.2rem Georgia,serif }
+  section { padding:2rem 0; border-bottom:1px solid var(--line) }
+  section>p { max-width:53rem }
+  figure { overflow:auto; border-radius:16px; border:1px solid var(--line); background:white }
+  figure:focus-visible { outline:3px solid var(--sea) }
+  figure svg { display:block; width:100%; min-width:850px; font:16px system-ui,sans-serif; fill:var(--ink) }
+  .zone { fill:#f0f4f6 }
+  .cloud { fill:#e6f5ef }
+  .host { fill:#fff0df }
+  .node { fill:white; stroke:#a9bfbe; stroke-width:1.4 }
+  .dark { fill:var(--ink) }
+  .title { font-size:19px; font-weight:700 }
+  .light { fill:white }
+  .count { font-size:14px }
+  .label { font:700 14px ui-monospace,monospace; letter-spacing:1px; fill:var(--sea) }
+  .edge,.soft,.media { fill:none; stroke:var(--sea); stroke-width:2.2; stroke-linejoin:round }
+  .soft { stroke-dasharray:7 5 }
+  .media { stroke:var(--rust); stroke-width:3 }
+  .caption { fill:var(--sea); font-size:15px; font-weight:600 }
+  .audio { fill:var(--rust); font-size:16px; font-weight:700 }
+  .rail { stroke:#a9bfbe; stroke-width:1.5; stroke-dasharray:4 5 }
+  .refs { margin-top:1rem }
+  footer { justify-content:space-between }
+  .hint { display:none }
+  section>p:not(.refs) { margin:.75rem 0 }
+  @media(max-width:960px) {
+    .wave { display:none }
+    .hint { display:block; color:var(--sea); margin-top:1rem; font-weight:600 }
+  }
+  @media(max-width:760px) {
+    .brand { width:100% }
+    .stats { display:grid; grid-template-columns:1fr 1fr; gap:.6rem; font-size:.9rem }
+    .stats strong { font-size:1.7rem; flex:none }
+  }
+  @media print {
+    nav,footer,.hint,.wave { display:none }
+    main { width:auto }
+    header { background:white; color:black; padding:0 }
+    header * { color:black!important }
+    figure svg { min-width:0 }
+    section { break-inside:avoid }
+  }
+</style>
+</head>
+<body>
+<main id="top">
+<nav aria-label="Guide sections">
+  <span class="brand"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="10" fill="#006962"/><path d="M7 14v4m6-10v16m6-13v10m6-7v4" stroke="white" stroke-width="3" stroke-linecap="round"/></svg>TinCan</span>
+  <a href="#system">System</a><a href="#feeds">Feeds</a><a href="#playback">Playback</a><a href="#data">Tables</a><a href="#sync">Offline sync</a>
+</nav>
+<header>
+  <span class="tag">Podcasts / Architecture guide</span>
+  <h1>How TinCan works</h1>
+  <svg class="wave" viewBox="0 0 240 100" aria-hidden="true"><path stroke="#95ead2" stroke-width="6" stroke-linecap="round" d="M5 48v4m11-11v18m11-32v46m11-58v70m11-50v30m11-20v10m11-23v36m11-60v84m11-70v56m11-40v24m11-16v8m11-10v12m11-28v44m11-54v64m11-47v30m11-22v14m11-29v44m11-62v80m11-58v36m11-29v22m11-16v10m11-7v4"/></svg>
+  <div class="stats"><span><strong>1</strong> iPhone client</span><span><strong>6</strong> schema tables</span><span><strong>10</strong> custom API operations</span><span><strong>11</strong> app functions</span></div>
+</header>
+<p class="hint">Swipe across each diagram to follow its arrows.</p>
+    <section id="system">
+  <span class="tag">01 / System map</span>
+  <h2>Where the work happens</h2>
+    <figure tabindex="0" aria-label="Where the work happens">
+  <svg viewBox="0 0 1040 514" role="img" aria-labelledby="system-desc">
+    <title id="system-desc">React calls Cognito and AppSync. Swift plays audio directly from the media host. AppSync connects DynamoDB with Lambda functions that read feeds and the directory.</title>
+    <defs>
+    <marker id="system-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path fill="#006962" d="M0 0L10 5L0 10Z"/></marker>
+    <marker id="system-sound" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path fill="#a13d19" d="M0 0L10 5L0 10Z"/></marker>
+    </defs>
+    <rect x="18" y="18" width="268" height="436" rx="16" class="zone"/>
+    <text x="38" y="48" text-anchor="start" class="label">IPHONE · CAPACITOR</text>
+    <rect x="398" y="18" width="376" height="436" rx="16" class="cloud"/>
+    <text x="418" y="48" text-anchor="start" class="label">AWS · AMPLIFY GEN 2</text>
+    <rect x="780" y="18" width="242" height="436" rx="16" class="host"/>
+    <text x="800" y="48" text-anchor="start" class="label">EXTERNAL SOURCES</text>
+    <rect x="36" y="90" width="232" height="78" rx="12" class="node"/>
+    <text x="152" y="122" text-anchor="middle" class="title">React + TypeScript</text>
+    <text x="152" y="147" text-anchor="middle">Screens · local copy</text>
+    <rect x="36" y="340" width="232" height="78" rx="12" class="node"/>
+    <text x="152" y="372" text-anchor="middle" class="title">Swift plugins</text>
+    <text x="152" y="397" text-anchor="middle">Audio · downloads</text>
+    <rect x="416" y="62" width="210" height="78" rx="12" class="node"/>
+    <text x="521" y="94" text-anchor="middle" class="title">Cognito</text>
+    <text x="521" y="119" text-anchor="middle">Listener sign-in</text>
+    <rect x="416" y="194" width="210" height="78" rx="12" class="node"/>
+    <text x="521" y="226" text-anchor="middle" class="title">AppSync</text>
+    <text x="521" y="251" text-anchor="middle">GraphQL · live updates</text>
+    <rect x="416" y="340" width="210" height="78" rx="12" class="node"/>
+    <text x="521" y="372" text-anchor="middle" class="title">DynamoDB</text>
+    <text x="521" y="397" text-anchor="middle">6 application tables</text>
+    <rect x="798" y="62" width="206" height="78" rx="12" class="node"/>
+    <text x="901" y="94" text-anchor="middle" class="title">Apple directory</text>
+    <text x="901" y="119" text-anchor="middle">Search · charts</text>
+    <rect x="798" y="194" width="206" height="78" rx="12" class="node"/>
+    <text x="901" y="226" text-anchor="middle" class="title">RSS publishers</text>
+    <text x="901" y="251" text-anchor="middle">Feeds · transcripts</text>
+    <rect x="798" y="340" width="206" height="78" rx="12" class="node"/>
+    <text x="901" y="372" text-anchor="middle" class="title">Media host</text>
+    <text x="901" y="397" text-anchor="middle">Episode audio</text>
+    <path class="edge" d="M268 101H416" marker-end="url(#system-arrow)" marker-start="url(#system-arrow)"/>
+    <text x="342" y="89" text-anchor="middle" class="caption">Session</text>
+    <path class="edge" d="M268 150H322V233H416" marker-end="url(#system-arrow)" marker-start="url(#system-arrow)"/>
+    <text x="369" y="220" text-anchor="middle" class="caption">Data</text>
+    <path class="edge" d="M152 168V340" marker-end="url(#system-arrow)" marker-start="url(#system-arrow)"/>
+    <text x="169" y="241" text-anchor="start" class="caption">Native bridge</text>
+    <text x="169" y="265" text-anchor="start">Commands</text>
+    <text x="169" y="287" text-anchor="start">and events</text>
+    <path class="edge" d="M521 272V340" marker-end="url(#system-arrow)" marker-start="url(#system-arrow)"/>
+    <text x="547" y="312" text-anchor="start" class="caption">Read / write</text>
+    <path class="edge" d="M626 233H660" marker-end="url(#system-arrow)" marker-start="url(#system-arrow)"/>
+    <rect x="660" y="194" width="98" height="78" rx="12" class="dark"/>
+    <text x="709" y="226" text-anchor="middle" class="light">Lambda</text>
+    <text x="709" y="249" text-anchor="middle" class="count light">11 functions</text>
+    <path class="edge" d="M709 194V101H798" marker-end="url(#system-arrow)" marker-start="url(#system-arrow)"/>
+    <path class="edge" d="M758 233H798" marker-end="url(#system-arrow)" marker-start="url(#system-arrow)"/>
+    <path class="media" d="M901 418V480H152V418" marker-end="url(#system-sound)"/>
+    <text x="527" y="502" text-anchor="middle" class="audio">Direct stream or download · no audio in DynamoDB</text>
+    </svg>
+  </figure>
+    <p>Six custom queries + four mutations call ten functions. A table stream triggers the eleventh.</p>
+    <p class="refs">Source <a href="https://github.com/BrandonTRamos/Podcasts/blob/main/src/iphoneAssembly.ts">Service assembly</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/amplify/backend.ts">Backend wiring</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/docs/adr/0003-the-iphone-app-is-the-only-client.md">Client decision</a></p>
+</section>
+    <section id="feeds">
+  <span class="tag">02 / Feed pipeline</span>
+  <h2>From Subscribe to the library</h2>
+    <figure tabindex="0" aria-label="From Subscribe to the library">
+  <svg viewBox="0 0 1040 505" role="img" aria-labelledby="feeds-desc">
+    <title id="feeds-desc">A pending request starts ingestion. The app learns the show is ready before its first batch of episodes arrives.</title>
+    <defs>
+    <marker id="feeds-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path fill="#006962" d="M0 0L10 5L0 10Z"/></marker>
+    </defs>
+    <path class="rail" d="M124 72V487"/>
+    <rect x="21" y="22" width="206" height="50" rx="12" class="dark"/>
+    <text x="124" y="54" text-anchor="middle" class="title light">iPhone</text>
+    <path class="rail" d="M388 72V487"/>
+    <rect x="285" y="22" width="206" height="50" rx="12" class="dark"/>
+    <text x="388" y="54" text-anchor="middle" class="title light">AppSync + tables</text>
+    <path class="rail" d="M652 72V487"/>
+    <rect x="549" y="22" width="206" height="50" rx="12" class="dark"/>
+    <text x="652" y="54" text-anchor="middle" class="title light">Ingest Lambda</text>
+    <path class="rail" d="M916 72V487"/>
+    <rect x="813" y="22" width="206" height="50" rx="12" class="dark"/>
+    <text x="916" y="54" text-anchor="middle" class="title light">Publisher</text>
+    <path class="edge" d="M124 130H388" marker-end="url(#feeds-arrow)"/>
+    <text x="256" y="120" text-anchor="middle" class="caption">Subscribe with feed URL</text>
+    <text x="28" y="122" text-anchor="start" class="label">01</text>
+    <path class="soft" d="M388 188H124" marker-end="url(#feeds-arrow)"/>
+    <text x="256" y="178" text-anchor="middle" class="caption">Pending request ID</text>
+    <text x="28" y="180" text-anchor="start" class="label">02</text>
+    <path class="edge" d="M388 246H652" marker-end="url(#feeds-arrow)"/>
+    <text x="520" y="236" text-anchor="middle" class="caption">New request · stream insert</text>
+    <text x="28" y="238" text-anchor="start" class="label">03</text>
+    <path class="edge" d="M652 304H916" marker-end="url(#feeds-arrow)"/>
+    <text x="784" y="294" text-anchor="middle" class="caption">Fetch RSS</text>
+    <text x="28" y="296" text-anchor="start" class="label">04</text>
+    <path class="soft" d="M916 362H652" marker-end="url(#feeds-arrow)"/>
+    <text x="784" y="352" text-anchor="middle" class="caption">Feed XML</text>
+    <text x="28" y="354" text-anchor="start" class="label">05</text>
+    <path class="edge" d="M652 420H388" marker-end="url(#feeds-arrow)"/>
+    <text x="520" y="410" text-anchor="middle" class="caption">Create show · set subscribed</text>
+    <text x="28" y="412" text-anchor="start" class="label">06</text>
+    <path class="edge" d="M652 478H388" marker-end="url(#feeds-arrow)"/>
+    <text x="520" y="468" text-anchor="middle" class="caption">Store newest 100 at most</text>
+    <text x="28" y="470" text-anchor="start" class="label">07</text>
+    <path class="soft" d="M388 478H124" marker-end="url(#feeds-arrow)"/>
+    <text x="256" y="468" text-anchor="middle" class="caption">Live library updates</text>
+    </svg>
+  </figure>
+    <p>Refresh: hourly for all feeds or on demand for one. Search can reach older episodes beyond the intake window.</p>
+    <p class="refs">Source <a href="https://github.com/BrandonTRamos/Podcasts/blob/main/amplify/feeds/subscribe.ts">Subscribe</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/amplify/feeds/ingestFeed.ts">Ingest</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/amplify/functions/ingest-feed/resource.ts">Intake limit</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/amplify/feeds/refreshFeeds.ts">Refresh</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/amplify/functions/refresh-feeds/resource.ts">Schedule</a></p>
+</section>
+    <section id="playback">
+  <span class="tag">03 / Playback</span>
+  <h2>How audio reaches the listener</h2>
+    <figure tabindex="0" aria-label="How audio reaches the listener">
+  <svg viewBox="0 0 1040 432" role="img" aria-labelledby="playback-desc">
+    <title id="playback-desc">Swift chooses a download or stream, then routes supported Smart Speed episodes to a sample-buffer engine. Native code runs while JavaScript is suspended.</title>
+    <defs>
+    <marker id="playback-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path fill="#006962" d="M0 0L10 5L0 10Z"/></marker>
+    <marker id="playback-sound" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path fill="#a13d19" d="M0 0L10 5L0 10Z"/></marker>
+    </defs>
+    <rect x="24" y="172" width="175" height="78" rx="12" class="node"/>
+    <text x="111" y="204" text-anchor="middle" class="title">Tap Play</text>
+    <text x="111" y="229" text-anchor="middle">React</text>
+    <rect x="285" y="172" width="190" height="78" rx="12" class="node"/>
+    <text x="380" y="204" text-anchor="middle" class="title">Swift player</text>
+    <text x="380" y="229" text-anchor="middle">Native queue</text>
+    <path class="edge" d="M199 211H285" marker-end="url(#playback-arrow)"/>
+    <text x="242" y="198" text-anchor="middle" class="caption">Bridge</text>
+    <rect x="285" y="22" width="190" height="78" rx="12" class="node"/>
+    <text x="380" y="54" text-anchor="middle" class="title">Stored file</text>
+    <text x="380" y="79" text-anchor="middle">Preferred</text>
+    <rect x="285" y="322" width="190" height="78" rx="12" class="node"/>
+    <text x="380" y="354" text-anchor="middle" class="title">Media host</text>
+    <text x="380" y="379" text-anchor="middle">Stream if needed</text>
+    <path class="media" d="M380 100V172" marker-end="url(#playback-sound)"/>
+    <path class="media" d="M380 322V250" marker-end="url(#playback-sound)"/>
+    <rect x="604" y="54" width="235" height="78" rx="12" class="node"/>
+    <text x="721" y="86" text-anchor="middle" class="title">AVQueuePlayer</text>
+    <text x="721" y="111" text-anchor="middle">Standard playback</text>
+    <rect x="604" y="290" width="235" height="78" rx="12" class="node"/>
+    <text x="721" y="322" text-anchor="middle" class="title">Sample buffers</text>
+    <text x="721" y="347" text-anchor="middle">Shorten silent gaps</text>
+    <path class="edge" d="M475 211H537V93H604" marker-end="url(#playback-arrow)"/>
+    <path class="edge" d="M537 211V329H604" marker-end="url(#playback-arrow)"/>
+    <text x="570" y="79" text-anchor="middle" class="caption">Default</text>
+    <text x="614" y="261" text-anchor="middle" class="caption">Smart Speed</text>
+    <text x="614" y="281" text-anchor="middle" class="caption">if supported</text>
+    <rect x="875" y="185" width="142" height="50" rx="12" class="dark"/>
+    <text x="946" y="217" text-anchor="middle" class="title light">Output</text>
+    <path class="media" d="M839 93H946V185" marker-end="url(#playback-sound)"/>
+    <path class="media" d="M839 329H946V235" marker-end="url(#playback-sound)"/>
+    <text x="109" y="285" text-anchor="middle" class="label">Screen locked?</text>
+    <text x="109" y="311" text-anchor="middle">Swift keeps playing</text>
+    <text x="109" y="335" text-anchor="middle">and records changes.</text>
+    </svg>
+  </figure>
+    <p class="refs">Source <a href="https://github.com/BrandonTRamos/Podcasts/blob/main/src/iphonePlayer.ts">Player bridge</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/ios/App/App/QueuePlayer.swift">Queue player</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/ios/App/App/PlaybackEngineRouter.swift">Engine selection</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/src/chapterSources.ts">Chapters</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/src/iphoneBookSync.ts">Book sync</a></p>
+</section>
+    <section id="data">
+  <span class="tag">04 / Data model</span>
+  <h2>Six tables in the application schema</h2>
+    <figure tabindex="0" aria-label="Six tables in the application schema">
+  <svg viewBox="0 0 1040 574" role="img" aria-labelledby="data-desc">
+    <title id="data-desc">Podcast has many episodes. EpisodeState uses the episode ID. Categories and subscription requests use optional IDs. BookState stands alone.</title>
+    <defs>
+    <marker id="data-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path fill="#006962" d="M0 0L10 5L0 10Z"/></marker>
+    </defs>
+    <rect x="24" y="28" width="268" height="178" rx="12" class="zone"/>
+    <text x="42" y="66" text-anchor="start" class="title">Category</text>
+    <text x="42" y="95" text-anchor="start" class="caption">Library group</text>
+    <path stroke="#b0c7c1" d="M42 113h232"/>
+    <text x="42" y="146" text-anchor="start">id · name</text>
+    <text x="42" y="176" text-anchor="start">Missing group → Other</text>
+    <rect x="386" y="28" width="268" height="178" rx="12" class="cloud"/>
+    <text x="404" y="66" text-anchor="start" class="title">Podcast</text>
+    <text x="404" y="95" text-anchor="start" class="caption">Subscription</text>
+    <path stroke="#b0c7c1" d="M404 113h232"/>
+    <text x="404" y="146" text-anchor="start">id · feedUrl · categoryId</text>
+    <text x="404" y="176" text-anchor="start">Refresh status · ordering</text>
+    <rect x="748" y="28" width="268" height="178" rx="12" class="zone"/>
+    <text x="766" y="66" text-anchor="start" class="title">SubscribeRequest</text>
+    <text x="766" y="95" text-anchor="start" class="caption">Ingestion status</text>
+    <path stroke="#b0c7c1" d="M766 113h232"/>
+    <text x="766" y="146" text-anchor="start">id · feedUrl · podcastId</text>
+    <text x="766" y="176" text-anchor="start">Expires after one day</text>
+    <rect x="24" y="304" width="268" height="178" rx="12" class="zone"/>
+    <text x="42" y="342" text-anchor="start" class="title">BookState</text>
+    <text x="42" y="371" text-anchor="start" class="caption">Audiobook listening</text>
+    <path stroke="#b0c7c1" d="M42 389h232"/>
+    <text x="42" y="422" text-anchor="start">id · position · finished</text>
+    <text x="42" y="452" text-anchor="start">Independent recording ID</text>
+    <rect x="386" y="304" width="268" height="178" rx="12" class="cloud"/>
+    <text x="404" y="342" text-anchor="start" class="title">Episode</text>
+    <text x="404" y="371" text-anchor="start" class="caption">Feed item</text>
+    <path stroke="#b0c7c1" d="M404 389h232"/>
+    <text x="404" y="422" text-anchor="start">id · podcastId · GUID</text>
+    <text x="404" y="452" text-anchor="start">Media URL · date · notes</text>
+    <rect x="748" y="304" width="268" height="178" rx="12" class="zone"/>
+    <text x="766" y="342" text-anchor="start" class="title">EpisodeState</text>
+    <text x="766" y="371" text-anchor="start" class="caption">Listening state</text>
+    <path stroke="#b0c7c1" d="M766 389h232"/>
+    <text x="766" y="422" text-anchor="start">id = episode ID · played</text>
+    <text x="766" y="452" text-anchor="start">Position · queueOrder</text>
+    <path class="soft" d="M386 117H292" marker-end="url(#data-arrow)"/>
+    <text x="339" y="102" text-anchor="middle" class="caption">0 or 1</text>
+    <path class="soft" d="M748 117H654" marker-end="url(#data-arrow)"/>
+    <text x="701" y="102" text-anchor="middle" class="caption">0 or 1</text>
+    <path class="edge" d="M520 206V304" marker-end="url(#data-arrow)"/>
+    <text x="536" y="249" text-anchor="start" class="caption">0 to many</text>
+    <text x="536" y="272" text-anchor="start">via podcastId</text>
+    <path class="soft" d="M654 393H748" marker-end="url(#data-arrow)"/>
+    <text x="701" y="377" text-anchor="middle" class="caption">0 or 1</text>
+    <path class="edge" d="M36 531H100" marker-end="url(#data-arrow)"/>
+    <text x="114" y="537" text-anchor="start">Schema relationship</text>
+    <path class="soft" d="M344 531H408" marker-end="url(#data-arrow)"/>
+    <text x="422" y="537" text-anchor="start">ID convention</text>
+    <text x="1005" y="537" text-anchor="end" class="caption">Queue = states ordered by queueOrder</text>
+    </svg>
+  </figure>
+    <p>One table per Amplify <code>.model()</code>. Excludes indexes, enums, result types, device files and managed infrastructure. Not a live AWS inventory.</p>
+    <p class="refs">Source <a href="https://github.com/BrandonTRamos/Podcasts/blob/main/amplify/data/resource.ts">Schema and operations</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/amplify/backend.ts">Function registrations and expiry</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/amplify/feeds/storeEpisodes.ts">Episode identity</a></p>
+</section>
+    <section id="sync">
+  <span class="tag">05 / Offline sync</span>
+  <h2>Which listening change wins?</h2>
+    <figure tabindex="0" aria-label="Which listening change wins?">
+  <svg viewBox="0 0 1040 453" role="img" aria-labelledby="sync-desc">
+    <title id="sync-desc">Swift records the original time. The app resends pending changes in order. A conditional write rejects older changes and the device adopts the winning state.</title>
+    <defs>
+    <marker id="sync-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path fill="#006962" d="M0 0L10 5L0 10Z"/></marker>
+    </defs>
+    <path class="rail" d="M124 72V435"/>
+    <rect x="21" y="22" width="206" height="50" rx="12" class="dark"/>
+    <text x="124" y="54" text-anchor="middle" class="title light">Swift journal</text>
+    <path class="rail" d="M388 72V435"/>
+    <rect x="285" y="22" width="206" height="50" rx="12" class="dark"/>
+    <text x="388" y="54" text-anchor="middle" class="title light">Listening store</text>
+    <path class="rail" d="M652 72V435"/>
+    <rect x="549" y="22" width="206" height="50" rx="12" class="dark"/>
+    <text x="652" y="54" text-anchor="middle" class="title light">AppSync</text>
+    <path class="rail" d="M916 72V435"/>
+    <rect x="813" y="22" width="206" height="50" rx="12" class="dark"/>
+    <text x="916" y="54" text-anchor="middle" class="title light">EpisodeState</text>
+    <path class="edge" d="M124 130H388" marker-end="url(#sync-arrow)"/>
+    <text x="256" y="120" text-anchor="middle" class="caption">Position + original time</text>
+    <text x="28" y="122" text-anchor="start" class="label">01</text>
+    <path class="edge" d="M388 188H652" marker-end="url(#sync-arrow)"/>
+    <text x="520" y="178" text-anchor="middle" class="caption">Online: oldest pending first</text>
+    <text x="28" y="180" text-anchor="start" class="label">02</text>
+    <path class="edge" d="M652 246H916" marker-end="url(#sync-arrow)"/>
+    <text x="784" y="236" text-anchor="middle" class="caption">Conditional write</text>
+    <text x="28" y="238" text-anchor="start" class="label">03</text>
+    <path class="soft" d="M916 304H652" marker-end="url(#sync-arrow)"/>
+    <text x="784" y="294" text-anchor="middle" class="caption">Keep latest changedAt</text>
+    <text x="28" y="296" text-anchor="start" class="label">04</text>
+    <path class="soft" d="M652 362H388" marker-end="url(#sync-arrow)"/>
+    <text x="520" y="352" text-anchor="middle" class="caption">Return winning state</text>
+    <text x="28" y="354" text-anchor="start" class="label">05</text>
+    <path class="soft" d="M388 420H124" marker-end="url(#sync-arrow)"/>
+    <text x="256" y="410" text-anchor="middle" class="caption">Clear answered change</text>
+    <text x="28" y="412" text-anchor="start" class="label">06</text>
+    </svg>
+  </figure>
+    <p>The newest device timestamp wins for the whole episode, even if an older offline edit arrives last.</p>
+    <p class="refs">Source <a href="https://github.com/BrandonTRamos/Podcasts/blob/main/src/localCopy.ts">Local copy</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/ios/App/App/StoredChanges.swift">Native journal</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/src/listening.ts">Listening store</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/src/amplifyServices.ts">Conditional writes</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/docs/adr/0001-most-recent-listening-change-wins.md">Conflict rule</a></p>
+</section>
+<footer>Read offline · Source links open the main branch on GitHub.<a href="#top">Back to top ↑</a></footer>
+</main>
+</body>
+</html>
