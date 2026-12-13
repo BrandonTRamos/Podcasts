@@ -138,16 +138,21 @@ export function Audiobooks({ shelf, onOpen }: { shelf: Books; onOpen: OpenBook }
           </li>
         ))}
       </ul>
-      {recording && <BookDetails recording={recording} close={close} />}
+      {recording && <BookDetails service={shelf.service} recording={recording} close={close} />}
     </>
   )
 }
 
-export function BookDetails({ recording, close }: { recording: Book; close: () => void }) {
+export function BookDetails({ recording, service, close }: { recording: Book; service?: BookService; close: () => void }) {
   return (
     <Dialog id="recording" title={recording.title} onClose={close}>
-      <p>{recording.author}</p>
-      {recording.edition && <p>{recording.edition}</p>}
+      <div className="cover-heading">
+        <BookCover book={recording} service={service} size="mini" />
+        <div>
+          <strong>{recording.author}</strong>
+          {recording.edition && <p>{recording.edition}</p>}
+        </div>
+      </div>
       <p>Recording {recording.id.slice(0, 8)}</p>
       <p>
         {!recording.supported && 'Unsupported recording · '}

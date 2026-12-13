@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { DownloadControl } from './DownloadControl'
 import { useDownloadUpdates } from './downloads'
 import { type EpisodeActions, EpisodeMeta, UnavailableOffline } from './EpisodeRow'
-import { BackButton } from './ScreenHeader'
+import { Artwork, BackButton } from './ScreenHeader'
 import { PlayIcon } from './Icons'
 import { useEpisodeStates } from './listening'
 import type { DataApi, Episode } from './services'
@@ -15,6 +15,7 @@ export function EpisodeScreen({
   data,
   episode,
   podcastTitle,
+  artworkUrl,
   actions,
   backLabel,
   onBack,
@@ -24,6 +25,7 @@ export function EpisodeScreen({
   data: Pick<DataApi, 'getShowNotes' | 'getTranscript'>
   episode: Episode
   podcastTitle: string | undefined
+  artworkUrl: string | null
   actions: EpisodeActions
   /** Where going back leads, as the back button shows it. */
   backLabel: string
@@ -65,19 +67,21 @@ export function EpisodeScreen({
     <main className="episode">
       <BackButton label={backLabel} onBack={onBack} />
       <header className="tray">
-        <h1>{episode.title}</h1>
-        <EpisodeMeta episode={episode} podcastTitle={podcastTitle} />
-        <button
-          type="button"
-          className="primary episode-play"
-          onClick={() => onPlay(episode)}
-          disabled={seekDisabled}
-        >
-          <PlayIcon size={18} />
-          Play
-        </button>
+        <div className="cover-heading">
+          <Artwork url={artworkUrl} size="large" />
+          <div>
+            <h1>{episode.title}</h1>
+            <EpisodeMeta episode={episode} podcastTitle={podcastTitle} />
+          </div>
+        </div>
+        <div className="episode-actions">
+          <button type="button" className="primary" onClick={() => onPlay(episode)} disabled={seekDisabled}>
+            <PlayIcon size={18} />
+            Play
+          </button>
+          {download && <DownloadControl download={download} onDownload={() => downloads.download(episode)} />}
+        </div>
         {unavailable && <UnavailableOffline />}
-        {download && <DownloadControl download={download} onDownload={() => downloads.download(episode)} />}
       </header>
       {statesStatus === 'failed' && <p role="alert">Couldn’t load what you’ve played.</p>}
       <ShowNotes

@@ -9,7 +9,7 @@ import { recentlyAdded } from './episodes'
 import { useNewEpisodeIds } from './newEpisodes'
 import { formatDateTime } from './format'
 import { ChevronRightIcon, CloseIcon, RefreshIcon, SearchIcon, SettingsIcon, StarIcon } from './Icons'
-import { BackButton, PodcastHeading } from './ScreenHeader'
+import { Artwork, BackButton, PodcastHeading } from './ScreenHeader'
 import { useEpisodeStates } from './listening'
 import { useFeedSearch } from './feedSearch'
 import { DirectionalView, ViewTabs } from './Motion'
@@ -83,6 +83,13 @@ export function PodcastScreen({
         <header>
           <PodcastHeading artworkUrl={podcast.artworkUrl} title={podcast.title} author={podcast.author} category={category}>
             <ShowDetails>
+              <div className="cover-heading">
+                <Artwork url={podcast.artworkUrl} />
+                <div>
+                  <strong>{podcast.title}</strong>
+                  {podcast.author && <p className="podcast-author">{podcast.author}</p>}
+                </div>
+              </div>
               <ShowDescription description={podcast.description} initiallyExpanded />
               {categories && <CategoryPicker podcast={podcast} categories={categories} data={data} />}
               <FeedHealth podcast={podcast} refresh={(id) => data.refreshPodcast(id)} />

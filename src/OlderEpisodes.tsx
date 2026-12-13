@@ -110,8 +110,8 @@ function FeedEpisodeRow({
   return (
     <li className="episode-row">
       <div className="episode-row-main">
-        <EpisodeMeta episode={episode} />
         <h2>{episode.title}</h2>
+        <EpisodeMeta episode={episode} />
         {step === 'adding' && <p role="status">Adding…</p>}
         {step !== 'idle' && step !== 'adding' && <p role="alert">{keepFailures[step]}</p>}
       </div>

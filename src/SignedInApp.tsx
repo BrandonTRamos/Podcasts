@@ -136,7 +136,7 @@ const BACK_LABELS: Record<Exclude<MainScreen['name'], 'podcast' | 'preview'>, st
   settings: 'Settings',
 }
 
-type EpisodePreview = { showNotes: string | null; podcastTitle: string }
+type EpisodePreview = PreviewEpisodeContext & { showNotes: string | null }
 
 type Screen =
   | MainScreen
@@ -149,7 +149,7 @@ type Screen =
       episode: Episode
       from: MainScreen
       fromNowPlaying: boolean
-      /** Present for a preview episode: carries its in-memory show notes and podcast title. */
+      /** Present for a preview episode: carries its in-memory show notes and podcast metadata. */
       preview?: EpisodePreview
     }
 
@@ -452,7 +452,7 @@ export function SignedInApp({
   function openPreviewEpisode(episode: PreviewEpisode, context: PreviewEpisodeContext, fromNowPlaying = false) {
     previews.set(episode.id, { episode, ...context })
     const { showNotes, ...rest } = episode
-    openEpisode(rest, fromNowPlaying, { showNotes, podcastTitle: context.podcastTitle })
+    openEpisode(rest, fromNowPlaying, { showNotes, ...context })
   }
 
   function openQueue() {
@@ -543,6 +543,7 @@ export function SignedInApp({
         key={episode.id}
         data={data}
         episode={episode}
+        artworkUrl={preview?.artworkUrl ?? podcastById(episode.podcastId)?.artworkUrl ?? null}
         podcastTitle={preview?.podcastTitle ?? podcastById(episode.podcastId)?.title}
         actions={episodeActions}
         backLabel={

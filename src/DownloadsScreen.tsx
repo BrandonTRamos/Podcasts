@@ -1,6 +1,7 @@
 import { DownloadControl } from './DownloadControl'
 import { useDownloadUpdates } from './downloads'
 import { type EpisodeActions, ShowNotesButton } from './EpisodeRow'
+import { Artwork } from './ScreenHeader'
 import { formatSize } from './format'
 import type { Episode, StoredDownload } from './services'
 
@@ -79,28 +80,23 @@ function DownloadHeading({ episode, actions, playable }: {
   actions: EpisodeActions
   playable: boolean
 }) {
-  const podcastTitle = episode && actions.podcastOf(episode.podcastId)?.title
+  const podcast = episode && actions.podcastOf(episode.podcastId)
   return (
-    <>
-      <h3>
-        {episode && playable ? (
-          <button type="button" className="plain" onClick={() => actions.onPlay(episode)}>
-            {episode.title}
-          </button>
-        ) : (
-          (episode?.title ?? 'Unknown episode')
-        )}
-      </h3>
-      {episode && (
-        <div className="episode-facts">
-          <ShowNotesButton episode={episode} onOpen={actions.onOpen} />
-          {podcastTitle && (
-            <p className="episode-meta">
-              <span>{podcastTitle}</span>
-            </p>
+    <div className="cover-heading">
+      <Artwork url={podcast?.artworkUrl ?? null} />
+      <div>
+        <h3>
+          {episode && playable ? (
+            <button type="button" className="plain" onClick={() => actions.onPlay(episode)}>
+              {episode.title}
+            </button>
+          ) : (
+            (episode?.title ?? 'Unknown episode')
           )}
-        </div>
-      )}
-    </>
+        </h3>
+        {podcast && <p className="episode-meta">{podcast.title}</p>}
+      </div>
+      {episode && <ShowNotesButton episode={episode} onOpen={actions.onOpen} />}
+    </div>
   )
 }
