@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TinCan · Architecture of the Podcasts app</title>
+<style>
+  :root { --ink:#162c3a; --paper:#faf8f1; --line:#cbd2cd; --sea:#006962; --rust:#a13d19; --mint:#95ead2 }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--paper); color:var(--ink); font:16px/1.55 system-ui,sans-serif; overflow-wrap:anywhere }
+  main { width:min(1080px,92%); margin:auto }
+  nav,footer,.brand,.refs { display:flex; align-items:center; flex-wrap:wrap; gap:.6rem 1.3rem }
+  nav,footer { padding:1.4rem 0 }
+  .brand { margin-right:auto; font-size:1.2rem; font-weight:800; gap:.5rem }
+  a { color:var(--sea); text-underline-offset:4px; text-decoration-thickness:1px }
+  a:hover,a:focus-visible { color:var(--rust) }
+  nav a,.refs,footer { font-size:.9rem; font-weight:600 }
+  header { background:var(--ink); color:white; padding:clamp(22px,4vw,48px); border-radius:22px; position:relative }
+  h1,h2,h3,p,figure,ol { margin:0 }
+  h1,h2 { font-family:Georgia,serif; font-weight:normal; line-height:1.12; letter-spacing:-.035em }
+  h1 { font-size:clamp(2.4rem,6vw,4.7rem); margin:.25em 0 }
+  h2 { font-size:clamp(2rem,4vw,3rem); margin:.25em 0 .45em }
+  h3 { font-size:1.15rem; line-height:1.35; margin-bottom:.4em }
+  .tag,small { display:block; font:700 .78rem/1.4 ui-monospace,monospace; color:var(--rust); text-transform:uppercase; letter-spacing:.09em }
+  header .tag,header strong { color:var(--mint) }
+  header p { max-width:min(42rem,72%); font-size:1.1rem; color:#e3ecf0 }
+  .wave { width:22%; position:absolute; top:10%; right:4% }
+  .stats { display:flex; gap:1rem 3rem; flex-wrap:wrap; margin-top:1.6rem; padding-top:1.2rem; border-top:1px solid #55717b }
+  .stats span { display:flex; align-items:center; gap:.65rem }
+  .stats strong { font:normal 2.2rem Georgia,serif }
+  section { padding:2.7rem 0; border-bottom:1px solid var(--line) }
+  section>p { max-width:53rem }
+  .flow,.grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:2.4rem; padding:0; margin:1.4rem 0; list-style:none }
+  .flow>* { position:relative; padding:1.2rem; background:white; border:1px solid var(--line); border-radius:12px }
+  .flow>*+*::before { content:'→'; position:absolute; width:2.4rem; left:calc(-2.4rem - 1px); text-align:center; top:calc(50% - 1.15rem); font:1.6rem/2.3rem system-ui; color:var(--sea) }
+  small { color:var(--sea); margin-bottom:.7rem }
+  .map>* { border-top:4px solid var(--sea); background:#e6f3ed }
+  .map>*+*::before { content:'↔' }
+  .grid { gap:1.6rem; grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .grid div { border-top:1px solid var(--line); padding-top:1rem }
+  .note { background:#f9e8d9; padding:1rem 1.2rem; border-left:4px solid #d66532; max-width:none }
+  .refs { margin-top:1.2rem }
+  code { font-size:.93em; color:var(--sea) }
+  table { width:100%; border-collapse:collapse; text-align:left; margin:1.4rem 0 }
+  th,td { padding:.85rem; vertical-align:top; border-bottom:1px solid var(--line) }
+  thead { background:var(--ink); color:white }
+  tbody th { color:var(--sea); white-space:nowrap }
+  footer { justify-content:space-between }
+  @media(max-width:960px) { .wave { display:none } header p { max-width:none } }
+  @media(max-width:760px) {
+    .brand { width:100% }
+    .flow,.grid { grid-template-columns:1fr }
+    .flow>*+*::before { content:'↓'; left:calc(50% - 1.2rem); top:calc(-2.4rem - 1px) }
+    .map>*+*::before { content:'↕'; top:calc(-2.4rem - 4px) }
+    .stats { display:grid; gap:.5rem }
+    .stats strong { min-width:2.6rem }
+    table,tbody,tr,th,td { display:block }
+    thead { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden }
+    th,td { padding:.2rem 0; border:none }
+    tr { border-top:1px solid var(--line); padding:.8rem 0 }
+  }
+  @media print { nav,footer,.wave { display:none } main { width:auto } body { font-size:10pt } header,thead { background:white; color:black } header * { color:black!important } tr,.flow,.note,h2 { break-inside:avoid } h2 { break-after:avoid } }
+</style>
+</head>
+<body>
+<main id="top">
+<nav aria-label="Guide sections">
+  <span class="brand"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="10" fill="#006962"/><path d="M7 14v4m6-10v16m6-13v10m6-7v4" stroke="white" stroke-width="3" stroke-linecap="round"/></svg>TinCan</span>
+  <a href="#system">System</a><a href="#feeds">Feeds</a><a href="#playback">Playback</a><a href="#data">Tables</a><a href="#sync">Offline sync</a>
+</nav>
+<header>
+  <span class="tag">Podcasts / Architecture guide</span>
+  <h1>How TinCan works</h1>
+  <svg class="wave" viewBox="0 0 240 100" aria-hidden="true"><path stroke="#95ead2" stroke-width="6" stroke-linecap="round" d="M5 48v4m11-11v18m11-32v46m11-58v70m11-50v30m11-20v10m11-23v36m11-60v84m11-70v56m11-40v24m11-16v8m11-10v12m11-28v44m11-54v64m11-47v30m11-22v14m11-29v44m11-62v80m11-58v36m11-29v22m11-16v10m11-7v4"/></svg>
+  <p>The iPhone plays the audio. AWS keeps the library and the listener’s place. The backend reads the publisher’s feed, while the phone gets the audio directly from its host.</p>
+  <div class="stats"><span><strong>1</strong> iPhone client</span><span><strong>6</strong> schema tables</span><span><strong>10</strong> custom API operations</span><span><strong>11</strong> app functions</span></div>
+</header>
+<section id="system">
+  <span class="tag">01 / System map</span>
+  <h2>Where the work happens</h2>
+  <figure aria-label="The iPhone exchanges data with AppSync. Backend functions exchange data with external sources.">
+    <div class="flow map">
+      <div><small>Device</small><h3>iPhone app</h3>React and TypeScript draw the screens inside Capacitor. A bridge connects them to Swift for audio, downloads and secure token storage.</div>
+      <div><small>AWS Amplify Gen 2</small><h3>API and storage</h3>AppSync handles GraphQL reads, writes and live updates. DynamoDB holds records. Lambda functions read feeds and answer custom requests.</div>
+      <div><small>External sources</small><h3>Directory and publishers</h3>Apple supplies search results and charts. Publishers serve RSS, published chapters and transcripts. The app can preview a show without saving it.</div>
+    </div>
+    <figcaption class="note"><b>Audio takes a shorter route:</b> the iPhone streams or downloads an episode straight from its media host. DynamoDB stores the address, not the recording.</figcaption>
+  </figure>
+  <div class="grid">
+    <div><h3>One listener, not separate accounts</h3>Cognito requires sign-in. Only an administrator can create accounts. The schema grants authenticated users access to the same library, without per-owner isolation. Authorized functions use IAM roles.</div>
+    <div><h3>Web code, not a web player</h3>Vite builds the interface bundled with the iPhone app. Amplify Hosting deploys the backend and serves a retirement page, configuration and a deployment marker, not a second client.</div>
+  </div>
+  <p class="refs">Source <a href="https://github.com/BrandonTRamos/Podcasts/blob/main/src/iphoneAssembly.ts">Service assembly</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/amplify/backend.ts">Backend wiring</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/docs/adr/0003-the-iphone-app-is-the-only-client.md">Client decision</a></p>
+</section>
+<section id="feeds">
+  <span class="tag">02 / Feed pipeline</span>
+  <h2>From Subscribe to the first episode</h2>
+  <p>Start with a directory result, a pasted RSS address or an OPML import. Previewing a show instead reads the feed live, without adding a subscription or listening state.</p>
+  <ol class="flow">
+    <li><small>01 · Request</small><h3>Check the URL</h3>The <code>subscribe</code> mutation rejects invalid URLs and identifies existing shows. Otherwise it writes a pending <code>SubscribeRequest</code> and returns its ID.</li>
+    <li><small>02 · Background job</small><h3>Read the feed</h3>A DynamoDB stream insert starts <code>ingest-feed</code>. It fetches and parses RSS, checks again for duplicates, creates the podcast and marks the request subscribed.</li>
+    <li><small>03 · Library</small><h3>Fill in the episodes</h3>The app watches for updates. Episodes can appear after the show: the worker stores up to the newest 100, then saves feed validators for refresh.</li>
+  </ol>
+  <div class="grid">
+    <div><h3>What changes on refresh?</h3>EventBridge schedules all feeds hourly. A manual refresh targets one show. A conditional request can skip unchanged content. A changed feed updates existing episodes and adds new ones. A failed fetch leaves the library intact and records an error on the podcast.</div>
+    <div><h3>Is 100 a library limit?</h3>No. It’s the normal intake window, not a deletion rule. Search can read the full feed without saving matches. <code>keepEpisode</code> stores an older result. Unsubscribing removes the show, its episodes and their listening state, including queue positions.</div>
+  </div>
+  <p class="refs">Source <a href="https://github.com/BrandonTRamos/Podcasts/blob/main/amplify/feeds/subscribe.ts">Subscribe</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/amplify/feeds/ingestFeed.ts">Ingest</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/amplify/functions/ingest-feed/resource.ts">Intake limit</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/amplify/feeds/refreshFeeds.ts">Refresh</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/amplify/functions/refresh-feeds/resource.ts">Schedule</a></p>
+</section>
+<section id="playback">
+  <span class="tag">03 / Playback</span>
+  <h2>What keeps playing when the screen locks?</h2>
+  <p>Swift owns the running player. It can advance the queue and record the listener’s place while iOS suspends JavaScript.</p>
+  <ol class="flow">
+    <li><small>01 · React</small><h3>Tap Play</h3>The listening store supplies the resume position for a partially played episode. The app passes playback commands and upcoming episodes across the Capacitor bridge.</li>
+    <li><small>02 · Swift</small><h3>Choose the source</h3>The player prefers a stored copy. Otherwise it streams the enclosure URL. A cached episode listing alone cannot supply audio offline.</li>
+    <li><small>03 · Audio engine</small><h3>Render and record</h3>Standard playback uses AVQueuePlayer. Smart Speed uses a sample-buffer engine on supported sources to shorten silence. Swift records listening changes on the phone.</li>
+  </ol>
+  <div class="grid">
+    <div><h3>Chapter and transcript sources</h3>Published chapters take priority, then embedded chapters from the audio, then timestamps in show notes. The backend fetches transcript text on demand. The app keeps it in memory, not a transcript table.</div>
+    <div><h3>Audiobooks stay separate</h3>The phone handles the book catalog and playback addresses. A book never takes an episode from the queue. Only an opaque recording ID and listening details go to the book state table.</div>
+  </div>
+  <p class="refs">Source <a href="https://github.com/BrandonTRamos/Podcasts/blob/main/src/iphonePlayer.ts">Player bridge</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/ios/App/App/QueuePlayer.swift">Queue player</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/ios/App/App/PlaybackEngineRouter.swift">Engine selection</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/src/chapterSources.ts">Chapters</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/src/iphoneBookSync.ts">Book sync</a></p>
+</section>
+<section id="data">
+  <span class="tag">04 / Data model</span>
+  <h2>Six tables in the application schema</h2>
+  <p>Count one DynamoDB table per Amplify <code>.model()</code> declaration. This includes temporary requests and audiobook state. It excludes indexes, enums, custom result types, device files and service-managed infrastructure. This is a source count, not a live AWS inventory.</p>
+  <figure aria-label="One podcast has many episodes. An episode has at most one listening state.">
+    <div class="flow">
+      <div><small>One show</small><h3>Podcast</h3><code>id</code> identifies the subscription.</div>
+      <div><small>Zero or many per show</small><h3>Episode</h3><code>podcastId</code> points to the show. The schema declares both sides.</div>
+      <div><small>Zero or one per episode</small><h3>EpisodeState</h3><code>id</code> equals the episode ID by convention, not a declared relation.</div>
+    </div>
+  </figure>
+  <table aria-label="All six models, their contents and relationships">
+    <thead><tr><th scope="col">Model</th><th scope="col">What a row holds</th><th scope="col">How it connects</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Podcast</th><td>Feed URL, title, artwork, refresh status, library and favorite order.</td><td>A feed URL index supports duplicate checks. Optional <code>categoryId</code> groups shows.</td></tr>
+      <tr><th scope="row">Category</th><td>A listener-defined group name.</td><td>Many shows can name it. Deleting it leaves their IDs in place; the app treats missing groups as Other.</td></tr>
+      <tr><th scope="row">Episode</th><td>Title, date, media address, notes and optional chapter and transcript addresses.</td><td>The show ID and item GUID determine identity. The Latest index orders dated episodes across shows.</td></tr>
+      <tr><th scope="row">EpisodeState</th><td>Position, played flag, queue order, date added and change time.</td><td>First save creates the row. The queue is these rows with <code>queueOrder</code>, lowest first, not a separate table.</td></tr>
+      <tr><th scope="row">SubscribeRequest</th><td>Feed URL, status and expiry. Eligible for automatic deletion after one day.</td><td>Optional <code>podcastId</code> identifies the resulting or existing show. A failed request need not point to one.</td></tr>
+      <tr><th scope="row">BookState</th><td>Position, finished flag and change time.</td><td>Keyed by recording ID, independent of podcasts and episodes.</td></tr>
+    </tbody>
+  </table>
+  <p class="note"><b>Why eleven functions for ten operations?</b> Six custom queries and four custom mutations each call a function. The eleventh, <code>ingest-feed</code>, responds to the request stream. Generated model operations are separate.</p>
+  <p class="refs">Source <a href="https://github.com/BrandonTRamos/Podcasts/blob/main/amplify/data/resource.ts">Schema and operations</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/amplify/backend.ts">Function registrations and expiry</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/amplify/feeds/storeEpisodes.ts">Episode identity</a></p>
+</section>
+<section id="sync">
+  <span class="tag">05 / Offline sync</span>
+  <h2>Which listening change wins?</h2>
+  <p>The time of the action matters, not the time the server hears about it. The app can show a local copy of the library immediately and refresh it when connectivity returns.</p>
+  <ol class="flow">
+    <li><small>01 · Offline</small><h3>Save on the phone</h3>Swift journals playback changes. The listening store keeps pending edits, including queue moves, through relaunches.</li>
+    <li><small>02 · Reconnect</small><h3>Send in order</h3>The bridge passes native changes to the listening store. It sends changes for each episode one at a time, oldest first, with their original <code>changedAt</code>.</li>
+    <li><small>03 · Reconcile</small><h3>Keep the winner</h3>A conditional write rejects a change if the row has a later timestamp. The app adopts the winning state and clears the answered native change.</li>
+  </ol>
+  <p class="note"><b>Example:</b> An offline pause at 12 minutes arrives after a newer change marked the episode played. The pause loses entirely, even though it would update a different field. This rule relies on device clocks.</p>
+  <p class="refs">Source <a href="https://github.com/BrandonTRamos/Podcasts/blob/main/src/localCopy.ts">Local copy</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/ios/App/App/StoredChanges.swift">Native journal</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/src/listening.ts">Listening store</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/src/amplifyServices.ts">Conditional writes</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/docs/adr/0001-most-recent-listening-change-wins.md">Conflict rule</a></p>
+</section>
+<footer>Read offline · Source links open the main branch on GitHub.<a href="#top">Back to top ↑</a></footer>
+</main>
+</body>
+</html>
