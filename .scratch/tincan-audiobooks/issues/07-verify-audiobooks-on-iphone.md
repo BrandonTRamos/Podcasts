@@ -4,18 +4,18 @@
 
 **Blocked by:** 05: Navigate audiobook chapters, 06: Sync audiobook listening state through AWS
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Spec stories:** 1–34. This ticket verifies the integrated behavior and requires the owner's iPhone for the physical checks.
 
-- [ ] Identify the tested revision, TestFlight build and iOS version. Record client, backend, build and Swift regression results, plus the disposable sandbox results from ticket 06. Resolve integration failures before asking the owner to test.
+- [x] Identify the tested revision, TestFlight build and iOS version. Record client, backend, build and Swift regression results, plus the disposable sandbox results from ticket 06. Resolve integration failures before asking the owner to test.
 - [ ] Connect through the ordinary listener login and reopen the app. Confirm the three Library segments, restored screen, fresh-launch Latest default, shelf, covers and readable controls in both themes. The earlier temporary API key test does not establish production login success.
 - [ ] On cellular, stream the single-file edition of Speaker for the Dead from Thor before a full download. Verify direct partial reads, all 20 chapter markers including the short opening, a jump to hour 14 and a seek back. Confirm chapter and whole-book times agree.
 - [ ] Listen while locked across a 60-second checkpoint. Exercise lock-screen controls, interruption recovery, network switching and session renewal while locked. Check sanitized diagnostics and confirm no credentials or private stream addresses appear.
 - [ ] Pause, terminate and reopen. Resume within two seconds of the last saved place. Verify sync after reconnection and recovery from a clean test client using isolated data. Do not delete the owner's live installation or unsynced state to simulate a reinstall.
 - [ ] Use short authorized recordings to verify AAC M4A, MP3, chapterless seeking, natural completion and Replay. Check unsupported media and retry behavior. Confirm Audiobookshelf listening history remains unchanged by TinCan.
 - [ ] Switch episode → book → episode with a nonempty queue. Verify both places, independent speeds, podcast effects and queue order. Confirm book completion, failure and remote Next never start a podcast. Check disconnect and sign-out remove book access.
-- [ ] Record passed, failed and unrun checks separately with evidence and any owner-approved deferrals. Keep private recordings, artwork, account details and credentials out of the tracker. Report any remaining device checks explicitly.
+- [x] Record passed, failed and unrun checks separately with evidence and any owner-approved deferrals. Keep private recordings, artwork, account details and credentials out of the tracker. Report any remaining device checks explicitly.
 
 ## Comments
 
@@ -56,3 +56,29 @@ A production-mode Vite build of the app in headless WebKit replayed these synthe
 **Fixed locally.** The Books adapter now restores the empty array for current, connect, refresh and disconnect. `npm test -- src/native/capacitorBooks.test.tsx` failed at `Audiobooks.tsx:117` before the fix and passed afterward, including an empty connection, failed refresh and disconnect. The WebKit replay kept all five navigation buttons and showed the correct prompt, empty state, populated shelf, storage error or unreachable message. These results do not establish a pass on the iPhone.
 
 **Passed locally.** On Node 24, `npm ci` left the lockfile unchanged. `npm run check` passed lint, both type checks and all 1,028 tests in 72 files. The focused adapter, Audiobooks, Background, BookState and Library suites passed all 69 tests. `npm run sync:iphone` built and synced the client with no tracked iOS changes. The macOS Swift suite and unsigned iPhone compilation for the fix were not run locally.
+
+### Owner-approved closeout, 2026-12-12 — TestFlight 46.1
+
+The owner ended testing, accepted the coverage below and deferred the remaining checks to normal use. The owner will report any bugs encountered. Unchecked criteria include partial results and deferred checks.
+
+**Automated checks passed.** All four checks on [PR #180](https://github.com/BrandonTRamos/Podcasts/pull/180) passed at `0e881ce5cac8b76cb72a1fb03713a2ae30ad199b`. [CI](https://github.com/BrandonTRamos/Podcasts/actions/runs/49038969505) passed lint, type checks and tests. The [iPhone workflow](https://github.com/BrandonTRamos/Podcasts/actions/runs/49038969447) passed web build and sync, Swift tests and unsigned compilation. The local Vitest run above passed all 1,028 tests. The [signed release](https://github.com/BrandonTRamos/Podcasts/actions/runs/49045346376) uploaded **46.1** to TestFlight.
+
+**Device failure resolved.** The owner installed **46.1** on the same iPhone (reported iOS **27.2.1**). The first tap on Audiobooks no longer blanked the interface as it had on **45.1**. The owner reported no further failures.
+
+**Passed on the iPhone, as reported by the owner**
+
+- In dark mode, Library showed Podcasts, Audiobooks and In Progress. Ordinary listener login worked. The shelf loaded the cover, title, author and duration of 14 h 9 min. The account stayed connected after a force-close and reopen.
+- On 5G, the book opened paused. Narration started within seconds of pressing Play. The player showed 20 chapters, including an opening of about 10 seconds. The owner jumped to chapter 20, scrubbed to about hour 14 with roughly nine minutes left, then jumped back to chapter 2 near the ten-second mark. Narration resumed promptly after each move.
+
+**Partial device checks**
+
+- Library and relaunch confirmed the connection persisted. Screen restoration, a fresh launch to Latest and control readability across both themes remain unconfirmed.
+- Cellular playback and seeking worked. Without a phone network trace, direct partial reads before a full download remain unverified. No timing audit checked every chapter boundary or compared chapter times with whole-book times.
+
+**Unrun device checks deferred by the owner**
+
+- The owner declined the locked playback check. This was not a failure. Playback across a 60-second checkpoint, lock-screen controls, interruption recovery, network switching and session renewal while locked remain untested. Phone diagnostics were not reviewed for credentials or private stream addresses.
+- Pause, terminate and resume within two seconds of the saved place, sync after reconnection and clean-client recovery using isolated data.
+- Short AAC M4A and MP3 recordings, chapterless seeking, natural completion, Replay, unsupported media, retries and unchanged Audiobookshelf listening history.
+- Episode → book → episode switching with a nonempty queue, saved places, independent speeds, podcast effects and queue order. Whether book completion, failure or remote Next could start a podcast remains unverified.
+- Removal of book access on disconnect and sign-out.
