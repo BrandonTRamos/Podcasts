@@ -1,0 +1,123 @@
+import { beforeEach, expect, it, vi } from 'vitest'
+import { amplifyServices } from './amplifyServices'
+import { withLocalCopy } from './localCopy'
+import type { Episode, Observer } from './services'
+import { FakeDevice } from './test/fakes'
+import { first, second, third } from './test/shows'
+
+// Library reopens must never replace the saved list with a page or a live event alone.
+const api = vi.hoisted(() => ({
+  graphql: vi.fn(),
+  models: { Episode: { onCreate: vi.fn(), onUpdate: vi.fn(), onDelete: vi.fn() } },
+}))
+vi.mock('aws-amplify/data', () => ({ generateClient: () => api }))
+beforeEach(() => vi.resetAllMocks())
+
+const podcastId = 'example'
+const one = { ...first, id: 'example:1', podcastId }
+const two = { ...second, id: 'example:2', podcastId }
+const three = { ...third, id: 'example:3', podcastId }
+const page = (items: typeof one[], nextToken: string | null = null) => ({
+  data: { getPodcast: { episodes: { items, nextToken } } },
+})
+
+function library() {
+  const device = new FakeDevice()
+  const data = withLocalCopy(amplifyServices().data, device)
+  function stream(method: typeof api.models.Episode.onCreate) {
+    let listener: Observer<typeof one>
+    const unsubscribe = vi.fn()
+    method.mockReturnValue({ subscribe(observer: typeof listener) {
+      listener = observer
+      return { unsubscribe }
+    } })
+    return { send: (record: typeof one) => listener.next(record), unsubscribe }
+  }
+  const { onCreate, onUpdate, onDelete } = api.models.Episode
+  const open = () => {
+    const seen: string[][] = []
+    const error = vi.fn()
+    const stop = data.observeEpisodes(podcastId, {
+      next: (rows: Episode[]) => seen.push(rows.map(row => row.title).sort()), error,
+    })
+    return { seen, stop, error }
+  }
+  const saved = () => JSON.parse(device.storage.get(`copy:episodes:${podcastId}`) ?? 'null') as Episode[] | null
+  return { open, saved, create: stream(onCreate), update: stream(onUpdate), remove: stream(onDelete) }
+}
+
+it('queries only this podcast’s metadata and delivers the first visit after the last token', async () => {
+  const { open, saved } = library()
+  api.graphql.mockResolvedValueOnce(page([one], 'more')).mockResolvedValueOnce(page([two]))
+  const visit = open()
+  await vi.waitFor(() => expect(visit.seen).toEqual([[one.title, two.title]]))
+  expect(saved()?.map(row => row.id)).toEqual([one.id, two.id])
+  expect(api.graphql.mock.calls.map(([request]) => request.variables)).toEqual([
+    { id: podcastId, nextToken: null }, { id: podcastId, nextToken: 'more' },
+  ])
+  const query = `query PodcastEpisodes($id: ID!, $nextToken: String) {
+    getPodcast(id: $id) {
+      episodes(limit: 1000, nextToken: $nextToken) {
+        items { id podcastId title publishedAt durationSeconds enclosureUrl transcriptKind }
+        nextToken
+      }
+    }
+  }`
+  for (const [request] of api.graphql.mock.calls) {
+    expect(request.query.replace(/\s+/g, ' ').trim()).toBe(query.replace(/\s+/g, ' '))
+  }
+  visit.stop()
+})
+
+it('keeps the complete copy through Back, a late reply and a failed reopen until an authoritative deletion', async () => {
+  const { open, saved } = library()
+  api.graphql.mockResolvedValueOnce(page([one, two]))
+  const initial = open()
+  await vi.waitFor(() => expect(saved()).toHaveLength(2))
+  initial.stop()
+  const complete = saved()
+  let finish!: (result: ReturnType<typeof page>) => void
+  api.graphql.mockResolvedValueOnce(page([one], 'more')).mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  const interrupted = open()
+  await vi.waitFor(() => expect(api.graphql).toHaveBeenCalledTimes(3))
+  expect(interrupted.seen).toEqual([[one.title, two.title]])
+  expect(saved()).toEqual(complete)
+  interrupted.stop()
+  finish(page([three]))
+  api.graphql.mockResolvedValueOnce(page([one], 'more')).mockRejectedValueOnce(new Error('Offline'))
+  const failed = open()
+  await vi.waitFor(() => expect(api.graphql).toHaveBeenCalledTimes(5))
+  expect(failed.seen).toEqual([[one.title, two.title]])
+  expect(failed.error).not.toHaveBeenCalled()
+  expect(saved()).toEqual(complete)
+  failed.stop()
+  api.graphql.mockResolvedValueOnce(page([two]))
+  const fresh = open()
+  await vi.waitFor(() => expect(fresh.seen).toEqual([[one.title, two.title], [two.title]]))
+  expect(saved()?.map(row => row.id)).toEqual([two.id])
+  fresh.stop()
+})
+
+it('merges live changes over stale pages and continues observing just this show until Back', async () => {
+  const { open, create, update, remove, saved } = library()
+  api.graphql.mockResolvedValueOnce(page([one], 'more')).mockImplementationOnce(async () => {
+    create.send(three)
+    remove.send(two)
+    update.send({ ...one, title: 'Corrected' })
+    return page([two, three])
+  })
+  const visit = open()
+  await vi.waitFor(() => expect(visit.seen).toEqual([['Corrected', three.title]]))
+  for (const method of Object.values(api.models.Episode)) {
+    expect(method).toHaveBeenCalledWith(expect.objectContaining({ filter: { podcastId: { eq: podcastId } } }))
+  }
+  create.send({ ...two, podcastId: 'elsewhere' })
+  expect(visit.seen).toHaveLength(1)
+  create.send(two)
+  update.send({ ...two, title: 'Revised' })
+  remove.send(three)
+  expect(visit.seen.at(-1)).toEqual(['Corrected', 'Revised'])
+  expect(saved()?.map(row => row.title).sort()).toEqual(['Corrected', 'Revised'])
+  visit.stop()
+  for (const stream of [create, update, remove]) expect(stream.unsubscribe).toHaveBeenCalledOnce()
+})
