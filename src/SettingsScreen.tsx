@@ -8,7 +8,7 @@ import { type Theme, THEMES } from './theme'
 
 const themeLabels: Record<Theme, string> = { system: 'System', light: 'Light', dark: 'Dark' }
 
-/** Floats at the top of every screen but now playing, as the tabs do at the foot, and leads to settings in one tap. */
+/** Floating shortcut for screens without their own Settings button. */
 export function SettingsPill({
   current,
   returning = false,

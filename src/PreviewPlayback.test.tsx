@@ -373,7 +373,7 @@ describe('subscribing mid-play and queue advance after a preview episode', () =>
     act(() => data.finishSubscribing())
 
     // Transitions to subscribed PodcastScreen while playback runs uninterrupted.
-    expect(await screen.findByRole('button', { name: 'Unsubscribe' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Show details' })).toBeInTheDocument()
     expect(playback(native)).toMatchObject({ address: ep1.enclosureUrl, playing: true, position: 240 })
     expect(miniPlayer()).toHaveTextContent(ep1.title)
 

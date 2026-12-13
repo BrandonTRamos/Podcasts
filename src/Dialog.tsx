@@ -11,7 +11,10 @@ export function Dialog({ id, title, className = 'dialog', onClose, children }: {
   const close = useEffectEvent(onClose)
   useEffect(() => {
     const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') close()
+      if (event.key !== 'Escape') return
+      // A category dialog can sit inside the show details sheet. Only dismiss the top dialog.
+      event.preventDefault()
+      close()
     }
     document.addEventListener('keydown', escape)
     return () => document.removeEventListener('keydown', escape)

@@ -488,7 +488,7 @@ describe('subscribing from PreviewScreen', () => {
     act(() => data.finishSubscribing())
 
     // Transitions in place to the subscribed PodcastScreen.
-    expect(await screen.findByRole('button', { name: 'Unsubscribe' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Show details' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 1, name: 'The History of Rome' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Back to Search' })).toHaveTextContent('Search')
     expect(searchTab()).toHaveAttribute('aria-current', 'page')
@@ -504,7 +504,7 @@ describe('subscribing from PreviewScreen', () => {
 
     // Tapping the card now opens PodcastScreen directly.
     await user.click(card)
-    expect(await screen.findByRole('button', { name: 'Unsubscribe' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Show details' })).toBeInTheDocument()
   })
 
   it('transitions in place when the podcast was alreadySubscribed on another device', async () => {
@@ -527,7 +527,7 @@ describe('subscribing from PreviewScreen', () => {
 
     await user.click(screen.getByRole('button', { name: 'Subscribe' }))
 
-    expect(await screen.findByRole('button', { name: 'Unsubscribe' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Show details' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Back to Search' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Back to Search' }))
     expect(resultCard('The History of Rome')).toHaveTextContent('Subscribed')

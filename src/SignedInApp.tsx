@@ -606,6 +606,7 @@ export function SignedInApp({
         onSearchTermChange={setEpisodeSearch}
         backLabel={screen.from === 'search' ? 'Search' : 'Library'}
         onBack={() => setScreen(screen.from === 'search' ? { name: 'search' } : { name: 'library' })}
+        onSettings={() => setScreen({ name: 'settings' })}
         onUnsubscribe={() => unsubscribe(screen.podcastId)}
         actions={episodeActions}
       />
@@ -662,8 +663,8 @@ export function SignedInApp({
           {content}
         </div>
       </PullToRefresh>
-      {/* At the top and foot of every screen but now playing, which has the full controls and a way out of its own. */}
-      {!showingNowPlaying && (
+      {/* Subscribed shows have their own Settings button in the navigation row. */}
+      {!showingNowPlaying && screen.name !== 'podcast' && (
         <SettingsPill
           current={screen.name === 'settings'}
           returning={returningFromNowPlaying}

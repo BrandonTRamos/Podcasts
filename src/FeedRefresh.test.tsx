@@ -26,6 +26,7 @@ async function renderSignedIn(data: ReturnType<typeof fakeDataApi>, userOptions?
 async function openShow(user: ReturnType<typeof userEvent.setup>, title = show.title) {
   await user.click(await screen.findByRole('button', { name: new RegExp(title) }))
   await screen.findByRole('heading', { name: title, level: 1 })
+  await user.click(screen.getByRole('button', { name: 'Show details' }))
 }
 
 afterEach(() => {
@@ -101,6 +102,9 @@ describe('refreshing a podcast on demand', () => {
     await user.click(within(feedStatus()).getByRole('button', { name: 'Refresh' }))
 
     expect(data.refreshRequests()).toEqual([podcastId])
+    await user.click(screen.getByRole('button', { name: 'Close show details' }))
+    expect(screen.queryByRole('region', { name: 'Feed' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Show details' }))
     expect(within(feedStatus()).getByRole('status')).toHaveTextContent('Checking for new episodes…')
     expect(within(feedStatus()).getByRole('button', { name: 'Refresh' })).toBeDisabled()
 

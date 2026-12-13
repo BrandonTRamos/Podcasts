@@ -314,6 +314,7 @@ describe('unsubscribing from a podcast', () => {
     act(() => app.downloads.arrive(second.title, 400, 1000))
     await pressIn(first.title, first.title, app.user)
 
+    await app.user.click(screen.getByRole('button', { name: 'Show details' }))
     await app.user.click(screen.getByRole('button', { name: 'Unsubscribe' }))
     await app.user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Unsubscribe' }))
 
@@ -334,6 +335,7 @@ describe('unsubscribing from a podcast', () => {
     await startDownload(app, second.title)
     act(() => app.downloads.fail(second.title, 'unavailable'))
 
+    await app.user.click(screen.getByRole('button', { name: 'Show details' }))
     await app.user.click(screen.getByRole('button', { name: 'Unsubscribe' }))
     await app.user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Unsubscribe' }))
 

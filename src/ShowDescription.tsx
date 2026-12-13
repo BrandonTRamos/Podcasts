@@ -8,15 +8,18 @@ const CLAMP_LINE_THRESHOLD = 3
 
 /**
  * A podcast's show description, sanitised with the same untrusted HTML/text
- * pipeline as episode show notes (without timestamp seek buttons) and clamped
- * to a few lines with a `More` / `Less` toggle when truncated. Renders nothing
- * when absent or empty after sanitisation.
+ * pipeline as episode show notes (without timestamp seek buttons). Long text
+ * starts expanded in the details sheet and collapsed on the preview screen.
+ * Renders nothing when absent or empty after sanitisation.
  */
-export function ShowDescription({ description }: { description: string | null | undefined }) {
+export function ShowDescription({ description, initiallyExpanded = false }: {
+  description: string | null | undefined
+  initiallyExpanded?: boolean
+}) {
   const bodyId = useId()
   const bodyRef = useRef<HTMLDivElement>(null)
   const heightBeforeToggle = useRef<number | null>(null)
-  const [expandedFor, setExpandedFor] = useState<string | null>(null)
+  const [expandedFor, setExpandedFor] = useState<string | null>(initiallyExpanded ? description ?? null : null)
   const [measured, setMeasured] = useState<{ description: string; overflows: boolean } | null>(null)
 
   const rendered = useMemo(() => (description ? sanitiseMarkup(description) : null), [description])

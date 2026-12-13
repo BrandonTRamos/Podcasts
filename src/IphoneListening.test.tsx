@@ -239,6 +239,7 @@ describe('a stored change', () => {
     const other = { kind: 'position', at: at('08:00'), episodeId: 'other episode', podcastId: 'other podcast', position: 60 } as const
     phone.native.changes.store(other)
 
+    await app.user.click(screen.getByRole('button', { name: 'Show details' }))
     await app.user.click(screen.getByRole('button', { name: 'Unsubscribe' }))
     await app.user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Unsubscribe' }))
 

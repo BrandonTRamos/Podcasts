@@ -47,6 +47,7 @@ async function play(user: ReturnType<typeof userEvent.setup>, title: string) {
 
 /** Asks to unsubscribe from the open show and confirms. */
 async function unsubscribe(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('button', { name: 'Show details' }))
   await user.click(screen.getByRole('button', { name: 'Unsubscribe' }))
   const dialog = screen.getByRole('alertdialog', { name: `Unsubscribe from ${show.title}?` })
   await user.click(within(dialog).getByRole('button', { name: 'Unsubscribe' }))
@@ -63,6 +64,7 @@ describe('unsubscribing from a podcast', () => {
     const { user } = await renderSignedIn(data)
     await openShow(user, show.title)
 
+    await user.click(screen.getByRole('button', { name: 'Show details' }))
     await user.click(screen.getByRole('button', { name: 'Unsubscribe' }))
     const dialog = screen.getByRole('alertdialog', { name: `Unsubscribe from ${show.title}?` })
     expect(dialog).toHaveTextContent('Its episodes and your place in them will be removed')
