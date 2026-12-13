@@ -1,4 +1,5 @@
 import { type ChangeEvent, useState } from 'react'
+import { ChevronDownIcon } from './Icons'
 import { CategoryDialog } from './CategoryDialog'
 import { byName, OTHER } from './categories'
 import type { Category, DataApi, Podcast } from './services'
@@ -47,7 +48,7 @@ export function CategoryPicker({
   return (
     <div className="category-picker">
       <label>
-        <span className="visually-hidden">Category</span>
+        <span>Category</span>
         <select value={shown} onChange={handleChange}>
           {byName(categories).map((category) => (
             <option key={category.id} value={category.id}>
@@ -57,6 +58,7 @@ export function CategoryPicker({
           <option value={NO_CATEGORY}>{OTHER}</option>
           <option value={NEW_CATEGORY}>New category…</option>
         </select>
+        <ChevronDownIcon size={16} />
       </label>
       {failed && <p role="alert">Couldn’t change the category. Check your connection and try again.</p>}
       {creating && (

@@ -24,10 +24,28 @@ async function openPodcastWithDescription(description: string | null) {
   await openLibrary(user)
   await user.click(await screen.findByRole('button', { name: /The Example Show/ }))
   await screen.findByRole('heading', { level: 1, name: 'The Example Show' })
+  expect(screen.queryByRole('region', { name: 'Show description' })).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Show details' }))
+  expect(screen.getByRole('dialog', { name: 'Show details' })).toBeVisible()
   return { user, data }
 }
 
 describe('a podcast’s show description', () => {
+  it('keeps show controls in the sheet and dismisses it on a backdrop tap', async () => {
+    const { user } = await openPodcastWithDescription('Show summary')
+    const sheet = screen.getByRole('dialog', { name: 'Show details' })
+    expect(within(sheet).getByRole('combobox', { name: 'Category' })).toBeVisible()
+    expect(within(sheet).getByRole('button', { name: 'Refresh' })).toBeVisible()
+    expect(within(sheet).getByRole('button', { name: 'Unsubscribe' })).toBeVisible()
+    await user.click(within(sheet).getByText('Show summary'))
+    expect(sheet).toBeVisible()
+    await user.click(sheet)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Unsubscribe' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Favorite' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Settings' })).toBeVisible()
+  })
+
   it('shows sanitised HTML with safe external links and no timestamp seek buttons', async () => {
     await openPodcastWithDescription(
       '<p>Weekly stories about <strong>history</strong> at 1:22. Visit <a href="https://example.com/show" target="_self" rel="opener">our site</a> or <a href="mailto:host@example.com">email us</a>.</p>',
@@ -87,38 +105,30 @@ describe('a podcast’s show description', () => {
     }
   })
 
-  it('clamps long descriptions with a More / Less toggle and aria-expanded state', async () => {
+  it('opens long descriptions in full and lets the listener collapse and expand them', async () => {
     const longDescription =
       'Every week we dive deep into forgotten chapters of engineering, science, and design, interviewing builders and historians about how everyday systems were invented, what went wrong along the way, and why those decisions still shape the world around us today.'
     const { user } = await openPodcastWithDescription(longDescription)
 
     const region = screen.getByRole('region', { name: 'Show description' })
     const body = region.querySelector('.show-description-body')!
-    expect(body).toHaveClass('clamped')
-
-    const more = within(region).getByRole('button', { name: 'More' })
-    expect(more).toHaveAttribute('aria-expanded', 'false')
-
-    await user.click(more)
-
+    expect(body).not.toHaveClass('clamped')
     const less = within(region).getByRole('button', { name: 'Less' })
     expect(less).toHaveAttribute('aria-expanded', 'true')
-    expect(body).not.toHaveClass('clamped')
-
     await user.click(less)
 
-    expect(within(region).getByRole('button', { name: 'More' })).toHaveAttribute('aria-expanded', 'false')
-    expect(body).toHaveClass('clamped')
-  })
-
-  it('clamps multi-paragraph descriptions with a More / Less toggle', async () => {
-    const { user } = await openPodcastWithDescription('<p>Line one.</p><p>Line two.</p><p>Line three.</p><p>Line four.</p>')
-
-    const region = screen.getByRole('region', { name: 'Show description' })
     const more = within(region).getByRole('button', { name: 'More' })
     expect(more).toHaveAttribute('aria-expanded', 'false')
-
+    expect(body).toHaveClass('clamped')
     await user.click(more)
+    expect(body).not.toHaveClass('clamped')
+  })
+
+  it('shows all paragraphs in the sheet', async () => {
+    await openPodcastWithDescription('<p>Line one.</p><p>Line two.</p><p>Line three.</p><p>Line four.</p>')
+
+    const region = screen.getByRole('region', { name: 'Show description' })
+    expect(within(region).getByText('Line four.')).toBeVisible()
     expect(within(region).getByRole('button', { name: 'Less' })).toHaveAttribute('aria-expanded', 'true')
   })
 

@@ -174,9 +174,11 @@ describe('putting a podcast in a category', () => {
     await user.click(toggle('Other'))
 
     await openPodcast(user, 'The Daily Brief')
+    await user.click(screen.getByRole('button', { name: 'Show details' }))
     expect(screen.getByLabelText('Category')).toHaveDisplayValue('Other')
     await chooseCategory(user, 'News')
     expect(screen.getByLabelText('Category')).toHaveDisplayValue('News')
+    await user.click(screen.getByRole('button', { name: 'Close show details' }))
     await backToLibrary(user)
     await user.click(toggle('News'))
 
@@ -184,7 +186,9 @@ describe('putting a podcast in a category', () => {
     expect(titlesIn('Other')).toEqual(['Garden Hour', 'Reel Talk'])
 
     await openPodcast(user, 'The Daily Brief')
+    await user.click(screen.getByRole('button', { name: 'Show details' }))
     await chooseCategory(user, 'Other')
+    await user.click(screen.getByRole('button', { name: 'Close show details' }))
     await backToLibrary(user)
     expect(titlesIn('News')).toEqual([])
     expect(titlesIn('Other')).toEqual(['Garden Hour', 'Reel Talk', 'The Daily Brief'])
@@ -196,12 +200,15 @@ describe('putting a podcast in a category', () => {
     await screen.findByRole('list', { name: 'Podcasts' })
 
     await openPodcast(user, 'Reel Talk')
+    await user.click(screen.getByRole('button', { name: 'Show details' }))
     await chooseCategory(user, 'New category…')
     await user.type(screen.getByLabelText('Name'), 'Movies')
     await user.click(screen.getByRole('button', { name: 'Create' }))
 
     expect(await screen.findByRole('option', { name: 'Movies' })).toBeInTheDocument()
     expect(screen.getByLabelText('Category')).toHaveDisplayValue('Movies')
+    await user.click(screen.getByRole('button', { name: 'Close show details' }))
+    expect(screen.getByText('Movies', { selector: 'p' })).toBeVisible()
     await backToLibrary(user)
     await user.click(toggle('Movies'))
     expect(titlesIn('Movies')).toEqual(['Reel Talk'])
@@ -215,6 +222,7 @@ describe('putting a podcast in a category', () => {
     await screen.findByRole('region', { name: 'News' })
     await user.click(toggle('Other'))
     await openPodcast(user, 'Garden Hour')
+    await user.click(screen.getByRole('button', { name: 'Show details' }))
     data.failNextRequest()
 
     await chooseCategory(user, 'News')

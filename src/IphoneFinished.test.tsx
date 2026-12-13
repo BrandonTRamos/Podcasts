@@ -444,6 +444,7 @@ describe('what finished or was taken from the queue', () => {
     phone.data.holdSaves()
     const app = await launch(phone)
 
+    await app.user.click(screen.getByRole('button', { name: 'Show details' }))
     await app.user.click(screen.getByRole('button', { name: 'Unsubscribe' }))
     await app.user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Unsubscribe' }))
 

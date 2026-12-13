@@ -128,6 +128,7 @@ describe('the episode last played', () => {
     await playThenCloseOnIphone(data, device)
     const relaunched = await launchOnIphone(data, device)
     await openShow(relaunched.user)
+    await relaunched.user.click(screen.getByRole('button', { name: 'Show details' }))
     await relaunched.user.click(screen.getByRole('button', { name: 'Unsubscribe' }))
     const dialog = screen.getByRole('alertdialog', { name: `Unsubscribe from ${show.title}?` })
     await relaunched.user.click(within(dialog).getByRole('button', { name: 'Unsubscribe' }))

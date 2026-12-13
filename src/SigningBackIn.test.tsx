@@ -105,6 +105,7 @@ describe('a download, after signing out and back in', () => {
     const { native, user } = await setUpIphone({ beforeUnsubscribing: () => finished })
     await download({ native, user }, first.title, row())
     await within(row()).findByText('Downloaded')
+    await user.click(screen.getByRole('button', { name: 'Show details' }))
     await user.click(screen.getByRole('button', { name: 'Unsubscribe' }))
     await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Unsubscribe' }))
 

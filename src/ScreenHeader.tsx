@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { ChevronLeftIcon } from './Icons'
 
 export function Artwork({ url, size = 'small' }: { url: string | null; size?: 'mini' | 'small' | 'large' | 'hero' }) {
@@ -5,7 +6,8 @@ export function Artwork({ url, size = 'small' }: { url: string | null; size?: 'm
   return url ? <img className={className} src={url} alt="" /> : <span className={className} aria-hidden="true" />
 }
 
-export function BackButton({ label, onBack, destination = label }: {
+export function BackButton({ label, onBack, destination = label, children }: {
+  children?: ReactNode
   label: string
   onBack: () => void
   destination?: string
@@ -16,11 +18,14 @@ export function BackButton({ label, onBack, destination = label }: {
         <ChevronLeftIcon size={18} />
         <span>{label}</span>
       </button>
+      {children}
     </nav>
   )
 }
 
-export function PodcastHeading({ artworkUrl, title, author }: {
+export function PodcastHeading({ artworkUrl, title, author, category, children }: {
+  category?: string
+  children?: ReactNode
   artworkUrl: string | null
   title: string
   author: string | null
@@ -30,7 +35,12 @@ export function PodcastHeading({ artworkUrl, title, author }: {
       <Artwork url={artworkUrl} size="large" />
       <div className="podcast-heading">
         <h1>{title}</h1>
-        {author && <p className="podcast-author">{author}</p>}
+        {(author || category) && (
+          <p className="podcast-author">
+            {author}{author && category && ' · '}{category}
+          </p>
+        )}
+        {children}
       </div>
     </>
   )

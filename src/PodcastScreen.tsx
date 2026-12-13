@@ -1,18 +1,18 @@
-import { type FormEvent, useEffect, useId, useMemo, useState } from 'react'
+import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { newestFirst } from '../amplify/data/latestEpisodes'
 import { wordMatcher } from '../amplify/feeds/matchWords'
+import { OTHER } from './categories'
 import { CategoryPicker } from './CategoryPicker'
 import { type EpisodeActions, EpisodeRow } from './EpisodeRow'
 import { isStored, useDownloadUpdates } from './downloads'
 import { recentlyAdded } from './episodes'
 import { useNewEpisodeIds } from './newEpisodes'
 import { formatDateTime } from './format'
-import { StarIcon } from './Icons'
+import { ChevronRightIcon, CloseIcon, RefreshIcon, SearchIcon, SettingsIcon, StarIcon } from './Icons'
 import { BackButton, PodcastHeading } from './ScreenHeader'
 import { useEpisodeStates } from './listening'
 import { useFeedSearch } from './feedSearch'
-import { AnimatedOverlay, DirectionalView, ViewTabs } from './Motion'
-import { usePresence } from './motion'
+import { DirectionalView, ViewTabs } from './Motion'
 import { OlderEpisodes } from './OlderEpisodes'
 import { ShowDescription } from './ShowDescription'
 import type { Category, DataApi, Episode, FeedError, Podcast } from './services'
@@ -39,6 +39,7 @@ export function PodcastScreen({
   onSearchTermChange,
   backLabel = 'Library',
   onBack,
+  onSettings,
   onUnsubscribe,
   actions,
 }: {
@@ -57,6 +58,7 @@ export function PodcastScreen({
   /** Where going back leads, as the back button shows it. */
   backLabel?: 'Library' | 'Search'
   onBack: () => void
+  onSettings: () => void
   /** Removes the podcast from the library. Rejects if that failed. */
   onUnsubscribe: () => Promise<void>
   actions: EpisodeActions
@@ -67,23 +69,27 @@ export function PodcastScreen({
   // Episodes added from the feed while this screen is open, listed at once rather than when the library next says so.
   const [kept, setKept] = useState<Episode[]>([])
   const statesStatus = useEpisodeStates(actions.listening, podcastId)
+  const category = categories && (categories.find(({ id }) => id === podcast?.categoryId)?.name ?? OTHER)
 
   return (
-    <main className="podcast">
-      <BackButton label={backLabel} destination={backLabel === 'Library' ? 'library' : backLabel} onBack={onBack} />
+    <main className="podcast subscribed-show">
+      <BackButton label={backLabel} destination={backLabel === 'Library' ? 'library' : backLabel} onBack={onBack}>
+        {podcast && <FavoriteToggle podcast={podcast} data={data} />}
+        <button type="button" className="icon-button" aria-label="Settings" onClick={onSettings}>
+          <SettingsIcon size={22} />
+        </button>
+      </BackButton>
       {podcast ? (
-        <div className="tray">
-          <header>
-            <PodcastHeading artworkUrl={podcast.artworkUrl} title={podcast.title} author={podcast.author} />
-            <FavoriteToggle podcast={podcast} data={data} />
-          </header>
-          <ShowDescription description={podcast.description} />
-          <div className="podcast-actions">
-            {categories && <CategoryPicker podcast={podcast} categories={categories} data={data} />}
-            <Unsubscribe podcastTitle={podcast.title} onUnsubscribe={onUnsubscribe} />
-          </div>
-          <FeedHealth podcast={podcast} refresh={(id) => data.refreshPodcast(id)} />
-        </div>
+        <header>
+          <PodcastHeading artworkUrl={podcast.artworkUrl} title={podcast.title} author={podcast.author} category={category}>
+            <ShowDetails>
+              <ShowDescription description={podcast.description} initiallyExpanded />
+              {categories && <CategoryPicker podcast={podcast} categories={categories} data={data} />}
+              <FeedHealth podcast={podcast} refresh={(id) => data.refreshPodcast(id)} />
+              <Unsubscribe podcastTitle={podcast.title} onUnsubscribe={onUnsubscribe} />
+            </ShowDetails>
+          </PodcastHeading>
+        </header>
       ) : (
         <p>Loading…</p>
       )}
@@ -115,6 +121,37 @@ export function PodcastScreen({
           />
         ))}
     </main>
+  )
+}
+
+// Keep the controls mounted while closed so an in-flight refresh or category change retains its state.
+function ShowDetails({ children }: { children: ReactNode }) {
+  const sheet = useRef<HTMLDialogElement>(null)
+  const title = useId()
+  return (
+    <>
+      <button type="button" className="show-details-button" aria-haspopup="dialog" onClick={() => sheet.current?.showModal()}>
+        Show details <ChevronRightIcon size={16} />
+      </button>
+      <dialog
+        ref={sheet}
+        className="show-details"
+        aria-labelledby={title}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) event.currentTarget.close()
+        }}
+      >
+        <div className="show-details-body">
+          <div className="show-details-title">
+            <h2 id={title}>Show details</h2>
+            <button type="button" className="icon-button" aria-label="Close show details" onClick={() => sheet.current?.close()}>
+              <CloseIcon />
+            </button>
+          </div>
+          {children}
+        </div>
+      </dialog>
+    </>
   )
 }
 
@@ -198,12 +235,13 @@ function EpisodeList({
   }
 
   return (
-    <div className="tray">
+    <div className="show-episodes">
       <div className="episodes-heading">
         <ViewTabs label="Episodes shown" views={views} value={view} onSelect={onSelectView} />
         <div className="episode-tools">
           {view === 'episodes' && (
             <form id={formId} className="episode-search" role="search" onSubmit={handleSubmit}>
+              <SearchIcon size={19} />
               <input
                 type="search"
                 aria-label="Search episodes"
@@ -360,14 +398,14 @@ function FeedHealth({ podcast, refresh }: { podcast: Podcast; refresh: (podcastI
         ) : (
           'Not refreshed yet'
         )}
-        <span className="feed-schedule"> · checked hourly</span>
+        <span className="feed-schedule">Checked hourly</span>
       </p>
       <button
         type="button"
         onClick={() => void handleRefresh()}
         disabled={request.status === 'sending' || checking}
       >
-        Refresh
+        <RefreshIcon size={18} /> Refresh
       </button>
       {lastFetchError && <p role="alert">{feedErrorMessages[lastFetchError]}</p>}
       {checking && <p role="status">Checking for new episodes…</p>}
@@ -378,9 +416,8 @@ function FeedHealth({ podcast, refresh }: { podcast: Podcast; refresh: (podcastI
 
 /** A button to unsubscribe, which asks first, as unsubscribing also forgets the listener's place in every episode. */
 function Unsubscribe({ podcastTitle, onUnsubscribe }: { podcastTitle: string; onUnsubscribe: () => Promise<void> }) {
-  const [step, setStep] = useState<'idle' | 'confirming' | 'sending' | 'failed'>('idle')
-  const sheetOpen = step === 'confirming' || step === 'sending'
-  const { present, phase } = usePresence(sheetOpen, 240)
+  const [step, setStep] = useState<'idle' | 'sending' | 'failed'>('idle')
+  const confirmation = useRef<HTMLDialogElement>(null)
 
   async function handleConfirm() {
     setStep('sending')
@@ -388,33 +425,35 @@ function Unsubscribe({ podcastTitle, onUnsubscribe }: { podcastTitle: string; on
       // Once done, this screen is gone: the app returns to the library.
       await onUnsubscribe()
     } catch {
+      confirmation.current?.close()
       setStep('failed')
     }
   }
 
   return (
-    <>
-      <section className="unsubscribe">
-        <button type="button" className="outline" onClick={() => setStep('confirming')} disabled={sheetOpen}>
+    <section className="unsubscribe">
+      <button type="button" onClick={() => confirmation.current?.showModal()}>Unsubscribe</button>
+      {step === 'failed' && <p role="alert">Couldn’t unsubscribe. Check your connection and try again.</p>}
+      <dialog
+        ref={confirmation}
+        className="confirm-sheet"
+        role="alertdialog"
+        aria-labelledby="unsubscribe-title"
+        aria-describedby="unsubscribe-detail"
+        onCancel={(event) => {
+          if (step === 'sending') event.preventDefault()
+        }}
+      >
+        <h2 id="unsubscribe-title">Unsubscribe from {podcastTitle}?</h2>
+        <p id="unsubscribe-detail">Its episodes and your place in them will be removed from your library and queue.</p>
+        <button type="button" onClick={() => confirmation.current?.close()} disabled={step === 'sending'}>
+          Cancel
+        </button>
+        <button type="button" className="primary" onClick={() => void handleConfirm()} disabled={step === 'sending'}>
           Unsubscribe
         </button>
-        {step === 'failed' && <p role="alert">Couldn’t unsubscribe. Check your connection and try again.</p>}
-      </section>
-      {present && (
-        <AnimatedOverlay phase={phase} className="sheet-overlay">
-          <section className="unsubscribe" role="alertdialog" aria-labelledby="unsubscribe-title" aria-describedby="unsubscribe-detail">
-            <h2 id="unsubscribe-title">Unsubscribe from {podcastTitle}?</h2>
-            <p id="unsubscribe-detail">Its episodes and your place in them will be removed from your library and queue.</p>
-            <button type="button" className="primary" onClick={() => void handleConfirm()} disabled={step === 'sending'}>
-              Unsubscribe
-            </button>
-            <button type="button" onClick={() => setStep('idle')} disabled={step === 'sending'}>
-              Cancel
-            </button>
-            {step === 'sending' && <p role="status">Unsubscribing…</p>}
-          </section>
-        </AnimatedOverlay>
-      )}
-    </>
+        {step === 'sending' && <p role="status">Unsubscribing…</p>}
+      </dialog>
+    </section>
   )
 }

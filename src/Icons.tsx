@@ -36,6 +36,8 @@ export const RefreshIcon = memo(icon(
   </>,
 ))
 
+export const CloseIcon = memo(icon(<path d="M6 6l12 12M6 18 18 6" />))
+
 export const PlusIcon = memo(icon(<path d="M12 5v14M5 12h14" />))
 
 export const SearchIcon = memo(icon(
