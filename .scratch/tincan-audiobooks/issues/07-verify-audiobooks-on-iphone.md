@@ -82,3 +82,13 @@ The owner ended testing, accepted the coverage below and deferred the remaining 
 - Short AAC M4A and MP3 recordings, chapterless seeking, natural completion, Replay, unsupported media, retries and unchanged Audiobookshelf listening history.
 - Episode → book → episode switching with a nonempty queue, saved places, independent speeds, podcast effects and queue order. Whether book completion, failure or remote Next could start a podcast remains unverified.
 - Removal of book access on disconnect and sign-out.
+
+### Chapter list and speed control after TestFlight 46.1
+
+This visual change followed the device checks above. It was not in build **46.1** and has not been tested on an iPhone.
+
+The audiobook dialog now fits its contents within the safe area. Chapter titles wrap when necessary. Start and Length stay aligned under fixed headings as the list scrolls. Close sits beside the heading, and the current chapter keeps its highlight and focus. The speed control sits on the left below the transport for both books and podcasts. Queue stays on the right for podcasts.
+
+**Local verification.** Headless WebKit with synthetic chapters passed at 393 and 320 CSS pixels wide, in both themes, with enlarged text and in landscape. Checks covered long titles, an unknown final length, a start of 10:16:48, a length of 1:33:02, tap targets, current chapter visibility, dismissal, focus return and seeking. With the dialog closed, WebKit confirmed the speed and Queue positions and opened the speed controls for both media types.
+
+On Node 24, `npm run check` passed lint, both type checks and all 1,028 tests across 72 files. The client production build passed. No new TestFlight build or device checks were performed.
