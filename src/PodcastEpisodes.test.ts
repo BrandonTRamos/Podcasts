@@ -25,13 +25,13 @@ function library() {
   const device = new FakeDevice()
   const data = withLocalCopy(amplifyServices().data, device)
   function stream(method: typeof api.models.Episode.onCreate) {
-    let listener: Observer<typeof one>
+    let listener: Observer<typeof one | null>
     const unsubscribe = vi.fn()
     method.mockReturnValue({ subscribe(observer: typeof listener) {
       listener = observer
       return { unsubscribe }
     } })
-    return { send: (record: typeof one) => listener.next(record), unsubscribe }
+    return { send: (record: typeof one | null) => listener.next(record), unsubscribe }
   }
   const { onCreate, onUpdate, onDelete } = api.models.Episode
   const open = () => {
@@ -111,6 +111,7 @@ it('merges live changes over stale pages and continues observing just this show 
   for (const method of Object.values(api.models.Episode)) {
     expect(method).toHaveBeenCalledWith(expect.objectContaining({ filter: { podcastId: { eq: podcastId } } }))
   }
+  for (const stream of [create, update, remove]) stream.send(null)
   create.send({ ...two, podcastId: 'elsewhere' })
   expect(visit.seen).toHaveLength(1)
   create.send(two)

@@ -276,8 +276,8 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
         const fail = () => {
           if (!closed) observer.error()
         }
-        const change = (record: EpisodeFields, deleted = false) => {
-          if (closed || record.podcastId !== podcastId) return
+        const change = (record: EpisodeFields | null, deleted = false) => {
+          if (closed || !record || record.podcastId !== podcastId) return
           if (!synced) changed.add(record.id)
           if (deleted) episodes.delete(record.id)
           else episodes.set(record.id, toEpisode(record))
