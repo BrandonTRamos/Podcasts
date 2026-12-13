@@ -2318,6 +2318,120 @@ button.chapter-row[aria-current='true'] {
   font-variant-numeric: tabular-nums;
 }
 
+/* Book chapters share the width of the widest title and clocks. Only the
+ * title wraps when the available space is narrower than the list. */
+.dialog-backdrop:has(> .book-chapters) {
+  display: flex;
+  padding: calc(env(safe-area-inset-top) + 1rem) calc(env(safe-area-inset-right) + 3vw)
+    calc(env(safe-area-inset-bottom) + 1rem) calc(env(safe-area-inset-left) + 3vw);
+}
+
+.book-chapters {
+  --inset: min(1.25rem, 4.5vw);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content max-content;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  column-gap: var(--inset);
+  width: max-content;
+  max-width: min(100%, 28rem);
+  max-height: min(100%, 80dvh);
+  padding: 0.625em 0;
+  margin: auto;
+  font-size: min(1rem, 6.25vw);
+}
+
+.book-chapters h2 {
+  grid-column: span 2;
+  align-self: center;
+  margin: 0 0 0 var(--inset);
+  font-size: 1.25em;
+  letter-spacing: -0.02em;
+}
+
+.book-chapters .dialog-actions {
+  margin: 0 var(--inset) 0 0;
+}
+
+.book-chapters .dialog-actions button {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0;
+  font-size: 1em;
+  background: none;
+}
+
+.book-chapter-headings,
+.book-chapters .chapter-list,
+.book-chapters .chapter-list-item,
+button.book-chapter {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  column-gap: normal;
+}
+
+.book-chapter-headings {
+  border-bottom: 1px solid var(--line);
+  font-weight: 600;
+  font-size: 0.8125em;
+}
+
+.book-chapters .chapter-list {
+  margin: 0;
+}
+
+.book-chapters .chapter-list-item + .chapter-list-item {
+  border-top: 0.5px solid var(--line);
+}
+
+button.book-chapter {
+  min-height: max(44px, 3em);
+  font-variant-numeric: tabular-nums;
+}
+
+.book-chapter-headings,
+button.book-chapter {
+  padding: 0.5em var(--inset);
+  text-align: right;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.book-chapter-headings span:first-child,
+button.book-chapter span:first-child {
+  text-align: left;
+}
+
+button.book-chapter span:first-child {
+  color: var(--ink);
+  font-weight: 500;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+button.book-chapter span + span {
+  font-size: 0.875em;
+}
+
+button.book-chapter:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+button.book-chapter:active,
+button.book-chapter[aria-current='true'] {
+  background: var(--fill);
+}
+
+button.book-chapter[aria-current='true'] {
+  box-shadow: inset 3px 0 var(--accent);
+}
+
+button.book-chapter[aria-current='true'] span:first-child {
+  color: var(--accent);
+  font-weight: 700;
+}
+
 /* How far a skip moves: a grid of choices, the current one filled. */
 .skip-choices {
   display: grid;
@@ -2403,10 +2517,6 @@ button.chapter-row[aria-current='true'] {
   min-height: 2.375rem;
   background: var(--card);
   box-shadow: var(--card-shadow);
-}
-
-.now-playing-extras-row > button:last-child {
-  margin-left: auto;
 }
 
 /* A pill holding the value; tapping it unfolds or folds the speed & effects card below. */
