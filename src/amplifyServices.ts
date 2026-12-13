@@ -26,6 +26,20 @@ import {
 
 // Never the chapters or transcript address: they are secrets. The transcript's kind says whether there is one.
 const episodeFields = ['id', 'podcastId', 'title', 'publishedAt', 'durationSeconds', 'enclosureUrl', 'transcriptKind'] as const
+
+// Both observeQuery and the lazy podcast.episodes() relationship scan the
+// episode table. Only the nested field queries the podcastId index.
+const podcastEpisodes = `query PodcastEpisodes($id: ID!, $nextToken: String) {
+  getPodcast(id: $id) {
+    episodes(limit: 1000, nextToken: $nextToken) {
+      items { ${episodeFields.join(' ')} }
+      nextToken
+    }
+  }
+}`
+
+type PodcastPage = { items: EpisodeFields[]; nextToken: string | null }
+
 const stateFields = ['id', 'podcastId', 'positionSeconds', 'played', 'queueOrder', 'addedAt', 'updatedAt'] as const
 const podcastFields = ['id', 'title', 'author', 'artworkUrl', 'description', 'lastFetchedAt', 'lastFetchError', 'categoryId', 'libraryOrder', 'favoriteOrder'] as const
 const categoryFields = ['id', 'name'] as const
@@ -254,11 +268,54 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
       },
 
       observeEpisodes(podcastId, observer) {
-        const source = client.models.Episode.observeQuery({
-          filter: { podcastId: { eq: podcastId } },
-          selectionSet: [...episodeFields],
-        })
-        return observeList(source, observer, toEpisode)
+        const episodes = new Map<string, Episode>()
+        // Even a delete for a not-yet-loaded row must win over a later page.
+        const changed = new Set<string>()
+        let synced = false
+        let closed = false
+        const fail = () => {
+          if (!closed) observer.error()
+        }
+        const change = (record: EpisodeFields | null, deleted = false) => {
+          if (closed || !record || record.podcastId !== podcastId) return
+          if (!synced) changed.add(record.id)
+          if (deleted) episodes.delete(record.id)
+          else episodes.set(record.id, toEpisode(record))
+          if (synced) observer.next([...episodes.values()])
+        }
+        const options = { filter: { podcastId: { eq: podcastId } }, selectionSet: [...episodeFields] }
+        const subscriptions = [
+          client.models.Episode.onCreate(options).subscribe({ next: change, error: fail }),
+          client.models.Episode.onUpdate(options).subscribe({ next: change, error: fail }),
+          client.models.Episode.onDelete(options).subscribe({ next: (record) => change(record, true), error: fail }),
+        ]
+
+        async function load() {
+          let nextToken: string | null = null
+          do {
+            const result = await client.graphql({
+              query: podcastEpisodes,
+              variables: { id: podcastId, nextToken },
+            }) as { data?: { getPodcast?: { episodes?: PodcastPage } }; errors?: GraphQLErrors }
+            if (closed) return
+            throwIfErrors(result.errors)
+            const page: PodcastPage | undefined = result.data?.getPodcast?.episodes
+            if (!Array.isArray(page?.items) || page.nextToken === undefined) throw new Error('Incomplete episode page')
+            for (const record of page.items) {
+              if (record.podcastId !== podcastId) throw new Error('Unexpected podcast')
+              if (!changed.has(record.id)) episodes.set(record.id, toEpisode(record))
+            }
+            nextToken = page.nextToken
+          } while (nextToken)
+          changed.clear()
+          synced = true
+          observer.next([...episodes.values()])
+        }
+        load().catch(fail)
+        return () => {
+          closed = true
+          subscriptions.forEach((subscription) => subscription.unsubscribe())
+        }
       },
 
       // Fetched apart from the episode lists, which would otherwise carry every
