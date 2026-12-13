@@ -117,18 +117,19 @@ export function PreviewScreen({
       <BackButton label="Search" onBack={onBack} />
       <div className="tray">
         <header>
-          <PodcastHeading artworkUrl={artworkUrl} title={title} author={author} />
-          <div className="preview-subscribe">
-            <button
-              type="button"
-              className="primary"
-              disabled={subscribing}
-              onClick={() => void subscribe(podcast.feedUrl)}
-            >
-              {subscribing ? 'Subscribing…' : 'Subscribe'}
-            </button>
-            {subscribeError && <p role="alert">{subscribeError}</p>}
-          </div>
+          <PodcastHeading artworkUrl={artworkUrl} title={title} author={author}>
+            <div className="preview-subscribe">
+              <button
+                type="button"
+                className="primary"
+                disabled={subscribing}
+                onClick={() => void subscribe(podcast.feedUrl)}
+              >
+                {subscribing ? 'Subscribing…' : 'Subscribe'}
+              </button>
+              {subscribeError && <p role="alert">{subscribeError}</p>}
+            </div>
+          </PodcastHeading>
         </header>
         {loaded && <ShowDescription description={loaded.description} />}
       </div>

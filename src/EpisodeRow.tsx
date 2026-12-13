@@ -34,8 +34,8 @@ export function EpisodeRow(props: RowProps) {
 }
 
 /**
- * One episode in a list: its date, its title (tap to play, as the play button
- * beside its length does), how far through it is, and whether it is queued or
+ * One episode in a list: its title (tap to play, as the play button
+ * beside its length does), its date, how far through it is, and whether it is queued or
  * downloaded. While it plays, that button pauses it instead. The "i" beside
  * that button opens its show notes. Everything else a listener can do with it
  * (mark it played, queue it, download it) is behind its "More actions" button.
@@ -118,7 +118,7 @@ const Row = memo(function Row({ episode, state, actions, download, showPodcast, 
 })
 
 /**
- * The shared core of an episode row: its metadata line, tappable title,
+ * The shared core of an episode row: its tappable title, metadata line,
  * play/pause circle and show-notes button (with caller-supplied trailing line
  * details), and offline notice (with optional footer below).
  */
@@ -147,12 +147,12 @@ export function EpisodeRowMain<E extends Episode>({
 }) {
   return (
     <div className="episode-row-main">
-      <EpisodeMeta episode={episode} podcastTitle={podcastTitle} withDuration={false} />
       <h2>
         <button type="button" className="plain" onClick={onTitleClick} disabled={titleDisabled}>
           {episode.title}
         </button>
       </h2>
+      <EpisodeMeta episode={episode} podcastTitle={podcastTitle} withDuration={false} />
       <div className="episode-line">
         {playing ? (
           <button type="button" className="play-circle" onClick={onPause} aria-label={`Pause ${episode.title}`}>

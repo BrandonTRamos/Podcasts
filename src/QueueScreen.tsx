@@ -4,6 +4,7 @@ import { useDownloadUpdates } from './downloads'
 import { type EpisodeActions, ShowNotesButton, UnavailableOffline } from './EpisodeRow'
 import { formatDuration } from './format'
 import { ArrowDownIcon, ArrowUpIcon } from './Icons'
+import { Artwork } from './ScreenHeader'
 import { animates } from './motion'
 
 /** The episodes lined up to play after the current one, in order, for reordering and removing. */
@@ -63,29 +64,28 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
         ) : (
           <ol ref={listRef} className="queued" aria-label="Queued episodes">
             {queue.map((episode, index) => {
-              const podcastTitle = podcastOf(episode.podcastId)?.title
+              const podcast = podcastOf(episode.podcastId)
               const downloaded = downloads.get(episode.id).status === 'downloaded'
               const unavailable = !online && !downloaded
               return (
                 <li key={episode.id} data-queue-id={episode.id}>
+                  <Artwork url={podcast?.artworkUrl ?? null} />
                   <div className="queued-episode">
                     <h2>
                       <button type="button" className="plain" onClick={() => onPlay(episode)} disabled={unavailable}>
                         {episode.title}
                       </button>
                     </h2>
-                    <div className="episode-facts">
-                      <ShowNotesButton episode={episode} onOpen={onOpen} />
-                      <p className="episode-meta">
-                        {podcastTitle}
-                        {podcastTitle && episode.durationSeconds !== null && ' · '}
-                        {episode.durationSeconds !== null && formatDuration(episode.durationSeconds)}
-                      </p>
-                    </div>
+                    <p className="episode-meta">
+                      {podcast?.title}
+                      {podcast?.title && episode.durationSeconds !== null && ' · '}
+                      {episode.durationSeconds !== null && formatDuration(episode.durationSeconds)}
+                    </p>
                     {downloaded && <DownloadedBadge />}
                     {unavailable && <UnavailableOffline />}
                   </div>
                   <div className="queued-actions">
+                    <ShowNotesButton episode={episode} onOpen={onOpen} />
                     <button
                       type="button"
                       className="icon-button"

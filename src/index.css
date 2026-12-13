@@ -1,5 +1,5 @@
 /*
- * TinCan's look: the navy and cream of its icon on a finely grained page, in
+ * TinCan's look: the navy and cream of its icon on a plain page, in
  * the system font. Dark, with the cream leading on navy, follows the device
  * unless settings choose light or dark (`data-theme` on the root).
  */
@@ -10,32 +10,23 @@
   --bg: light-dark(#ffffff, #0f1826);
   --ink: light-dark(#14263d, #eef2f5);
   --muted: light-dark(#56636f, #a9b6c2);
-  --line: light-dark(#e3e9ee, #24364c);
-  --fill: light-dark(#eef2f5, #1a2a3f);
+  --line: light-dark(#e3e9ee, #2e4058);
+  --fill: light-dark(#e8edf3, #263952);
   --accent: light-dark(#1f3a5f, #f4e9cd);
   --on-accent: light-dark(#f4e9cd, #1f3a5f);
   --track: light-dark(#c5cfd8, #56636f);
   /* A favorite's star. */
   --star: light-dark(#d4900f, #f2c14e);
-  /* How strongly the page's grain shows. */
-  --grain: 0.09;
   --shadow: 0 8px 28px rgb(20 38 61 / 0.18);
   --cover-shadow: 0 8px 20px rgb(20 38 61 / 0.15);
   --play-shadow: 0 6px 16px rgb(31 58 95 / 0.26);
   --switch-checked-thumb: light-dark(#ffffff, #14263d);
-  /*
-   * A tray: a plain panel over the page's grain, holding a screen's title or one of its sections.
-   * A card: a row of a list, raised a little on its tray. Each has its own fill and rule for what is on it.
-   */
-  --tray: light-dark(#eaeff3, #152136);
-  --tray-fill: light-dark(rgb(20 38 61 / 0.08), rgb(255 255 255 / 0.07));
-  --tray-line: light-dark(rgb(20 38 61 / 0.1), rgb(255 255 255 / 0.09));
-  --card: light-dark(#ffffff, #1d2d45);
-  --card-shadow: 0 0 0 1px rgb(20 38 61 / 0.05), 0 1px 2px rgb(20 38 61 / 0.07);
-  --card-fill: light-dark(#eef2f5, rgb(255 255 255 / 0.08));
-  --card-line: light-dark(#e3e9ee, rgb(255 255 255 / 0.1));
+  --card: light-dark(#f2f5f8, #152136);
+  --field: light-dark(#ffffff, #1d2d45);
+  --edge: light-dark(rgb(20 38 61 / 0.12), rgb(255 255 255 / 0.14));
+  --row-cover: clamp(52px, 25vw - 24px, 68px);
   /* The floating tab bar: frosted, so the screen shows through as it scrolls underneath. */
-  --tabbar-bg: light-dark(rgb(255 255 255 / 0.78), rgb(26 42 63 / 0.78));
+  --tabbar-bg: light-dark(rgb(255 255 255 / 0.84), rgb(26 42 63 / 0.85));
   --tabbar-border: light-dark(rgb(20 38 61 / 0.1), rgb(255 255 255 / 0.08));
   --tab-pill: light-dark(rgb(20 38 61 / 0.07), rgb(255 255 255 / 0.09));
   --tabbar-h: 3.875rem;
@@ -57,23 +48,19 @@
   color-scheme: light;
 }
 
-/* Shadow dimensions and grain opacity also vary by theme. */
+/* Shadows also vary by theme. */
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --grain: 0.085;
   --shadow: 0 8px 28px rgb(0 0 0 / 0.5);
   --cover-shadow: 0 8px 22px rgb(0 0 0 / 0.45);
   --play-shadow: 0 6px 18px rgb(0 0 0 / 0.42);
-  --card-shadow: 0 0 0 1px rgb(255 255 255 / 0.06), 0 1px 2px rgb(0 0 0 / 0.25);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
-    --grain: 0.085;
     --shadow: 0 8px 28px rgb(0 0 0 / 0.5);
     --cover-shadow: 0 8px 22px rgb(0 0 0 / 0.45);
     --play-shadow: 0 6px 18px rgb(0 0 0 / 0.42);
-    --card-shadow: 0 0 0 1px rgb(255 255 255 / 0.06), 0 1px 2px rgb(0 0 0 / 0.25);
   }
 }
 
@@ -81,25 +68,6 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--ink);
-}
-
-/*
- * The page's grain: fine noise in the ink's colour, faint, behind every
- * screen and still as they scroll. The noise is a tile used as a mask, so the
- * colour stays the theme's. What is raised over the page (a dialog, a sheet,
- * a bar) keeps its plain fill. It sits under the screens only while the root
- * element has no background of its own, the body's then being the canvas's.
- */
-body::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  background: var(--ink);
-  opacity: var(--grain);
-  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' seed='7' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  3.2 0 0 0 -1.25'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' seed='7' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  3.2 0 0 0 -1.25'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  pointer-events: none;
 }
 
 main {
@@ -207,9 +175,9 @@ button.plain {
 input:is([type='text'], [type='url'], [type='search'], [type='email'], [type='password']),
 .category-picker select {
   min-width: 0;
-  border: 0;
-  border-radius: 0.625rem;
-  background: var(--fill);
+  border: 1px solid var(--edge);
+  border-radius: 0.75rem;
+  background: var(--card);
   color: var(--ink);
   /* At least 16px to prevent iOS from zooming on focus. */
   font: inherit;
@@ -302,7 +270,7 @@ button.back > span {
 /* Sign in */
 .sign-in {
   max-width: 24rem;
-  padding-top: 3rem;
+  padding-top: calc(3rem + env(safe-area-inset-top));
 }
 
 .sign-in form {
@@ -324,8 +292,8 @@ button.back > span {
   white-space: nowrap;
 }
 
-/* A small form over the screen, near its top so a phone's keyboard leaves it in view. */
 .dialog-backdrop {
+  display: flex;
   position: fixed;
   z-index: 30;
   inset: 0;
@@ -334,22 +302,39 @@ button.back > span {
 
 .dialog {
   box-sizing: border-box;
-  width: min(24rem, calc(100% - 3.5rem));
-  margin: 6rem auto 0;
-  padding: 1.25rem;
-  border-radius: 1.125rem;
+  width: min(26rem, calc(100% - 1.5rem));
+  max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 2rem);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  margin: auto auto max(0.75rem, env(safe-area-inset-bottom));
+  padding: 1rem;
+  border-radius: 1.375rem;
   background: var(--bg);
   box-shadow:
     var(--shadow),
     0 0 0 1px var(--line);
 }
 
+/* WKWebView can overlay a focused form with the keyboard without resizing the layout viewport. */
+@media (pointer: coarse) {
+  .dialog:has(form) {
+    margin-block: calc(env(safe-area-inset-top) + 1rem) auto;
+  }
+}
+
 .dialog h2 {
   margin-bottom: 0.875rem;
 }
 
+.dialog:not(.book-chapters) .dialog-actions button:only-child {
+  flex: 1;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
 .dialog-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 0.5rem;
   margin-top: 1rem;
@@ -388,17 +373,15 @@ button.back > span {
   background: var(--fill);
 }
 
-/* Two or more views of one screen, side by side in a track: the one showing raised on it. */
+/* The sliding pill supplies the selected fill once its position is measured. */
 .segmented {
   position: relative;
   display: grid;
-  grid-auto-columns: 1fr;
+  grid-auto-columns: minmax(0, 1fr);
   grid-auto-flow: column;
   gap: 0.25rem;
   margin-bottom: 0.75rem;
-  padding: 0.25rem;
-  border-radius: 999px;
-  background: var(--fill);
+  padding: 0;
 }
 
 .segmented-pill,
@@ -412,10 +395,9 @@ button.back > span {
 }
 
 .segmented-pill {
-  top: 0.25rem;
-  bottom: 0.25rem;
-  background: var(--bg);
-  box-shadow: 0 1px 4px rgb(0 0 0 / 0.15);
+  top: 0;
+  bottom: 0;
+  background: var(--accent);
   transform: translate3d(var(--pill-x, 0), 0, 0);
 }
 
@@ -437,7 +419,10 @@ button.back > span {
   min-height: 2.25rem;
   border-radius: 999px;
   background: none;
-  color: var(--muted);
+  padding-inline: 0.25rem;
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--edge);
+  white-space: normal;
   transition: background-color 200ms ease, color 200ms ease;
 }
 
@@ -469,10 +454,9 @@ button.back > span {
 
 .segmented button[aria-selected='true'],
 .segmented label:has(:checked) {
-  background: var(--bg);
-  color: var(--ink);
-  font-weight: 800;
-  box-shadow: 0 1px 4px rgb(0 0 0 / 0.15);
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: none;
 }
 
 .segmented[data-pill='ready'] button[aria-selected='true'],
@@ -512,24 +496,21 @@ button.back > span {
   padding: 0;
 }
 
-/*
- * A tray: a plain panel over the page's grain. A screen's title sits in one,
- * and so does each of its sections, so that no text sits on the grain itself.
- * A line a screen shows by itself (it is loading, it found nothing) gets one
- * of its own, as does what an OPML import has to say.
- */
-.tray,
+.tray {
+  margin: 0 0 0.5rem;
+  padding: 0.625rem 0;
+}
+
+.settings section,
+.book-connection,
+.continue-book,
 .with-tab-bar main > p,
 .with-tab-bar main > .directional-view > p,
 .opml-import:has([role]) {
-  box-sizing: border-box;
-  margin: 0 0 0.5rem;
-  padding: 0.625rem;
-  border-radius: 1.25rem;
-  background: var(--tray);
-  /* A control on a tray is filled a shade darker than the tray, and a rule on it drawn to show there. */
-  --fill: var(--tray-fill);
-  --line: var(--tray-line);
+  margin-bottom: 0.75rem;
+  padding: 0.875rem;
+  border-radius: 1rem;
+  background: var(--card);
 }
 
 .with-tab-bar main > p,
@@ -562,7 +543,6 @@ button.back > span {
   margin-bottom: 0;
 }
 
-/* Each row of a list is a card of its own on the tray, with a gap to the next. */
 .podcasts button,
 .episode-row,
 .queued li,
@@ -573,9 +553,6 @@ button.back > span {
 .speed-controls {
   border-radius: 1rem;
   background: var(--card);
-  box-shadow: var(--card-shadow);
-  --fill: var(--card-fill);
-  --line: var(--card-line);
 }
 
 .podcasts button,
@@ -597,13 +574,14 @@ button.back > span {
 .search-results li {
   display: grid;
   grid-template-rows: auto auto;
+  overflow-wrap: anywhere;
   column-gap: 0.75rem;
   align-items: center;
   padding: 0.625rem 0.75rem;
 }
 
 .podcasts button {
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto minmax(0, 1fr);
   align-content: center;
   width: 100%;
 }
@@ -805,7 +783,7 @@ button.category-toggle {
 
 .podcast-title {
   align-self: end;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .podcast-author {
@@ -816,6 +794,7 @@ button.category-toggle {
 }
 
 .artwork {
+  box-sizing: border-box;
   display: block;
   flex: none;
   border-radius: 0.5rem;
@@ -829,13 +808,33 @@ button.category-toggle {
 }
 
 .artwork-small {
-  width: 3.5rem;
-  height: 3.5rem;
+  width: var(--row-cover);
+  height: var(--row-cover);
+  border-radius: 0.6875rem;
 }
 
 .artwork-large {
-  width: 7rem;
-  height: 7rem;
+  width: clamp(3.625rem, 20vw, 5rem);
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: 0.75rem;
+}
+
+.cover-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.cover-heading > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.cover-heading .artwork-mini {
+  width: 4rem;
+  height: 4rem;
 }
 
 .artwork-hero {
@@ -854,11 +853,6 @@ button.category-toggle {
   align-items: flex-start;
   margin: 0 0 0.625rem;
   padding: 0.25rem 0.25rem 0;
-}
-
-.podcast header .artwork-large {
-  width: 5rem;
-  height: 5rem;
 }
 
 /* A long title (a private feed's, say, with an email in it) wraps anywhere and stops at three lines. */
@@ -922,15 +916,9 @@ button.show-description-toggle {
 }
 
 /* A subscribed show shares one navigation row, leaving the list close to the top. */
-body:has(.subscribed-show)::before {
-  opacity: 0;
-}
-
 .with-tab-bar .subscribed-show {
   padding-top: var(--pill-top);
-  padding-inline: 1.125rem;
-  --fill: var(--tray-fill);
-  --line: var(--tray-line);
+  padding-inline: 0.875rem;
 }
 
 .subscribed-show > nav {
@@ -956,14 +944,6 @@ body:has(.subscribed-show)::before {
   gap: 0.9375rem;
   padding: 0;
   margin-bottom: 1rem;
-}
-
-.subscribed-show header .artwork-large {
-  width: clamp(4.25rem, 20vw, 5rem);
-  height: auto;
-  aspect-ratio: 1;
-  border-radius: 0.75rem;
-  box-shadow: var(--cover-shadow);
 }
 
 .subscribed-show header h1 {
@@ -1013,10 +993,10 @@ body:has(.subscribed-show)::before {
 }
 
 .preview-subscribe {
-  flex: none;
+  margin-top: 0.5rem;
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: 0.25rem;
 }
 
@@ -1054,7 +1034,7 @@ dialog.confirm-sheet {
   padding: 0;
   border: none;
   border-radius: 1.375rem 1.375rem 0 0;
-  background: var(--card);
+  background: var(--bg);
   color: var(--ink);
   overscroll-behavior: contain;
 }
@@ -1116,6 +1096,7 @@ dialog.confirm-sheet {
 }
 
 .category-picker select {
+  border: 0;
   appearance: none;
   flex: 1;
   padding: 0 1.375rem 0 0;
@@ -1216,36 +1197,6 @@ dialog.confirm-sheet {
   margin-top: 0.25rem;
 }
 
-.show-episodes .segmented {
-  display: flex;
-  gap: 1.5rem;
-  padding: 0;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
-  background: none;
-}
-
-.show-episodes .segmented button {
-  min-height: 2.875rem;
-  padding: 0;
-  font-size: 0.9375rem;
-}
-
-.show-episodes .segmented button[aria-selected='true'] {
-  color: var(--accent);
-  background: none;
-  box-shadow: none;
-  font-weight: 600;
-}
-
-.show-episodes .segmented-pill {
-  top: auto;
-  bottom: -1px;
-  height: 0.1875rem;
-  background: var(--accent);
-  box-shadow: none;
-}
-
 .episode-tools {
   display: flex;
   align-items: center;
@@ -1276,9 +1227,9 @@ dialog.confirm-sheet {
 }
 
 .quick-filters {
-  gap: 0.25rem;
-  margin: 0 -0.625rem 0.625rem;
-  padding: 0 0.625rem;
+  gap: 0.375rem;
+  margin-bottom: 0.75rem;
+  padding: 0 0.25rem;
 }
 
 .quick-filters::-webkit-scrollbar,
@@ -1290,16 +1241,18 @@ dialog.confirm-sheet {
 .quick-filters button,
 .genres button,
 .show-notes-sections button {
-  color: var(--ink);
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--edge);
+  color: var(--accent);
   transition: background-color 200ms ease, color 200ms ease;
 }
 
 .quick-filters button {
   flex: 1 0 auto;
   gap: 0.25rem;
-  min-height: 2rem;
-  padding: 0 0.5rem;
-  font-size: 0.8125rem;
+  min-height: 2.25rem;
+  padding: 0 clamp(0.25rem, 8vw - 1.375rem, 0.5rem);
+  font-size: clamp(0.75rem, 3.5vw, 0.8125rem);
 }
 
 .quick-filters button[aria-pressed='true'],
@@ -1350,8 +1303,8 @@ button.add-pill.added,
   padding-left: 2.25rem;
 }
 
-input.transcript-search {
-  height: 2.5rem;
+input.transcript-search[type='search'] {
+  background: var(--field);
 }
 
 /* Under the list while it is searched: the search of the whole feed, and what it finds beyond the list. */
@@ -1427,10 +1380,11 @@ input.switch:checked::after {
 
 .episode-row-main {
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .episode-row-with-artwork {
-  grid-template-columns: auto 1fr auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   column-gap: 0.75rem;
 }
 
@@ -1438,86 +1392,28 @@ input.switch:checked::after {
   align-self: start;
 }
 
-/* A show's own rows: play on the left, with notes and Add still one tap away. */
+/* Single-show rows reserve the trailing column for More above Add. */
 .episode-row-with-add {
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  min-height: 5rem;
-  padding: 0.875rem 0 0.875rem 3.125rem;
-  background: none;
-  border-radius: 0;
-  box-shadow: none;
-}
-
-.episodes > li + .episode-row-with-add {
-  margin-top: 0;
-  border-top: 1px solid var(--tray-line);
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding-block: 0.625rem;
 }
 
 .episode-row-with-add .episode-row-main {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  column-gap: 0.75rem;
-  overflow-wrap: anywhere;
+  grid-row: 1 / 3;
 }
 
-.episode-row-with-add h2 {
-  order: -1;
-  width: 100%;
-  line-height: 1.25;
-}
-
-.episode-row-with-add .episode-meta,
-.episode-row-with-add .episode-line {
-  margin: 0;
-  font-size: 0.78125rem;
-}
-
-.episode-row-with-add .episode-line {
-  min-width: 0;
-}
-
-.episode-row-with-add button.play-circle {
-  position: absolute;
-  left: 0;
-  top: 50%;
-  translate: 0 -50%;
-  width: 2.375rem;
-  height: 2.375rem;
-  background: var(--accent);
-  color: var(--on-accent);
-}
-
-.episode-row-with-add .show-notes-button {
-  order: 1;
-  color: var(--muted);
-}
-
-.episode-row-with-add .episode-download {
-  width: 100%;
-}
-
-.episode-row-with-add .episode-download button {
-  white-space: normal;
-}
-
-.episode-row-with-add .show-notes-button .icon {
-  width: 1.125rem;
-  height: 1.125rem;
+.episode-row-with-add .more-actions {
+  grid-area: 1 / 2;
+  justify-self: end;
+  align-self: start;
 }
 
 .episode-row-with-add > .add-pill {
-  min-width: 2.75rem;
+  grid-area: 2 / 2;
+  align-self: end;
   min-height: 2.75rem;
-  padding: 0;
-  margin-right: -0.25rem;
-  box-shadow: none;
-  background: none;
-  color: var(--accent);
-}
-
-.episode-row-with-add > .add-pill.added {
-  color: var(--muted);
+  padding-inline: 0.75rem;
+  font-size: 0.8125rem;
 }
 
 .episode-row h2,
@@ -1525,7 +1421,9 @@ input.switch:checked::after {
 .downloads-list h3 {
   margin: 0;
   font-size: 1rem;
-  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.012em;
+  font-weight: 700;
 }
 
 .episode-row-played h2 {
@@ -1534,7 +1432,7 @@ input.switch:checked::after {
 }
 
 .episode-meta {
-  margin: 0 0 0.125rem;
+  margin: 0.25rem 0 0;
   color: var(--muted);
   font-size: 0.8125rem;
 }
@@ -1561,41 +1459,29 @@ input.switch:checked::after {
 
 button.play-circle,
 button.show-notes-button {
+  position: relative;
+  flex: none;
   width: 2rem;
   height: 2rem;
   min-height: 0;
   padding: 0;
   border-radius: 50%;
   background: none;
+  color: var(--muted);
 }
 
 button.play-circle {
-  margin-right: 0.25rem;
-  box-shadow: inset 0 0 0 1.5px var(--accent);
+  margin-right: 0.375rem;
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
-/* Beside the play button: drawn smaller than its tap area, so pulled in to sit as close as the line's other facts. */
-.episode-line > .show-notes-button {
-  margin-inline: -0.25rem -0.125rem;
-}
-
-/* Under a title where there is no play button: the "i", then what there is to say about the episode. */
-.episode-facts {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-  min-width: 0;
-}
-
-/* The icon's own edge, not its tap area's, lines up with the title above. */
-.episode-facts > .show-notes-button {
-  flex: none;
-  margin-left: -0.25rem;
-}
-
-.episode-facts > .episode-meta {
-  min-width: 0;
-  margin: 0;
+/* The painted circles are 32px; their 44px targets meet in the gap. */
+button.play-circle::after,
+button.show-notes-button::after {
+  content: '';
+  position: absolute;
+  inset: -0.375rem;
 }
 
 .episode-new {
@@ -1668,6 +1554,12 @@ button.play-circle {
   font-weight: 400;
 }
 
+.episode-download button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .episode-download {
   gap: 0.5rem;
 }
@@ -1678,16 +1570,14 @@ button.play-circle {
 
 /* Queue */
 .queued li {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  /* Less at the end, where the buttons bring room of their own. */
-  padding: 0.75rem 0.5rem 0.75rem 0.75rem;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.5rem 0.75rem;
+  padding: 0.875rem 0.875rem 0.5rem;
 }
 
 .queued-episode {
-  flex: 1;
-  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .queued .episode-downloaded {
@@ -1696,12 +1586,13 @@ button.play-circle {
 }
 
 .queued-actions {
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
 }
 
-.queued-actions .icon-button {
-  width: 2.5rem;
+.queued-actions .show-notes-button {
+  margin-right: auto;
 }
 
 /* Downloads */
@@ -1744,8 +1635,7 @@ button.play-circle {
 /* The charts to browse: one row that scrolls sideways out to its tray's edges, the chart showing filled in. */
 .genres {
   gap: 0.5rem;
-  margin: 0 -0.625rem;
-  padding: 0.125rem 0.625rem;
+  padding: 0.125rem 0;
   -webkit-overflow-scrolling: touch;
 }
 
@@ -1755,7 +1645,7 @@ button.play-circle {
 
 .search-results li {
   position: relative;
-  grid-template-columns: auto 1fr auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   cursor: pointer;
 }
 
@@ -1786,47 +1676,55 @@ button.search-result-open::after {
   font-size: 0.875rem;
 }
 
+@media (max-width: 22rem) {
+  .search-results li {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .search-result-action {
+    grid-area: auto / 2;
+    margin-top: 0.375rem;
+  }
+}
+
 .search-results p[role='alert'] {
   grid-column: 2 / -1;
   margin: 0.25rem 0 0;
 }
 
 /* One episode */
-.episode header {
-  padding: 1rem;
-}
-
 .episode h1 {
   margin: 0 0 0.375rem;
-  font-size: 1.5rem;
-  letter-spacing: -0.01em;
+  font-size: 1.375rem;
+  letter-spacing: -0.025em;
 }
 
-/* The header is a tray of the title's own width: what is under the title starts where it does. */
-.episode header > p {
-  margin-inline: 0;
-}
-
-.episode .episode-meta {
-  margin-block: 0 0.125rem;
-  font-size: 0.875rem;
-}
-
-.episode-play {
+.episode-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
   margin-top: 0.875rem;
 }
 
-/* Notes or Links: two pills over the card, the one showing filled in. */
+.episode-actions .episode-download {
+  margin: 0;
+}
+
+.show-notes-sections button {
+  flex: 1;
+  padding-inline: 0.25rem;
+}
+
 .show-notes-sections {
   display: flex;
   gap: 0.5rem;
   margin-bottom: 0.625rem;
 }
 
-/* The notes' card: raised on its tray, as a list's rows are. */
 .show-notes-card {
   overflow: hidden;
-  padding: 1rem 1.125rem;
+  padding: 0.875rem;
 }
 
 .show-notes,
@@ -1987,6 +1885,15 @@ button.transcript-time {
   bottom: var(--tabbar-gap);
 }
 
+/* Fade scrolling rows before they pass behind the floating controls. */
+.bottom-bars::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -1.5rem 0 calc(-1 * var(--tabbar-gap));
+  background: linear-gradient(transparent, var(--bg) 1.5rem);
+}
+
 .bottom-bars > * {
   pointer-events: auto;
 }
@@ -2141,19 +2048,13 @@ button.mini-player-open {
   gap: 0.1875rem;
   min-height: 0;
   height: 3.125rem;
-  padding: 0 0.625rem;
+  padding: 0 clamp(2px, 10vw - 1.875rem, 0.625rem);
   border-radius: 999px;
   background: none;
   color: var(--muted);
-  font-size: 0.6875rem;
+  font-size: min(0.6875rem, 3.25vw);
   font-weight: 600;
   transition: background-color 200ms ease, color 200ms ease, transform 120ms ease;
-}
-
-@media (max-width: 22rem) {
-  .tab-bar button {
-    padding-inline: 0.25rem;
-  }
 }
 
 .tab-bar button[aria-current='page'] {
@@ -2288,32 +2189,27 @@ button.now-playing-close {
   font-weight: 600;
 }
 
-/* The cover and the titles under it sit in one tray, as every screen's title does. */
 .now-playing > .now-playing-header {
   display: flex;
   flex-direction: column;
   flex-shrink: 1;
   min-height: 0;
-  margin: 0;
-  padding: 0.625rem 0.625rem 0.75rem;
+  margin: auto 0;
+  padding: 0 0.25rem 0.25rem;
   container-type: inline-size;
 }
 
-/*
- * Square, as wide as the tray (to 24rem) while there is room; when there
- * isn't, it shrinks in height and the cover inside stays square, centred.
- */
+/* Allow the cover to shrink vertically before the transport has to scroll. */
 .now-playing-cover {
   display: flex;
   justify-content: center;
   align-items: center;
-  height: min(24rem, 100cqw);
+  height: min(18.75rem, 82vw, 100cqw);
   min-height: 7.5rem;
   flex-shrink: 1;
   container-type: size;
 }
 
-/* Inset by the tray's padding, lifted softly from the tray. */
 .now-playing-header .artwork-hero {
   width: min(100cqw, 100cqh);
   height: min(100cqw, 100cqh);
@@ -2324,6 +2220,7 @@ button.now-playing-close {
 
 /* Text stands a little in from the cover's edge. */
 .now-playing-titles {
+  overflow-wrap: anywhere;
   padding: 0.75rem 0.375rem 0.125rem;
 }
 
@@ -2344,13 +2241,12 @@ button.now-playing-close {
   margin-top: 0.5rem;
   padding: 0.75rem 1rem;
   border-radius: 1.25rem;
-  background: var(--tray);
+  background: var(--card);
 }
 
-/* Playback controls in one tray matching the lists on the other tabs: a raised card for seek & transport over the utility pills. */
 .now-playing-deck {
   margin: 0.5rem 0 0;
-  padding: 0.625rem;
+  padding: 0;
 }
 
 .now-playing-card {
@@ -2484,11 +2380,10 @@ button.chapter-title {
   touch-action: manipulation;
 }
 
-/* The list of chapters: it scrolls inside the dialog, which keeps to the screen's height. */
+/* The chapter list scrolls independently so Close stays visible. */
 .chapter-list-dialog {
   display: flex;
   flex-direction: column;
-  max-height: calc(100dvh - 8rem);
 }
 
 .chapter-list {
@@ -2520,11 +2415,12 @@ button.chapter-row {
   padding: 0.5rem;
   border-radius: 0.625rem;
   overflow-wrap: anywhere;
+  justify-content: flex-start;
+  background: var(--card);
 }
 
-button.chapter-row[aria-current='true'] {
-  background: var(--fill);
-  box-shadow: inset 3px 0 0 var(--accent);
+.chapter-list-dialog .chapter-list-item + .chapter-list-item {
+  margin-top: 0.3125rem;
 }
 
 .chapter-row-picture {
@@ -2564,10 +2460,8 @@ button.chapter-row[aria-current='true'] {
   font-variant-numeric: tabular-nums;
 }
 
-/* Book chapters share the width of the widest title and clocks. Only the
- * title wraps when the available space is narrower than the list. */
+/* Only the title wraps; all chapters share the same clock columns. */
 .dialog-backdrop:has(> .book-chapters) {
-  display: flex;
   padding: calc(env(safe-area-inset-top) + 1rem) calc(env(safe-area-inset-right) + 3vw)
     calc(env(safe-area-inset-bottom) + 1rem) calc(env(safe-area-inset-left) + 3vw);
 }
@@ -2578,11 +2472,10 @@ button.chapter-row[aria-current='true'] {
   grid-template-columns: minmax(0, 1fr) max-content max-content;
   grid-template-rows: auto auto minmax(0, 1fr);
   column-gap: var(--inset);
-  width: max-content;
-  max-width: min(100%, 28rem);
+  width: min(100%, 28rem);
   max-height: min(100%, 80dvh);
   padding: 0.625em 0;
-  margin: auto;
+  margin: auto auto 0;
   font-size: min(1rem, 6.25vw);
 }
 
@@ -2659,23 +2552,22 @@ button.book-chapter span + span {
   font-size: 0.875em;
 }
 
-button.book-chapter:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
-button.book-chapter:active,
-button.book-chapter[aria-current='true'] {
+button.book-chapter:active {
   background: var(--fill);
 }
 
-button.book-chapter[aria-current='true'] {
-  box-shadow: inset 3px 0 var(--accent);
+.chapter-list button[aria-current='true'] {
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
-button.book-chapter[aria-current='true'] span:first-child {
-  color: var(--accent);
-  font-weight: 700;
+.chapter-list button[aria-current='true'] span {
+  color: inherit;
+}
+
+.chapter-list button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -4px;
 }
 
 /* How far a skip moves: a grid of choices, the current one filled. */
@@ -2762,7 +2654,6 @@ button.book-chapter[aria-current='true'] span:first-child {
 .now-playing-extras-row > button {
   min-height: 2.375rem;
   background: var(--card);
-  box-shadow: var(--card-shadow);
 }
 
 /* A pill holding the value; tapping it unfolds or folds the speed & effects card below. */
@@ -2796,10 +2687,8 @@ button.book-chapter[aria-current='true'] span:first-child {
   background: var(--on-accent);
 }
 
-/* Slight bleed keeps the raised speed card's shadow unclipped inside the collapsible wrapper. */
 .speed-drawer > .collapsible-inner {
-  padding: 0.5rem 2px 2px;
-  margin: 0 -2px -2px;
+  padding-top: 0.5rem;
 }
 
 .speed-controls {
@@ -3211,12 +3100,13 @@ button.book-chapter[aria-current='true'] span:first-child {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .screen-stage,
-  .directional-view,
+  /* Match the specificity of the active states, including a preference change mid-transition. */
+  .screen-stage[data-transition],
+  .directional-view[data-direction],
   .results-enter,
   .mini-player,
-  .bottom-bars,
-  .top-bars,
+  .bottom-bars[data-returning],
+  .top-bars[data-returning],
   .pull-refresh-failed,
   .favorite-toggle .icon-button.starred,
   .now-playing-header .artwork-hero {
@@ -3224,14 +3114,21 @@ button.book-chapter[aria-current='true'] span:first-child {
   }
 
   button,
+  .tab-bar button,
+  .segmented button,
+  .segmented label,
+  .quick-filters button,
+  .genres button,
+  .show-notes-sections button,
+  .settings-pill,
   .collapsible,
   .collapsible-inner,
   .more-actions-panel,
   .modal-overlay .dialog-backdrop,
   .modal-overlay .dialog,
   .sheet-overlay .confirm-sheet,
-  .tab-bar-pill,
-  .segmented-pill,
+  .tab-bar[data-pill-animate] .tab-bar-pill,
+  .segmented[data-pill-animate] .segmented-pill,
   .category-toggle .icon,
   input.switch,
   input.switch::after {
@@ -3252,9 +3149,15 @@ button.book-chapter[aria-current='true'] span:first-child {
 
 .book-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(8rem, 45%), 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1rem 0.75rem;
   list-style: none;
+}
+
+.book-grid li {
+  padding: 0.5625rem;
+  border-radius: 1rem;
+  background: var(--card);
 }
 
 .book-grid:empty {
@@ -3281,6 +3184,8 @@ button.book-chapter[aria-current='true'] span:first-child {
 }
 
 .continue-book .artwork {
+  width: var(--row-cover);
+  height: var(--row-cover);
   grid-row: 1 / 4;
   align-self: center;
 }
@@ -3299,7 +3204,6 @@ button.plain.book-card {
   aspect-ratio: 1;
   object-fit: cover;
   border-radius: 0.625rem;
-  box-shadow: var(--cover-shadow);
   margin-bottom: 0.5rem;
 }
 
@@ -3338,6 +3242,9 @@ button.plain.book-card {
 }
 
 .book-connection button {
+  max-width: calc(100% - 0.75rem);
+  white-space: normal;
+  overflow-wrap: anywhere;
   margin: 0.25rem 0.375rem;
   min-height: 2.75rem;
 }

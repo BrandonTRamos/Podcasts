@@ -146,7 +146,7 @@ export function NowPlayingScreen({
           {book ? 'Book details' : 'Show notes'}
         </button>
       </nav>
-      {book && details && <BookDetails recording={book} close={() => showDetails(false)} />}
+      {book && details && <BookDetails service={shelf.service} recording={book} close={() => showDetails(false)} />}
       <header className="now-playing-header tray">
         <div className="now-playing-cover">
           {book ? (
@@ -156,8 +156,8 @@ export function NowPlayingScreen({
           )}
         </div>
         <div className="now-playing-titles">
-          {author && <p className="podcast-author">{author}</p>}
           <h1>{(book ?? episode).title}</h1>
+          {author && <p className="podcast-author">{author}</p>}
         </div>
       </header>
       {failed && (book ? <BookError state={state} player={player} shelf={shelf} /> : <FailedMessage />)}
