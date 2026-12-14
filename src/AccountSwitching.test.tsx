@@ -4,6 +4,7 @@ import { expect, it } from 'vitest'
 import { App } from './App'
 import type { DataApi } from './services'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
+import { download, startDownload } from './test/nativePlayback'
 import { owner, first, show, second } from './test/shows'
 import { chooseAction, chooseLibraryAction, episodeRow, openExampleShow, openLibrary } from './test/ui'
 
@@ -223,4 +224,58 @@ it('a late unsubscribe cannot erase unsynced edits in a fresh login', async () =
   app.restart()
   await openAnother()
   expect(within(episodeRow(second.title)).getByText('Played')).toBeVisible()
+})
+
+it('keeps delayed downloads out of the next listener’s badges, queue and playback after expiry', async () => {
+  const app = await phone()
+  const { user, native, auth, device } = app
+  app.two.ingest(app.two.seedPodcast('https://example.com/feed', show), [first, second])
+  await download(app, first.title, episodeRow(first.title))
+  const report = native.downloads.delayReport()
+  const release = native.downloads.holdStarting()
+  await startDownload(app, episodeRow(second.title))
+  act(() => device.goOffline())
+  auth.expireSession({ renewable: false })
+  act(() => device.goOnline())
+  const notice = await screen.findByRole('status', { name: 'Session expired' })
+  await user.click(within(notice).getByRole('button', { name: 'Sign in' }))
+  const read = native.downloads.holdReading()
+  await app.login(other)
+  await openExampleShow(user)
+  await act(async () => {
+    release()
+    report()
+  })
+  expect(native.downloads.running()).toEqual([])
+  expect(screen.queryByText('Downloaded')).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Downloads' }))
+  expect(screen.getByText('Nothing is downloaded to this device.')).toBeVisible()
+  await act(async () => read())
+  await openExampleShow(user)
+  await chooseAction(user, episodeRow(first.title), 'Add to queue')
+  await user.click(within(episodeRow(second.title)).getByRole('button', { name: second.title }))
+  await waitFor(() => expect(native.audio.queue).toMatchObject([{ localCopy: null }]))
+  act(() => native.audio.playToEnd())
+  expect(native.audio.loaded?.episode?.title).toBe(first.title)
+  expect(native.audio.localCopy).toBeNull()
+})
+
+it('finds a download that finished in the background while the same listener signed back in', async () => {
+  const app = await phone()
+  const { user, native, auth, device } = app
+  await startDownload(app, episodeRow(first.title))
+  act(() => device.goOffline())
+  auth.expireSession({ renewable: false })
+  act(() => device.goOnline())
+  const notice = await screen.findByRole('status', { name: 'Session expired' })
+  await user.click(within(notice).getByRole('button', { name: 'Sign in' }))
+  await screen.findByLabelText('Password')
+  native.background(true)
+  native.downloads.finish(first.title)
+  native.background(false)
+  await app.login(owner)
+  await openExampleShow(user)
+  expect(within(episodeRow(first.title)).getByText('Downloaded')).toBeVisible()
+  await user.click(within(episodeRow(first.title)).getByRole('button', { name: first.title }))
+  expect(native.audio.localCopy).not.toBeNull()
 })

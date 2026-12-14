@@ -10,7 +10,9 @@ interface DownloadsPlugin extends Omit<NativeDownloads, 'onState'> {
 export function capacitorDownloads(): NativeDownloads {
   const plugin = registerPlugin<DownloadsPlugin>('Downloads')
   return {
-    read: () => plugin.read(),
+    clear: (options) => plugin.clear(options),
+    bindAccount: (options) => plugin.bindAccount(options),
+    read: (options) => plugin.read(options),
     start: (options) => plugin.start(options),
     remove: (options) => plugin.remove(options),
     onState: (listener) => stopping(plugin.addListener('state', listener)),

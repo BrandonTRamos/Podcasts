@@ -9,11 +9,14 @@ export class FakeNativeDownloads {
   /** Each download asked for, in order: one that is resumed is here again. */
   readonly started: { title: string; address: string; artworkUrl: string | null }[] = []
   #downloads: NativeDownload[] = []
+  #owner?: string
+  #binding = ''
   #version = 0
   #inBackground = false
   #settled = true
   #listeners = new Set<(state: NativeDownloadsState) => void>()
   #refuseNext: { name: 'start' | 'remove'; code: string } | null = null
+  refuseClear = false
   #unreadable = false
   #reading = Promise.resolve()
   #answering = Promise.resolve()
@@ -31,18 +34,38 @@ export class FakeNativeDownloads {
       // Whatever an error says, an address among it, must stay out of the log.
       throw Object.assign(new Error('Not done: https://media.example.com/ep1.mp3'), { code })
     }
+    const check = (binding: string) => {
+      if (!binding || binding !== this.#binding) throw Object.assign(new Error('Replaced'), { code: 'REPLACED' })
+    }
     return {
-      read: async () => {
+      bindAccount: async ({ owner }) => {
+        if (!page.open) return gone()
+        if (owner && this.#owner && this.#owner !== owner) throw new Error('Cleanup required')
+        if (owner) this.#owner = owner
+        this.#binding = owner ? String(++this.#version) : ''
+        return { binding: this.#binding }
+      },
+      clear: async ({ owner }) => {
+        if (this.refuseClear) throw Object.assign(new Error('Not cleared'), { code: 'UNAVAILABLE' })
+        if (!page.open) return gone()
+        if (this.#owner !== owner) return
+        this.#binding = ''
+        this.#owner = undefined
+        this.#downloads = []
+      },
+      read: async ({ binding }) => {
         await this.#reading
         if (!page.open) return gone()
+        check(binding)
         if (this.#unreadable) throw Object.assign(new Error('Not read'), { code: 'UNAVAILABLE' })
         const state = this.#state()
         await this.#answering
         return state
       },
-      start: async ({ episode, address, artworkUrl }) => {
+      start: async ({ binding, episode, address, artworkUrl }) => {
         await this.#starting
         if (!page.open) return gone()
+        check(binding)
         refuse('start')
         const before = this.#downloads.find((download) => download.episode.id === episode.id)
         if (before?.status === 'downloading' || before?.status === 'downloaded') return this.#state()
@@ -54,10 +77,11 @@ export class FakeNativeDownloads {
         this.#version++
         return this.#state()
       },
-      remove: async ({ episodeId }) => {
+      remove: async ({ binding, episodeId }) => {
         this.#whenRemoving()
         await this.#removing
         if (!page.open) return gone()
+        check(binding)
         refuse('remove')
         this.#downloads = this.#downloads.filter(({ episode }) => episode.id !== episodeId)
         this.#version++
@@ -206,7 +230,7 @@ export class FakeNativeDownloads {
   }
 
   #state(): NativeDownloadsState {
-    return { version: this.#version, settled: this.#settled, downloads: [...this.#downloads] }
+    return { binding: this.#binding, version: this.#version, settled: this.#settled, downloads: [...this.#downloads] }
   }
 }
 

@@ -342,24 +342,25 @@ describe('a download still running', () => {
     expect(next.downloads.started).toHaveLength(1)
   })
 
-  it('is shown after signing out and back in, as what is stored is', async () => {
+  it('cancels transfers and clears stored copies before offering sign-in', async () => {
     const app = await renderShow()
     await download(app, second.title, row(second.title))
     await startDownload(app, row(first.title))
     await openLibrary(app.user)
     await chooseLibraryAction(app.user, 'Sign out')
     await screen.findByLabelText('Password')
-    act(() => app.downloads.arrive(first.title, 600, 1000))
+    expect(app.downloads.running()).toEqual([])
+    expect(app.downloads.of(second.title)).toBeUndefined()
 
     await app.user.type(screen.getByLabelText('Email'), owner.email)
     await app.user.type(screen.getByLabelText('Password'), owner.password)
     await app.user.click(screen.getByRole('button', { name: 'Sign in' }))
     await openExampleShow(app.user)
 
-    expect(within(row(first.title)).getByText('60%')).toBeInTheDocument()
-    expect(within(row(second.title)).getByText('Downloaded')).toBeInTheDocument()
+    expect(within(row(first.title)).queryByText('60%')).toBeNull()
+    expect(within(row(second.title)).queryByText('Downloaded')).toBeNull()
     await tap(app, second.title)
-    expect(app.audio.localCopy).toBe(storedAt(second.title))
+    expect(app.audio.localCopy).toBeNull()
   })
 })
 

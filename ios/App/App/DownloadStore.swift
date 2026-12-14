@@ -561,3 +561,94 @@ final class DownloadStore {
         if exists(file) { try FileManager.default.removeItem(at: file) }
     }
 }
+
+/// Keep the original Downloads folder separate until the verified upgrade.
+/// An account has a random directory ID, renewed after sign-out. Only this ID
+/// needs to travel with iOS's tasks. Never put the listener in a task or log.
+final class DownloadLibraries {
+    private let root: URL
+    private let protect: (URL) -> Void
+    private(set) var active: DownloadStore?
+    private(set) var library: UUID?
+
+    init(in root: URL, protect: @escaping (URL) -> Void = { _ in }) {
+        self.root = root
+        self.protect = protect
+    }
+
+    private func index(_ owner: String) -> URL {
+        // A single, case-insensitive-filesystem-safe path component.
+        root.appending(path: "listener-" + owner.utf8.map { String(format: "%02x", $0) }.joined())
+    }
+
+    private func existing(_ owner: String) throws -> UUID? {
+        do {
+            return try JSONDecoder().decode(UUID.self, from: Data(contentsOf: index(owner)))
+        } catch CocoaError.fileReadNoSuchFile {
+            return nil
+        }
+    }
+
+    func bind(_ owner: String?) throws {
+        active = nil
+        library = nil
+        guard let owner, !owner.isEmpty else { return }
+        let id: UUID
+        if let found = try existing(owner) {
+            id = found
+        } else {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            protect(root)
+            id = UUID()
+            try JSONEncoder().encode(id).write(to: index(owner), options: .atomic)
+            protect(index(owner))
+        }
+        library = id
+        active = DownloadStore(in: root.appending(path: id.uuidString), protect: protect)
+    }
+
+    /// The keychain cleanup marker survives until this succeeds. Remove the
+    /// index last so a retry can find even a partially deleted directory.
+    func clear(_ owner: String, cancel: (UUID) -> Void = { _ in }) throws {
+        guard let id = try existing(owner) else { return }
+        if id == library { try bind(nil) }
+        cancel(id)
+        do {
+            try FileManager.default.removeItem(at: root.appending(path: id.uuidString))
+        } catch CocoaError.fileNoSuchFile {
+            // Already removed, or no download was ever started.
+        }
+        try FileManager.default.removeItem(at: index(owner))
+    }
+
+    /// iOS can wake the app without a page. An old transfer must never
+    /// recreate a directory or look up its episode in another library.
+    func forReport(_ transfer: DownloadTransfer) -> DownloadStore? {
+        if transfer.library == library { return active }
+        let folder = root.appending(path: transfer.library.uuidString)
+        guard FileManager.default.fileExists(atPath: folder.path) else { return nil }
+        let store = DownloadStore(in: folder, protect: protect)
+        _ = try? store.downloads()
+        return store
+    }
+}
+
+/// The prefix is absent on transfers from the original, unassigned library.
+struct DownloadTransfer {
+    let library: UUID
+    let task: DownloadTask
+
+    init(_ library: UUID, _ task: DownloadTask) {
+        self.library = library
+        self.task = task
+    }
+
+    init?(_ description: String?) {
+        guard let parts = description?.split(separator: ":", maxSplits: 1), parts.count == 2,
+              let library = UUID(uuidString: String(parts[0])),
+              let task = DownloadTask(String(parts[1])) else { return nil }
+        self.init(library, task)
+    }
+
+    var description: String { "\(library.uuidString):\(task.description)" }
+}
