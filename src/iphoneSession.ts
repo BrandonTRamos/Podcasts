@@ -243,6 +243,8 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
 
   return {
     storage,
+    // Never replace a failed write with a read of an older sign-in during admission.
+    unsavedItem: () => unsaved && tokens && signedOut === 'no' ? toItem(tokens, owner, login) : undefined,
     offlineUser: () => owner && login && tokens && boundTo(tokens, owner) ? { id: owner, email: login } : undefined,
 
     /** Amplify's sign-in, which is asked nothing until the keychain has been read. */

@@ -9,12 +9,12 @@ import { capacitorTokens } from './capacitorTokens'
 
 interface LibraryPlugin {
   join(options: { page: string }): Promise<void>
-  verify(options: { page: string; owner: string; generation: string }): Promise<{ original: boolean }>
+  verify(options: { page: string; owner: string; generation: string; unsaved?: string }): Promise<{ original: boolean }>
   pending(options: { page: string }): Promise<{ owner?: string }>
   prepare(options: { page: string; owner: string }): Promise<void>
   close(options: { page: string; owner?: string }): Promise<void>
   lock(options: { page: string }): Promise<void>
-  open(options: { page: string; owner: string; original: boolean; generation: string; verified: boolean }): Promise<void>
+  open(options: { page: string; owner: string; original: boolean; generation: string; verified: boolean; unsaved?: string }): Promise<void>
 }
 
 export function capacitorBridge(): NativeBridge {
@@ -23,16 +23,16 @@ export function capacitorBridge(): NativeBridge {
   const joined = plugin.join({ page })
   return {
     tokens: capacitorTokens(page, joined),
-    verify: async (owner, generation) => {
+    verify: async (owner, generation, unsaved) => {
       await joined
-      return (await plugin.verify({ page, owner, generation })).original
+      return (await plugin.verify({ page, owner, generation, unsaved })).original
     },
     pending: async () => { await joined; return (await plugin.pending({ page })).owner },
     prepare: owner => plugin.prepare({ page, owner }),
     close: owner => plugin.close({ page, owner }),
     lock: () => plugin.lock({ page }),
-    async open(owner, original, generation, verified) {
-      await plugin.open({ page, owner, original, generation, verified })
+    async open(owner, original, generation, verified, unsaved) {
+      await plugin.open({ page, owner, original, generation, verified, unsaved })
       return {
         books: capacitorBooks(generation, original),
         audio: capacitorAudio(generation),

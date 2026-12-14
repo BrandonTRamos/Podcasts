@@ -56,6 +56,23 @@ function needingTokens(api: FakeDataApi): FakeDataApi {
   }
 }
 
+// A failed write can leave no bearer or an expired bearer in storage. Model native admission,
+// not a successful entitlement independent of the session that actually arrived.
+function requireCurrentBearer(native: FakeNativeBridge) {
+  const page = native.openPage()
+  page.verify = async (owner, _generation, unsaved?: string) => {
+    const text = unsaved ?? native.tokens.item
+    if (!text) throw new Error('Missing credential')
+    const { tokens } = JSON.parse(text) as { tokens: Record<string, string> }
+    const bearer = Object.entries(tokens).find(([key]) => key.endsWith('.accessToken'))?.[1]
+    if (!bearer) throw new Error('Missing bearer')
+    const payload = JSON.parse(atob(bearer.split('.')[1]))
+    if (payload.sub !== owner || payload.exp <= Date.now() / 1000) throw new Error('Invalid bearer')
+    return true
+  }
+  vi.spyOn(native, 'openPage').mockReturnValueOnce(page)
+}
+
 function launch(native: FakeNativeBridge) {
   const bridge = native.openPage()
   Amplify.configure(fakeOutputs)
@@ -328,6 +345,7 @@ describe('renewing the session', () => {
     const native = await expired()
     const { item } = native.tokens
     native.tokens.unwritable = true
+    requireCurrentBearer(native)
     const app = launch(native)
     await expectSignedIn(app)
     await settle()
@@ -472,6 +490,7 @@ describe('signing out', () => {
   it('works if the keychain can’t be written to, when it has nothing', async () => {
     const native = new FakeNativeBridge()
     native.tokens.unwritable = true
+    requireCurrentBearer(native)
     const app = launch(native)
     await signIn(app.user)
     await expectSignedIn(app)

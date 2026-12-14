@@ -20,12 +20,12 @@ export interface NativeLibrary {
 }
 
 export interface NativeBridge {
-  verify?(owner: string, generation: string): Promise<boolean>
+  verify?(owner: string, generation: string, unsaved?: string): Promise<boolean>
   pending(): Promise<string | undefined>
   prepare(owner: string): Promise<void>
   close(forget?: string): Promise<void>
   lock(): Promise<void>
-  open(owner: string, original: boolean, generation: string, verified: boolean): Promise<NativeLibrary>
+  open(owner: string, original: boolean, generation: string, verified: boolean, unsaved?: string): Promise<NativeLibrary>
   /** For signing in alone (`iphoneSession.ts`). Nothing else may be given this. */
   tokens: NativeTokens
 }

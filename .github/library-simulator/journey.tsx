@@ -32,11 +32,14 @@ async function wait(ready: () => boolean) {
 function bearer(id: string, version: string) {
   return `fixture.${btoa(JSON.stringify({ sub: id, token_use: 'access' }))}.${version}`
 }
-async function credentials(id: string, version = 'local', session = `refresh-${id}`) {
+function credentialItem(id: string, version = 'local', session = `refresh-${id}`) {
   const token = bearer(id, version)
   const tokens = { 'fixture.LastAuthUser': id, [`fixture.${id}.accessToken`]: token,
     [`fixture.${id}.idToken`]: token, [`fixture.${id}.refreshToken`]: session }
-  await bridge.tokens.write({ item: JSON.stringify({ version: 1, owner: id, email: `${id}@example.invalid`, tokens }) })
+  return JSON.stringify({ version: 1, owner: id, email: `${id}@example.invalid`, tokens })
+}
+async function credentials(id: string, version?: string, session?: string) {
+  await bridge.tokens.write({ item: credentialItem(id, version, session) })
 }
 async function authorized(id: string, generation: string) {
   await credentials(id)
@@ -49,12 +52,12 @@ async function tap(label: string) {
   button()!.click()
 }
 let lateSearch: (() => Promise<void>) | undefined
-async function screen(id: string, mode: 'online' | 'interrupt' | 'recover' | 'offline' = 'online') {
+async function screen(id: string, mode: 'online' | 'interrupt' | 'recover' | 'offline' | 'unwritable' = 'online') {
   const offline = mode === 'offline'
   if (!offline && mode !== 'recover') await credentials(id, id === owner ? 'expired' : 'local')
   let blocked = mode === 'interrupt' || mode === 'recover'
   const page = { ...bridge, tokens: { ...bridge.tokens, async write(options: { item: string }) {
-    if (blocked) throw new Error('Storage unavailable')
+    if (blocked || mode === 'unwritable') throw new Error('Storage unavailable')
     await bridge.tokens.write(options)
   } } }
   const original = id === owner
@@ -150,6 +153,11 @@ async function run() {
   if (!pending) {
     device.storage.set('copy:episodes:cedar', '["trail"]')
     localStorage.setItem('tincan.playbackLog', JSON.stringify({ lines: [{ at: Date.now(), text: 'Cedar private' }] }))
+    const fresh = credentialItem(guest)
+    check(!await bridge.verify!(guest, 'unsaved', fresh))
+    await bridge.open(guest, false, 'unsaved', true, fresh)
+    await bridge.lock()
+    await denied(bridge.open(guest, false, 'no-persisted-login', false, fresh))
     await screen(guest)
     check(device.storage.get('originalCopied') === null)
     const stored = await bridge.tokens.read()
@@ -175,7 +183,7 @@ async function run() {
   check(pending === guest)
   await screen(guest, 'recover')
   check(!await bridge.pending())
-  await screen(owner)
+  await screen(owner, 'unwritable')
   const library = libraryStorage(device.storage, owner)
   check(library.get('copy:episodes:cedar') === '["trail"]' && library.get('log')?.includes('Cedar private'))
   const old = await bridge.open(owner, true, 'returning', false)
@@ -204,6 +212,7 @@ async function run() {
   await screen(owner)
   const back = await bridge.open(owner, true, 'last', false)
   check((await back.downloads.read()).downloads[0].episode.id === 'trail')
+  await denied(bridge.open(owner, true, 'unsaved-replacement', false, credentialItem(owner, 'rotated', 'replacement-session')))
   await credentials(owner, 'rotated', 'replacement-session')
   await denied(bridge.open(owner, true, 'replacement', false))
   await credentials(owner, 'rotated')

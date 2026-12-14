@@ -70,6 +70,7 @@ export function assembleIphoneServices({ bridge, device: raw, logText, backend, 
     lifetime = new AbortController()
     const { signal } = lifetime
     const generation = capability()
+    const unsaved = session.unsavedItem()
     const storage = libraryStorage(records, owner, () => !signal.aborted)
     const ready = storage.get('ready')
     let original = ready === 'original'
@@ -77,7 +78,7 @@ export function assembleIphoneServices({ bridge, device: raw, logText, backend, 
     if (online) {
       let timeout: ReturnType<typeof setTimeout> | undefined
       try {
-        const answer = bridge.verify?.(owner, generation) ?? legacyOwner(owner, () => !signal.aborted)
+        const answer = bridge.verify?.(owner, generation, unsaved) ?? legacyOwner(owner, () => !signal.aborted)
         original = await Promise.race([answer, new Promise<never>((_, reject) => {
           timeout = setTimeout(() => reject(new DOMException('Unreachable', 'TimeoutError')), 8000)
         })])
@@ -96,7 +97,7 @@ export function assembleIphoneServices({ bridge, device: raw, logText, backend, 
       signal.throwIfAborted()
     }
     if (!online && ((!original && ready !== 'private') || (offlineUser ?? session.offlineUser)()?.id !== owner)) throw new Error('Unknown library')
-    const native = await bridge.open(owner, original, generation, online)
+    const native = await bridge.open(owner, original, generation, online, unsaved)
     signal.throwIfAborted()
     if (online) prepareLibrary(records, owner, original, logText)
     const legacyLog = original && storage.get('log') === null && logText.read() !== null

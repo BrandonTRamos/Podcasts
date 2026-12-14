@@ -132,9 +132,11 @@ public class LibraryPlugin: CAPPlugin, CAPBridgedPlugin {
         let session: String
     }
 
-    private static func credential(_ owner: String) async throws -> Credential {
+    private static func credential(_ owner: String, unsaved: String? = nil) async throws -> Credential {
         struct Item: Decodable { let tokens: [String: String]; let owner: String }
-        let text = try await TokensPlugin.storedItem()
+        let text: String
+        if let unsaved { text = unsaved }
+        else { text = try await TokensPlugin.storedItem() }
         let item = try JSONDecoder().decode(Item.self, from: Data(text.utf8))
         let users = item.tokens.filter { $0.key.hasSuffix(".LastAuthUser") }
         guard item.owner == owner, users.count == 1, let (key, name) = users.first else {
@@ -200,17 +202,18 @@ public class LibraryPlugin: CAPPlugin, CAPBridgedPlugin {
         perform(call) {
             guard Self.closing == nil, try Self.files.pending() == nil, let owner = call.getString("owner"),
                   let generation = call.getString("generation") else { throw LibraryFiles.Conflict.ownership }
+            let unsaved = call.getString("unsaved")
             let attempt = UUID()
             Self.verifying = attempt
             Self.proof = nil
             Task { @MainActor in
                 do {
-                    let token = try await Self.credential(owner)
+                    let token = try await Self.credential(owner, unsaved: unsaved)
                     guard Self.verifying == attempt, Self.acceptsPage(call), Self.latest === self else {
                         throw LibraryFiles.Conflict.ownership
                     }
                     let original = try await Self.entitlement(token.bearer)
-                    let current = try await Self.credential(owner)
+                    let current = try await Self.credential(owner, unsaved: unsaved)
                     guard Self.verifying == attempt, Self.acceptsPage(call), Self.latest === self,
                           current == token else { throw LibraryFiles.Conflict.ownership }
                     try Self.files.confirm(owner, original: original)
@@ -237,13 +240,20 @@ public class LibraryPlugin: CAPPlugin, CAPBridgedPlugin {
                   let generation = call.getString("generation"), !generation.isEmpty else {
                 throw LibraryFiles.Conflict.ownership
             }
+            let unsaved = call.getString("unsaved")
             let attempt = UUID()
             Self.verifying = attempt
             let proof = Self.proof
             Self.proof = nil
             Task { @MainActor in
                 do {
-                    let token = try await Self.credential(owner)
+                    let token = try await Self.credential(owner, unsaved: unsaved)
+                    // An unsaved bearer still needs AppSync proof. Offline, both the persisted
+                    // sign-in and the protected admission must match the in-memory session.
+                    if !verified, unsaved != nil {
+                        let stored = try await Self.credential(owner)
+                        guard stored.session == token.session else { throw LibraryFiles.Conflict.ownership }
+                    }
                     guard Self.verifying == attempt, Self.acceptsPage(call), Self.latest === self,
                           Self.closing == nil, !Self.clearing else { throw LibraryFiles.Conflict.ownership }
                     if verified {
