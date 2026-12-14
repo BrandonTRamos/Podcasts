@@ -8,6 +8,7 @@ import { createKeepEpisodeHandler } from '../feeds/keepEpisode'
 import { createEditCategoryHandler, createOrganizePodcastHandler, type EditCategoryEvent, type OrganizePodcastEvent } from '../feeds/organizeLibrary'
 import { createPreviewPodcastHandler } from '../feeds/previewPodcast'
 import { createRefreshFeedsHandler } from '../feeds/refreshFeeds'
+import { createSaveEpisodeStateHandler, type SaveEpisodeStateEvent } from '../feeds/saveEpisodeState'
 import { createSearchEpisodesHandler } from '../feeds/searchEpisodes'
 import { createSubscribeHandler } from '../feeds/subscribe'
 import { createUnsubscribeHandler } from '../feeds/unsubscribe'
@@ -34,6 +35,7 @@ export function feedHandlers({ episodeLimit = 100 } = {}) {
   const now = () => clock.now
   const organizePodcast = createOrganizePodcastHandler(data.store)
   const editCategory = createEditCategoryHandler(data.store)
+  const saveEpisodeState = createSaveEpisodeStateHandler(data.store)
   const subscribeHandler = createSubscribeHandler({ store: data.store })
   const ingest = createIngestFeedHandler({ store: data.store, episodeLimit, now })
   const refresh = createRefreshFeedsHandler({ store: data.store, episodeLimit, now })
@@ -50,6 +52,8 @@ export function feedHandlers({ episodeLimit = 100 } = {}) {
     data,
     clock,
     ingest,
+    saveEpisodeState: (args: SaveEpisodeStateEvent['arguments'], sub = firstListener) =>
+      saveEpisodeState({ identity: identityOf(sub), arguments: args }),
     organizePodcast: (args: OrganizePodcastEvent['arguments'], sub = firstListener) =>
       organizePodcast({ identity: identityOf(sub), arguments: args }),
     editCategory: (args: EditCategoryEvent['arguments'], sub = firstListener) =>
@@ -68,7 +72,7 @@ export function feedHandlers({ episodeLimit = 100 } = {}) {
     /** The `refreshPodcast` mutation, as AppSync invokes its handler asynchronously. */
     refreshPodcast: (podcastId: string, sub = firstListener) => refresh({ identity: identityOf(sub), arguments: { podcastId } }),
     /** The `unsubscribe` mutation. */
-    unsubscribe: (podcastId: string) => unsubscribeHandler({ arguments: { podcastId } }),
+    unsubscribe: (podcastId: string, sub = firstListener) => unsubscribeHandler({ identity: identityOf(sub), arguments: { podcastId } }),
     /** The `searchEpisodes` query: one podcast's whole feed, searched. */
     searchEpisodes: (podcastId: string, term: string, sub = firstListener) =>
       searchEpisodesHandler({ identity: identityOf(sub), arguments: { podcastId, term } }),

@@ -21,7 +21,7 @@ export async function storeEpisodes(
   for (const parsed of sorted.slice(0, limit)) await storeEpisode(store, podcast, parsed)
   if (!andOlderStored) return
   // Episodes kept from further back (see `keepEpisode.ts`), brought up to date too.
-  const stored = new Set(await store.listEpisodeIds(podcast.id))
+  const stored = new Set(await store.listEpisodeIds(podcast.id, podcast.listenerId))
   for (const parsed of sorted.slice(limit)) {
     if (stored.has(episodeId(podcast.id, parsed.guid))) await storeEpisode(store, podcast, parsed)
   }

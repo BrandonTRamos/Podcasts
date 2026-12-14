@@ -69,7 +69,34 @@ export interface CategoryRecord {
   listenerId: string
 }
 
+export interface EpisodeStateRecord {
+  id: string
+  listenerId?: string | null
+  podcastId: string
+  positionSeconds: number
+  played: boolean
+  queueOrder?: number | null
+  addedAt?: string | null
+  changedAt?: string | null
+  updatedAt: string
+}
+
+export interface EpisodeStateUpdate {
+  id: string
+  changedAt: string
+  positionSeconds?: number
+  played?: boolean
+  queueOrder?: number | null
+  addedAt?: string | null
+}
+
 export interface FeedStore {
+  /** Read only. A save must never backfill a foreign episode's index entry. */
+  episodeSubscription(id: string): Promise<{ podcastId: string; listenerId?: string | null } | null>
+  getEpisodeState(id: string): Promise<EpisodeStateRecord | null>
+  /** Conditional writes return null only on a failed condition. */
+  updateEpisodeState(listenerId: string, podcastId: string, change: EpisodeStateUpdate): Promise<EpisodeStateRecord | null>
+  createEpisodeState(state: Omit<EpisodeStateRecord, 'updatedAt'> & { listenerId: string; changedAt: string }): Promise<EpisodeStateRecord | null>
   createCategory(name: string, listenerId: string): Promise<CategoryRecord>
   getCategory(id: string): Promise<CategoryRecord | null>
   renameCategory(id: string, name: string): Promise<void>
@@ -94,13 +121,13 @@ export interface FeedStore {
   /** Removes the podcast record alone. Does nothing if there is none. */
   deletePodcast(id: string): Promise<void>
   /** The IDs of every episode stored for the podcast. */
-  listEpisodeIds(podcastId: string): Promise<string[]>
+  listEpisodeIds(podcastId: string, listenerId: string): Promise<string[]>
   /** Does nothing if there is no such episode. */
   deleteEpisode(id: string): Promise<void>
   /** The IDs of the listening states (each its episode's ID) kept for the podcast's episodes. */
-  listEpisodeStateIds(podcastId: string): Promise<string[]>
-  /** Does nothing if there is no such state. */
-  deleteEpisodeState(id: string): Promise<void>
+  listEpisodeStateIds(podcastId: string, listenerId: string): Promise<string[]>
+  /** With updatedAt, only remove the late insert if it has not changed. */
+  deleteEpisodeState(id: string, listenerId: string, podcastId: string, updatedAt?: string): Promise<void>
 }
 
 /** What the feed handlers that store episodes are built with. */

@@ -7,8 +7,7 @@ const api = vi.hoisted(() => ({
   session: vi.fn(),
   mutations: { saveBookState: vi.fn() },
   models: {
-    BookState: { create: vi.fn(), get: vi.fn(), list: vi.fn() },
-    EpisodeState: { create: vi.fn(), get: vi.fn() },
+    BookState: { list: vi.fn() },
   },
 }))
 vi.mock('aws-amplify/data', () => ({ generateClient: () => api }))
@@ -51,20 +50,6 @@ it('does not send a queued save if the account changes while obtaining credentia
   await expect(amplifyServices().data.saveBookState(change, () => active)).rejects.toThrow()
   expect(api.mutations.saveBookState).not.toHaveBeenCalled()
   expect(api.graphql).not.toHaveBeenCalled()
-})
-
-it('keeps podcast creation defaults and reads the whole winning episode after a competing first save', async () => {
-  api.graphql.mockRejectedValue(conflict)
-  api.models.EpisodeState.create.mockResolvedValueOnce(conflict)
-  api.models.EpisodeState.get.mockResolvedValueOnce({
-    data: { id: 'a', podcastId: 'show', positionSeconds: 15, played: false, queueOrder: 2, updatedAt: record.changedAt },
-  })
-  const saved = await amplifyServices().data.saveEpisodeState('a', 'show', { queueOrder: null }, record.changedAt)
-  expect(saved).toMatchObject({ episodeId: 'a', podcastId: 'show', positionSeconds: 15, played: false, queueOrder: 2 })
-  expect(api.models.EpisodeState.create).toHaveBeenCalledWith({
-    id: 'a', podcastId: 'show', positionSeconds: 0, played: false, changedAt: record.changedAt,
-  })
-  expect(api.models.BookState.create).not.toHaveBeenCalled()
 })
 
 it('rejects replacement credentials before sending a pending save or reading a shelf of places', async () => {

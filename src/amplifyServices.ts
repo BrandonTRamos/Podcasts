@@ -68,47 +68,6 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
     required(await client.mutations.organizePodcast(input))
   }
 
-  // ADR 1. The generated model client can't send an update condition. Keep
-  // each mutation's full selection set because live updates carry only those fields.
-  async function saveListeningChange<T>({
-    query, field, input, create, winner, stillSignedIn,
-  }: {
-    query: string
-    field: 'updateEpisodeState'
-    input: { id: string; changedAt: string }
-    create: () => Promise<{ data: T | null; errors?: GraphQLErrors }>
-    winner: () => Promise<{ data: T | null; errors?: GraphQLErrors }>
-    stillSignedIn?: () => boolean
-  }): Promise<T> {
-    const update = async (): Promise<{ data: T | null; errors?: GraphQLErrors }> => {
-      try {
-        const result = (await client.graphql({
-          query,
-          variables: {
-            input,
-            condition: { or: [{ changedAt: { attributeExists: false } }, { changedAt: { le: input.changedAt } }] },
-          },
-        })) as { data?: Record<string, T | null> }
-        return { data: result.data?.[field] ?? null }
-      } catch (error) {
-        const errors = (error as { errors?: GraphQLErrors } | null)?.errors
-        if (!errors) throw error
-        return { data: null, errors }
-      }
-    }
-    // A competing create can win the gap after the first conditional update.
-    // Retry that update before concluding that a newer listening change won.
-    for (const attempt of [update, create, update, winner]) {
-      // Amplify obtains credentials per call. Never retry under a replacement session.
-      if (stillSignedIn && !stillSignedIn()) throw new Error('Listening session ended')
-      const { data, errors } = await attempt()
-      if (!data && failedCondition(errors)) continue
-      if (errors?.length || !data) throw new Error(errors?.map((error) => error.message).join('; ') ?? 'No record saved')
-      return data
-    }
-    throw new Error('Winning listening state unavailable')
-  }
-
   /** One episode's details, or null if it no longer exists. */
   async function fetchEpisode(id: string): Promise<Episode | null> {
     const { data, errors } = await client.models.Episode.get({ id }, { selectionSet: [...episodeFields] })
@@ -442,25 +401,11 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
       },
 
       async saveEpisodeState(episodeId, podcastId, change, changedAt, stillSignedIn): Promise<SavedEpisodeState> {
-        const { queueOrder, addedAt, ...rest } = change
-        const saved = await saveListeningChange<StateRecord>({
-          query: UPDATE_EPISODE_STATE,
-          stillSignedIn,
-          field: 'updateEpisodeState',
-          input: { id: episodeId, ...change, changedAt },
-          create: () => client.models.EpisodeState.create({
-            id: episodeId,
-            podcastId,
-            positionSeconds: 0,
-            played: false,
-            ...rest,
-            // Omit absent index keys on creation. Updates can explicitly remove them.
-            ...(queueOrder != null && { queueOrder }),
-            ...(addedAt != null && { addedAt }),
-            changedAt,
-          }),
-          winner: () => client.models.EpisodeState.get({ id: episodeId }, { selectionSet: [...stateFields] }),
-        })
+        if (stillSignedIn && !stillSignedIn()) throw new Error('Listening session ended')
+        const { positionSeconds, played, queueOrder, addedAt } = change
+        const saved = required(await client.mutations.saveEpisodeState({
+          episodeId, podcastId, changedAt, positionSeconds, played, queueOrder, addedAt,
+        }))
         return toSavedEpisodeState(saved)
       },
 
@@ -602,22 +547,6 @@ function toBookState({ bookId, position, finished, changedAt }: BookRecord): Boo
   return { bookId, position, finished, at: changedAt ? Date.parse(changedAt) : 0 }
 }
 
-const UPDATE_EPISODE_STATE = /* GraphQL */ `
-  mutation UpdateEpisodeState($input: UpdateEpisodeStateInput!, $condition: ModelEpisodeStateConditionInput) {
-    updateEpisodeState(input: $input, condition: $condition) {
-      id
-      podcastId
-      positionSeconds
-      played
-      queueOrder
-      addedAt
-      changedAt
-      createdAt
-      updatedAt
-    }
-  }
-`
-
 type StateRecord = Pick<Schema['EpisodeState']['type'], (typeof stateFields)[number]>
 
 /** An episode as the data API returns it, with the fields the client selects. */
@@ -740,11 +669,6 @@ function required<T>({ data, errors }: { data: T; errors?: GraphQLErrors }, miss
 
 function throwIfErrors(errors: GraphQLErrors | undefined) {
   if (errors?.length) throw new Error(errors.map((e) => e.message).join('; '), { cause: errors })
-}
-
-/** The data API refused a write because the record did, or did not, exist. */
-function failedCondition(errors: readonly { errorType?: string }[] | undefined): boolean {
-  return errors?.some((error) => error.errorType?.includes('ConditionalCheckFailed')) ?? false
 }
 
 /** Signs in; if leftover tokens make Cognito think a session exists, drops them and retries once. */
