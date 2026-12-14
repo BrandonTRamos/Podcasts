@@ -57,6 +57,10 @@ Docs: https://capacitorjs.com/docs/ios/custom-code and https://capacitorjs.com/d
 
 - `xcodebuild test` passes when it finds no tests, so the job also looks for how many ran.
 
+## Replacing a page or a listener
+
+`LibraryPlugin` admits the newest page before `Tokens` can read or write. Content calls and events carry a separate, per-opening generation (`scopedPlugin.ts`). Check it on the main queue before dispatching a command. Capture the store or generation before asynchronous work; never relabel a late answer using the current listener. The downloader serializes partition switches with its own queue. Rejoining the same account can keep a surviving player. Changing listeners stops it, clears the queue, cancels artwork and resets lock-screen metadata. A guest cannot join `Books`, load a book or reconcile book places through the bridge.
+
 ## Adding to the native bridge (ticket 05)
 A new part gets what ticket 06's log lines have (`src/native/log.ts`):
 1. its interface in its own file in `src/native/`, its Capacitor half in `capacitor<Part>.ts` there, and a line each in `bridge.ts` and `capacitorBridge.ts`

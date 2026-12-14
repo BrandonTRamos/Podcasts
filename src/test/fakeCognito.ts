@@ -21,6 +21,7 @@ const USERNAME = 'example.user.1'
 export class FakeCognito {
   /** Sign-ins are refused, as with a wrong password. */
   refuseSignIn = false
+  invitation: 'new' | 'expired' | undefined
   /** The session is over: renewals are refused, as when it was signed in to too long ago. */
   sessionOver = false
   /** Nothing can be reached. */
@@ -72,6 +73,18 @@ export class FakeCognito {
         })
       case 'RespondToAuthChallenge':
         if (this.refuseSignIn) return refusal('NotAuthorizedException')
+        if (this.invitation && request.ChallengeName === 'PASSWORD_VERIFIER') {
+          return answer({ ChallengeName: 'NEW_PASSWORD_REQUIRED', Session: 'one-invitation',
+            ChallengeParameters: { USERNAME, requiredAttributes: '[]' } })
+        }
+        if (this.invitation) {
+          if (this.invitation === 'expired' || request.Session !== 'one-invitation' || request.ChallengeName !== 'NEW_PASSWORD_REQUIRED') {
+            return refusal('NotAuthorizedException')
+          }
+          const response = request.ChallengeResponses as unknown as Record<string, string>
+          if (response.NEW_PASSWORD.length < 8) return refusal('InvalidPasswordException')
+          this.invitation = undefined
+        }
         this.#signIns += 1
         return answer({ AuthenticationResult: { ...this.#tokens(), RefreshToken: `fake-refresh-${this.#signIns}` } })
       case 'GetTokensFromRefreshToken':

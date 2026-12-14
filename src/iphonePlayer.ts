@@ -1,6 +1,6 @@
 import type { createBookSync } from './iphoneBookSync'
 import type { Command, NativeAudioState, NativeChapter, NativeLoaded } from './native/audio'
-import type { NativeBridge } from './native/bridge'
+import type { NativeLibrary } from './native/bridge'
 import { overHttps, refusal } from './native/calls'
 import type { StoredChange, StoredChanges } from './native/changes'
 import {
@@ -82,10 +82,11 @@ const forNative = (episode: PlayableEpisode): PlayableEpisode => ({
  * launch, it first waits to know which episodes have one (`copiesKnown`).
  */
 export function createIphonePlayer(
-  { audio, changes }: Pick<NativeBridge, 'audio' | 'changes'>,
+  { audio, changes }: Pick<NativeLibrary, 'audio' | 'changes'>,
   log: PlaybackLog,
   copiesKnown: Promise<void>,
   books: ReturnType<typeof createBookSync>,
+  signal: AbortSignal,
 ): Player {
   let podcast = storedSettings()
   let bookSpeed = storedSpeed('bookSpeed')
@@ -144,6 +145,7 @@ export function createIphonePlayer(
 
   /** Gives native code a command. Resolves to whether it has been taken up. */
   function send(name: string, call: (options: Command) => Promise<NativeAudioState>): Promise<boolean> {
+    if (signal.aborted) return Promise.resolve(false)
     const command = `${PAGE}-${++commandsGiven}`
     lastCommand = command
     return call({ command }).then(
@@ -165,7 +167,7 @@ export function createIphonePlayer(
 
   /** Takes up what native code reports, unless it is from before the last command. */
   function heard(report: NativeAudioState) {
-    if (!app || waiting || (lastCommand !== null && report.command !== lastCommand)) return
+    if (signal.aborted || !app || waiting || (lastCommand !== null && report.command !== lastCommand)) return
     take(report)
   }
 
@@ -179,7 +181,7 @@ export function createIphonePlayer(
   }
 
   function show({ command, loaded }: NativeAudioState) {
-    if (!loaded) {
+    if (!loaded || (loaded.book && !books.owner())) {
       if (state.episode || state.book) forget()
       return
     }
@@ -265,7 +267,7 @@ export function createIphonePlayer(
       readingFails = true
       return
     }
-    if (app !== to) return
+    if (signal.aborted || app !== to) return
     // The page can still be hidden once JavaScript runs again, so being shown again isn't the only sign.
     if (readingsOutdated !== outdated || Date.now() - askedAt > READING_LATE_MS) return takeChanges()
     removeChanges(stored.changes.map(({ id }) => id).filter((id) => answered.has(id)))
@@ -334,7 +336,7 @@ export function createIphonePlayer(
 
   /** Removes changes from the phone. Any that can't be are removed when they are next read. */
   function removeChanges(ids: string[]) {
-    if (ids.length === 0) return
+    if (signal.aborted || ids.length === 0) return
     changes.remove({ ids }).catch((error: unknown) => log.record(`stored changes not removed: ${refusal(error)}`))
   }
 
@@ -344,7 +346,7 @@ export function createIphonePlayer(
    * it is first given what was read before it was stopped.
    */
   function adopt() {
-    if (!app || waiting || !state.episode || state.playing || state.failed) return
+    if (signal.aborted || !app || waiting || !state.episode || state.playing || state.failed) return
     if (document.visibilityState === 'hidden') return
     const position = app.resumeFrom(state.episode.id)
     if (position === null || position === knownPlace) return
@@ -428,6 +430,7 @@ export function createIphonePlayer(
 
   /** Forgets what is stored on the phone: a podcast's changes, or every one. What is being read may have some of it. */
   function forgetStored(which: { podcastId?: string }) {
+    if (signal.aborted) return
     readingsOutdated++
     changes.forget(which).catch((error: unknown) => log.record(`stored changes not forgotten: ${refusal(error)}`))
   }

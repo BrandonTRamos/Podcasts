@@ -26,7 +26,8 @@ public class BooksPlugin: CAPPlugin, CAPBridgedPlugin {
         }, write: { try item.write($0) }, onExpiry: {
             DispatchQueue.main.async {
                 guard UIApplication.shared.applicationState == .active else { return }
-                BooksPlugin.active?.notifyListeners("expired", data: [:])
+                guard LibraryPlugin.hasBooks, let generation = LibraryPlugin.generation else { return }
+                BooksPlugin.active?.notifyListeners("expired", data: ["generation": generation])
             }
         }, onReplacement: {
             DispatchQueue.main.async { AudioPlugin.stopBook() }
@@ -46,6 +47,16 @@ public class BooksPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    @MainActor static func cancelPending() { active?.cancelSignIn() }
+
+    @MainActor static func clearAccess(_ done: @escaping @MainActor (Bool) -> Void) {
+        cancelPending()
+        commands.submit { books in
+            do { try books.disconnect(); await done(true) }
+            catch { await done(false) }
+        }
+    }
+
     @MainActor private func cancelSignIn() {
         signIn?.cancel()
         signIn = nil
@@ -56,7 +67,7 @@ public class BooksPlugin: CAPPlugin, CAPBridgedPlugin {
 
     private func accept(_ call: CAPPluginCall, _ action: @escaping @MainActor () -> Void) {
         DispatchQueue.main.async {
-            guard Self.active === self else { return call.reject("A newer window has the shelf", "REPLACED") }
+            guard Self.active === self, LibraryPlugin.accepts(call), LibraryPlugin.hasBooks else { return call.reject("A newer window has the shelf", "REPLACED") }
             action()
         }
     }

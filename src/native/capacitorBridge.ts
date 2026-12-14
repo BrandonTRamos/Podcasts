@@ -1,4 +1,5 @@
-import type { NativeBridge } from './bridge'
+import { registerPlugin } from '@capacitor/core'
+import { capability, type NativeBridge } from './bridge'
 import { capacitorBooks } from './capacitorBooks'
 import { capacitorAudio } from './capacitorAudio'
 import { capacitorChanges } from './capacitorChanges'
@@ -6,17 +7,34 @@ import { capacitorDownloads } from './capacitorDownloads'
 import { capacitorLog } from './capacitorLog'
 import { capacitorTokens } from './capacitorTokens'
 
-/**
- * The native bridge over the Swift plugins. Only this and the files it is made
- * from import `@capacitor/core`, and only `iphoneServices.ts` imports this.
- */
+interface LibraryPlugin {
+  join(options: { page: string }): Promise<void>
+  pending(options: { page: string }): Promise<{ owner?: string }>
+  prepare(options: { page: string; owner: string }): Promise<void>
+  close(options: { page: string; owner?: string }): Promise<void>
+  lock(options: { page: string }): Promise<void>
+  open(options: { page: string; owner: string; original: boolean; generation: string; verified: boolean }): Promise<void>
+}
+
 export function capacitorBridge(): NativeBridge {
+  const plugin = registerPlugin<LibraryPlugin>('Library')
+  const page = capability()
+  const joined = plugin.join({ page })
   return {
-    books: capacitorBooks(),
-    audio: capacitorAudio(),
-    changes: capacitorChanges(),
-    downloads: capacitorDownloads(),
-    log: capacitorLog(),
-    tokens: capacitorTokens(),
+    tokens: capacitorTokens(page, joined),
+    pending: async () => { await joined; return (await plugin.pending({ page })).owner },
+    prepare: owner => plugin.prepare({ page, owner }),
+    close: owner => plugin.close({ page, owner }),
+    lock: () => plugin.lock({ page }),
+    async open(owner, original, generation, verified) {
+      await plugin.open({ page, owner, original, generation, verified })
+      return {
+        books: capacitorBooks(generation, original),
+        audio: capacitorAudio(generation),
+        changes: capacitorChanges(generation),
+        downloads: capacitorDownloads(generation),
+        log: capacitorLog(generation),
+      }
+    },
   }
 }

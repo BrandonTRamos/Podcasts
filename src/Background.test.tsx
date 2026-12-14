@@ -2,7 +2,7 @@ import { act, render, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
-import type { Services } from './services'
+import type { Phone } from './iphoneAssembly'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { playback, playTo } from './test/nativePlayback'
 import { openLibrary, saveOn, setIphoneVisibility } from './test/ui'
@@ -40,7 +40,7 @@ async function launchOnIphone(data: FakeDataApi, device: FakeDevice) {
   return { native, log: services.device.playbackLog, ...(await open(services, device)) }
 }
 
-async function open(services: Services, device: FakeDevice) {
+async function open(services: Phone, device: FakeDevice) {
   const container = document.body.appendChild(document.createElement('div'))
   const { unmount } = render(<App services={services} />, { container })
   await waitFor(() => expect(container).not.toBeEmptyDOMElement())
@@ -94,9 +94,9 @@ describe('an app iOS closed while it was in the background', () => {
     const before = await launchOnIphone(data, device)
     await before.openShow()
     await setIphoneVisibility(before, 'hidden')
+    const earlier = before.log.lines().length
     before.unmount()
     Reflect.deleteProperty(document, 'visibilityState')
-    const earlier = before.log.lines().length
 
     const { log } = await launchOnIphone(data, device)
 

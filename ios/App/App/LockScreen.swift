@@ -25,6 +25,7 @@ final class LockScreen {
     private var artwork = Artwork<MPMediaItemArtwork>()
     private var bookId: String?
     private var cover: MPMediaItemArtwork?
+    private var fetchingArtwork: Task<Void, Never>?
     private var fetchingCover: Task<Void, Never>?
 
     /// Takes over the controls. `use` is called with each one used. Make only one of these: each adds its own
@@ -74,6 +75,7 @@ final class LockScreen {
 
     /// Shows this, with the picture at this address once it has been fetched. Nil when nothing is loaded.
     func show(_ nowPlaying: NowPlaying?, artwork address: URL?, book: String?) {
+        if nowPlaying == nil { fetchingArtwork?.cancel(); fetchingArtwork = nil }
         if book != bookId {
             fetchingCover?.cancel()
             fetchingCover = nil
@@ -150,8 +152,10 @@ final class LockScreen {
     private func fetch(_ address: URL?) {
         guard let address else { return }
         let kept = keptArtwork(address)
-        Task {
+        fetchingArtwork?.cancel()
+        fetchingArtwork = Task {
             let picture = await ArtworkFile.load(address, kept: kept)
+            guard !Task.isCancelled else { return }
             if artwork.fetched(picture.map(itemArtwork), from: address), nowPlaying != nil { tell() }
         }
     }

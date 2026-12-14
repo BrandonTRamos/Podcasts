@@ -30,17 +30,18 @@ export type ImportState =
 export function useOpmlImport(data: Pick<DataApi, 'subscribeToFeed' | 'observeSubscribeRequest'>) {
   const [state, setState] = useState<ImportState>({ status: 'idle' })
   const running = useRef(false)
-  const mounted = useRef(true)
+  const controller = useRef<AbortController | null>(null)
   useEffect(() => {
-    mounted.current = true
+    controller.current = new AbortController()
     return () => {
-      mounted.current = false
+      controller.current?.abort()
     }
   }, [])
 
   const importFile = useCallback(
     async (file: File) => {
-      if (running.current) return
+      const signal = controller.current?.signal
+      if (!signal || signal.aborted || running.current) return
       running.current = true
       try {
         if (file.size > MAX_OPML_BYTES) return setState({ status: 'tooLarge' })
@@ -51,6 +52,7 @@ export function useOpmlImport(data: Pick<DataApi, 'subscribeToFeed' | 'observeSu
         } catch {
           feeds = null
         }
+        if (signal.aborted) return
         if (!feeds) return setState({ status: 'invalid' })
         if (feeds.length === 0) return setState({ status: 'empty' })
 
@@ -64,8 +66,9 @@ export function useOpmlImport(data: Pick<DataApi, 'subscribeToFeed' | 'observeSu
         setState({ status: 'importing', done: 0, total })
         async function worker() {
           for (const feed of pending) {
-            if (!mounted.current) return
-            const { status } = await subscribeAndSettle(data, feed.feedUrl, { deadlineMs: FEED_DEADLINE_MS })
+            if (signal?.aborted) return
+            const { status } = await subscribeAndSettle(data, feed.feedUrl, { deadlineMs: FEED_DEADLINE_MS, signal })
+            if (signal?.aborted) return
             if (status === 'subscribed') added++
             else if (status === 'alreadySubscribed') skipped++
             else failed.add(feed)
@@ -73,7 +76,7 @@ export function useOpmlImport(data: Pick<DataApi, 'subscribeToFeed' | 'observeSu
           }
         }
         await Promise.all(Array.from({ length: IMPORT_CONCURRENCY }, worker))
-        setState({ status: 'finished', added, skipped, failed: feeds.filter((feed) => failed.has(feed)) })
+        if (!signal.aborted) setState({ status: 'finished', added, skipped, failed: feeds.filter((feed) => failed.has(feed)) })
       } finally {
         running.current = false
       }

@@ -43,7 +43,7 @@ function localStorageRecords(prefix: string): DeviceStorage {
     remove: (key) => storage()?.removeItem(prefix + key),
     keys() {
       const store = storage()
-      if (!store) return []
+      if (!store) throw new Error('Cannot verify library cleanup')
       const keys: string[] = []
       for (let i = 0; i < store.length; i++) {
         const key = store.key(i)

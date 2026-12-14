@@ -44,6 +44,7 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @MainActor private static var state: [String: Any] {
         var state = player.state
+        state["generation"] = LibraryPlugin.generation
         if let command = commands.last { state["command"] = command }
         return state
     }
@@ -55,8 +56,11 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @MainActor private func tellOfChange() {
-        notifyListeners("state", data: AudioPlugin.state)
+        if LibraryPlugin.generation != nil { notifyListeners("state", data: AudioPlugin.state) }
     }
+
+    @MainActor static func leaveLibrary() { player.leaveLibrary() }
+    @MainActor static func enterLibrary(_ journal: StoredChanges) { player.enterLibrary(journal) }
 
     /// The page may not yet know what is playing when it disconnects the shelf.
     @MainActor static func stopBook() {
@@ -95,7 +99,8 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
     /// can't be reached does.
     private static func item(_ episode: JSObject, copy: URL?) -> QueuePlayer.Item? {
         guard let id = episode["id"] as? String, let podcastId = episode["podcastId"] as? String,
-              let title = episode["title"] as? String, let address = episode["enclosureUrl"] as? String else {
+              let title = episode["title"] as? String, let address = episode["enclosureUrl"] as? String,
+              URL(string: address)?.isFileURL != true else {
             return nil
         }
         return QueuePlayer.Item(
@@ -186,7 +191,10 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func getState(_ call: CAPPluginCall) {
-        DispatchQueue.main.async { call.resolve(AudioPlugin.state) }
+        DispatchQueue.main.async {
+            guard LibraryPlugin.accepts(call) else { return call.reject("Replaced", "REPLACED") }
+            call.resolve(AudioPlugin.state)
+        }
     }
 
     /// Where JavaScript says that the episode's stored copy is.
@@ -223,6 +231,11 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
     ) {
         let command = call.getString("command")
         DispatchQueue.main.async {
+            guard LibraryPlugin.accepts(call),
+                  LibraryPlugin.hasBooks || call.getString("bookId") == nil,
+                  call.getString("owner").map({ LibraryPlugin.hasBooks && $0 == LibraryPlugin.owner }) ?? true else {
+                return call.reject("Inactive library", "REPLACED")
+            }
             let player = AudioPlugin.player
             let loaded = book == nil ? player.loadedId : player.bookId
             switch AudioPlugin.commands.take(command, from: self, for: book ?? episode, loaded: loaded) {

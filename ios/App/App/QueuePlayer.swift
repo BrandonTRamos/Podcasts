@@ -200,7 +200,7 @@ final class QueuePlayer {
     private let bookStream: (String) async throws -> BookStream
     private var resolving: Task<Void, Never>?
     private let log: PlaybackLog
-    private let changes: StoredChanges
+    private var changes: StoredChanges
     private let downloads: Downloader
     private let observers = Observers()
     #if os(iOS)
@@ -589,6 +589,16 @@ final class QueuePlayer {
         changed()
     }
 
+    func leaveLibrary() {
+        queue = UpcomingQueue<Item>()
+        isMovingOn = false
+        finishedOrTaken = 0
+        bookChanges = 0
+        stop()
+    }
+
+    func enterLibrary(_ journal: StoredChanges) { changes = journal }
+
     func stop() {
         record("stopped")
         storePlace()
@@ -810,13 +820,11 @@ final class QueuePlayer {
     // MARK: - The file
 
     /// The episode's copy on the phone, if there is one now. JavaScript may not have run since it came, or went, so
-    /// what JavaScript says is looked at only if native code knows of none.
+    /// the native index, not a file path supplied by a page, decides which file can play.
     private var storedCopy: URL? { loaded?.recording.episode.flatMap { storedCopy(of: $0) } }
 
     private func storedCopy(of item: Item) -> URL? {
-        // The same file as the same URL, however it was written.
-        let copies = [downloads.copy(of: item.id), item.copy].compactMap { $0 }.map { URL(filePath: $0.path) }
-        return copies.first { FileManager.default.fileExists(atPath: $0.path) }
+        downloads.copy(of: item.id)
     }
 
     /// Loads the stored copy in place of the stream, if there is now one to play. Returns whether it has.

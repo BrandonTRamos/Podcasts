@@ -154,6 +154,7 @@ type Screen =
     }
 
 export function SignedInApp({
+  email,
   books,
   data: dataApi,
   player,
@@ -165,6 +166,7 @@ export function SignedInApp({
   theme,
   onChooseTheme,
 }: {
+  email: string
   books?: Services['books']
   data: DataApi
   player: Player
@@ -214,7 +216,7 @@ export function SignedInApp({
   // Favorites start open; the rest closed.
   const [openSections, setOpenSections] = useState<OpenSections>(() => new Set([FAVORITES_SECTION]))
   // Here too, so the library opens on the same view on coming back to it.
-  const [libraryView, setLibraryView] = useState<LibraryView>(restored?.libraryView ?? 'podcasts')
+  const [libraryView, setLibraryView] = useState<LibraryView>(!books && restored?.libraryView === 'audiobooks' ? 'podcasts' : restored?.libraryView ?? 'podcasts')
   const [listening] = useState(() => createListeningStore(backend, device.storage))
   const online = useOnline(device)
   const shelf = useBooks(books, online, player)
@@ -568,7 +570,7 @@ export function SignedInApp({
   } else if (screen.name === 'downloads') {
     content = <DownloadsScreen actions={episodeActions} onRemove={removeDownload} />
   } else if (screen.name === 'settings') {
-    content = <SettingsScreen shelf={shelf} theme={theme} onChooseTheme={onChooseTheme} playbackLog={device.playbackLog} />
+    content = <SettingsScreen email={email} onSignOut={onSignOut} shelf={shelf} theme={theme} onChooseTheme={onChooseTheme} playbackLog={device.playbackLog} />
   } else if (screen.name === 'search') {
     content = (
       <SearchScreen
@@ -620,7 +622,7 @@ export function SignedInApp({
           player.openBook(book, { play, place: shelf.places.get(book.id) })
           setNowPlayingOpen('book')
         }}
-        view={libraryView}
+        view={!books && libraryView === 'audiobooks' ? 'podcasts' : libraryView}
         onSelectView={setLibraryView}
         podcasts={podcasts}
         categories={categories}
@@ -629,7 +631,7 @@ export function SignedInApp({
         data={data}
         episodeActions={episodeActions}
         onOpenPodcast={openPodcast}
-        onSignOut={async () => (await shelf.disconnect()) && onSignOut()}
+        onSignOut={onSignOut}
         opmlImport={opmlImport.state}
         onImportOpml={(file) => void opmlImport.importFile(file)}
       />

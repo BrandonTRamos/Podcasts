@@ -22,9 +22,34 @@ final class Downloader: NSObject, @unchecked Sendable {
     /// at the same time as anything else, and each file is moved before iOS deletes it. Never wait for the main queue
     /// here, as it waits for this one, nor for any queue that can wait for either. `PlaybackLog`'s waits for neither.
     private let queue = DispatchQueue(label: "com.brandontramos.tincan.downloads")
-    private let store = DownloadStore(
-        in: URL.applicationSupportDirectory.appending(path: "Downloads"), protect: Downloader.protect
-    )
+    // The one OS session can report for any number of closed libraries. A task's own partition, never
+    // whoever is signed in when it finishes, determines where its audio and resume data go.
+    private var selected: String?
+    private var generation: String?
+    private var stores: [String: DownloadStore] = [:]
+    private var store: DownloadStore { storage(selected ?? "Unbound") }
+
+    private func storage(_ key: String) -> DownloadStore {
+        if let existing = stores[key] { return existing }
+        let root = URL.applicationSupportDirectory
+        let folder = key == "legacy" ? root : root.appending(path: "Listeners/\(key)")
+        let created = DownloadStore(in: folder.appending(path: "Downloads"), protect: Downloader.protect)
+        stores[key] = created
+        return created
+    }
+
+    func select(_ key: String?, generation: String?) {
+        queue.sync {
+            guard self.generation != generation || selected != key else { return }
+            self.generation = generation
+            selected = key
+            reports = ReportWait()
+            hasChecked = false
+            checkHasFailed = false
+            if key != nil { check() }
+        }
+    }
+
     private var events = WaitingEvents()
     private var reports = ReportWait()
     private var hasChecked = false
@@ -47,6 +72,9 @@ final class Downloader: NSObject, @unchecked Sendable {
         // The listener is waiting for it.
         configuration.isDiscretionary = false
         configuration.sessionSendsLaunchEvents = true
+        configuration.urlCache = nil
+        configuration.httpCookieStorage = nil
+        configuration.urlCredentialStorage = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         let reports = OperationQueue()
         reports.maxConcurrentOperationCount = 1
@@ -65,16 +93,8 @@ final class Downloader: NSObject, @unchecked Sendable {
         observers.observe(UIApplication.willEnterForegroundNotification, atOnce: true) { [weak self] _, _ in
             self?.moved(isAway: false)
         }
-        queue.async {
-            do {
-                _ = try self.store.downloads()
-                self.check()
-            } catch {
-                self.record("downloads not read", about: nil, ["error": .failure(Failure(error))])
-            }
-            // This makes the session, so iOS reports nothing before the check.
-            self.matchTasks {}
-        }
+        // Connect before any window exists. Legacy work stays quarantined until its listener is proved.
+        queue.async { _ = self.session }
     }
 
     @MainActor
@@ -99,11 +119,15 @@ final class Downloader: NSObject, @unchecked Sendable {
     // MARK: - For JavaScript (`src/native/downloads.ts`). Each is answered on `queue`.
 
     func read(_ answer: @escaping Answer) {
-        queue.async { self.matchTasks { answer(Result { try self.state() }) } }
+        queue.async {
+            let issued = self.generation
+            self.matchTasks { self.reply(answer, issued: issued) }
+        }
     }
 
     func start(_ wanted: Download.Wanted, _ answer: @escaping Answer) {
         queue.async {
+            guard self.selected != nil else { return answer(.failure(LibraryFiles.Conflict.ownership)) }
             self.check()
             answer(Result {
                 try self.startTask(for: wanted)
@@ -114,6 +138,7 @@ final class Downloader: NSObject, @unchecked Sendable {
 
     func remove(_ episode: String, _ answer: @escaping Answer) {
         queue.async {
+            guard self.selected != nil else { return answer(.failure(LibraryFiles.Conflict.ownership)) }
             self.check()
             do {
                 if let removal = try self.store.remove(episode) { self.tell(of: removal, for: episode) }
@@ -124,8 +149,14 @@ final class Downloader: NSObject, @unchecked Sendable {
             }
             self.changed()
             // This cancels its task, as nothing waits for that any more.
-            self.matchTasks { answer(Result { try self.state() }) }
+            let issued = self.generation
+            self.matchTasks { self.reply(answer, issued: issued) }
         }
+    }
+
+    private func reply(_ answer: Answer, issued: String?) {
+        guard issued != nil, issued == generation else { return answer(.failure(LibraryFiles.Conflict.ownership)) }
+        answer(Result { try state() })
     }
 
     /// Calls this with the state as it changes, but never in the background.
@@ -137,17 +168,18 @@ final class Downloader: NSObject, @unchecked Sendable {
 
     /// The episode's stored copy, if it has one now.
     func copy(of episode: String) -> URL? {
-        queue.sync { store.copy(of: episode) }
+        queue.sync { selected == nil ? nil : store.copy(of: episode) }
     }
 
     /// The picture at this address, if it was kept with a download.
     func artwork(at address: URL) -> URL? {
-        queue.sync { store.artwork(at: address) }
+        queue.sync { selected == nil ? nil : store.artwork(at: address) }
     }
 
     // MARK: - Everything from here on is only called on `queue`, but `protect`
 
     private func startTask(for wanted: Download.Wanted) throws {
+        guard let selected else { throw LibraryFiles.Conflict.ownership }
         guard let (name, resumeData) = try store.start(wanted) else { return }
         let task: URLSessionDownloadTask
         if let resumeData {
@@ -158,7 +190,7 @@ final class Downloader: NSObject, @unchecked Sendable {
             request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
             task = session.downloadTask(with: request)
         }
-        task.taskDescription = name.description
+        task.taskDescription = LibraryTask(key: selected, task: name).description
         task.resume()
         store.hasStarted(name)
         record("download started", about: name.episode, ["resuming": .flag(resumeData != nil)])
@@ -204,8 +236,10 @@ final class Downloader: NSObject, @unchecked Sendable {
     /// Checks iOS's tasks against the downloads: cancels each that nothing waits for, sees how far the rest have got,
     /// and looks for downloads with none.
     private func matchTasks(then: @escaping () -> Void) {
+        let issued = generation
         session.getAllTasks { tasks in
             self.queue.async {
+                guard issued != nil, issued == self.generation else { return then() }
                 self.check()
                 // With no records to go by, nothing is known to be unwanted.
                 if (try? self.store.downloads()) != nil {
@@ -221,10 +255,11 @@ final class Downloader: NSObject, @unchecked Sendable {
     private func match(_ tasks: [URLSessionTask]) {
         var names: Set<DownloadTask> = []
         for task in tasks {
-            let name = DownloadTask(task.taskDescription)
-            if let name { names.insert(name) }
+            guard let routed = LibraryTask(task.taskDescription), routed.key == selected else { continue }
+            let name = routed.task
+            names.insert(name)
             guard task.state == .running || task.state == .suspended else { continue }
-            guard let name, store.isWanted(name) else {
+            guard store.isWanted(name) else {
                 task.cancel()
                 continue
             }
@@ -237,10 +272,13 @@ final class Downloader: NSObject, @unchecked Sendable {
     }
 
     private func waitForReports() {
+        let issued = generation
         queue.asyncAfter(deadline: .now() + ReportWait.time) {
             self.session.getAllTasks { tasks in
                 self.queue.async {
-                    let names = Set(tasks.compactMap { DownloadTask($0.taskDescription) })
+                    guard issued != nil, issued == self.generation else { return }
+                    let names = Set(tasks.compactMap { LibraryTask($0.taskDescription) }
+                        .filter { $0.key == self.selected }.map(\.task))
                     let (cutOff, waitAgain) = self.reports.timeIsUp(missing: self.store.missing(from: names))
                     for name in cutOff { self.tell(of: self.store.cutOff(name), for: name, ["why": "no-task"]) }
                     if waitAgain { self.waitForReports() }
@@ -280,6 +318,7 @@ final class Downloader: NSObject, @unchecked Sendable {
     }
 
     private func record(_ what: StaticString, about episode: String?, _ details: LogDetails = [:]) {
+        guard selected != nil else { return }
         PlaybackLog.shared.record(what, about: .episode(episode), details)
     }
 
@@ -304,7 +343,7 @@ final class Downloader: NSObject, @unchecked Sendable {
     }
 
     private func tellJavaScript() {
-        guard !isInBackground, let onChange, let state = try? state() else { return }
+        guard generation != nil, !isInBackground, let onChange, let state = try? state() else { return }
         DispatchQueue.main.async {
             if !self.isAway { onChange(state) }
         }
@@ -312,6 +351,7 @@ final class Downloader: NSObject, @unchecked Sendable {
 
     /// As JavaScript is given it (`NativeDownloadsState`).
     private func state() throws -> [String: Any] {
+        guard let generation else { throw LibraryFiles.Conflict.ownership }
         let downloads = try store.downloads().map { download in
             var state: [String: Any] = [
                 "episode": try JSONSerialization.jsonObject(with: download.wanted.details),
@@ -324,18 +364,20 @@ final class Downloader: NSObject, @unchecked Sendable {
             if let copy = store.copy(of: download.wanted.episode) { state["url"] = copy.absoluteString }
             return state
         }
-        return ["version": version, "settled": reports.isSettled, "downloads": downloads]
+        return ["generation": generation, "version": version, "settled": reports.isSettled, "downloads": downloads]
     }
 
     /// Keeps each download's picture beside it, for the lock screen to show with no network. One that can't be fetched
     /// is tried again as the app is next opened, and takes nothing away from its download.
     private func fetchMissingArtwork() {
-        for (episode, address) in store.missingArtwork() where fetching.insert(episode).inserted {
+        guard let selected else { return }
+        let destination = store
+        for (episode, address) in store.missingArtwork() where fetching.insert(selected + ":" + episode).inserted {
             Task {
                 let picture = await ArtworkFile.fetch(address).flatMap(ArtworkFile.jpeg)
                 queue.async {
-                    self.fetching.remove(episode)
-                    if let picture { self.store.keepArtwork(picture, for: episode) }
+                    self.fetching.remove(selected + ":" + episode)
+                    if let picture { destination.keepArtwork(picture, for: episode) }
                 }
             }
         }
@@ -372,7 +414,8 @@ extension Downloader: URLSessionDownloadDelegate {
         _ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
         totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64
     ) {
-        guard let name = DownloadTask(downloadTask.taskDescription) else { return }
+        guard let route = LibraryTask(downloadTask.taskDescription), route.key == selected else { return }
+        let name = route.task
         store.received(
             totalBytesWritten, of: totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : nil, for: name
         )
@@ -384,7 +427,8 @@ extension Downloader: URLSessionDownloadDelegate {
         _ session: URLSession, downloadTask: URLSessionDownloadTask, didResumeAtOffset fileOffset: Int64,
         expectedTotalBytes: Int64
     ) {
-        guard let name = DownloadTask(downloadTask.taskDescription) else { return }
+        guard let route = LibraryTask(downloadTask.taskDescription), route.key == selected else { return }
+        let name = route.task
         store.received(fileOffset, of: expectedTotalBytes > 0 ? expectedTotalBytes : nil, for: name)
         record("download resumed", about: name.episode, ["from": .whole(Int(clamping: fileOffset))])
         changed()
@@ -394,9 +438,11 @@ extension Downloader: URLSessionDownloadDelegate {
     func urlSession(
         _ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL
     ) {
-        guard let name = DownloadTask(downloadTask.taskDescription),
+        guard let route = LibraryTask(downloadTask.taskDescription),
               let response = downloadTask.response as? HTTPURLResponse else { return }
-        let outcome = store.finished(name, file: location, answer: DownloadAnswer(response))
+        let name = route.task
+        let outcome = storage(route.key).finished(name, file: location, answer: DownloadAnswer(response))
+        guard route.key == selected else { return }
         tell(of: outcome, for: name, ["status": .whole(response.statusCode)])
         // Another try at it may have been started meanwhile. This cancels that.
         if case .stored = outcome { matchTasks {} }
@@ -404,17 +450,22 @@ extension Downloader: URLSessionDownloadDelegate {
 
     /// With no error, the file has been dealt with above, whatever the host answered with.
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard let name = DownloadTask(task.taskDescription) else { return }
+        guard let route = LibraryTask(task.taskDescription) else { return }
+        let name = route.task
+        let destination = storage(route.key)
+        _ = try? destination.downloads()
         guard let error else {
-            tell(of: store.ended(name), for: name, ["why": "no-file"])
+            let outcome = destination.ended(name)
+            if route.key == selected { tell(of: outcome, for: name, ["why": "no-file"]) }
             return
         }
         let failure = Failure(error)
         let urlError = error as? URLError
-        let outcome = store.stopped(
+        let outcome = destination.stopped(
             name, failure, isCancelled: urlError?.code == .cancelled, bytes: task.countOfBytesReceived,
             resumeData: (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data
         )
+        guard route.key == selected else { return }
         var details: LogDetails = ["error": .failure(failure)]
         if let reason = urlError?.backgroundTaskCancelledReason {
             // 0 is that the listener closed the app from the app switcher, 1 that Background App Refresh is off, and 2

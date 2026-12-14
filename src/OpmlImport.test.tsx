@@ -208,3 +208,25 @@ describe('importing an OPML file', () => {
     )
   })
 })
+
+it('cancels request watches and never starts the next import batch after sign-out', async () => {
+  const data = fakeDataApi()
+  const feeds = Array.from({ length: 7 }, (_, i) => feed(i + 1))
+  feeds.forEach(({ title, feedUrl }) => data.publishFeed(feedUrl, { title }))
+  const starts = vi.spyOn(data, 'subscribeToFeed')
+  const unsubscribed = vi.fn()
+  const observe = data.observeSubscribeRequest
+  vi.spyOn(data, 'observeSubscribeRequest').mockImplementation((id, observer) => {
+    const stop = observe(id, observer)
+    return () => { stop(); unsubscribed(id) }
+  })
+  const { user } = await renderSignedIn(data)
+  await importFile(user, opml(feeds))
+  await waitFor(() => expect(starts).toHaveBeenCalledTimes(4))
+  await user.click(await screen.findByRole('button', { name: 'Settings' }))
+  await user.click(await screen.findByRole('button', { name: 'Sign out' }))
+  await screen.findByLabelText('Email')
+  expect(unsubscribed).toHaveBeenCalledTimes(4)
+  await act(async () => data.finishSubscribing())
+  expect(starts).toHaveBeenCalledTimes(4)
+})

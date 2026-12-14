@@ -1,4 +1,5 @@
-import { registerPlugin, type PluginListenerHandle } from '@capacitor/core'
+import type { PluginListenerHandle } from '@capacitor/core'
+import { scopedPlugin } from './scopedPlugin'
 import type { BookService, Shelf } from '../books'
 import { stopping } from './capacitorEvents'
 
@@ -12,8 +13,16 @@ interface BooksPlugin extends Record<ShelfMethod, () => Promise<Partial<Shelf>>>
   addListener(event: 'expired', listener: () => void): Promise<PluginListenerHandle>
 }
 
-export function capacitorBooks(): BookService {
-  const plugin = registerPlugin<BooksPlugin>('Books')
+export function capacitorBooks(generation: string, original: boolean): BookService {
+  const plugin = scopedPlugin<BooksPlugin>('Books', generation)
+  // Inactive accounts must not even join the shelf actor.
+  if (!original) {
+    const unavailable = async (): Promise<never> => { throw new Error('Books unavailable') }
+    return {
+      current: unavailable, connect: unavailable, refresh: unavailable, disconnect: unavailable, cover: unavailable,
+      onExpiry: () => () => {},
+    }
+  }
   const joined = plugin.join()
   async function readShelf(method: ShelfMethod): Promise<Shelf> {
     await joined

@@ -29,7 +29,7 @@ interface Kept {
  * Every line is stored as it is recorded, as JavaScript can be stopped at any
  * moment.
  */
-export function createIphoneLog(native: NativeLog, store: TextStore): PlaybackLog {
+export function createIphoneLog(native: NativeLog, store: TextStore, signal?: AbortSignal): PlaybackLog {
   let episodeId: string | null = null
   const kept = read(store)
 
@@ -48,6 +48,7 @@ export function createIphoneLog(native: NativeLog, store: TextStore): PlaybackLo
   }
 
   async function take({ log, lines }: NativeLines) {
+    if (signal?.aborted) return
     const last = lines.at(-1)
     if (!last) return
     const taken = kept.taken?.log === log ? kept.taken.number : 0
@@ -57,14 +58,16 @@ export function createIphoneLog(native: NativeLog, store: TextStore): PlaybackLo
   }
 
   const takeNative = onceMoreIfAsked(async () => take(await native.read()))
-  native.onLines(takeNative)
+  const stop = native.onLines(takeNative)
+  signal?.addEventListener('abort', stop, { once: true })
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') takeNative()
-  })
+  }, { signal })
   takeNative()
 
   return {
     record(line) {
+      if (signal?.aborted) return
       add([{ at: Date.now(), text: `${line} ${about(episodeId)}` }])
       save()
     },

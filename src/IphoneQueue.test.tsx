@@ -34,7 +34,7 @@ async function setUp() {
 function open({ data, native, device }: Phone) {
   const services = fakeIphoneServices({ auth: fakeAuth(owner), data, native, device })
   const { unmount } = render(<App services={services} />)
-  return { audio: native.audio, downloads: native.downloads, player: services.player, log: services.device.playbackLog, user: userEvent.setup(), unmount }
+  return { audio: native.audio, downloads: native.downloads, get player() { return services.player }, log: services.device.playbackLog, user: userEvent.setup(), unmount }
 }
 
 /** Launches the app, or loads its page again, and opens the show. */
@@ -401,7 +401,7 @@ describe('a page that iOS loads again beside the queue native code holds', () =>
     await waitFor(() => expect(queued(phone)).toEqual([second.title, third.title]))
     phone.native.endPage()
     app.unmount()
-    phone.device.storage.remove('copy:queue')
+    phone.device.library.remove('copy:queue')
     return phone
   }
 

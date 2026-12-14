@@ -1,6 +1,6 @@
 import { Amplify } from 'aws-amplify'
 import { generateClient } from 'aws-amplify/data'
-import { fetchAuthSession, getCurrentUser, signIn, signOut } from 'aws-amplify/auth'
+import { confirmSignIn, fetchAuthSession, getCurrentUser, signIn, signOut } from 'aws-amplify/auth'
 import { newestFirst } from '../amplify/data/latestEpisodes'
 import { listAll, type GraphQLErrors } from '../amplify/data/pages'
 import { isInProgress } from './episodes'
@@ -129,7 +129,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed, binding?: Binding
       async storedSession(): Promise<StoredSession> {
         try {
           const user = await getCurrentUser()
-          return { status: 'signedIn', user: { id: user.userId, email: user.signInDetails?.loginId ?? user.username } }
+          return { status: 'signedIn', user: { id: user.userId, email: user.signInDetails?.loginId ?? (user.username.includes('@') ? user.username : '') } }
         } catch (error) {
           // No tokens stored, or Cognito refused to renew them for good (Amplify then clears them).
           const name = error instanceof Error ? error.name : ''
@@ -145,10 +145,10 @@ export function amplifyServices(onLatestFailed?: LatestFailed, binding?: Binding
         try {
           const result = await signInClearingStaleSession(email, password)
           if (result.isSignedIn) return { ok: true, user: { id: (await getCurrentUser()).userId, email } }
-          return {
-            ok: false,
-            message: `This account needs a step TinCan does not support (${result.nextStep.signInStep}). See the README.`,
+          if (result.nextStep.signInStep === 'CONFIRM_SIGN_IN_WITH_NEW_PASSWORD_REQUIRED') {
+            return { ok: false, newPassword: true, message: '' }
           }
+          return { ok: false, message: 'Sign-in failed. Check your invitation and try again.' }
         } catch (error) {
           const name = error instanceof Error ? error.name : ''
           if (name === 'NotAuthorizedException' || name === 'UserNotFoundException') {
@@ -156,6 +156,18 @@ export function amplifyServices(onLatestFailed?: LatestFailed, binding?: Binding
           }
           return { ok: false, message: 'Sign-in failed. Check your connection and try again.' }
         }
+      },
+
+      async confirmPassword(email, password): Promise<SignInResult> {
+        try {
+          const result = await confirmSignIn({ challengeResponse: password })
+          if (result.isSignedIn) return { ok: true, user: { id: (await getCurrentUser()).userId, email } }
+        } catch (error) {
+          if (error instanceof Error && error.name === 'InvalidPasswordException') {
+            return { ok: false, newPassword: true, message: 'Choose a stronger password and try again.' }
+          }
+        }
+        return { ok: false, message: 'Couldn’t finish sign-in. Start again with your invitation.' }
       },
 
       async signOut() {

@@ -33,14 +33,14 @@ final class PlaybackLog: @unchecked Sendable {
 
     /// All that can change is used on this queue alone, but `observers`, set once.
     private let queue = DispatchQueue(label: "com.brandontramos.tincan.playback-log")
-    private let file: LogFile
-    private let runs: RunHistory
+    private var file: LogFile
+    private var runs: RunHistory
     private var episodes = LoadedEpisodes()
     private var onLines: (@MainActor () -> Void)?
     private var willTellOfLines = false
     private var observers: [NSObjectProtocol] = []
 
-    private static let folder = URL.applicationSupportDirectory
+    private static let folder = URL.applicationSupportDirectory.appending(path: "Unbound")
 
     private init() {
         // It may not be there at the first launch.
@@ -53,6 +53,22 @@ final class PlaybackLog: @unchecked Sendable {
             started: Date()
         )
         runs = RunHistory(in: Self.folder.appending(path: "playback-runs.json"), current: run, protect: Self.protect)
+    }
+
+    /// Start an independent run history. A late line must not inherit an earlier listener's loaded episode.
+    func select(_ library: URL?) {
+        queue.sync {
+            let folder = library ?? Self.folder
+            let previous = runs.current
+            var run = Run(id: String(UUID().uuidString.prefix(8)), build: previous.build,
+                          process: previous.process, started: Date())
+            run.isInBackground = previous.isInBackground
+            run.scene = previous.scene
+            episodes = LoadedEpisodes()
+            file = LogFile(at: folder.appending(path: "playback-log.jsonl"), protect: Self.protect)
+            runs = RunHistory(in: folder.appending(path: "playback-runs.json"), current: run, protect: Self.protect)
+            happened("library opened", ["run": .run(run.id), "build": .version(run.build)])
+        }
     }
 
     /// Writes of this launch and how the last run ended, and of what becomes of the app from here on. Call it once, as

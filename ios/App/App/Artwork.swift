@@ -44,13 +44,13 @@ enum ArtworkFile {
     /// The longest side of the picture made from it, in pixels.
     static let longestSide = 1024
 
-    /// Keeps what hosts allow to be kept, where iOS can clear it.
+    /// Publisher responses may be private, even for an address shared by two listeners.
     private static let session: URLSession = {
-        let configuration = URLSessionConfiguration.default
+        let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForResource = 60
-        configuration.urlCache = URLCache(
-            memoryCapacity: 0, diskCapacity: 100_000_000, directory: .cachesDirectory.appending(path: "artwork")
-        )
+        configuration.urlCache = nil
+        configuration.httpCookieStorage = nil
+        configuration.urlCredentialStorage = nil
         return URLSession(configuration: configuration)
     }()
 

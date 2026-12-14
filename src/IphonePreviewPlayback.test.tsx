@@ -83,8 +83,8 @@ describe('iPhone ephemeral preview playback', () => {
     expect(data.showNotesAskedFor(previewEp1.id)).toBe(0)
     expect(data.episodeStatesObservedFor(previewEp1.podcastId)).toBe(0)
     expect(data.stateWrites()).toEqual([])
-    expect(device.storage.get('lastEpisode')).toBeNull()
-    expect(device.storage.get('unsynced')).toBeNull()
+    expect(device.library.get('lastEpisode')).toBeNull()
+    expect(device.library.get('unsynced')).toBeNull()
   })
 
   it('automatically removes native StoredChange records for a preview episode without calling saveEpisodeState', async () => {
@@ -120,8 +120,8 @@ describe('iPhone ephemeral preview playback', () => {
     await waitFor(() => expect(app.native.changes.stored).toEqual([]))
     expect(data.stateWrites()).toEqual([])
     expect(data.savedState(previewEp1.id)).toBeUndefined()
-    expect(app.device.storage.get('lastEpisode')).toBeNull()
-    expect(app.device.storage.get('unsynced')).toBeNull()
+    expect(app.device.library.get('lastEpisode')).toBeNull()
+    expect(app.device.library.get('unsynced')).toBeNull()
   })
 
   it('clears leftover preview StoredChange records (position, finished, taken) on launch without calling saveEpisodeState', async () => {
@@ -227,6 +227,6 @@ describe('iPhone ephemeral preview playback', () => {
     expect(data.showNotesAskedFor(previewEp1.id)).toBe(0)
     expect(data.episodeStatesObservedFor(previewEp1.podcastId)).toBe(0)
     expect(data.stateWrites()).toEqual([])
-    expect(device.storage.get('lastEpisode')).toBeNull()
+    expect(device.library.get('lastEpisode')).toBeNull()
   })
 })

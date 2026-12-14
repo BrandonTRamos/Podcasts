@@ -30,11 +30,15 @@ export function SettingsPill({
 
 /** How the app behaves on this device. Each setting is a section of its own. */
 export function SettingsScreen({
+  email,
+  onSignOut,
   shelf,
   theme,
   onChooseTheme,
   playbackLog,
 }: {
+  email: string
+  onSignOut: () => Promise<boolean>
   shelf: Books
   theme: Theme
   onChooseTheme: (theme: Theme) => void
@@ -46,6 +50,11 @@ export function SettingsScreen({
       <div className="tray">
         <h1>Settings</h1>
       </div>
+      <section className="tray" aria-labelledby="settings-account">
+        <h2 id="settings-account">TinCan account</h2>
+        <p style={{ overflowWrap: 'anywhere' }}>{email || 'Signed in'}</p>
+        <button type="button" className="outline" onClick={() => void onSignOut()}>Sign out</button>
+      </section>
       <section className="tray" aria-labelledby="settings-appearance">
         <h2 id="settings-appearance">Appearance</h2>
         <fieldset ref={segmented} className="segmented">
@@ -66,7 +75,7 @@ export function SettingsScreen({
         </fieldset>
         <p className="settings-hint">System follows this device’s light or dark appearance.</p>
       </section>
-      <BookConnection shelf={shelf} />
+      {shelf.service && <BookConnection shelf={shelf} />}
       <CopyPlaybackLog log={playbackLog} />
     </main>
   )

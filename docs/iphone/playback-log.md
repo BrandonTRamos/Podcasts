@@ -19,7 +19,7 @@
 - `asked to play` and `asked to pause` are what was asked, and `playing` and `paused` what followed. `playing` is what Apple's player says, and doesn't prove that there was sound. `paused by=unknown` means that the player paused, and nothing had yet said why. That can be a call or lost headphones, a file about to fail, or perhaps the end of the episode, as the player pauses itself there and may say so before it says `ended`. Look at the lines around it. The other causes, and the lines about interruptions and outputs, are in [interruptions.md](interruptions.md).
 - `stalled` is one line for each stall. `recovered` is written only once it plays again. After a seek, waiting isn't a stall until it has played on.
 - `lines dropped to save space` means that the native file reached its limit before JavaScript took the lines.
-- `page loaded` is JavaScript's, and isn't a new run: iOS can end the web process alone. Only `native launch` is a new run.
+- `page loaded` is JavaScript's, and isn't a new run: iOS can end the web process alone. `native library opened` starts a listener-specific run. Launch diagnostics before binding stay separate.
 - The screens' line says `screens restored as they were left` here, and `screens restored` in the retired web app. It can't tell who closed the last run.
 
 ## How the last run ended
@@ -45,6 +45,7 @@ Only what iOS said is written. **Anything else is "cause unknown"**: iOS or the 
 - A `download interrupted` line with `cancelled=0` should mean that the app was closed from the app switcher (research; no phone has shown it). It can come long after that. Downloads have lines of their own: see [downloads.md](downloads.md).
 
 ## How the lines reach JavaScript
+Each listener has a separate `playback-log.jsonl`, `playback-runs.json` and web storage log. Selecting the library resets the loaded-episode history. Reads and acknowledgements require the current generation. Settings exports only that library's log. The unbound diagnostics directory is never a source for a listener’s export. See [the upgrade rules](sign-in.md#private-libraries-and-first-sign-in).
 - **Native code keeps a line until JavaScript says that it has stored it** (`LogFile.swift`, `src/iphoneLog.ts`). If the page ends before it says so, it gets the line again, and passes over it by its number. It stores the last number it has in the same value as the lines, so neither can be saved without the other.
 - **Numbers are never used again.** So native code gives out only lines that are in its file. If it loses its numbering, it gives the new one another name.
 - The event is only a hint. Capacitor drops events when nothing is listening (research, in its source), and none is sent in the background. So JavaScript also reads the lines as its page loads and as it shows again.

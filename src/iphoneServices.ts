@@ -1,30 +1,39 @@
 import { cognitoUserPoolsTokenProvider } from 'aws-amplify/auth/cognito'
-import { amplifyServices } from './amplifyServices'
+import { amplifyServices, isLegacyOwner } from './amplifyServices'
 import { browserDevice } from './device'
-import { assembleIphoneServices } from './iphoneAssembly'
+import { assembleIphoneServices, type Phone } from './iphoneAssembly'
 import { recordLatestFailures, recordLatestLoads } from './latestLog'
 import type { NativeBridge } from './native/bridge'
 import { capacitorBridge } from './native/capacitorBridge'
 import { localStorageText } from './playbackLog'
-import type { Services } from './services'
+import type { DataApi } from './services'
 
-/**
- * The iPhone app's services, on the native bridge. `main.tsx` uses it, and
- * `lookAtTheScreens.ts` for `npm run dev`. Amplify must already be configured,
- * and not be again: that sets where it keeps its tokens back to web storage. A
- * test, or `npm run dev`, gives its own bridge.
- */
-export function iphoneServices(bridge: NativeBridge = capacitorBridge()): Services {
+/** Configure Amplify before installing storage; configure resets it to web storage. */
+export function iphoneServices(bridge: NativeBridge = capacitorBridge(), options?: {
+  data: DataApi
+  legacyOwner(owner: string): Promise<boolean>
+  restart(): void
+}): Phone {
   return assembleIphoneServices({
     bridge,
     device: browserDevice(),
     logText: localStorageText('tincan.playbackLog'),
-    backend(session, log) {
+    legacyOwner: options?.legacyOwner ?? isLegacyOwner,
+    restart: options?.restart ?? (() => {
+      location.reload()
+      // No sign-in form in the old realm, even if WebKit defers navigation.
+      return new Promise<never>(() => {})
+    }),
+    backend(session) {
       cognitoUserPoolsTokenProvider.setKeyValueStorage(session.storage)
-      // Native audio can outlast the page. This is how the log shows that the page was loaded again beside it.
-      log.record(`page loaded ${navigator.userAgent}`)
-      const { auth, data } = amplifyServices(recordLatestFailures(log))
-      return { auth, data: recordLatestLoads(data, log) }
+      return {
+        auth: amplifyServices().auth,
+        data(binding, log) {
+          if (options) return options.data
+          log.record(`page loaded ${navigator.userAgent}`)
+          return recordLatestLoads(amplifyServices(recordLatestFailures(log), binding).data, log)
+        },
+      }
     },
   })
 }

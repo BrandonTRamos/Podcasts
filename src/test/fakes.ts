@@ -24,7 +24,6 @@ import {
   type QueuedEpisode,
   type QueueSnapshot,
   type SavedEpisodeState,
-  type Services,
   type SignInResult,
   type StoredSession,
   type SubscribeRequestState,
@@ -37,6 +36,7 @@ import {
 import { newestFirst } from '../../amplify/data/latestEpisodes'
 import { isInProgress } from '../episodes'
 import { assembleIphoneServices } from '../iphoneAssembly'
+import { libraryStorage } from '../libraryStorage'
 import { memoryText } from '../playbackLog'
 import { wordMatcher } from '../../amplify/feeds/matchWords'
 import { FakeNativeBridge } from './fakeNativeBridge'
@@ -921,6 +921,7 @@ class FakeDeviceStorage implements DeviceStorage {
  */
 export class FakeDevice implements Omit<Device, 'playbackLog'> {
   readonly storage = new FakeDeviceStorage()
+  get library() { return libraryStorage(this.storage, readSession()?.user.id ?? 'fake-owner@example.com') }
   /** What the playback log keeps between launches. */
   readonly logText = memoryText()
   #online = true
@@ -956,16 +957,27 @@ export function fakeIphoneServices({
   data,
   native = new FakeNativeBridge(),
   device = new FakeDevice(),
+  dataFor,
+  legacyOwner = async owner => owner === 'fake-owner@example.com',
+  shelf,
 }: {
   auth: AuthService
   data: DataApi
   native?: FakeNativeBridge
   device?: FakeDevice
-}): Services {
+  dataFor?: (owner: string) => DataApi
+  legacyOwner?: (owner: string) => Promise<boolean>
+  shelf?: import('../books').BookService
+}) {
+  const bridge = native.openPage()
+  const open = bridge.open
+  if (shelf) bridge.open = async (...args) => ({ ...await open(...args), books: shelf })
   return assembleIphoneServices({
-    bridge: native.openPage(),
+    bridge,
     device,
     logText: device.logText,
-    backend: () => ({ auth, data }),
+    offlineUser: () => readSession()?.user,
+    legacyOwner,
+    backend: () => ({ auth, data: ({ owner }) => dataFor?.(owner) ?? data }),
   })
 }

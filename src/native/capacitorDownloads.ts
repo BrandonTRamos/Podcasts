@@ -1,4 +1,5 @@
-import { registerPlugin, type PluginListenerHandle } from '@capacitor/core'
+import type { PluginListenerHandle } from '@capacitor/core'
+import { scopedPlugin } from './scopedPlugin'
 import { stopping } from './capacitorEvents'
 import type { NativeDownloads, NativeDownloadsState } from './downloads'
 
@@ -7,8 +8,8 @@ interface DownloadsPlugin extends Omit<NativeDownloads, 'onState'> {
   addListener(event: 'state', listener: (state: NativeDownloadsState) => void): Promise<PluginListenerHandle>
 }
 
-export function capacitorDownloads(): NativeDownloads {
-  const plugin = registerPlugin<DownloadsPlugin>('Downloads')
+export function capacitorDownloads(generation: string): NativeDownloads {
+  const plugin = scopedPlugin<DownloadsPlugin>('Downloads', generation)
   return {
     read: () => plugin.read(),
     start: (options) => plugin.start(options),

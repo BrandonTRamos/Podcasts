@@ -118,7 +118,7 @@ describe('a line that native code has written', () => {
 
   it('is kept by native code until it could be stored, but is shown meanwhile', async () => {
     const app = await signedIn()
-    const write = vi.spyOn(app.device.logText, 'write').mockImplementation(() => {
+    const write = vi.spyOn(app.device.storage, 'set').mockImplementation(() => {
       throw new DOMException('Full', 'QuotaExceededError')
     })
 
@@ -213,10 +213,8 @@ describe('the log', () => {
     for (const stored of ['{not json', '{}', 'null', '{"lines":[{"at":"now","text":1},{"at":1e99,"text":"never"}],"taken":4}']) {
       const device = new FakeDevice()
       device.logText.write(stored)
-      vi.spyOn(device.logText, 'write').mockImplementation(() => {
-        throw new DOMException('Full', 'QuotaExceededError')
-      })
       const { native, log, user, unmount } = await launch(fakeDataApi(), new FakeNativeBridge(), device)
+      device.storage.full = true
       log.record('control play')
       await act(async () => native.log.write('stalled', '2026-11-29T08:00:00.000Z'))
 

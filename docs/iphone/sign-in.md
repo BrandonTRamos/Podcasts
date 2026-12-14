@@ -4,6 +4,17 @@
 
 Versions: `aws-amplify` 6.22.2, `@aws-amplify/auth` 6.21.2, `@aws-amplify/core` 6.19.3, `@aws-amplify/auth-construct` 1.12.0. **Check the Amplify parts again when they are updated.**
 
+## Private libraries and first sign-in
+
+An invited listener uses their own email and temporary password. `CONFIRM_SIGN_IN_WITH_NEW_PASSWORD_REQUIRED` opens a fresh password field. A rejected password can be retried; an expired challenge starts again. Neither challenge grants library access. There is no account list or public registration. Settings identifies the active account and offers the same sign-out as Library.
+
+- The immutable library key is Cognito `sub`, never email or sign-in order. Build a new service for each opening, with that subject and a generation check. Observations, replies, OPML workers and writes from closed generations must stop. The adapter must also check the token subject at each request, including retries. The phone's checks are not server authorization.
+- Only an authenticated online `legacyOwner` answer can start an upgrade. The server privately verifies the original subject; the phone gets a Boolean, not someone else's identifier. Guests start with empty, independent podcast libraries. No guest can connect Audiobookshelf, even with their own credentials, or get book screens, cache, playback, logs or book sync.
+- `libraryStorage.ts` scopes the complete episode lists, other list snapshots, unsent changes, last episode, view and playback log under `library:<encoded sub>:` in device storage. `originalListener` reserves the legacy source. Copy and compare each value, then write and verify `originalCopied` before removing unscoped library records. Never reimport an acknowledged change. Keep theme and playback preferences device-wide.
+- In Application Support, `LibraryFiles.swift` copies the unlabelled journal, log and run history byte for byte into `Listeners/<SHA256(sub)>/`, compares the copies and only then commits the original mapping in `libraries.json`. Keep the originals quarantined. The original download partition stays in place for iOS transfers already running. Other listeners never use that partition. The mapping is permanent, not a last-user preference.
+- Each store can retry independently after interruption. Neither is opened to the UI until both succeed. An I/O error, conflict or missing first proof gives Retry. Do not delete the app, clear storage, change ownership or ask for logout to upgrade. Restore connectivity, unlock or free space as appropriate. Investigate persistent conflicts with access still closed.
+- With renewal unavailable, only a known matching subject can reopen an already prepared library. Require the keychain association and matching token subjects; a decoded token is not proof for a new claim. Original offline access also requires the native original mapping. Unconfirmed sessions cannot issue data requests. An unknown listener gets no library, not even a previous listener's artwork or queue.
+
 ## How long a session can last
 **The keychain doesn't make a session longer.**
 - Read: by default, Cognito's refresh token [expires 30 days after sign-in](https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-using-the-refresh-token.html), and using the app doesn't extend that. Rotating the token doesn't either. It can be set from 60 minutes to 10 years.
@@ -22,7 +33,7 @@ Versions: `aws-amplify` 6.22.2, `@aws-amplify/auth` 6.21.2, `@aws-amplify/core` 
 ## What is kept
 - One generic-password item, with the service `com.brandontramos.tincan.sign-in` and the account `tokens`. **Changing either signs the owner out.** It gives no access group, so it is in the app's own, which needs no entitlement or new profile. It isn't sent to iCloud.
 - It is `AfterFirstUnlockThisDeviceOnly`: read and written, locked or not, once the phone has been unlocked since it was turned on. It isn't moved to a new phone, so the owner signs in there. Read: Apple's default is `WhenUnlocked`, which would stop a renewal being saved just after the phone locks.
-- Its text is JSON: `{"version":1,"tokens":{…}}`, with every key that Amplify uses. An optional `owner` field holds the Cognito subject for offline book changes. Only the keychain counts, **even with no tokens, as after signing out**. Build 8.1 marked the copy it made from web storage `copied: true`. That is now read like any other item, and is gone at the next write. A build that doesn't know the version leaves it alone.
+- Its text is JSON: `{"version":1,"tokens":{…}}`, with every key that Amplify uses. Optional `owner` and `email` fields hold the previously authenticated subject and its display login. Only the keychain counts, **even with no tokens, as after signing out**. Build 8.1 marked the copy it made from web storage `copied: true`. That is now read like any other item, and is gone at the next write. A build that doesn't know the version leaves it alone.
 - One write replaces everything. It updates the item, or adds it, and never deletes it first. Amplify stores its tokens one after another without waiting, so they are saved together (tested).
 
 ## Missing and failed stay different
@@ -30,12 +41,12 @@ Versions: `aws-amplify` 6.22.2, `@aws-amplify/auth` 6.21.2, `@aws-amplify/core` 
 | --- | --- |
 | Holds an item | Asks Amplify |
 | Says that there is none | Asks Amplify, which finds no session |
-| Can't be read, doesn't answer in 3 s, or gives an answer or item that isn't understood | `unconfirmed`: the app opens on its saved library. **Nothing is written or deleted** |
+| Can't be read, doesn't answer in 3 s, or gives an answer or item that isn't understood | `unconfirmed`: a neutral screen offers Retry. No library is opened or replayed. |
 
 - Swift throws for any status but "found" and "not found". It also doesn't believe "not found" while iOS says that protected data isn't available. That is only to be safe: nothing found shows that the keychain gives that answer wrongly.
 - The answer says `found: false` outright, so that an empty one can't be taken for it.
 - It is read again after 1 s, then after twice as long each time, up to a minute, and on return to the app. Once it can be read, whatever was waiting for the network tries again too (`withWaiting`).
-- **An item that is never understood stays as it is.** The way out is to sign out, which replaces it, and sign in again. The old session then can't be ended at Cognito.
+- **An item that is never understood stays as it is.** Retry only after a compatible build can read it. Never let a new login overwrite an unknown session.
 
 ## History: moving the tokens from web storage (no longer in the code)
 Builds before 8.1 kept the tokens in web storage. Build 8.1 moved them once on the owner's phone, and the code below was then removed. A build from before 8.1 can't see the keychain, so going back to one means signing in there, and **web storage's tokens are now never read**. This is how it worked. At each launch, before anything read a token:
@@ -46,24 +57,23 @@ Builds before 8.1 kept the tokens in web storage. Build 8.1 moved them once on t
 A failed copy left web storage as it was. The app went on from memory, and tried again at the next change, return or launch. Each step was tested with the app ending there.
 
 ## Signing out
-1. The keychain is given an item with no tokens, in one write, then read back. **This comes before telling Cognito, which can be slow.** If the app ends after this, it is signed out.
-2. Amplify tells Cognito, using the tokens still in memory. Then they go too.
+1. Close the generation and hide the library. Swift persists the departing subject before cleanup, invalidates bridge access and stops native playback and the queue.
+2. Write an empty token set and read it back before telling Cognito from memory. Offline logout revokes local access, not necessarily the remote session.
+3. Forget only this subject's local library records and pending journal changes. Keep scoped downloads, log and readiness marker. Disconnect the shelf, clear web caches and cookies, then clear the pending flag. An interrupted logout resumes before any library can open; an error blocks switching and offers Retry.
+4. Reload the production page before showing another login so an old Amplify renewal cannot clear or replace another listener's tokens. Session expiry is not explicit logout: keep pending changes for the same subject.
 
-- If step 1 can't be confirmed, the app says so, stays signed in, and deletes nothing else. Nothing more is saved until the next sign-in, as that could put back what was removed. **If the app ended before step 1's write, it is as if it hadn't been asked.**
-- If the keychain can't be written to, but says that it has nothing, that is enough.
-- After that, Amplify can't store anything until the next sign-in. A renewal that began before signing out, and ends after signing in again, is undone by its refresh token (tested). **Known and left:** if Cognito instead *refuses* such a late renewal, Amplify would delete the new tokens.
 - **Research: keychain items usually outlast deleting the app, but Apple doesn't promise it.** So to remove access, **sign out before deleting the app**. Never clear the keychain on a "first launch": cleared storage looks the same.
 
 ## Audiobookshelf access
 
-The listener’s refresh credential lives in a separate Keychain service. Swift caches the catalog and covers under a random directory ID in that item. A successful reconnect reuses it only if the normalized HTTPS origin, authenticated listener ID and chosen library ID all match. Missing identity gets a fresh cache. A refresh denied during playback or a cover request marks the shelf expired, including across relaunch, and offers Reconnect.
+Only the verified original listener has Audiobookshelf access. Their refresh credential lives in a separate Keychain service. Swift caches the catalog and covers under a random directory ID in that item. A successful reconnect reuses it only if the normalized HTTPS origin, authenticated listener ID and chosen library ID all match. Missing identity gets a fresh cache. A refresh denied during playback or a cover request marks the shelf expired, including across relaunch, and offers Reconnect.
 
 - Disconnecting Audiobookshelf stops the book, cancels reads and clears that item and its cache. Podcast playback and saved book places survive.
-- Explicit TinCan sign-out disconnects the shelf before ending the TinCan session. A definitive session loss on startup or after reconnect also clears book access before the sign-in form becomes available. A failed cleanup offers Retry. Unconfirmed sessions, including an unreadable Keychain, leave stored access alone.
+- Explicit TinCan sign-out disconnects the shelf before another login. A definitive session loss on startup or after reconnect also clears book access before the sign-in form becomes available. A failed cleanup offers Retry. Unconfirmed sessions, including an unreadable Keychain, leave stored access alone.
 - Session expiry preserves unsent listening changes for reauthentication. Only the matching TinCan owner receives their book changes. Explicit TinCan sign-out retains its existing policy of forgetting listening changes.
 
 ## Keeping tokens private
-- **Only `iphoneSession.ts` may use `bridge.tokens`.** `assembleIphoneServices` (`src/iphoneAssembly.ts`) takes it out of the bridge before passing the rest on. That is kept by the types, not at run time: any script in the page could call the plugin. The page runs only the app's own code.
+- **Only `iphoneSession.ts` may use `bridge.tokens`.** `assembleIphoneServices` (`src/iphoneAssembly.ts`) passes a distinct `NativeLibrary` to content services. That is kept by the types, not at run time: any script in the page could call the plugin. The page runs only the app's own code.
 - Source: in a debug build, Capacitor logs the start of each answer, and calls in full. Release builds, which are all that reach the phone, don't. `loggingBehavior` in `capacitor.config.json` is now `none`, so that no build does. **Leave it so.**
 - The lines of `iphoneSession.ts` in the playback log are a fixed list, which the types enforce. Swift gives only a status number. Every test checks that no token or username is in the log.
 - The tests make their tokens as they run, and they can't be taken for real ones. Keep it that way.

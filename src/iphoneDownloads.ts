@@ -36,6 +36,7 @@ export interface IphoneDownloads extends DownloadsService {
 export function createIphoneDownloads(
   native: NativeDownloads,
   device: Pick<Device, 'storage' | 'playbackLog' | 'isOnline' | 'watchConnectivity'>,
+  signal?: AbortSignal,
 ): IphoneDownloads {
   const log = device.playbackLog
   let latest = -1
@@ -72,7 +73,7 @@ export function createIphoneDownloads(
 
   /** Takes up what native code reports, unless it is from before what it last reported. */
   function take(state: NativeDownloadsState) {
-    if (state.version < latest) return
+    if (signal?.aborted || state.version < latest) return
     const before = reported
     latest = state.version
     settled = state.settled
@@ -126,6 +127,7 @@ export function createIphoneDownloads(
   }
 
   function download(episode: Episode) {
+    if (signal?.aborted) return
     const { id } = episode
     const removal = removing.get(id)
     if (removal) {
@@ -161,6 +163,7 @@ export function createIphoneDownloads(
   }
 
   function remove(episodeId: string): Promise<void> {
+    if (signal?.aborted) return Promise.resolve()
     const already = removing.get(episodeId)
     if (already) return already
     const done = native
@@ -179,7 +182,8 @@ export function createIphoneDownloads(
   }
 
   // Before asking for the state, so that no change after that is missed.
-  native.onState(take)
+  const stop = native.onState(take)
+  signal?.addEventListener('abort', stop, { once: true })
   const copiesKnown = refresh()
 
   const downloads: Downloads = {

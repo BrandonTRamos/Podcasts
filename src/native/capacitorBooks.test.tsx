@@ -23,8 +23,8 @@ vi.mock('@capacitor/core', () => ({
 it('keeps Library usable through first connection, an empty shelf, failed refresh and disconnect', async () => {
   const auth = fakeAuth(owner)
   await auth.signIn(owner.email, owner.password)
-  const services = fakeIphoneServices({ auth, data: fakeDataApi() })
-  render(<App services={{ ...services, books: capacitorBooks() }} />)
+  const services = fakeIphoneServices({ auth, data: fakeDataApi(), shelf: capacitorBooks('page', true) })
+  render(<App services={services} />)
   const user = userEvent.setup()
   await openLibrary(user)
   await user.click(screen.getByRole('tab', { name: 'Audiobooks' }))
@@ -38,4 +38,11 @@ it('keeps Library usable through first connection, an empty shelf, failed refres
   expect(await screen.findByRole('alert')).toHaveTextContent('Audiobookshelf is unreachable')
   await user.click(screen.getByRole('button', { name: 'Disconnect Audiobookshelf' }))
   expect(await connect()).toBeEnabled()
+})
+
+it('refuses an invited listener’s native connection, catalog and cover even if directly called', async () => {
+  const inactive = capacitorBooks('guest', false)
+  await expect(inactive.connect()).rejects.toThrow('Books unavailable')
+  await expect(inactive.current()).rejects.toThrow('Books unavailable')
+  await expect(inactive.cover({ id: 'one' })).rejects.toThrow('Books unavailable')
 })

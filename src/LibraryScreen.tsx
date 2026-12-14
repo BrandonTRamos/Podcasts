@@ -75,7 +75,6 @@ export function LibraryScreen({
   onSignOut: () => Promise<boolean>
 }) {
   const [adding, setAdding] = useState(false)
-  const [signOutFailed, setSignOutFailed] = useState(false)
   const [editing, setEditing] = useState<{ action: 'create' } | { action: 'rename'; category: Category } | null>(null)
   const [deleting, setDeleting] = useState<Category | null>(null)
   const addPresence = useRetainedPresence(adding ? true : null, 220)
@@ -147,18 +146,15 @@ export function LibraryScreen({
                 <button type="button" onClick={() => opmlFile.current?.click()} disabled={importing}>
                   Import OPML file
                 </button>
-                <button type="button" onClick={() => void onSignOut().then((done) => setSignOutFailed(!done))}>
+                <button type="button" onClick={() => void onSignOut()}>
                   Sign out
                 </button>
               </MoreActions>
             </>
           )}
         </header>
-        <ViewTabs label="Library view" views={views} value={view} onSelect={onSelectView} />
+        <ViewTabs label="Library view" views={shelf.service ? views : views.filter(({ view }) => view !== 'audiobooks')} value={view} onSelect={onSelectView} />
       </div>
-      {signOutFailed && (
-        <p role="alert">Couldn’t sign out. Your sign-in may still be on this device. Try again.</p>
-      )}
       {addPresence && (
         <AnimatedOverlay phase={addPresence.phase} className="modal-overlay">
           <AddPodcastDialog

@@ -23,7 +23,7 @@ export interface User {
   email: string
 }
 
-export type SignInResult = { ok: true; user: User } | { ok: false; message: string }
+export type SignInResult = { ok: true; user: User } | { ok: false; message: string; newPassword?: boolean }
 
 /** `ok` is false if this device still has the session, and the listener is still signed in. */
 export type SignOutResult = { ok: boolean }
@@ -33,8 +33,8 @@ export type StoredSession =
   | { status: 'signedIn'; user: User }
   | { status: 'signedOut' }
   /**
-   * A session is stored, but whether it still holds can't be told: it has
-   * expired, and renewing it needs the network. The listener stays in.
+   * Renewal or the keychain is unavailable. Only a separately established
+   * offline binding can open saved content; otherwise show Retry.
    */
   | { status: 'unconfirmed' }
 
@@ -42,6 +42,7 @@ export interface AuthService {
   /** The session stored on this device. Needs no network unless it has expired. */
   storedSession(): Promise<StoredSession>
   signIn(email: string, password: string): Promise<SignInResult>
+  confirmPassword?(email: string, password: string): Promise<SignInResult>
   signOut(): Promise<SignOutResult>
 }
 
@@ -703,7 +704,7 @@ export interface Downloads {
   getVersion(): number
 }
 
-/** Where the app gets its downloads from. There is one for the app's whole lifetime. */
+/** A downloads service lives only as long as its library generation. */
 export interface DownloadsService {
   /**
    * Opens the downloads afresh, as the app does each time the listener is

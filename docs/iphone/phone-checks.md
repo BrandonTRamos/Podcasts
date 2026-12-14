@@ -14,6 +14,14 @@ Never ask the owner to delete TinCan: that deletes what the app has stored. In T
 
 **A ticket branch whose backend changes the data model can't be checked on the phone.** Its build talks to the production backend, which doesn't have the new fields yet. If the client asks for a field production lacks, Amplify throws while it builds the query, and the app shows a white screen. That happened on 2026-12-02 with build 17.1 (chapters and transcripts, `Episode.transcriptKind`). For such a ticket, check on the build from `main` after its pull request has merged: that build waits for production. If a test build goes white, have the owner install the last `main` build from Previous Builds.
 
+## Private library upgrade checks
+
+Use only a matching deployed backend and build from `main` for the real upgrade. Never run the schema-changing branch against production or remove the installed app. Do not use production credentials for a two-listener rehearsal.
+
+1. In an isolated installation, start with the old original library, including a pending position, full episode list, queued episode, shelf and download in flight. Interrupt the upgrade between copies. Confirm Retry without proof, then reconnect and verify the same library and listening times. Repeat offline after completion.
+2. On that installation, interrupt explicit logout. Verify no login before cleanup; retry, then sign in as an invited listener and set a permanent password. Check Settings, empty Library, Downloads, player, lock screen and exported log. No shelf, book playback or original account data should appear, including after an offline relaunch.
+3. Let the first download finish and earlier callbacks arrive. Return to the original account and verify its downloads and server state. Explicit logout forgets local pending changes and disconnects the shelf; test preservation through expiry separately. Reconnect the original shelf only with authorized disposable credentials.
+
 ## Run the check
 
 - **About two minutes locked is the most to ask for.** An hour locked was planned for ticket 02, and the owner turned it down. Don't plan it again. Longer listening and long pauses are tried in normal use, with the phone free to use, and a problem found there is dealt with then.

@@ -223,7 +223,7 @@ describe('a stored change', () => {
     expect(app.audio.loaded).toBeNull()
     expect(phone.native.changes.stored).toEqual([])
     expect(phone.data.stateWrites()).toEqual([])
-    expect(phone.device.storage.keys()).not.toContain('unsynced')
+    expect(phone.device.library.keys()).not.toContain('unsynced')
   })
 
   it('to a podcast unsubscribed from is forgotten, and others are kept', async () => {

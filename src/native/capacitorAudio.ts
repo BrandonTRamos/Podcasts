@@ -1,4 +1,5 @@
-import { registerPlugin, type PluginListenerHandle } from '@capacitor/core'
+import type { PluginListenerHandle } from '@capacitor/core'
+import { scopedPlugin } from './scopedPlugin'
 import type { NativeAudio, NativeAudioState } from './audio'
 import { stopping } from './capacitorEvents'
 
@@ -7,8 +8,8 @@ interface AudioPlugin extends Omit<NativeAudio, 'onState'> {
   addListener(event: 'state', listener: (state: NativeAudioState) => void): Promise<PluginListenerHandle>
 }
 
-export function capacitorAudio(): NativeAudio {
-  const plugin = registerPlugin<AudioPlugin>('Audio')
+export function capacitorAudio(generation: string): NativeAudio {
+  const plugin = scopedPlugin<AudioPlugin>('Audio', generation)
   return {
     loadBook: (options) => plugin.loadBook(options),
     load: (options) => plugin.load(options),

@@ -362,10 +362,10 @@ describe('an episode that finished', () => {
     const next = await launch(phone)
     expect(phone.native.changes.stored.map(({ kind }) => kind)).toEqual(kinds)
 
-    // The backend gets them, but the app ends before it hears so.
+    // A closed page cannot send the queued finish after the first position is acknowledged.
     const last = endApp(phone, next)
     await act(async () => phone.data.releaseSaves())
-    await waitFor(() => expect(phone.saved('One')).toMatchObject({ played: true }))
+    expect(phone.saved('One')).toMatchObject({ played: false })
     expect(last.native.changes.stored.map(({ kind }) => kind)).toEqual(kinds)
     await phone.saveElsewhere('10:30', 'One', { played: false })
     await phone.saveElsewhere('10:30', 'Two', { queueOrder: 1 })

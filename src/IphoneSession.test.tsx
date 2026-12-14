@@ -56,7 +56,7 @@ function needingTokens(api: FakeDataApi): FakeDataApi {
 function launch(native: FakeNativeBridge) {
   const bridge = native.openPage()
   Amplify.configure(fakeOutputs)
-  const services = { ...iphoneServices(bridge), data: needingTokens(data) }
+  const services = iphoneServices(bridge, { data: needingTokens(data), legacyOwner: async () => true, restart() {} })
   logs.push(() => services.device.playbackLog.lines())
   const { unmount } = render(<App services={services} />)
   return { services, unmount, user: userEvent.setup() }
@@ -171,14 +171,15 @@ describe('once signed in', () => {
 
 describe('when the keychain can’t be read', () => {
   for (const online of [true, false]) {
-    it(`opens the app and changes nothing, ${online ? 'online' : 'offline'}`, async () => {
+    it(`blocks the library and changes nothing, ${online ? 'online' : 'offline'}`, async () => {
       const native = await signedIn()
       const { item, writes } = native.tokens
       native.tokens.unreadable = true
       if (!online) goOffline()
 
       const app = launch(native)
-      await appOpen()
+      await screen.findByRole('button', { name: 'Retry' })
+      expect(screen.queryByRole('navigation')).toBeNull()
       await comeBack()
 
       expect(signInScreen()).not.toBeInTheDocument()
@@ -200,7 +201,8 @@ describe('when the keychain can’t be read', () => {
       const { writes } = native.tokens
 
       const app = launch(native)
-      await appOpen()
+      await screen.findByRole('button', { name: 'Retry' })
+      expect(screen.queryByRole('navigation')).toBeNull()
       await comeBack()
 
       expect(await app.services.auth.storedSession()).toEqual({ status: 'unconfirmed' })
@@ -226,13 +228,15 @@ describe('when the keychain can’t be read', () => {
     })
   }
 
-  it('opens the app even if there is never an answer', async () => {
+  it('offers retry rather than opening the library if there is never an answer', async () => {
     const native = await signedIn()
+    native.tokens.unreadable = true
     native.tokens.insteadOfRead = () => new Promise(() => {})
 
     launch(native)
 
-    await screen.findByRole('navigation', { name: 'Sections' }, { timeout: 10_000 })
+    await screen.findByRole('button', { name: 'Retry' }, { timeout: 10_000 })
+    expect(screen.queryByRole('navigation')).toBeNull()
     expect(signInScreen()).not.toBeInTheDocument()
   }, 15_000)
 
@@ -241,11 +245,12 @@ describe('when the keychain can’t be read', () => {
     localStorage.clear()
     native.tokens.unreadable = true
     const app = launch(native)
-    await appOpen()
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Library' }))
-    expect(await screen.findByText('Couldn’t load your library.')).toBeInTheDocument()
+    await screen.findByRole('button', { name: 'Retry' })
+    expect(screen.queryByRole('navigation')).toBeNull()
 
     native.tokens.unreadable = false
+    await screen.findByRole('navigation', {}, { timeout: 10_000 })
+    await openLibrary(app.user)
 
     expect(await screen.findByRole('button', { name: /The Example Show/ }, { timeout: 10_000 })).toBeInTheDocument()
     expect(signInScreen()).not.toBeInTheDocument()
@@ -397,7 +402,7 @@ describe('signing out', () => {
       expect(logged(app, 'sign-in not removed')).toBe(1)
 
       Object.assign(native.tokens, { unwritable: false, unreadable: false })
-      await chooseLibraryAction(app.user, 'Sign out')
+      await app.user.click(screen.getByRole('button', { name: 'Retry' }))
       expect(await screen.findByLabelText('Password')).toBeInTheDocument()
       await expectSignedOutForGood(native, app)
     })
@@ -420,31 +425,24 @@ describe('signing out', () => {
     expect(await app.services.auth.storedSession()).toMatchObject({ status: 'signedIn' })
   })
 
-  it('isn’t undone by reading the keychain having been slow', async () => {
+  it('cannot sign out an unknown listener while a slow keychain read is pending', async () => {
     const native = await signedIn()
     const item = native.tokens.item!
     native.tokens.unreadable = true
     const app = launch(native)
-    await openLibrary(app.user)
-    await app.user.click(await screen.findByRole('button', { name: 'More actions' }))
-    native.tokens.unreadable = false
+    const retry = await screen.findByRole('button', { name: 'Retry' })
     let answer!: () => void
-    // Signing out reads it first, and can't. Coming back meanwhile reads it again, and the answer is slow.
     native.tokens.insteadOfRead = async () => {
-      native.tokens.insteadOfRead = async () => {
-        await new Promise<void>((resolve) => (answer = resolve))
-        return { found: true, item }
-      }
-      throw new Error('Not read')
+      await new Promise<void>((resolve) => (answer = resolve))
+      return { found: true, item }
     }
-    native.tokens.beforeWrite = () => void getCurrentUser().catch(() => {})
-
-    await app.user.click(screen.getByRole('button', { name: 'Sign out' }))
-    expect(await screen.findByLabelText('Password')).toBeInTheDocument()
-    answer()
-    await settle()
-
-    expect(await app.services.auth.storedSession()).toEqual({ status: 'signedOut' })
+    await app.user.click(retry)
+    expect(screen.queryByText('Sign out')).toBeNull()
+    expect(native.tokens.item).toBe(item)
+    native.tokens.unreadable = false
+    await act(async () => answer())
+    await signOut(app.user)
+    await screen.findByLabelText('Password')
     await expectSignedOutForGood(native, app)
   })
 
@@ -461,14 +459,17 @@ describe('signing out', () => {
     await expectSignedOutForGood(native, app)
   })
 
-  it('works when the keychain holds something that can’t be understood, and signing in then works', async () => {
+  it('requires a readable item before signing out or changing accounts', async () => {
     const native = await signedIn()
+    const saved = native.tokens.item
     native.tokens.item = 'not JSON'
     const app = launch(native)
-    await appOpen()
-
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+    expect(screen.queryByRole('navigation')).toBeNull()
+    expect(native.tokens.item).toBe('not JSON')
+    native.tokens.item = saved
+    await app.user.click(retry)
     await signOut(app.user)
-
     await signIn(app.user)
     await expectSignedIn(app)
     app.unmount()
@@ -554,4 +555,48 @@ describe('signing out', () => {
     app.unmount()
     await expectSignedIn(launch(native.endApp()))
   })
+})
+
+// An invited listener chooses a permanent password without creating a public sign-up route.
+it('keeps invitations private and retries a rejected or expired new-password challenge', async () => {
+  const native = new FakeNativeBridge()
+  const app = launch(native)
+  cognito.invitation = 'expired'
+  await signIn(app.user)
+  const choose = async (value: string) => {
+    await app.user.type(await screen.findByLabelText('New password'), value)
+    await app.user.click(screen.getByRole('button', { name: 'Set password and sign in' }))
+  }
+  await choose('temporary')
+  expect(await screen.findByRole('alert')).toHaveTextContent('Start again')
+  expect(screen.getByLabelText('Password')).toHaveValue('')
+  cognito.invitation = 'new'
+  await app.user.clear(screen.getByLabelText('Email'))
+  await signIn(app.user)
+  expect(await screen.findByLabelText('New password')).toHaveValue('')
+  await choose('short')
+  expect(await screen.findByRole('alert')).toHaveTextContent('stronger')
+  expect(screen.queryByRole('navigation')).toBeNull()
+  await choose('Orchard-Phase7')
+  await expectSignedIn(app)
+  expect(app.services.device.playbackLog.lines().join()).not.toMatch(/Orchard|temporary|horse battery/)
+  app.unmount()
+  await expectSignedIn(launch(native.endApp()))
+})
+
+
+it('refuses a mismatched offline subject even when the saved library is marked as the original', async () => {
+  const native = await signedIn()
+  const item = JSON.parse(native.tokens.item!)
+  const key = Object.keys(item.tokens).find(name => name.endsWith('.accessToken'))!
+  const parts = item.tokens[key].split('.')
+  parts[1] = btoa(JSON.stringify({ ...JSON.parse(atob(parts[1])), sub: 'other-user' }))
+  item.tokens[key] = parts.join('.')
+  native.tokens.item = JSON.stringify(item)
+  const writes = native.tokens.writes
+  goOffline()
+  launch(native)
+  expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t verify')
+  expect(screen.queryByRole('navigation')).toBeNull()
+  expect(native.tokens.writes).toBe(writes)
 })

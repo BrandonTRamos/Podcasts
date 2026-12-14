@@ -82,7 +82,7 @@ export function useSubscribe(data: Pick<DataApi, 'subscribeToFeed' | 'observeSub
 export async function subscribeAndSettle(
   data: Pick<DataApi, 'subscribeToFeed' | 'observeSubscribeRequest'>,
   input: string,
-  { deadlineMs }: { deadlineMs: number },
+  { deadlineMs, signal }: { deadlineMs: number; signal?: AbortSignal },
 ): Promise<Exclude<SubscribeState, { status: 'pending' }>> {
   const feedUrl = input.trim()
   if (!isHttpUrl(feedUrl)) return { status: 'invalidUrl' }
@@ -92,6 +92,7 @@ export async function subscribeAndSettle(
   } catch {
     return { status: 'offline' }
   }
+  if (signal?.aborted) return { status: 'lost' }
   if (result.outcome === 'alreadySubscribed') return { status: 'alreadySubscribed', podcastId: result.podcastId }
   if (result.outcome === 'invalidUrl') return { status: 'invalidUrl' }
   const { requestId } = result
@@ -102,10 +103,13 @@ export async function subscribeAndSettle(
       if (settled) return
       settled = true
       clearTimeout(deadline)
+      signal?.removeEventListener('abort', abort)
       stop?.()
       resolve(state)
     }
-    const deadline = setTimeout(() => settle({ status: 'lost' }), deadlineMs)
+    const abort = () => settle({ status: 'lost' })
+    signal?.addEventListener('abort', abort, { once: true })
+    const deadline = setTimeout(abort, deadlineMs)
     stop = data.observeSubscribeRequest(requestId, {
       next: (state) => {
         if (state.status !== 'pending') settle(state)

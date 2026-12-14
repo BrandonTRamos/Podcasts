@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { download, startDownload } from './test/nativePlayback'
@@ -99,7 +99,7 @@ describe('a download, after signing out and back in', () => {
     await expectNotDownloaded(user)
   })
 
-  it('has its files deleted if unsubscribing from its podcast only finishes once signed out', async () => {
+  it('keeps its files when a stale unsubscribe finishes after sign-out', async () => {
     let finish!: () => void
     const finished = new Promise<void>((resolve) => (finish = resolve))
     const { native, user } = await setUpIphone({ beforeUnsubscribing: () => finished })
@@ -111,9 +111,12 @@ describe('a download, after signing out and back in', () => {
 
     await signOut(user)
     expect(native.downloads.of(first.title)).toBeDefined()
-    finish()
+    const removing = vi.fn()
+    native.downloads.whenRemoving(removing)
+    await act(async () => finish())
 
-    await waitFor(() => expect(native.downloads.of(first.title)).toBeUndefined())
+    expect(removing).not.toHaveBeenCalled()
+    expect(native.downloads.of(first.title)).toBeDefined()
   })
 })
 

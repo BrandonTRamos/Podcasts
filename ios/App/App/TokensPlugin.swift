@@ -45,6 +45,7 @@ public class TokensPlugin: CAPPlugin, CAPBridgedPlugin {
     ) {
         // UIKit can be asked only on the main queue. Every call goes by it, so they stay in order.
         DispatchQueue.main.async {
+            guard LibraryPlugin.acceptsPage(call) else { return call.reject("Replaced", "REPLACED") }
             let isUnlocked = UIApplication.shared.isProtectedDataAvailable
             Self.queue.async {
                 do {

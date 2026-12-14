@@ -15,12 +15,16 @@ public class DownloadsPlugin: CAPPlugin, CAPBridgedPlugin {
 
     override public func load() {
         Downloader.shared.whenChanged { [weak self] state in
+            guard let generation = LibraryPlugin.generation, state["generation"] as? String == generation else { return }
             self?.notifyListeners("state", data: state)
         }
     }
 
     @objc func read(_ call: CAPPluginCall) {
-        Downloader.shared.read(answer(call))
+        DispatchQueue.main.async {
+            guard LibraryPlugin.accepts(call) else { return call.reject("Replaced", "REPLACED") }
+            Downloader.shared.read(self.answer(call))
+        }
     }
 
     @objc func start(_ call: CAPPluginCall) {
@@ -35,7 +39,10 @@ public class DownloadsPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         let artwork = call.getString("artworkUrl").flatMap { URL(string: $0) }
         let wanted = Download.Wanted(episode: id, details: details, address: address, artwork: artwork)
-        Downloader.shared.start(wanted, answer(call))
+        DispatchQueue.main.async {
+            guard LibraryPlugin.accepts(call) else { return call.reject("Replaced", "REPLACED") }
+            Downloader.shared.start(wanted, self.answer(call))
+        }
     }
 
     @objc func remove(_ call: CAPPluginCall) {
@@ -43,7 +50,10 @@ public class DownloadsPlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("No episodeId", "INVALID")
             return
         }
-        Downloader.shared.remove(episode, answer(call))
+        DispatchQueue.main.async {
+            guard LibraryPlugin.accepts(call) else { return call.reject("Replaced", "REPLACED") }
+            Downloader.shared.remove(episode, self.answer(call))
+        }
     }
 
     /// Only a code says why one isn't done: what an error says could hold a path or an address.

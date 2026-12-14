@@ -15,6 +15,7 @@ interface Item {
   tokens: Tokens
   /** Cognito subject, available for offline listening even while token renewal has to wait. */
   owner?: string
+  email?: string
 }
 
 /** All that this says in the playback log. Each is written out, so that none can ever hold a token or a key. */
@@ -28,7 +29,7 @@ type Line =
 /** The item can be read, but this version of the app doesn't know what it says. */
 class NotUnderstood extends Error {}
 
-/** How long native code has to answer. The app opens without the session if it takes longer. */
+/** How long native code has to answer. A longer wait shows Retry instead of content. */
 const ANSWER_MS = 3_000
 
 /** How long after the keychain couldn't be read it is tried again: each time twice as long, up to the last. */
@@ -48,6 +49,7 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
   /** What Amplify has stored. Null until the keychain has been read. */
   let tokens: Tokens | null = null
   let owner: string | undefined
+  let login: string | undefined
   /** The keychain doesn't have the latest of them. */
   let unsaved = false
   let saving: ReturnType<typeof setTimeout> | undefined
@@ -91,8 +93,10 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
       const item = await stored()
       // Signing out doesn't wait for a read, and this one could be from before it.
       if (tokens) return true
+      if (item?.owner && refreshTokens(item.tokens).length && !boundTo(item.tokens, item.owner)) throw new NotUnderstood()
       tokens = item?.tokens ?? {}
       owner = item?.owner
+      login = item?.email
       accepted = { ...tokens }
     } catch (error) {
       say(error instanceof NotUnderstood ? 'sign-in item not understood' : 'sign-in not read from the keychain')
@@ -122,7 +126,7 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
       try {
         if (signedOut !== 'no' || !unsaved || !tokens) return
         unsaved = false
-        await inTime(native.write({ item: toItem(tokens, owner) }))
+        await inTime(native.write({ item: toItem(tokens, owner, login) }))
       } catch {
         say('sign-in not saved to the keychain')
         unsaved = true
@@ -181,19 +185,21 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
     } finally {
       signedOut = 'done'
       owner = undefined
+      login = undefined
       refreshTokens(tokens).forEach((token) => ended.add(token))
       tokens = {}
       accepted = {}
     }
   }
 
-  async function signIn(auth: AuthService, email: string, password: string): Promise<SignInResult> {
+  async function signIn(auth: AuthService, email: string, password: string, confirm = false): Promise<SignInResult> {
     if (!(await open())) return { ok: false, message: 'Sign-in failed. TinCan can’t use this phone’s keychain. Try again.' }
     const before = signedOut
     signedOut = 'no'
-    const result = await auth.signIn(email, password)
+    const result = confirm && auth.confirmPassword ? await auth.confirmPassword(email, password) : await auth.signIn(email, password)
     if (result.ok) {
       owner = result.user.id
+      login = result.user.email
       await accept()
     } else {
       signedOut = before
@@ -237,21 +243,22 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
 
   return {
     storage,
-    bookOwner: () => owner,
+    offlineUser: () => owner && login && tokens && boundTo(tokens, owner) ? { id: owner, email: login } : undefined,
 
     /** Amplify's sign-in, which is asked nothing until the keychain has been read. */
     withTokens: (auth: AuthService): AuthService => ({
       signIn: (email, password) => signIn(auth, email, password),
+      confirmPassword: (email, password) => signIn(auth, email, password, true),
       // One at a time, as asking twice has nothing more to do.
       signOut: () => (signingOut ??= signOut(auth).finally(() => (signingOut = null))),
       async storedSession() {
         if (!(await open())) return { status: 'unconfirmed' }
         const session = await auth.storedSession()
-        // Stop outstanding book writes immediately. Journal entries still name
-        // their original owner and can be sent after that owner signs in again.
+        // An expired credential cannot authorize another offline launch.
         if (session.status === 'signedOut') owner = undefined
-        if (session.status === 'signedIn' && owner !== session.user.id && signedOut === 'no') {
+        if (session.status === 'signedIn' && (owner !== session.user.id || login !== session.user.email) && signedOut === 'no') {
           owner = session.user.id
+          login = session.user.email
           unsaved = true
           await save()
         }
@@ -278,7 +285,7 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
   }
 }
 
-const toItem = (tokens: Tokens, owner?: string) => JSON.stringify({ version: 1, tokens, owner } satisfies Item)
+const toItem = (tokens: Tokens, owner?: string, email?: string) => JSON.stringify({ version: 1, tokens, owner, email } satisfies Item)
 
 const refreshTokens = (tokens: Tokens) =>
   Object.entries(tokens).flatMap(([key, token]) => (key.endsWith('.refreshToken') ? [token] : []))
@@ -314,13 +321,33 @@ function fromItem(text: string): Item {
 
 /** Whether this version of the app knows what it holds. A later one may have written it. */
 function isItem(item: unknown): item is Item {
-  const { version, tokens, owner } = (item ?? {}) as Partial<Item>
+  const { version, tokens, owner, email } = (item ?? {}) as Partial<Item>
   return (
     version === 1 &&
     (owner === undefined || typeof owner === 'string') &&
+    (email === undefined || typeof email === 'string') &&
     typeof tokens === 'object' &&
     tokens !== null &&
     !Array.isArray(tokens) &&
     Object.values(tokens).every((token) => typeof token === 'string')
   )
+}
+
+/** Offline is not a new authentication. Require the whole token pair of the listener previously
+ * written by this app. This consistency check alone never authorizes an upgrade or a server request. */
+function boundTo(tokens: Tokens, owner: string) {
+  const entries = Object.entries(tokens)
+  const users = entries.filter(([key]) => key.endsWith('.LastAuthUser'))
+  if (users.length !== 1) return false
+  const [key, username] = users[0]
+  const prefix = key.slice(0, -'LastAuthUser'.length) + username + '.'
+  if (!tokens[prefix + 'refreshToken']) return false
+  try {
+    return ['accessToken', 'idToken'].every(name => {
+      const body = tokens[prefix + name].split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
+      return JSON.parse(atob(body)).sub === owner
+    })
+  } catch {
+    return false
+  }
 }

@@ -184,8 +184,8 @@ final class DownloadStore {
 
     // MARK: - The check at launch
 
-    /// Checks the records against the files. **Do this as the app launches, before anything else**: a file that isn't
-    /// in use now could be later. iOS's reports wait meanwhile, as they come on the same queue. Its tasks don't matter
+    /// Checks the records against the files. **Check on selection, before allowing playback or removal**. A transfer
+    /// can already have finished for this partition while it was closed. iOS's reports wait meanwhile, as they come on the same queue. Its tasks don't matter
     /// here: a file that is still arriving isn't in this folder, and the one it is moved to has its download's name.
     ///
     /// If it throws, it stopped part way, and can be done again.

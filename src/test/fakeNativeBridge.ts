@@ -19,6 +19,7 @@ export class FakeNativeBridge {
   readonly tokens: FakeNativeTokens
   readonly audio: FakeNativeAudio
   readonly books: FakeNativeBooks
+  private state: { pending?: string; original?: string; guests: Map<string, FakeNativeBridge> } = { guests: new Map() }
   #endPage = () => {}
 
   constructor(
@@ -50,13 +51,42 @@ export class FakeNativeBridge {
       this.downloads.forgetListeners()
       this.log.forgetListeners()
     }
+    let bound = { open: false }
+    const stop = () => {
+      bound.open = false
+      this.audio.stopForSwitch()
+    }
+    const books = this.books.forPage(page, () => this.audio.stopBook())
     return {
-      books: this.books.forPage(page, () => this.audio.stopBook()),
-      audio: this.audio.forPage(page),
-      changes: this.changes.forPage(page),
-      downloads: this.downloads.forPage(page),
-      log: this.log.forPage(page),
       tokens: this.tokens.forPage(page),
+      pending: async () => this.state.pending,
+      prepare: async owner => { this.state.pending = owner; stop() },
+      lock: async () => stop(),
+      close: async owner => {
+        stop()
+        await books.disconnect()
+        if (owner) {
+          const storage = this.state.original === owner ? this : this.state.guests.get(owner)
+          await storage?.changes.forPage(page).forget({})
+        }
+        this.state.pending = undefined
+      },
+      open: async (owner, original) => {
+        if (original) this.state.original = owner
+        if (!original && !this.state.guests.has(owner)) this.state.guests.set(owner, new FakeNativeBridge())
+        const storage = original ? this : this.state.guests.get(owner)!
+        bound.open = false
+        bound = { open: true }
+        const session = bound
+        const access = { get open() { return page.open && session.open } }
+        return {
+          books: storage.books.forPage(access, () => storage.audio.stopBook()),
+          audio: storage.audio.forPage(access),
+          changes: storage.changes.forPage(access),
+          downloads: storage.downloads.forPage(access),
+          log: storage.log.forPage(access),
+        }
+      },
     }
   }
 
@@ -80,6 +110,8 @@ export class FakeNativeBridge {
    */
   endApp(): FakeNativeBridge {
     this.#endPage()
-    return new FakeNativeBridge(this.changes, this.log, this.downloads, this.tokens, this.books)
+    const next = new FakeNativeBridge(this.changes, this.log, this.downloads, this.tokens, this.books)
+    next.state = this.state
+    return next
   }
 }

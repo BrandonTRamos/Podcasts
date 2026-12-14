@@ -59,6 +59,10 @@ public class ChangesPlugin: CAPPlugin, CAPBridgedPlugin {
         _ call: CAPPluginCall, _ action: @escaping @MainActor (StoredChanges) throws -> [String: Any]
     ) {
         DispatchQueue.main.async {
+            guard LibraryPlugin.accepts(call),
+                  call.getString("owner").map({ LibraryPlugin.hasBooks && $0 == LibraryPlugin.owner }) ?? true else {
+                return call.reject("Inactive library", "REPLACED")
+            }
             do {
                 call.resolve(try action(.shared))
             } catch {
@@ -71,10 +75,12 @@ public class ChangesPlugin: CAPPlugin, CAPBridgedPlugin {
 
 extension StoredChanges {
     /// Tells the playback log of what goes wrong. Here, as the unit tests compile the rest without the log.
-    static let shared = StoredChanges(
-        file: .applicationSupportDirectory.appending(path: "listening-changes.jsonl")
-    ) { what, failure in
-        let details: LogDetails = if let failure { ["error": .failure(failure)] } else { [:] }
-        PlaybackLog.shared.record(what, details)
+    static var shared = journal(in: URL.applicationSupportDirectory.appending(path: "Unbound"))
+
+    static func journal(in folder: URL) -> StoredChanges {
+        StoredChanges(file: folder.appending(path: "listening-changes.jsonl")) { what, failure in
+            let details: LogDetails = if let failure { ["error": .failure(failure)] } else { [:] }
+            PlaybackLog.shared.record(what, details)
+        }
     }
 }

@@ -55,6 +55,11 @@ export class FakeNativeAudio {
     if (this.loaded?.book) this.#stop()
   }
 
+  stopForSwitch() {
+    this.#stop()
+    this.queue = []
+  }
+
   #stop() {
     this.#storePlace()
     this.loaded = null

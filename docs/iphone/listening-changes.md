@@ -4,6 +4,8 @@ The original sections cover episode changes and the queue. The Swift file store,
 
 ## Books
 
+Only the verified original listener can use books. The phone never lists or saves guest book state.
+
 - `QueuePlayer` saves a separate place per book and TinCan owner. `BookPlayback` schedules a checkpoint every 60 seconds with Swift’s monotonic `ContinuousClock`. A pause, completed seek, interruption, background transition, switch or end can store a change sooner. The journal records device time for ADR 1. A failed move retains the last confirmed place.
 - A change to `bookChanges` prompts another read. `iphoneBookSync.ts` sends the oldest pending change per book, then asks for the journal again. Acknowledging one change and caching the winning state happen in one rewrite. Later pending changes take precedence over a cached answer. A new sign-in can only replay its own book changes.
 - A book never takes a podcast from the queue. A surviving native player can restore book Now Playing. After full eviction the app falls back to the underlying screen. The screen snapshot keeps only a flag for the book, and loading one removes the previous episode from `lastEpisode`.
@@ -27,10 +29,10 @@ The original sections cover episode changes and the queue. The Swift file store,
 
 **A change's time** is when the player was last seen to get to the place (`Place.takeChange`), and not when the app hears that it stopped. iOS could stop the audio and suspend the app before the app hears of it, so it might hear only hours later. If the player still said that it was playing then, and at a slightly different place, the time would be wrong. Only a phone could show whether it does. JavaScript is given whole milliseconds and writes the time with `toISOString()`, the one form used. If the backend compares them as text, `…:00Z` would come after `…:00.500Z`.
 
-**Signing out** stops native audio, then forgets every stored change (`forgetAll`). **Unsubscribing** forgets the podcast's (`forgetPodcast`). `stop` stores the place, so **call `forgetPodcast` after it**. An answer already on its way from before either is thrown away and read again. If the app ends before the removal succeeds, episode changes may still be there at the next sign-in. A refused session keeps pending changes but clears Audiobookshelf access. Book changes are filtered by owner. If unsubscribing fails, up to 60 s of the place in that podcast is lost.
+**Signing out** stops native audio, then clears only that listener’s journal before another sign-in. **Unsubscribing** forgets the podcast's (`forgetPodcast`). `stop` stores the place, so **call `forgetPodcast` after it**. An answer already on its way from before either is thrown away and read again. An interrupted logout must finish clearing the journal before another sign-in. A refused session keeps pending changes but clears Audiobookshelf access. Book changes are filtered by owner. If unsubscribing fails, up to 60 s of the place in that podcast is lost.
 
 ## The file
-`Application Support/listening-changes.jsonl`, with `.completeUntilFirstUserAuthentication`, kept out of backups. One change a line, oldest first:
+`Application Support/Listeners/<SHA256(sub)>/listening-changes.jsonl`, with `.completeUntilFirstUserAuthentication`, kept out of backups. One change a line, oldest first:
 
     {"id":"<UUID>","at":<ms since 1970>,"kind":"position","episodeId":"…","podcastId":"…","position":<seconds>}
 

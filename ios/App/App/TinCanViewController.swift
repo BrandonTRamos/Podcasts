@@ -3,6 +3,7 @@ import Capacitor
 /// The app's web view, with the native code in this project that JavaScript can call.
 class TinCanViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
+        bridge?.registerPluginInstance(LibraryPlugin())
         bridge?.registerPluginInstance(AudioPlugin())
         bridge?.registerPluginInstance(BooksPlugin())
         bridge?.registerPluginInstance(ChangesPlugin())

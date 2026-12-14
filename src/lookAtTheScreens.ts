@@ -1,5 +1,5 @@
 import { iphoneServices } from './iphoneServices'
-import type { Services } from './services'
+import type { Phone } from './iphoneAssembly'
 import { FakeNativeBridge } from './test/fakeNativeBridge'
 
 /**
@@ -10,6 +10,6 @@ import { FakeNativeBridge } from './test/fakeNativeBridge'
  * only. `main.tsx` imports it only in development, so it is in no build, which
  * `scripts/iphone/clientBuilds.test.ts` checks.
  */
-export function lookAtTheScreens(): Services {
+export function lookAtTheScreens(): Phone {
   return iphoneServices(new FakeNativeBridge().openPage())
 }
