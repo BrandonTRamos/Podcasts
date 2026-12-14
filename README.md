@@ -31,7 +31,7 @@ Deploying writes `amplify_outputs.json` at the repo root. The client reads it at
 
 ## Create the owner's account
 
-Sign-up is disabled, so the one account is created by an admin. After the sandbox is deployed:
+Sign-up is disabled. An administrator creates each account. For a new sandbox, use the commands below. For an existing library or a new internal tester, follow the [rollout and onboarding checks](docs/iphone/onboarding.md) first.
 
 ```sh
 POOL=$(node -p 'require("./amplify_outputs.json").auth.user_pool_id')
@@ -281,6 +281,8 @@ To change the failure threshold, edit `FAILURE_ALERT` (`failures`, `withinHours`
 A sandbox gets no alerts unless `TINCAN_ALERT_EMAIL` is set in the shell that runs `npm run sandbox`; if it is, the sandbox gets its own copy of both alerts (a second budget on the same account).
 
 ## Create the owner's account in production
+
+Only for a new deployment. Keep the existing login during an upgrade. See [private library rollout](docs/iphone/onboarding.md) before adding anyone.
 
 Same as for the sandbox, against the production user pool. Fetch the production outputs into a temporary folder (not the repo root, which holds the sandbox's):
 

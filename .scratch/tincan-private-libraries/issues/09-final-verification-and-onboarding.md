@@ -4,14 +4,47 @@
 
 **Blocked by:** 07: Internal TestFlight distribution, 08: Existing data migration
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Spec stories:** 1, 5, 6, 7, 8, 11, 13, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29
 
-- [ ] Run the existing client, backend, build and Swift suites. Record the tested build, environment, migration discrepancies, results and any checks still outstanding. Keep personal identifiers and secrets out of the record.
-- [ ] Use two authenticated test accounts against a real test backend. Check isolation in both directions for direct and paginated reads, writes, deletes, relationships, live updates, private feed operations and book positions. Confirm that old client requests cannot bypass ownership. Check the unaffected account after each action.
+- [x] Run the existing client, backend, build and Swift suites. Record the tested build, environment, migration discrepancies, results and any checks still outstanding. Keep personal identifiers and secrets out of the record.
+- [x] Use two authenticated test accounts against a real test backend. Check isolation in both directions for direct and paginated reads, writes, deletes, relationships, live updates, private feed operations and book positions. Confirm that old client requests cannot bypass ownership. Check the unaffected account after each action.
 - [ ] On one iPhone, use the first test account to follow, download, queue and play an episode. Allow its position to sync, then sign out. Confirm the second account starts empty with default preferences and no previous download, playback or audiobook access.
 - [ ] With the second account, follow the same show, play to another position and unsubscribe. Return to the first account and verify its subscription, synced queue and position remain and signed-out downloads are gone. Use test accounts for this check so the original listener's downloads stay intact.
 - [ ] Verify the actual App Store Connect groups and build selections. Check the administrator retains experimental builds and the listener group offers only eligible main builds. Confirm the TinCan-only access settings before sending any invitation.
-- [ ] Document the rollout order, how to check the original library and report missing items, manual account creation with a permanent password, and the separate App Store Connect and internal TestFlight invitations. Explain the Marketing permissions. Keep new password features deferred.
-- [ ] Report any unverified device or distribution checks explicitly. Do not declare onboarding ready while required isolation checks are incomplete. Verification does not require inviting the intended listener.
+- [x] Document the rollout order, how to check the original library and report missing items, manual account creation with a permanent password, and the separate App Store Connect and internal TestFlight invitations. Explain the Marketing permissions. Keep new password features deferred.
+- [x] Report any unverified device or distribution checks explicitly. Do not declare onboarding ready while required isolation checks are incomplete. Verification does not require inviting the intended listener.
+
+## Comments
+
+### 2026-12-14 · Onboarding blocked
+
+The [rollout and onboarding procedure](../../../docs/iphone/onboarding.md) covers the outstanding checks. No signed release, production access, Apple changes, real listeners or invitations were involved.
+
+### Regression checks
+
+- Tested integration `5903f67`, the same tree as ticket 08 head `cc5162b`. On Linux with Node 24, `npm ci` left the lockfile unchanged. `npm run check` passed lint, typechecks and 1,112 client, backend and build tests in 84 files. All 60 build tests passed separately. `npm run sync:iphone` passed the client build and Capacitor sync. Release selection used simulated Apple responses.
+- The [integration Swift job](https://github.com/BrandonTRamos/Podcasts/actions/runs/49332339045/job/151804632531) and [08 rerun](https://github.com/BrandonTRamos/Podcasts/actions/runs/49330184415/job/151796893007) each logged 410 macOS tests with zero failures, including the corrected download fixture. The [08 unsigned compile](https://github.com/BrandonTRamos/Podcasts/actions/runs/49330184415/job/151797643035) passed. The integration compile was still pending when checked. No installed build was tested.
+
+### Migration and real authorization
+
+- Reused only [08’s isolated rehearsal](08-existing-data-migration.md) after matching the AWS account, region, repository, root and nested resources, generated outputs, API endpoint, seven active tables, two confirmed synthetic logins and original listener receipt. In 08, deployment removed the synthetic feed files. The pending request failed as unreachable until the fixtures were restored and that same test request rearmed. The rerun then preserved newer saves. This manual fixture recovery does not establish automatic recovery for failed production requests.
+- Signed B in first. B saw seven empty lists. A had the receipt, one category, two shows, four episodes, a queued state, a book place and a settled request. 08 recorded three episodes in total. The original show now had one extra episode with a distinct GUID and an update time after the receipt. Its cause was not independently traced. The other model counts matched 08.
+- Used independent Cognito sessions, direct AppSync queries and mutations, and simultaneous WebSocket subscriptions. For each change, compared the other login’s model data before and after. Checked denials against successful owner operations. Both directions passed.
+
+| Check | Result |
+| --- | --- |
+| Reads | Followed one-item pages through empty filtered pages to exhaustion, 33 pages per login across seven models. Matched each visible row to its owner’s direct read. Known foreign IDs, foreign owner filters and the unassigned recording hash yielded no data. Checked both directions of the show and episode relationship, nested pages, feed index and Latest. |
+| Shared private fixture | Both could follow the same signed feed independently. A repeat returned only the caller’s own subscription. Each could organize, search, keep an additional item, refresh changed content and retrieve chapters and transcript. Foreign requests returned no private content or changes. For asynchronous refresh, checked unchanged data after 6.5 seconds per foreign request, then observed the owner’s refresh change the show and episodes. |
+| Changes and removal | Foreign category changes, category assignments and mismatched episode and show saves failed. The same episode and recording kept independent positions of 11 and 41 with distinct flags. Foreign unsubscribe left both libraries intact. B’s own unsubscribe removed B’s show, episodes and state while A kept the show, queue and position. A could then unsubscribe independently. |
+| Live events | Each login received 24 deliveries across 16 create, update and delete subscriptions plus an old-style category subscription without a listener argument. Every tested subscription delivered a matching owner event. No foreign deliveries occurred. Both attempts to subscribe explicitly as the other listener failed. |
+| Earlier clients | Unscoped reads stayed private and the former `latest` partition was empty. AppSync rejected 42 direct creates, updates and deletes across all models, plus 24 attempts to change ownership or delete owned rows directly. Tested API requests, without installing an old binary. |
+
+The request outcome arrived before all episodes were stored. The check waited for ingestion to finish before comparing the list. No isolation failure required a code change. Removed 09’s synthetic data and private fixture objects and verified both API views matched their starting snapshots. The temporary sandbox remains for immediate review fixes with cleanup instructions held privately.
+
+### Owner checks still required
+
+- No clean test iPhone or approved sandbox-targeted signed build was available. Normal ticket builds use production. Both phone criteria remain open, including actual playback, download removal, preferences, shelf access and restoration.
+- No authenticated read-only App Store Connect access was available. The groups, role and app scope, key access and actual build selections remain unverified. The next safe step is to open TinCan’s TestFlight tab in App Store Connect and inspect the internal groups without editing them.
+- Keep listener distribution and invitations off. Production migration, the original listener’s upgrade and release verification remain separate authorized rollout work.
