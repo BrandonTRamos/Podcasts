@@ -127,24 +127,35 @@ public class LibraryPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    private struct Credentials: Decodable {
-        let tokens: [String: String]
-        let owner: String
-
-        func access(_ expected: String) throws -> String {
-            let users = tokens.filter { $0.key.hasSuffix(".LastAuthUser") }
-            guard owner == expected, users.count == 1, let (key, name) = users.first,
-                  let token = tokens[String(key.dropLast("LastAuthUser".count)) + name + ".accessToken"],
-                  !token.isEmpty else { throw LibraryFiles.Conflict.ownership }
-            return token
-        }
+    private struct Credential: Equatable {
+        let bearer: String
+        let session: String
     }
 
-    private static func credential(_ owner: String) throws -> String {
-        guard let text = try TokenItem(keychain: .phone).read(isUnlocked: false) else {
+    private static func credential(_ owner: String) async throws -> Credential {
+        struct Item: Decodable { let tokens: [String: String]; let owner: String }
+        let text = try await TokensPlugin.storedItem()
+        let item = try JSONDecoder().decode(Item.self, from: Data(text.utf8))
+        let users = item.tokens.filter { $0.key.hasSuffix(".LastAuthUser") }
+        guard item.owner == owner, users.count == 1, let (key, name) = users.first else {
             throw LibraryFiles.Conflict.ownership
         }
-        return try JSONDecoder().decode(Credentials.self, from: Data(text.utf8)).access(owner)
+        let prefix = String(key.dropLast("LastAuthUser".count)) + name
+        guard let token = item.tokens[prefix + ".accessToken"],
+              let session = item.tokens[prefix + ".refreshToken"], !session.isEmpty else {
+            throw LibraryFiles.Conflict.ownership
+        }
+        // Consistency only. New admission also requires AppSync to authenticate this bearer.
+        let parts = token.split(separator: ".")
+        guard parts.count == 3 else { throw LibraryFiles.Conflict.ownership }
+        var payload = String(parts[1]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        payload += String(repeating: "=", count: (4 - payload.count % 4) % 4)
+        guard let bytes = Data(base64Encoded: payload),
+              let claims = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+              claims["sub"] as? String == owner, claims["token_use"] as? String == "access" else {
+            throw LibraryFiles.Conflict.ownership
+        }
+        return Credential(bearer: token, session: session)
     }
 
     private final class NoRedirect: NSObject, URLSessionTaskDelegate {
@@ -154,8 +165,7 @@ public class LibraryPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    // Decode the subject only after AppSync has authenticated this exact bearer token.
-    private static func entitlement(_ token: String, owner: String) async throws -> Bool {
+    private static func entitlement(_ token: String) async throws -> Bool {
         guard let file = Bundle.main.url(forResource: "library-endpoint", withExtension: "txt", subdirectory: "public"),
               let url = URL(string: try String(contentsOf: file, encoding: .utf8)), url.scheme == "https",
               url.host?.hasSuffix(".amazonaws.com") == true, url.path == "/graphql" else {
@@ -177,22 +187,14 @@ public class LibraryPlugin: CAPPlugin, CAPBridgedPlugin {
             let errors: [String]?
         }
         let result = try JSONDecoder().decode(Answer.self, from: data)
-        let parts = token.split(separator: ".")
-        guard (response as? HTTPURLResponse)?.statusCode == 200, result.errors == nil, parts.count == 3 else {
-            throw LibraryFiles.Conflict.ownership
-        }
-        var payload = String(parts[1]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-        payload += String(repeating: "=", count: (4 - payload.count % 4) % 4)
-        guard let bytes = Data(base64Encoded: payload),
-              let claims = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-              claims["sub"] as? String == owner, claims["token_use"] as? String == "access" else {
+        guard (response as? HTTPURLResponse)?.statusCode == 200, result.errors == nil else {
             throw LibraryFiles.Conflict.ownership
         }
         return result.data.legacyOwner
     }
 
     @MainActor private static var verifying: UUID?
-    @MainActor private static var proof: (generation: String, owner: String, token: String, original: Bool)?
+    @MainActor private static var proof: (generation: String, owner: String, token: Credential, original: Bool)?
 
     @objc func verify(_ call: CAPPluginCall) {
         perform(call) {
@@ -203,17 +205,25 @@ public class LibraryPlugin: CAPPlugin, CAPBridgedPlugin {
             Self.proof = nil
             Task { @MainActor in
                 do {
-                    let token = try Self.credential(owner)
-                    let original = try await Self.entitlement(token, owner: owner)
+                    let token = try await Self.credential(owner)
+                    guard Self.verifying == attempt, Self.acceptsPage(call), Self.latest === self else {
+                        throw LibraryFiles.Conflict.ownership
+                    }
+                    let original = try await Self.entitlement(token.bearer)
+                    let current = try await Self.credential(owner)
                     guard Self.verifying == attempt, Self.acceptsPage(call), Self.latest === self,
-                          try Self.credential(owner) == token else { throw LibraryFiles.Conflict.ownership }
+                          current == token else { throw LibraryFiles.Conflict.ownership }
+                    try Self.files.confirm(owner, original: original)
                     Self.proof = (generation, owner, token, original)
                     call.resolve(["original": original])
                 } catch let error as URLError where [.timedOut, .notConnectedToInternet, .cannotFindHost, .cannotConnectToHost,
                                                       .networkConnectionLost, .dnsLookupFailed].contains(error.code) {
                     call.reject("Library offline", "OFFLINE")
                 } catch {
-                    if Self.verifying == attempt { try? Self.files.revoke() }
+                    if Self.verifying == attempt, Self.acceptsPage(call), Self.latest === self {
+                        Self.lockLibrary()
+                        try? Self.files.revoke()
+                    }
                     call.reject("Library unavailable", "DENIED")
                 }
             }
@@ -227,27 +237,34 @@ public class LibraryPlugin: CAPPlugin, CAPBridgedPlugin {
                   let generation = call.getString("generation"), !generation.isEmpty else {
                 throw LibraryFiles.Conflict.ownership
             }
-            Self.verifying = nil
+            let attempt = UUID()
+            Self.verifying = attempt
             let proof = Self.proof
             Self.proof = nil
-            let token = try Self.credential(owner)
-            if verified {
-                guard let proof, proof.generation == generation, proof.owner == owner,
-                      proof.original == original, proof.token == token else { throw LibraryFiles.Conflict.ownership }
+            Task { @MainActor in
+                do {
+                    let token = try await Self.credential(owner)
+                    guard Self.verifying == attempt, Self.acceptsPage(call), Self.latest === self,
+                          Self.closing == nil, !Self.clearing else { throw LibraryFiles.Conflict.ownership }
+                    if verified {
+                        guard let proof, proof.generation == generation, proof.owner == owner,
+                              proof.original == original, proof.token == token else { throw LibraryFiles.Conflict.ownership }
+                    }
+                    try Self.files.admit(owner, original: original, session: token.session, authenticated: verified)
+                    let folder = try Self.files.open(owner, original: original, verified: verified)
+                    if Self.owner != owner {
+                        if Self.owner != nil { Self.lockLibrary() }
+                        PlaybackLog.shared.select(folder)
+                        StoredChanges.shared = .journal(in: folder)
+                        AudioPlugin.enterLibrary(StoredChanges.shared)
+                    }
+                    Self.owner = owner
+                    Self.hasBooks = original
+                    Self.generation = generation
+                    Downloader.shared.select(original ? "legacy" : LibraryFiles.key(owner), generation: generation)
+                    call.resolve()
+                } catch { call.reject("Library unavailable", "DENIED") }
             }
-            try Self.files.admit(owner, original: original, token: token, authenticated: verified)
-            let folder = try Self.files.open(owner, original: original, verified: verified)
-            if Self.owner != owner {
-                if Self.owner != nil { Self.lockLibrary() }
-                PlaybackLog.shared.select(folder)
-                StoredChanges.shared = .journal(in: folder)
-                AudioPlugin.enterLibrary(StoredChanges.shared)
-            }
-            Self.owner = owner
-            Self.hasBooks = original
-            Self.generation = generation
-            Downloader.shared.select(original ? "legacy" : LibraryFiles.key(owner), generation: generation)
-            call.resolve()
         }
     }
 }

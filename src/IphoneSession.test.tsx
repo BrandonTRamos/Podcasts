@@ -292,6 +292,19 @@ describe('renewing the session', () => {
     expect(native.tokens.item).toBe(item)
   })
 
+  // Native admission must see the new bearer, not the expired one that started renewal.
+  it('commits a renewal before opening the native library for the same listener', async () => {
+    const native = await expired()
+    const old = native.tokens.item
+    const page = native.openPage()
+    let seen: string | null = null
+    page.verify = async () => { seen = native.tokens.item; return true }
+    vi.spyOn(native, 'openPage').mockReturnValueOnce(page)
+    const app = launch(native)
+    await expectSignedIn(app)
+    expect(seen !== null && seen !== old && seen === native.tokens.item).toBe(true)
+  })
+
   it('saves the new tokens, always with a whole set in the keychain', async () => {
     const native = await expired()
     const { item } = native.tokens

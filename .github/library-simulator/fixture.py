@@ -38,16 +38,17 @@ if mode == 'isolate':
     source = root / 'LibraryPlugin.swift'
     text = source.read_text()
     start = text.index('        guard let file = Bundle.main.url')
-    end = text.index('        let parts = token.split', start)
+    end = text.index('        return result.data.legacyOwner', start)
     answers = []
     for name in ['cedar', 'birch']:
         payload = json.dumps(dict(sub=name, token_use='access'), separators=(',', ':'))
         token = 'fixture.' + base64.b64encode(payload.encode()).decode() + '.local'
         answers.append(f'        case "{token}": original = {str(name == "cedar").lower()}')
+        if name == 'cedar':
+            answers.append(f'        case "{token[:-5]}rotated": original = false')
     exchange = ['        let original: Bool', '        switch token {', *answers,
                 '        default: throw LibraryFiles.Conflict.ownership', '        }', '']
     text = text[:start] + '\n'.join(exchange) + text[end:]
-    text = text.replace('(response as? HTTPURLResponse)?.statusCode == 200, result.errors == nil, ', '')
     text = text.replace('return result.data.legacyOwner', 'return original')
     if 'session.data(' in text:
         sys.exit('Unexpected native entitlement request')

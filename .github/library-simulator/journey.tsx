@@ -29,10 +29,13 @@ async function wait(ready: () => boolean) {
   }
 }
 
-async function credentials(id: string) {
-  const token = `fixture.${btoa(JSON.stringify({ sub: id, token_use: 'access' }))}.local`
+function bearer(id: string, version: string) {
+  return `fixture.${btoa(JSON.stringify({ sub: id, token_use: 'access' }))}.${version}`
+}
+async function credentials(id: string, version = 'local', session = `refresh-${id}`) {
+  const token = bearer(id, version)
   const tokens = { 'fixture.LastAuthUser': id, [`fixture.${id}.accessToken`]: token,
-    [`fixture.${id}.idToken`]: token, [`fixture.${id}.refreshToken`]: `refresh-${id}` }
+    [`fixture.${id}.idToken`]: token, [`fixture.${id}.refreshToken`]: session }
   await bridge.tokens.write({ item: JSON.stringify({ version: 1, owner: id, email: `${id}@example.invalid`, tokens }) })
 }
 async function authorized(id: string, generation: string) {
@@ -48,7 +51,7 @@ async function tap(label: string) {
 let lateSearch: (() => Promise<void>) | undefined
 async function screen(id: string, mode: 'online' | 'interrupt' | 'recover' | 'offline' = 'online') {
   const offline = mode === 'offline'
-  if (!offline && mode !== 'recover') await credentials(id)
+  if (!offline && mode !== 'recover') await credentials(id, id === owner ? 'expired' : 'local')
   let blocked = mode === 'interrupt' || mode === 'recover'
   const page = { ...bridge, tokens: { ...bridge.tokens, async write(options: { item: string }) {
     if (blocked) throw new Error('Storage unavailable')
@@ -68,8 +71,16 @@ async function screen(id: string, mode: 'online' | 'interrupt' | 'recover' | 'of
   }
   const phone = assembleIphoneServices({ bridge: page, device: { ...device, isOnline: () => !offline }, logText: localStorageText('tincan.playbackLog'),
     legacyOwner: async sub => sub === owner,
-    backend: () => ({ auth: {
-      storedSession: async () => offline ? { status: 'unconfirmed' } : ({ status: 'signedIn', user: { id, email: `${id}@example.invalid` } }),
+    backend: session => ({ auth: {
+      async storedSession() {
+        if (offline) return { status: 'unconfirmed' }
+        if (original) {
+          for (const part of ['accessToken', 'idToken']) {
+            await session.storage.setItem(`fixture.${id}.${part}`, bearer(id, 'local'))
+          }
+        }
+        return { status: 'signedIn', user: { id, email: `${id}@example.invalid` } }
+      },
       signIn: async () => ({ ok: false, message: 'Not invited' }), signOut: async () => ({ ok: true }),
     }, data: () => data }),
   })
@@ -129,6 +140,10 @@ async function run() {
   const pending = await bridge.pending()
   if (!pending && device.storage.get('originalCopied') === owner) {
     await screen(owner, 'offline')
+    // The server now denies the formerly entitled listener. Even the same stored session must stay locked.
+    await denied(bridge.verify!(owner, 'revoked'))
+    await bridge.lock()
+    await denied(bridge.open(owner, true, 'after-denial', false))
     await record('offline')
     return
   }
@@ -189,6 +204,9 @@ async function run() {
   await screen(owner)
   const back = await bridge.open(owner, true, 'last', false)
   check((await back.downloads.read()).downloads[0].episode.id === 'trail')
+  await credentials(owner, 'rotated', 'replacement-session')
+  await denied(bridge.open(owner, true, 'replacement', false))
+  await credentials(owner, 'rotated')
   await record('switch-4')
 }
 void run().catch(() => record('failure'))

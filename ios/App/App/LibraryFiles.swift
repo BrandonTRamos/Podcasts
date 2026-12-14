@@ -39,11 +39,20 @@ struct LibraryFiles {
 
     func pending() throws -> String? { try read().pending }
 
-    // Only native code can write this protected binding. A token change requires fresh server proof.
-    func admit(_ owner: String, original: Bool, token: String, authenticated: Bool) throws {
+    // A negative server answer invalidates even the last offline grant before the page sees it.
+    func confirm(_ owner: String, original: Bool) throws {
+        if !original, try read().original == owner {
+            try revoke()
+            throw Conflict.ownership
+        }
+    }
+
+    // This pool renews the expiring bearer with the same per-sign-in refresh secret.
+    // Only a verified opening can bind that secret. A replacement sign-in must prove itself again.
+    func admit(_ owner: String, original: Bool, session: String, authenticated: Bool) throws {
         var state = try read()
-        guard !owner.isEmpty, !token.isEmpty, state.pending == nil else { throw Conflict.ownership }
-        let digest = Self.key("\(owner.utf8.count):\(owner):\(original):\(token)")
+        guard !owner.isEmpty, !session.isEmpty, state.pending == nil else { throw Conflict.ownership }
+        let digest = Self.key("\(owner.utf8.count):\(owner):\(original):\(session)")
         if authenticated {
             state.admission = digest
             try write(state)

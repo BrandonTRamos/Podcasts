@@ -100,6 +100,10 @@ it('keeps the guest podcast-only offline and returns a late download and the she
   expect(await screen.findByText(guest.email)).toBeVisible()
   expect(books).not.toHaveBeenCalled()
   expect(save).not.toHaveBeenCalled()
+  // Revalidating the same guest must preserve Settings without granting shelf access.
+  await act(async () => device.goOnline())
+  expect(await screen.findByText(guest.email)).toBeVisible()
+  expect(screen.queryByText(/Audiobookshelf/)).toBeNull()
   await tap('Sign out')
   await screen.findByLabelText('Email')
   device.goOnline()
@@ -219,7 +223,7 @@ it('moves complete caches and pending work under a fixed quota across an interru
   vi.spyOn(storage, 'set').mockImplementation((key, value) => {
     const size = storage.keys().filter(k => k !== key).reduce((n, k) => n + k.length + storage.get(k)!.length, 0)
     if (size + key.length + value.length > limit) throw new DOMException('Full', 'QuotaExceededError')
-    if (interrupt && key === 'originalCopied') throw new Error('Stopped')
+    if (interrupt && key === 'originalCopied' && value === original) throw new Error('Stopped')
     write(key, value)
   })
   expect(() => prepareLibrary(storage, original, true, logText)).toThrow('Stopped')
@@ -262,4 +266,25 @@ it('bounds an unreachable check for an already bound listener without accepting 
     vi.useRealTimers()
     phone.dispose()
   }
+})
+
+// Legacy log duplication must not consume the last bytes required to commit the upgrade.
+it('reserves space for the original mapping and readiness before copying a nonempty playback log', () => {
+  const { storage, logText } = new FakeDevice()
+  const log = JSON.stringify({ lines: [{ at: 1731441600000, text: 'loaded trail' }] })
+  logText.write(log)
+  const prefix = `library:${encodeURIComponent(original)}:`
+  const quota = log.length + 'originalListener'.length + original.length + 'originalCopied'.length + original.length +
+    prefix.length + 'ready'.length + 'original'.length
+  const write = storage.set.bind(storage)
+  vi.spyOn(storage, 'set').mockImplementation((key, value) => {
+    const used = storage.keys().filter(k => k !== key).reduce((n, k) => n + k.length + storage.get(k)!.length, log.length)
+    if (used + key.length + value.length > quota) throw new DOMException('Full', 'QuotaExceededError')
+    write(key, value)
+  })
+  prepareLibrary(storage, original, true, logText)
+  prepareLibrary(storage, original, true, logText)
+  expect(libraryStorage(storage, original).get('ready')).toBe('original')
+  expect(logText.read()).toBe(log)
+  expect(libraryStorage(storage, invited).get('log')).toBeNull()
 })

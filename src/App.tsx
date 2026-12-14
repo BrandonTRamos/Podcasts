@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Library, Phone } from './iphoneAssembly'
 import type { StoredSession, User } from './services'
-import { SignedInApp } from './SignedInApp'
+import { SignedInApp, type View } from './SignedInApp'
 import { SignInScreen } from './SignInScreen'
 import { dismissSplash } from './splash'
 import { useTheme } from './theme'
@@ -9,12 +9,13 @@ import { useTheme } from './theme'
 type Session =
   | { status: 'loading' } | { status: 'signedOut' } | { status: 'unknown' }
   | { status: 'blocked'; retry: () => void; logout: boolean }
-  | { status: 'active' | 'expired'; library: Library }
+  | { status: 'active' | 'expired'; library: Library; resume?: View }
 
 export function App({ services }: { services: Phone }) {
   const { auth, device } = services
   const [session, setSession] = useState<Session>({ status: 'loading' })
   const [theme, chooseTheme] = useTheme(device.storage)
+  const currentView = useRef<View>(null)
   const attempt = useRef(0)
   const leaving = useRef(false)
 
@@ -61,13 +62,14 @@ export function App({ services }: { services: Phone }) {
       }
       const verified = result.status === 'signedIn'
       if (previous?.user.id === user.id && previous.verified === verified) return
+      const resume = previous?.user.id === user.id ? currentView.current ?? undefined : undefined
       setSession({ status: 'loading' })
       if (previous && previous.user.id !== user.id) {
         await services.close()
         if (!current()) return
       }
       const library = await services.open(user, verified)
-      if (current()) setSession({ status: 'active', library })
+      if (current()) setSession({ status: 'active', library, resume })
     } catch {
       if (!current()) return
       await services.lock().catch(() => {})
@@ -122,6 +124,8 @@ export function App({ services }: { services: Phone }) {
   return (
     <SignedInApp
       key={library.generation}
+      currentView={currentView}
+      resume={session.resume}
       email={library.user.email}
       books={session.status === 'expired' || !library.original ? undefined : library.books}
       data={library.data}

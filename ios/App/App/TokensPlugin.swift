@@ -17,6 +17,20 @@ public class TokensPlugin: CAPPlugin, CAPBridgedPlugin {
     /// window, so this is shared. The keychain can be slow to answer, so it isn't asked on the main queue, nor on
     /// Capacitor's, where it would hold up the player's calls.
     private static let queue = DispatchQueue(label: "com.brandontramos.tincan.tokens")
+    // Admission must follow writes on the same serial queue, never blocking the player thread.
+    static func storedItem() async throws -> String {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async {
+                continuation.resume(with: Result {
+                    guard let item = try TokenItem(keychain: .phone).read(isUnlocked: false) else {
+                        throw LibraryFiles.Conflict.ownership
+                    }
+                    return item
+                })
+            }
+        }
+    }
+
     private let item = TokenItem(keychain: .phone)
     /// The latest try failed, and that has been logged. Those after it are not, as JavaScript tries again and again.
     private var isFailing = false

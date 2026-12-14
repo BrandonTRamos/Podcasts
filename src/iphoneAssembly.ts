@@ -99,7 +99,7 @@ export function assembleIphoneServices({ bridge, device: raw, logText, backend, 
     const native = await bridge.open(owner, original, generation, online)
     signal.throwIfAborted()
     if (online) prepareLibrary(records, owner, original, logText)
-    const legacyLog = original && storage.get('legacyLog') === 'yes'
+    const legacyLog = original && storage.get('log') === null && logText.read() !== null
     const log = createIphoneLog(native.log, legacyLog ? {
       read: logText.read,
       write: value => { if (!signal.aborted) logText.write(value) },
@@ -136,7 +136,7 @@ export function assembleIphoneServices({ bridge, device: raw, logText, backend, 
       await bridge.prepare(forget)
       if (!(await auth.signOut()).ok) throw new Error('Sign-out incomplete')
       const storage = libraryStorage(records, forget)
-      const keep = (key: string) => key === 'ready' || key === 'log' || key === 'legacyLog'
+      const keep = (key: string) => key === 'ready' || key === 'log'
       forgetLibrary(storage, keep)
       if (storage.keys().some(key => !keep(key))) throw new Error('Library not cleared')
     }

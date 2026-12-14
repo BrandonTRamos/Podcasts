@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { type Ref, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useDownloads } from './downloads'
 import { DownloadsScreen } from './DownloadsScreen'
 import type { EpisodeActions } from './EpisodeRow'
@@ -60,7 +60,7 @@ function storedLastEpisode(storage: DeviceStorage): PlayableEpisode | undefined 
 const VIEW_KEY = 'view'
 
 /** Which screens the listener is on. */
-interface View {
+export interface View {
   screen: Screen
   nowPlayingOpen: boolean
   bookLoaded?: boolean
@@ -154,6 +154,8 @@ type Screen =
     }
 
 export function SignedInApp({
+  currentView,
+  resume,
   email,
   books,
   data: dataApi,
@@ -166,6 +168,8 @@ export function SignedInApp({
   theme,
   onChooseTheme,
 }: {
+  currentView: Ref<View>
+  resume?: View
   email: string
   books?: Services['books']
   data: DataApi
@@ -192,7 +196,7 @@ export function SignedInApp({
   const data = refreshed?.of === backend ? refreshed.data : backend
   // iOS closes an app left in the background whenever it likes, and loads it
   // afresh when the listener comes back: it then opens where they were.
-  const [restored] = useState(() => storedView(device.storage))
+  const [restored] = useState(() => resume ?? storedView(device.storage))
   // Once, though React may run effects twice while developing.
   const toldLog = useRef(false)
   useEffect(() => {
@@ -359,6 +363,10 @@ export function SignedInApp({
   const showingNowPlaying = nowPlayingOpen === 'book'
     ? !!playerState.book
     : nowPlayingOpen && !!(playerState.episode || playerState.book)
+  // Same-listener revalidation replaces services, not the screen. Never persist this handoff.
+  useImperativeHandle(currentView, () => ({
+    screen, nowPlayingOpen: showingNowPlaying, bookLoaded: !!playerState.book, libraryView, podcastView,
+  }))
   const view = useRef<View>({ screen, nowPlayingOpen: showingNowPlaying, libraryView, podcastView })
   useEffect(() => {
     view.current = { screen, nowPlayingOpen: showingNowPlaying, libraryView, podcastView }

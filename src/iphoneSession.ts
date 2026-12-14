@@ -256,11 +256,15 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
         const session = await auth.storedSession()
         // An expired credential cannot authorize another offline launch.
         if (session.status === 'signedOut') owner = undefined
-        if (session.status === 'signedIn' && (owner !== session.user.id || login !== session.user.email) && signedOut === 'no') {
-          owner = session.user.id
-          login = session.user.email
-          unsaved = true
-          await save()
+        if (session.status === 'signedIn' && signedOut === 'no') {
+          if (owner !== session.user.id || login !== session.user.email) {
+            owner = session.user.id
+            login = session.user.email
+            unsaved = true
+          }
+          // Native admission reads this item immediately, even when only the bearer changed.
+          if (saving !== undefined) await accept()
+          else await save()
         }
         return session
       },

@@ -9,7 +9,10 @@ export function libraryStorage(records: DeviceStorage, owner: string, current = 
   const mapped = () => records.get(claim) === owner && records.get(copied) === owner
   const physical = (key: string) => isLegacy(key) && mapped() && records.get(key) !== null ? key : prefix + key
   return {
-    get: key => current() ? records.get(physical(key)) : null,
+    get(key) {
+      const value = current() ? records.get(physical(key)) : null
+      return key === 'ready' && value === 'reserved' ? null : value
+    },
     set(key, value) { if (current()) records.set(physical(key), value) },
     remove(key) { if (current()) records.remove(physical(key)) },
     keys: () => current() ? records.keys().flatMap(k => k.startsWith(prefix) ? [k.slice(prefix.length)]
@@ -33,6 +36,10 @@ export function migrateLibrary(records: DeviceStorage, owner: string, oldLog: Te
   const library = libraryStorage(records, owner)
   if (records.get(copied) === owner) return
   write(records, claim, owner)
+  // Reserve the exact final sizes before any copy can consume the remaining quota.
+  // Neither placeholder permits an offline opening or makes legacy records visible.
+  write(records, `library:${encodeURIComponent(owner)}:ready`, 'reserved')
+  write(records, copied, ' '.repeat(owner.length))
   const move = (key: string, value: string | null) => {
     if (value === null) throw new Error('Missing record')
     const existing = library.get(key)
@@ -41,8 +48,7 @@ export function migrateLibrary(records: DeviceStorage, owner: string, oldLog: Te
       if (existing === null) write(library, key, value)
     } catch (error) {
       if (!(error instanceof DOMException && error.name === 'QuotaExceededError')) throw error
-      if (key === 'log') write(library, 'legacyLog', 'yes')
-      else if (records.get(key) !== value) throw error
+      if ((key === 'log' ? oldLog.read() : records.get(key)) !== value) throw error
       return
     }
     if (key !== 'log') {
@@ -52,7 +58,7 @@ export function migrateLibrary(records: DeviceStorage, owner: string, oldLog: Te
   }
   for (const key of records.keys().filter(isLegacy)) move(key, records.get(key))
   const log = oldLog.read()
-  if (log !== null && !library.get('legacyLog')) move('log', log)
+  if (log !== null) move('log', log)
   write(records, copied, owner)
 }
 
