@@ -86,6 +86,9 @@ export function assembleIphoneServices({ bridge, device: raw, logText, backend, 
         const transport = (error instanceof DOMException && error.name === 'TimeoutError') ||
           (error as { code?: string } | null)?.code === 'OFFLINE'
         if (!transport || !ready || (offlineUser ?? session.offlineUser)()?.id !== owner) throw error
+        // A failed online check must not enable sync. A still-valid signed-in session
+        // launched in airplane mode instead keeps its generation when connectivity returns.
+        verified = false
         online = false
       } finally {
         clearTimeout(timeout)
@@ -96,7 +99,6 @@ export function assembleIphoneServices({ bridge, device: raw, logText, backend, 
     const native = await bridge.open(owner, original, generation, online)
     signal.throwIfAborted()
     if (online) prepareLibrary(records, owner, original, logText)
-    verified = online
     const legacyLog = original && storage.get('legacyLog') === 'yes'
     const log = createIphoneLog(native.log, legacyLog ? {
       read: logText.read,
