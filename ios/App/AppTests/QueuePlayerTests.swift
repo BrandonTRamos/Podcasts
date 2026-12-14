@@ -59,7 +59,7 @@ final class QueuePlayerTests: XCTestCase {
         coordinator: DualEngineCoordinator(standardEngine: standard, makeCustomEngine: { [custom] in custom },
                                            customEngineAvailability: { _ in .supported }),
         clock: { [unowned self] in self.start.advanced(by: .seconds(self.elapsed)) },
-        bookStream: { [weak self] id in
+        bookStream: { [weak self] id, _ in
             if let stream = self?.catalogStream { return stream }
             if id == "unreachable" { throw BookStreamError.network }
             if id == "unsupported" { throw BookStreamError.unsupported }
@@ -220,7 +220,7 @@ final class QueuePlayerTests: XCTestCase {
          {"start":120,"title":7},{"start":200.5,"title":" "},{"start":3662},{"start":4000},{"start":3661}]
         """#
         let (shelf, id) = try await server.connect()
-        catalogStream = try await shelf.stream(id: id)
+        catalogStream = try await shelf.stream(id: id, owner: "first")
         _ = try await openBook(id)
         let loaded = try XCTUnwrap(player.state["loaded"] as? [String: Any])
         let chapters = try XCTUnwrap(loaded["chapters"] as? [[String: Any]])
@@ -235,7 +235,7 @@ final class QueuePlayerTests: XCTestCase {
         let server = RecordingServer()
         server.chapters = #"[{"start":-1},{"start":3662},{"start":"bad"}]"#
         let (shelf, id) = try await server.connect()
-        catalogStream = try await shelf.stream(id: id)
+        catalogStream = try await shelf.stream(id: id, owner: "first")
         standard.chapterAsset = AVURLAsset(url: try SyntheticAudioFixtures.resource("book.m4b"))
         _ = try await openBook(id)
         func reported() -> [[String: Any]]? {
@@ -257,7 +257,7 @@ final class QueuePlayerTests: XCTestCase {
         let server = RecordingServer()
         server.chapters = #"[{"start":0,"title":"Prologue"},{"start":3700,"title":"Departure"}]"#
         let (shelf, id) = try await server.connect()
-        catalogStream = try await shelf.stream(id: id)
+        catalogStream = try await shelf.stream(id: id, owner: "first")
         standard.chapterAsset = AVURLAsset(url: try SyntheticAudioFixtures.resource("book.m4b"))
         let generation = try await openBook(id)
         standard.callbacks.onDurationChanged?(generation, 4000)
@@ -481,7 +481,7 @@ extension QueuePlayerTests {
             call.client?.urlProtocol(call, didFailWithError: URLError(.networkConnectionLost))
         }
         let (shelf, id) = try await server.connect()
-        catalogStream = try await shelf.stream(id: id)
+        catalogStream = try await shelf.stream(id: id, owner: "first")
         player.setQueue([.init(item: episode("next"), position: 7)], known: [])
         let generation = try await openBook(id)
         let remote = player.lockScreen

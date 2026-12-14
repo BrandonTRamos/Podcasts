@@ -138,7 +138,7 @@ function Library({ services, session, setSession }: {
 
   return (
     <SignedInApp
-      books={session.status === 'expired' || session.status === 'clearingBooks' ? undefined : books}
+      books={!services.accountOwner() || session.status === 'expired' || session.status === 'clearingBooks' ? undefined : books}
       data={data}
       player={player}
       device={device}

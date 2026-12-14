@@ -89,7 +89,10 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
               let book = try? JSONDecoder().decode(CatalogBook.self, from: data) else {
             return call.reject("Missing book, owner or speed", "INVALID")
         }
-        perform("loadBook", call) { $0.loadBook(book, owner: owner, speed: Float(speed)) }
+        perform("loadBook", call) { player in
+            guard StoredChanges.shared.episodeOwner == owner else { return }
+            player.loadBook(book, owner: owner, speed: Float(speed))
+        }
     }
 
     @objc func load(_ call: CAPPluginCall) {

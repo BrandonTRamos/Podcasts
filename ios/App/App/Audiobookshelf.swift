@@ -23,6 +23,7 @@ private struct Login: Decodable {
 }
 
 private struct Connection: Codable {
+    let owner: String
     var cache = UUID()
     let address: BookOrigin
     let listener: String?
@@ -32,9 +33,10 @@ private struct Connection: Codable {
 
 /// One owner of all book requests and persistent state, including across page replacement.
 actor Audiobookshelf {
-    private let folder: URL
-    private let read: () throws -> String?
-    private let write: (String) throws -> Void
+    private var owner: String?
+    private let folder: (String) -> URL
+    private let read: (String) throws -> String?
+    private let write: (String, String) throws -> Void
     private let transport: () -> BookTransport
     private let audioSession: BookRangeSession.SessionFactory
     private var audio: BookRangeSession?
@@ -52,7 +54,7 @@ actor Audiobookshelf {
     }
 
     private func directory(_ saved: Connection) -> URL {
-        folder.appendingPathComponent(saved.cache.uuidString, isDirectory: true)
+        folder(saved.owner).appendingPathComponent(saved.cache.uuidString, isDirectory: true)
     }
 
     private func persist(_ value: BookCatalog, for saved: Connection) throws {
@@ -63,13 +65,15 @@ actor Audiobookshelf {
         } catch { throw BookProblem.storage }
     }
 
-    init(folder: URL, read: @escaping () throws -> String?, write: @escaping (String) throws -> Void,
+    init(owner: String? = nil, folder: @escaping (String) -> URL,
+         read: @escaping (String) throws -> String?, write: @escaping (String, String) throws -> Void,
          onExpiry: @escaping () -> Void = {}, onReplacement: @escaping () -> Void = {},
          transport: @escaping () -> BookTransport = BookTransport.ephemeral,
          audioSession: @escaping BookRangeSession.SessionFactory = BookRangeSession.makeSession) {
         self.onExpiry = onExpiry
         self.onReplacement = onReplacement
         self.audioSession = audioSession
+        self.owner = owner
         self.folder = folder
         self.read = read
         self.write = write
@@ -77,11 +81,21 @@ actor Audiobookshelf {
         http = transport()
     }
 
+    func bindAccount(_ next: String?) {
+        guard next != owner else { return }
+        invalidateRequests()
+        connection = nil
+        catalog = BookCatalog()
+        owner = next
+    }
+
     func current() -> BookShelf {
+        guard let owner else { return BookShelf() }
         if connection == nil {
             do {
-                if let text = try read(), !text.isEmpty {
+                if let text = try read(owner), !text.isEmpty {
                     let saved = try JSONDecoder().decode(Connection.self, from: Data(text.utf8))
+                    guard saved.owner == owner else { return BookShelf() }
                     connection = saved
                     let file = directory(saved).appendingPathComponent("catalog.json")
                     if let data = try? Data(contentsOf: file), let cached = try? JSONDecoder().decode(BookCatalog.self, from: data) {
@@ -98,7 +112,8 @@ actor Audiobookshelf {
 
     private func save(_ value: Connection) throws {
         do {
-            try write(String(decoding: JSONEncoder().encode(value), as: UTF8.self))
+            guard let owner, owner == value.owner else { throw BookProblem.storage }
+            try write(owner, String(decoding: JSONEncoder().encode(value), as: UTF8.self))
             connection = value
         } catch { throw BookProblem.storage }
     }
@@ -117,15 +132,24 @@ actor Audiobookshelf {
     }
 
     func disconnect() throws {
-        invalidateRequests()
-        try write("")
-        connection = nil
-        catalog = BookCatalog()
-        if FileManager.default.fileExists(atPath: folder.path) { try FileManager.default.removeItem(at: folder) }
+        if let owner { try clearAccount(owner) }
+    }
+
+    /// The cleanup marker can outlive this process and the active account.
+    func clearAccount(_ previous: String) throws {
+        if previous == owner {
+            invalidateRequests()
+            connection = nil
+            catalog = BookCatalog()
+        }
+        try write(previous, "")
+        let cache = folder(previous)
+        if FileManager.default.fileExists(atPath: cache.path) { try FileManager.default.removeItem(at: cache) }
     }
 
     func connect(address: String, username: String, password: String,
                  choose: ([BookLibrary]) async -> BookLibrary?) async -> BookShelf {
+        guard let owner else { return BookShelf() }
         invalidateRequests()
         let attempt = generation
         struct Libraries: Decodable { let libraries: [BookLibrary] }
@@ -137,7 +161,7 @@ actor Audiobookshelf {
             request.setValue("true", forHTTPHeaderField: "x-return-tokens")
             request.httpBody = try JSONEncoder().encode(["username": username, "password": password])
             let (status, data) = try await http.send(request)
-            guard attempt == generation, !Task.isCancelled else { return shelf }
+            guard attempt == generation, !Task.isCancelled else { return BookShelf() }
             if status == 401 || status == 403 { throw BookProblem.denied }
             guard status == 200 else { throw BookProblem.unreachable }
             let user = try JSONDecoder().decode(Login.self, from: data).user
@@ -145,13 +169,15 @@ actor Audiobookshelf {
             var list = try origin.request("/api/libraries")
             list.setValue("Bearer " + user.accessToken, forHTTPHeaderField: "Authorization")
             let (code, bytes) = try await http.send(list)
-            guard attempt == generation, !Task.isCancelled else { return shelf }
+            guard attempt == generation, !Task.isCancelled else { return BookShelf() }
             guard code == 200 else { throw BookProblem.unreachable }
             let choices = try JSONDecoder().decode(Libraries.self, from: bytes).libraries.filter { $0.mediaType == "book" }
             guard !choices.isEmpty else { throw BookProblem.noLibraries }
-            guard let library = await choose(choices), choices.contains(library), attempt == generation, !Task.isCancelled else { return shelf }
+            let selection = await choose(choices)
+            guard attempt == generation, !Task.isCancelled else { return BookShelf() }
+            guard let library = selection, choices.contains(library) else { return shelf }
             let previous = connection
-            var next = Connection(address: origin, listener: user.id, library: library, refreshToken: user.refreshToken)
+            var next = Connection(owner: owner, address: origin, listener: user.id, library: library, refreshToken: user.refreshToken)
             // A username can be reassigned. Only the authenticated server ID
             // and selected library can authorize reusing a private cache.
             if let previous, let id = user.id, !id.isEmpty, id == previous.listener,
@@ -170,7 +196,7 @@ actor Audiobookshelf {
             }
             return await refresh()
         } catch {
-            guard attempt == generation, !Task.isCancelled else { return shelf }
+            guard attempt == generation, !Task.isCancelled else { return BookShelf() }
             catalog.problem = error as? BookProblem ?? .unreachable
             return shelf
         }
@@ -249,19 +275,21 @@ actor Audiobookshelf {
             let catalog = try await BookCatalog.load(origin: connection.address, library: connection.library.id) { request in
                 try await self.authorized(request, epoch: epoch)
             }
-            guard epoch == generation, !needsReconnect else { return shelf }
+            guard epoch == generation else { return BookShelf() }
+            guard !needsReconnect else { return shelf }
             try persist(catalog, for: connection)
             self.catalog = catalog
         } catch {
-            guard epoch == generation, !needsReconnect else { return shelf }
+            guard epoch == generation else { return BookShelf() }
+            guard !needsReconnect else { return shelf }
             catalog.problem = error as? BookProblem ?? .unreachable
             try? persist(catalog, for: connection)
         }
         return shelf
     }
 
-    func stream(id: String) throws -> BookStream {
-        guard let connection else { throw BookStreamError.reconnect }
+    func stream(id: String, owner: String) throws -> BookStream {
+        guard let connection, connection.owner == owner else { throw BookStreamError.reconnect }
         guard let item = catalog.items[id], let book = catalog.books.first(where: { $0.id == id }),
               book.supported, let track = catalog.tracks?[id] else { throw BookStreamError.unsupported }
         let request = try connection.address.request("/api/items/\(item)/file/\(track.file)")

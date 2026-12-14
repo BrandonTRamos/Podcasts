@@ -36,7 +36,8 @@ extension AudiobookshelfTests {
 
 private final class Fixture {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    var secret: String?
+    var secrets: [String: String] = [:]
+    var secret: String? { secrets["first"] }
     var cancelled = false
     var host = "books.example"
     var handler: (URLRequest) async throws -> (Int, String) = { request in
@@ -47,7 +48,8 @@ private final class Fixture {
     deinit { try? FileManager.default.removeItem(at: folder) }
 
     func launch(onExpiry: @escaping () -> Void = {}) -> Audiobookshelf {
-        Audiobookshelf(folder: folder, read: { self.secret }, write: { self.secret = $0 }, onExpiry: onExpiry, transport: {
+        Audiobookshelf(owner: "first", folder: { self.folder.appendingPathComponent($0) },
+                       read: { self.secrets[$0] }, write: { self.secrets[$0] = $1 }, onExpiry: onExpiry, transport: {
             BookTransport(send: { request in
                 XCTAssertEqual(request.url?.host, self.host)
                 XCTAssertEqual(request.url?.scheme, "https")
@@ -243,7 +245,7 @@ extension AudiobookshelfTests {
         XCTAssertTrue(fixture.secret?.isEmpty != false)
         let reopened = await fixture.launch().current()
         XCTAssertNil(reopened.library)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.folder.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.folder.appendingPathComponent("first").path))
     }
 }
 
@@ -393,5 +395,51 @@ extension AudiobookshelfTests {
         let current = await shelf.current()
         XCTAssertNil(current.library)
         XCTAssertNil(fixture.secret)
+    }
+}
+
+extension AudiobookshelfTests {
+    func testTinCanHandoverHidesCoversAndCancelsOutstandingRenewal() async throws {
+        let fixture = Fixture()
+        fixture.handler = { request in
+            if request.url?.path.hasSuffix("/cover") == true { return (200, "first cover") }
+            return try Fixture.catalog(request)
+        }
+        let first = fixture.launch()
+        let connected = await fixture.login(first)
+        let id = try XCTUnwrap(connected.books.first?.id)
+        let image = await first.cover(id: id)
+        XCTAssertNotNil(image)
+
+        let app = fixture.launch()
+        let started = expectation(description: "First account renewing")
+        let (waiting, release) = AsyncStream<Void>.makeStream()
+        fixture.handler = { request in
+            if request.url?.path == "/auth/refresh" {
+                started.fulfill()
+                for await _ in waiting { break }
+                return (200, Fixture.tokens)
+            }
+            return try Fixture.catalog(request, title: "Second")
+        }
+        let pending = Task { await app.refresh() }
+        await fulfillment(of: [started], timeout: 2)
+        await app.bindAccount(nil)
+        let hidden = await app.current()
+        XCTAssertNil(hidden.library)
+        await app.bindAccount("second")
+        let other = await app.refresh()
+        XCTAssertNil(other.library)
+        let cover = await app.cover(id: id)
+        XCTAssertNil(cover)
+        let newShelf = await fixture.login(app)
+        XCTAssertEqual(newShelf.books.first?.title, "Second")
+        release.finish()
+        let late = await pending.value
+        XCTAssertTrue(late.books.isEmpty)
+        let current = await app.current()
+        XCTAssertEqual(current.books.first?.title, "Second")
+        let original = await fixture.launch().current()
+        XCTAssertEqual(original.books.first?.title, "North")
     }
 }

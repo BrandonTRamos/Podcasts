@@ -55,8 +55,10 @@ export function assembleIphoneServices({
         const records = accountStorage(anyDevice.storage, previous)
         for (const key of records.keys()) records.remove(key)
         await playbackLog.clear()
+        await bridge.books.bindAccount({ clearing: previous })
         await session.cleaned()
       }
+      await bridge.books.bindAccount({ owner })
       await downloads.bindAccount(owner)
       await player.bindAccount(owner)
       return !!owner

@@ -64,11 +64,17 @@ A failed copy left web storage as it was. The app went on from memory, and tried
 
 ## Audiobookshelf access
 
-The listener’s refresh credential lives in a separate Keychain service. Swift caches the catalog and covers under a random directory ID in that item. A successful reconnect reuses it only if the normalized HTTPS origin, authenticated listener ID and chosen library ID all match. Missing identity gets a fresh cache. A refresh denied during playback or a cover request marks the shelf expired, including across relaunch, and offers Reconnect.
+The listener’s refresh credential lives in a separate Keychain service. Each TinCan subject has its own Keychain account and cache root. Swift keeps the catalog and covers under a random directory ID in that root. A successful reconnect reuses it only if the normalized HTTPS origin, authenticated listener ID and chosen library ID all match. Missing identity gets a fresh cache. A refresh denied during playback or a cover request marks the shelf expired, including across relaunch, and offers Reconnect.
 
+- `prepareAccount` binds the shared shelf actor before opening the library. A missing subject makes the shelf unavailable. A change of subject cancels sign-in, renewal, catalog and audio requests. Cleanup clears the previous subject’s credential and cache before acknowledging the handover marker, even after a restart.
 - Disconnecting Audiobookshelf stops the book, cancels reads and clears that item and its cache. Podcast playback and saved book places survive.
 - Explicit TinCan sign-out disconnects the shelf before ending the TinCan session. A definitive session loss on startup or after reconnect also clears book access before the sign-in form becomes available. A failed cleanup offers Retry. Unconfirmed sessions, including an unreadable Keychain, leave stored access alone.
 - Session expiry preserves unsent listening changes for reauthentication. Only the matching TinCan owner receives their book changes. Explicit TinCan sign-out retains its existing policy of forgetting listening changes.
+
+### Upgrade and book places
+
+- The old Audiobookshelf Keychain account `tokens` and the old `Audiobookshelf` cache folder stay unassigned. For verified adoption in 08, see `BooksPlugin.swift` for the new account and directory and `Connection.owner` in `Audiobookshelf.swift` for the TinCan subject. The Audiobookshelf server’s own listener ID cannot establish that subject.
+- The recording ID remains the native SHA-256 hash. Use `bookStateId(subject, recordingId)` in `amplify/functions/save-book-state/saveBookState.ts` for a new cloud row with `listenerId` and `bookId`. Preserve device time and any newer owned place. The app uses the same signed subject for book journal replay and every page of a read. User-pool clients can only read their own model rows. The authenticated `saveBookState` mutation handles writes.
 
 ## Keeping tokens private
 - **Only `iphoneSession.ts` may use `bridge.tokens`.** `assembleIphoneServices` (`src/iphoneAssembly.ts`) takes it out of the bridge before passing the rest on. That is kept by the types, not at run time: any script in the page could call the plugin. The page runs only the app's own code.

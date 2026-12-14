@@ -195,7 +195,7 @@ final class QueuePlayer {
 
     private let coordinator: DualEngineCoordinator
     private let clock: () -> ContinuousClock.Instant
-    private let bookStream: (String) async throws -> BookStream
+    private let bookStream: (String, String) async throws -> BookStream
     private var resolving: Task<Void, Never>?
     private let log: PlaybackLog
     private let changes: StoredChanges
@@ -264,13 +264,13 @@ final class QueuePlayer {
             }
         )
         self.init(log: log, changes: changes, downloads: downloads, coordinator: coordinator,
-                  bookStream: { try await BooksPlugin.books.stream(id: $0) })
+                  bookStream: { try await BooksPlugin.books.stream(id: $0, owner: $1) })
     }
     #endif
 
     init(log: PlaybackLog, changes: StoredChanges, downloads: Downloader, coordinator: DualEngineCoordinator,
          clock: @escaping () -> ContinuousClock.Instant = { .now },
-         bookStream: @escaping (String) async throws -> BookStream) {
+         bookStream: @escaping (String, String) async throws -> BookStream) {
         self.coordinator = coordinator
         self.clock = clock
         self.bookStream = bookStream
@@ -824,10 +824,11 @@ final class QueuePlayer {
         removeFile()
         guard loaded != nil else { return }
         loaded?.hasBeenReady = false
-        if let id = bookId {
+        if let book = activeBook {
+            let id = book.metadata.id, owner = book.owner
             resolving = Task { [weak self, bookStream] in
                 do {
-                    let stream = try await bookStream(id)
+                    let stream = try await bookStream(id, owner)
                     guard !Task.isCancelled, let self else { return }
                     self.resolving = nil
                     self.install(PlaybackEngineSource(book: stream), resetFallback: resetFallback)

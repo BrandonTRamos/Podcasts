@@ -6,6 +6,7 @@ import { organizeLibraryFunction } from '../functions/organize-library/resource'
 import { previewPodcastFunction } from '../functions/preview-podcast/resource'
 import { publishedChaptersFunction } from '../functions/published-chapters/resource'
 import { refreshFeedsFunction } from '../functions/refresh-feeds/resource'
+import { saveBookStateFunction } from '../functions/save-book-state/resource'
 import { searchEpisodesFunction } from '../functions/search-episodes/resource'
 import { searchPodcastsFunction } from '../functions/search-podcasts/resource'
 import { subscribeFunction } from '../functions/subscribe/resource'
@@ -135,13 +136,27 @@ const schema = a
       changedAt: a.datetime(),
     }),
 
-    // One per opaque recording ID. The catalog and playback addresses stay on the phone.
+    // Keep legacy hashes in place. Only verified migration may assign their listener and recording.
     BookState: a.model({
       id: a.id().required(),
+      listenerId: a.string(),
+      bookId: a.id(),
       position: a.float().required(),
       finished: a.boolean().required(),
       changedAt: a.datetime(),
-    }),
+    }).authorization((allow) => [allow.ownerDefinedIn('listenerId').identityClaim('sub').to(['read'])]),
+
+    saveBookState: a
+      .mutation()
+      .arguments({
+        bookId: a.id().required(),
+        position: a.float().required(),
+        finished: a.boolean().required(),
+        changedAt: a.datetime().required(),
+      })
+      .returns(a.ref('BookState').required())
+      .authorization((allow) => [allow.authenticated()])
+      .handler(a.handler.function(saveBookStateFunction)),
 
     SubscribeStatus: a.enum([
       'pending',
@@ -379,6 +394,7 @@ const schema = a
   })
   .authorization((allow) => [
     allow.authenticated(),
+    allow.resource(saveBookStateFunction),
     allow.resource(organizeLibraryFunction),
     allow.resource(subscribeFunction),
     allow.resource(unsubscribeFunction),

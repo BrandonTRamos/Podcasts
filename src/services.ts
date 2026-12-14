@@ -260,8 +260,8 @@ export interface Observer<T> {
 
 export interface DataApi {
   /** The accepted place, or the newer place already saved for this book. */
-  saveBookState(change: BookState, stillSignedIn?: () => boolean): Promise<BookState>
-  listBookStates(): Promise<BookState[]>
+  saveBookState(change: BookState, stillSignedIn?: (subject: string) => boolean): Promise<BookState>
+  listBookStates(stillSignedIn?: (subject: string) => boolean): Promise<BookState[]>
 
   /** The library, kept current as podcasts are added. Returns a function that stops observing. */
   observePodcasts(observer: Observer<Podcast[]>): () => void
