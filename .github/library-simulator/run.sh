@@ -10,14 +10,19 @@ seconds, *command = sys.argv[1:]
 try:
     result = subprocess.run(command, timeout=int(seconds))
 except subprocess.TimeoutExpired:
-    sys.exit(f'Timeout running {command[0]} after {seconds} seconds')
+    operation = ' '.join(command[:3]) if command[0] == 'xcrun' else command[0]
+    sys.exit(f'Timeout running {operation} after {seconds} seconds')
 sys.exit(result.returncode)
 PYTHON
 }
 simctl() {
   echo "Simulator: $1" >&2
   local seconds=90
-  if [[ $1 == bootstatus ]]; then seconds=300; fi
+  # On a fresh runtime, installation and first launch can still be cold after data migration.
+  case "$1" in
+    bootstatus) seconds=300 ;;
+    install|get_app_container|launch) if [[ $round == 1 ]]; then seconds=300; fi ;;
+  esac
   bounded "$seconds" xcrun simctl "$@"
 }
 trap 'rm -rf "$work"; if [[ -n ${device:-} ]]; then simctl delete "$device"; fi' EXIT
@@ -31,13 +36,18 @@ python3 "$here/fixture.py" isolate "$app"
 echo "Building the unsigned simulator bundle"
 bounded 600 xcodebuild build -quiet -project "$work/App/App.xcodeproj" -scheme App -configuration Release \
   -destination 'generic/platform=iOS Simulator' -derivedDataPath "$work/build" CODE_SIGNING_ALLOWED=NO
-bundle="$work/build/Build/Products/Release-iphonesimulator/App.app"
+# Release intermediates before booting the simulator on the same runner volume.
+bundle="$work/App.app"
+mv "$work/build/Build/Products/Release-iphonesimulator/App.app" "$bundle"
+rm -rf "$work/build" "$work/App"
+df -h "$work"
 id=$(plutil -extract CFBundleIdentifier raw "$bundle/Info.plist")
 simctl list -j > "$work/runtime.json"
 read -r runtime model < <(python3 "$here/fixture.py" runtime "$work/runtime.json")
 echo "Simulator: $runtime $model"
 device=$(simctl create "Library-$GITHUB_RUN_ID" "$model" "$runtime")
-simctl bootstatus "$device" -b
+simctl bootstatus "$device" -b > "$work/boot.log" || { tail -20 "$work/boot.log"; exit 1; }
+echo 'Simulator boot completed'
 for round in {1..10}; do
   echo "Library journey $round"
   simctl install "$device" "$bundle"
