@@ -1,8 +1,22 @@
 # TinCan
 
-A podcast player for one person, the owner, whose subscriptions, queue and place in each episode follow them between their devices.
+A podcast player where each listener has a private library. Their subscriptions, queue and place in each episode follow them between their devices.
 
 ## Language
+
+### Accounts and libraries
+
+**TinCan account**:
+A personal login that the administrator creates for one invited **Listener**. A TestFlight invitation lets the recipient install the **iPhone app** but grants no access to a **Library**.
+_Avoid_: TestFlight account
+
+**Listener**:
+A person who uses TinCan with their own **TinCan account**.
+_Avoid_: Owner
+
+**Library**:
+The private collection of subscriptions, saved episodes, categories, favorites, queue and **Listening state** belonging to one **Listener**. Two listeners can follow the same show and keep different episodes from it.
+_Avoid_: Shared library
 
 ### Clients
 
@@ -11,7 +25,7 @@ TinCan running in a desktop browser. Retired: its address now shows only a page 
 _Avoid_: Site, desktop app, PWA
 
 **iPhone app**:
-TinCan as an app built for iOS and installed on the owner's own iPhone, not offered to anyone else. The only client (ADR 3).
+TinCan installed on a **Listener**'s iPhone. The only client (ADR 3).
 _Avoid_: Native app, mobile app, iOS app
 
 **Installed web app**:
@@ -21,7 +35,7 @@ _Avoid_: PWA, home-screen app
 ### Listening
 
 **Listening state**:
-The listener's place in one episode: the position reached, whether it is played, and its place in the queue if it has one.
+One **Listener**'s position in an episode, whether they have played it and its place in their queue if it has one.
 _Avoid_: Progress, playback state
 
 **Listening change**:
@@ -29,7 +43,7 @@ One change the listener makes to an episode's **Listening state**, carrying the 
 _Avoid_: Update, save, sync event
 
 **Playback log**:
-A device's own record of what happened during playback, which the owner copies out of Settings to find the cause of a fault.
+A device's own record of what happened during playback, which the **Listener** copies out of Settings to find the cause of a fault.
 _Avoid_: Debug log, diagnostics
 
 **Voice Boost**:
