@@ -2,7 +2,6 @@ import XCTest
 
 final class DownloadStoreTests: XCTestCase {
     private let folder = URL.temporaryDirectory.appending(path: "downloads-\(UUID().uuidString)")
-    private let arrived = URL.temporaryDirectory.appending(path: "arrived-\(UUID().uuidString)")
     private let artwork = URL(string: "https://cdn.example.com/artwork.jpg")!
     private let cancelled = Failure(URLError(.cancelled))
     private let lostConnection = Failure(URLError(.networkConnectionLost))
@@ -19,7 +18,6 @@ final class DownloadStoreTests: XCTestCase {
     override func tearDown() {
         try? allow(0o700, at: folder)
         try? FileManager.default.removeItem(at: folder)
-        try? FileManager.default.removeItem(at: arrived)
     }
 
     /// The app is launched, with what is in the folder, and checks it.
@@ -68,6 +66,9 @@ final class DownloadStoreTests: XCTestCase {
     private func finish(
         _ task: DownloadTask, status: Int = 200, bytes: Int = 1000, total: Int64? = 1000
     ) throws -> DownloadStore.Outcome {
+        // A fresh URL per delivery keeps Foundation from reusing the previous file's cached size.
+        let arrived = URL.temporaryDirectory.appending(path: "arrived-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: arrived) }
         try Data(count: bytes).write(to: arrived)
         let address = URL(string: "https://cdn.example.com/a.mp3")
         let answer = DownloadAnswer(status: status, type: "audio/mpeg", address: address, total: total)
@@ -85,16 +86,16 @@ final class DownloadStoreTests: XCTestCase {
     // MARK: - Private libraries
 
     func testAdoptionMergesDownloadsAndRoutesUntaggedReportsOnlyToThatDirectory() throws {
-        _ = try finish(start())
+        XCTAssertEqual(try finish(start()), .stored(bytes: 1000))
         store.keepArtwork(Data(count: 10), for: "one")
         let late = try start("two")
-        _ = try finish(start("both"))
+        XCTAssertEqual(try finish(start("both")), .stored(bytes: 1000))
         let root = folder.appending(path: "private")
         let libraries = DownloadLibraries(in: root)
         try libraries.bind("original")
         let legacy = try XCTUnwrap(store)
         store = try XCTUnwrap(libraries.active)
-        _ = try finish(start("both"), bytes: 20, total: 20)
+        XCTAssertEqual(try finish(start("both"), bytes: 20, total: 20), .stored(bytes: 20))
         try libraries.adoptLegacy(legacy)
         let reopened = DownloadLibraries(in: root)
         try reopened.bind("original")
@@ -103,11 +104,13 @@ final class DownloadStoreTests: XCTestCase {
         _ = try store.check()
         XCTAssertEqual(try store.downloads().count, 3)
         XCTAssertEqual(try download("both").bytes, 20)
+        let retained = try XCTUnwrap(store.copy(of: "both"))
+        XCTAssertEqual(try Data(contentsOf: retained).count, 20)
         XCTAssertNotNil(store.copy(of: "one"))
         XCTAssertNotNil(store.artwork(at: artwork))
         let report = try XCTUnwrap(reopened.transfer(late.description))
         XCTAssertTrue(reopened.forReport(report) === store)
-        _ = try finish(report.task)
+        XCTAssertEqual(try finish(report.task), .stored(bytes: 1000))
         XCTAssertNotNil(store.copy(of: "two"))
         try reopened.clear("original")
         try reopened.bind("second")
