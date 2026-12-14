@@ -7,6 +7,7 @@
 #   profile          PROVISIONING_PROFILE (base64)
 #   archive          BUILD_NUMBER
 #   upload           API_KEY (the .p8's text), API_KEY_ID, API_ISSUER_ID
+#                    Optional on main: LISTENER_FIRST_RUN and LISTENER_GROUP_ID
 #   clean            always, last
 #
 # The repo is public, and so are its logs: everything that names the Apple
@@ -122,8 +123,21 @@ upload() {
   printf '%s\n' "$API_KEY" > "$key"
   # The options are those `xcrun altool --help` lists in Xcode 27.1.
   xcrun altool --upload-app -f "$WORK/export/App.ipa" \
-    --api-key "$API_KEY_ID" --api-issuer "$API_ISSUER_ID" --p8-file-path "$key"
+    --api-key "$API_KEY_ID" --api-issuer "$API_ISSUER_ID" --p8-file-path "$key" >/dev/null 2>&1 ||
+    fail "TestFlight upload failed. Check the upload status in App Store Connect."
   echo 'Uploaded. TestFlight offers it once Apple has processed it.'
+  # The existing all-builds group needs no API call. Do not opt older
+  # workflow runs into listener distribution when someone retries them.
+  [[ "$GITHUB_REF" == refs/heads/main && -n "${LISTENER_FIRST_RUN:-}" ]] || return 0
+  case "$GITHUB_EVENT_NAME" in push | schedule | workflow_dispatch) ;; *) return 0 ;; esac
+  [[ "$LISTENER_FIRST_RUN" =~ ^[1-9][0-9]{0,14}$ ]] || fail 'Invalid listener release threshold'
+  (( GITHUB_RUN_NUMBER >= LISTENER_FIRST_RUN )) || return 0
+  local info="$WORK/App.xcarchive/Products/Applications/App.app/Info.plist"
+  local number version
+  number=$(plutil -extract CFBundleVersion raw -o - "$info")
+  version=$(plutil -extract CFBundleShortVersionString raw -o - "$info")
+  [[ "$number" == "$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" ]] || fail 'Unexpected archive build number'
+  node scripts/iphone/distribute.ts "$BUNDLE_ID" "$version" "$number"
 }
 
 clean() {

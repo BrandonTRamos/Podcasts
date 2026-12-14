@@ -27,6 +27,25 @@
 - Uploads need Xcode 26 or later. No iOS 27 SDK rule had been announced: https://developer.apple.com/news/upcoming-requirements/
 - Automatic distribution in an internal group; builds last 90 days: https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers
 
+## Internal listener distribution (private libraries, ticket 07)
+
+**Off by default.** Leave the repository variable `IPHONE_LISTENER_FIRST_RUN` unset until ticket 09 verifies isolation and the first safe release. The administrator's existing internal group keeps automatic distribution of every upload, including experimental ticket builds. The workflow never changes that group or invites anyone.
+
+### Preparation and verification for ticket 09
+
+1. In TinCan's TestFlight tab, keep the administrator's group as it is. Prepare a separate, empty [internal group](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/) named **TinCan Listeners**. Clear **Enable automatic distribution**. Verify it has no previous builds, including shared-library builds, and no testers.
+2. Save that group's App Store Connect resource ID as the `IPHONE_LISTENER_GROUP_ID` secret in the existing `iphone-release` GitHub environment. Use the ID of the verified TinCan group from [List beta groups](https://developer.apple.com/documentation/appstoreconnectapi/get-v1-betagroups). Keep IDs, responses and keys private. This alone enables nothing.
+3. After isolation is verified on a safe `main` build, set `IPHONE_LISTENER_FIRST_RUN` to its positive **workflow run number** (for build `52.2`, use `52`). This is a lower bound, including on retries. Only new uploads are assigned. Run a fresh release from the verified `main` revision and check the exact version and build in both groups. Verify ticket builds remain administrator-only. Never lower the bound to include an older release. Unset the variable before a rollback or to pause future assignments. This does not revoke existing builds.
+4. Before any invitation, check [app access](https://developer.apple.com/help/app-store-connect/manage-your-team/edit-access-to-apps/). Use **Marketing**, TinCan only, without **Access to Reports** or **Certificates, Identifiers & Profiles**. Marketing can manage internal testing, so use it only for trusted listeners. Keep them out of the all-builds group. A TinCan login is separate. No external group, beta review or review credentials are involved.
+
+### What the release checks
+
+After a successful upload on a push, schedule or manual run of `main`, the signing job uses the existing Developer team key and a [short-lived token](https://developer.apple.com/documentation/appstoreconnectapi/generating-tokens-for-api-requests). It checks the archive's build number against the run and attempt, then [looks up the build](https://developer.apple.com/documentation/appstoreconnectapi/get-v1-builds) by TinCan app, iOS, archive version and build number. It waits through missing and processing results (40 waits of 30 seconds). Only one unexpired, `VALID` build qualifies.
+
+The job checks the pinned group's app, ID, name, internal status and all-builds setting before [adding that build](https://developer.apple.com/documentation/appstoreconnectapi/post-v1-betagroups-_id_-relationships-builds). If the response is lost, it checks that exact relationship. If it cannot confirm success, the job fails. Check App Store Connect privately before retrying. A workflow rerun uploads a new attempt and checks that attempt alone. Public logs omit raw upload and API output.
+
+These checks use Apple's [OpenAPI specification](https://developer.apple.com/sample-code/app-store-connect/app-store-connect-openapi-specification.zip) (4.6.1) and simulated releases. Ticket 09 must verify the key's access, actual settings and build selection before onboarding.
+
 ## GitHub
 - A job that names an environment that doesn't exist creates it, unprotected: https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments
 - Branch limits are matched against `GITHUB_REF`. On a pull request that is `refs/pull/N/merge`, so it never matches: https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments

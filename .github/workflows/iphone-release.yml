@@ -51,7 +51,7 @@ jobs:
     environment: iphone-release
     permissions:
       contents: read
-    # No npm and no bundler from here on: this job only compiles and signs.
+    # No npm installs or bundler here. Listener distribution uses Node built-ins.
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -60,6 +60,11 @@ jobs:
         with:
           name: iphone-web
           path: ios/App/App
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        if: github.ref == 'refs/heads/main' && vars.IPHONE_LISTENER_FIRST_RUN != ''
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
       - name: Certificate
         run: scripts/iphone/release.sh certificate
         env:
@@ -77,6 +82,9 @@ jobs:
       - name: Upload to TestFlight
         run: scripts/iphone/release.sh upload
         env:
+          # Unset until the isolated main release is ready (docs/iphone/builds-and-signing.md).
+          LISTENER_FIRST_RUN: ${{ vars.IPHONE_LISTENER_FIRST_RUN }}
+          LISTENER_GROUP_ID: ${{ secrets.IPHONE_LISTENER_GROUP_ID }}
           API_KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
           API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
