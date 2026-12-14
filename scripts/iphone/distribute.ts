@@ -81,7 +81,8 @@ async function distribute() {
     })
   } catch {
     // An interrupted POST or a duplicate relationship can still mean success.
-    const assigned = await one('betaGroups', { app: app.id, id: group.id, builds: build.id })
+    // Apple rejects app with builds. Both IDs were verified against this app above.
+    const assigned = await one('betaGroups', { id: group.id, builds: build.id })
     if (assigned?.id !== group.id) throw new Error('Assignment unconfirmed')
   }
   console.log('Added the uploaded build to the internal listener group.')
