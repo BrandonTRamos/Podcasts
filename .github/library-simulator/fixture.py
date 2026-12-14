@@ -34,6 +34,24 @@ if mode == 'isolate':
     end = text.index('\n}', start)
     fixture = Path(__file__).with_name('storage.swift').read_text()
     source.write_text(text[:start] + fixture + text[end:])
+    # Substitute the authenticated HTTP exchange only. Keep native subject decoding and admission intact.
+    source = root / 'LibraryPlugin.swift'
+    text = source.read_text()
+    start = text.index('        guard let file = Bundle.main.url')
+    end = text.index('        let parts = token.split', start)
+    answers = []
+    for name in ['cedar', 'birch']:
+        payload = json.dumps(dict(sub=name, token_use='access'), separators=(',', ':'))
+        token = 'fixture.' + base64.b64encode(payload.encode()).decode() + '.local'
+        answers.append(f'        case "{token}": original = {str(name == "cedar").lower()}')
+    exchange = ['        let original: Bool', '        switch token {', *answers,
+                '        default: throw LibraryFiles.Conflict.ownership', '        }', '']
+    text = text[:start] + '\n'.join(exchange) + text[end:]
+    text = text.replace('(response as? HTTPURLResponse)?.statusCode == 200, result.errors == nil, ', '')
+    text = text.replace('return result.data.legacyOwner', 'return original')
+    if 'session.data(' in text:
+        sys.exit('Unexpected native entitlement request')
+    source.write_text(text)
     for swift in root.rglob('*.swift'):
         if any(call in swift.read_text() for call in ('SecItemCopyMatching(', 'SecItemAdd(', 'SecItemUpdate(', 'SecItemDelete(')):
             sys.exit('Unexpected Keychain call')

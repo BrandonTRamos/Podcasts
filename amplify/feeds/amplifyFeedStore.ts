@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { abandoned } from '../data/subscribeDeadline'
 import { subject } from '../data/identity'
 import { write } from '../data/internal'
 import { requestKey } from '../data/requestKey'
@@ -51,7 +52,7 @@ export function amplifyFeedStore(listener: string, attempt?: string): FeedStore 
     async createSubscribeRequest(feedUrl) {
       const id = requestKey(owner, feedUrl)
       const previous = await owned('SubscribeRequest', owner, id)
-      if (previous?.status === 'pending') return toSubscribeRequest(previous)
+      if (previous?.status === 'pending' && !abandoned(previous)) return toSubscribeRequest(previous)
       if (previous) {
         // A new INSERT, never a reset of the old status, starts each job.
         try {
@@ -75,7 +76,8 @@ export function amplifyFeedStore(listener: string, attempt?: string): FeedStore 
     },
     async getSubscribeRequest(id) {
       const data = await owned('SubscribeRequest', owner, id)
-      return data && data.attempt === attempt ? toSubscribeRequest(data) : null
+      if (!data || data.attempt !== attempt || data.expiresAt <= Date.now() / 1000) return null
+      return data.status === 'pending' && abandoned(data) ? null : toSubscribeRequest(data)
     },
     async settleSubscribeRequest(id, { status, podcastId }) {
       await write(owner, 'update', 'SubscribeRequest', { id, status, podcastId }, attempt)

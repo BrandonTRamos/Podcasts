@@ -64,6 +64,8 @@ jobs:
           # xcodebuild also passes when it finds no tests to run.
           grep -Eq 'Executed [1-9][0-9]* tests?, with 0 failures' "$RUNNER_TEMP/tests.log"
 
+      - name: Reject adoption, logout and routing faults in a disposable project
+        run: bash .github/library-simulator/faults.sh
       - name: Repeat private-library file tests
         run: |
           set -o pipefail

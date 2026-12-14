@@ -8,6 +8,7 @@ struct LibraryFiles {
     private struct State: Codable {
         var original: String?
         var pending: String?
+        var admission: String?
     }
 
     private var manifest: URL { root.appending(path: "libraries.json") }
@@ -38,9 +39,31 @@ struct LibraryFiles {
 
     func pending() throws -> String? { try read().pending }
 
+    // Only native code can write this protected binding. A token change requires fresh server proof.
+    func admit(_ owner: String, original: Bool, token: String, authenticated: Bool) throws {
+        var state = try read()
+        guard !owner.isEmpty, !token.isEmpty, state.pending == nil else { throw Conflict.ownership }
+        let digest = Self.key("\(owner.utf8.count):\(owner):\(original):\(token)")
+        if authenticated {
+            state.admission = digest
+            try write(state)
+        } else {
+            guard state.admission == digest else { throw Conflict.ownership }
+        }
+    }
+
+    func revoke() throws {
+        var state = try read()
+        if state.admission != nil {
+            state.admission = nil
+            try write(state)
+        }
+    }
+
     func prepare(_ owner: String) throws {
         var state = try read()
         guard !owner.isEmpty, state.pending == nil || state.pending == owner else { throw Conflict.ownership }
+        state.admission = nil
         state.pending = owner
         try write(state)
     }

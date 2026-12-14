@@ -152,3 +152,25 @@ it('never fetches or recreates episodes on a stream replay after unsubscribe', a
   expect(http.requested).toEqual([feedUrl])
   expect(flow.data.episodesOf(subscription)).toEqual([])
 })
+
+// A dead ingest must not keep a listener waiting for DynamoDB's asynchronous TTL sweep.
+it('allows replacement only of the same abandoned subscribe attempt and fences its late results', async () => {
+  const slot = requestKey(owner, feedUrl)
+  const attempt = randomUUID()
+  const now = Date.now()
+  const expiresAt = Math.floor(now / 1000) + 86400
+  existing = { id: slot, owner, status: 'pending', feedUrl, attempt, expiresAt, createdAt: new Date(now).toISOString() }
+  const remove = () => commit({ owner, field: 'deleteSubscribeRequest', input: { id: slot }, attempt })
+  await expect(remove()).rejects.toThrow()
+  existing.createdAt = new Date(now - 11 * 60_000).toISOString()
+  await remove()
+  expect(transaction[0].TransactItems?.[0].Delete?.Key).toEqual({ id: slot })
+  existing.attempt = randomUUID()
+  await expect(remove()).rejects.toThrow()
+  existing.createdAt = new Date(now).toISOString()
+  existing.expiresAt = expiresAt - 86401
+  existing.attempt = attempt
+  await remove()
+  await expect(commit({ owner, field: 'updateSubscribeRequest', input: { id: slot, status: 'failed' }, attempt })).rejects.toThrow()
+  expect(transaction).toHaveLength(2)
+})

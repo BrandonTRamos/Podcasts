@@ -20,6 +20,7 @@ export interface NativeLibrary {
 }
 
 export interface NativeBridge {
+  verify?(owner: string, generation: string): Promise<boolean>
   pending(): Promise<string | undefined>
   prepare(owner: string): Promise<void>
   close(forget?: string): Promise<void>

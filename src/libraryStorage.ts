@@ -4,11 +4,16 @@ import type { DeviceStorage } from './services'
 export function libraryStorage(records: DeviceStorage, owner: string, current = () => true): DeviceStorage {
   if (!owner.trim()) throw new Error('Missing listener')
   const prefix = `library:${encodeURIComponent(owner)}:`
+  // Large records which cannot coexist with a second copy stay in their original slot.
+  // Only the verified, committed mapping makes that slot visible, including to logout.
+  const mapped = () => records.get(claim) === owner && records.get(copied) === owner
+  const physical = (key: string) => isLegacy(key) && mapped() && records.get(key) !== null ? key : prefix + key
   return {
-    get: key => current() ? records.get(prefix + key) : null,
-    set(key, value) { if (current()) records.set(prefix + key, value) },
-    remove(key) { if (current()) records.remove(prefix + key) },
-    keys: () => current() ? records.keys().filter(k => k.startsWith(prefix)).map(k => k.slice(prefix.length)) : [],
+    get: key => current() ? records.get(physical(key)) : null,
+    set(key, value) { if (current()) records.set(physical(key), value) },
+    remove(key) { if (current()) records.remove(physical(key)) },
+    keys: () => current() ? records.keys().flatMap(k => k.startsWith(prefix) ? [k.slice(prefix.length)]
+      : isLegacy(k) && mapped() ? [k] : []) : [],
   }
 }
 
@@ -26,22 +31,29 @@ export function migrateLibrary(records: DeviceStorage, owner: string, oldLog: Te
   const previous = records.get(claim)
   if (previous !== null && previous !== owner) throw new Error('Conflicting library')
   const library = libraryStorage(records, owner)
-  const keys = records.keys().filter(isLegacy)
-  if (records.get(copied) !== owner) {
-    write(records, claim, owner)
-    const copy = (key: string, value: string | null) => {
-      if (value === null) throw new Error('Missing record')
-      const existing = library.get(key)
-      if (existing !== null && existing !== value) throw new Error('Conflicting record')
+  if (records.get(copied) === owner) return
+  write(records, claim, owner)
+  const move = (key: string, value: string | null) => {
+    if (value === null) throw new Error('Missing record')
+    const existing = library.get(key)
+    if (existing !== null && existing !== value) throw new Error('Conflicting record')
+    try {
       if (existing === null) write(library, key, value)
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'QuotaExceededError')) throw error
+      if (key === 'log') write(library, 'legacyLog', 'yes')
+      else if (records.get(key) !== value) throw error
+      return
     }
-    for (const key of keys) copy(key, records.get(key))
-    const log = oldLog.read()
-    if (log !== null) copy('log', log)
-    write(records, copied, owner)
+    if (key !== 'log') {
+      records.remove(key)
+      if (records.get(key) !== null) throw new Error('Library move incomplete')
+    }
   }
-  // A later logout must not be undone by another upgrade.
-  for (const key of keys) records.remove(key)
+  for (const key of records.keys().filter(isLegacy)) move(key, records.get(key))
+  const log = oldLog.read()
+  if (log !== null && !library.get('legacyLog')) move('log', log)
+  write(records, copied, owner)
 }
 
 export function prepareLibrary(records: DeviceStorage, owner: string, original: boolean, oldLog: TextStore) {

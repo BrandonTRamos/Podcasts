@@ -24,7 +24,7 @@ for round in {1..10}; do
   xcrun simctl install "$device" "$bundle"
   data=$(xcrun simctl get_app_container "$device" "$id" data)
   python3 "$here/fixture.py" seed "$data"
-  for expected in upgrade-3 switch-4; do
+  for expected in upgrade-3 switch-4 offline; do
     xcrun simctl launch "$device" "$id" >/dev/null
     python3 "$here/fixture.py" await "$data" "$expected"
     xcrun simctl terminate "$device" "$id"

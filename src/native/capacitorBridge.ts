@@ -9,6 +9,7 @@ import { capacitorTokens } from './capacitorTokens'
 
 interface LibraryPlugin {
   join(options: { page: string }): Promise<void>
+  verify(options: { page: string; owner: string; generation: string }): Promise<{ original: boolean }>
   pending(options: { page: string }): Promise<{ owner?: string }>
   prepare(options: { page: string; owner: string }): Promise<void>
   close(options: { page: string; owner?: string }): Promise<void>
@@ -22,6 +23,10 @@ export function capacitorBridge(): NativeBridge {
   const joined = plugin.join({ page })
   return {
     tokens: capacitorTokens(page, joined),
+    verify: async (owner, generation) => {
+      await joined
+      return (await plugin.verify({ page, owner, generation })).original
+    },
     pending: async () => { await joined; return (await plugin.pending({ page })).owner },
     prepare: owner => plugin.prepare({ page, owner }),
     close: owner => plugin.close({ page, owner }),

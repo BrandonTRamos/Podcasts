@@ -73,16 +73,35 @@ export function assembleIphoneServices({ bridge, device: raw, logText, backend, 
     const storage = libraryStorage(records, owner, () => !signal.aborted)
     const ready = storage.get('ready')
     let original = ready === 'original'
-    const canVerify = verified && device.isOnline()
-    if (canVerify) {
-      original = await legacyOwner(owner, () => !signal.aborted)
+    let online = verified && device.isOnline()
+    if (online) {
+      let timeout: ReturnType<typeof setTimeout> | undefined
+      try {
+        const answer = bridge.verify?.(owner, generation) ?? legacyOwner(owner, () => !signal.aborted)
+        original = await Promise.race([answer, new Promise<never>((_, reject) => {
+          timeout = setTimeout(() => reject(new DOMException('Unreachable', 'TimeoutError')), 8000)
+        })])
+        if (typeof original !== 'boolean' || (ready && original !== (ready === 'original'))) throw new Error('Conflicting entitlement')
+      } catch (error) {
+        const transport = (error instanceof DOMException && error.name === 'TimeoutError') ||
+          (error as { code?: string } | null)?.code === 'OFFLINE'
+        if (!transport || !ready || (offlineUser ?? session.offlineUser)()?.id !== owner) throw error
+        online = false
+      } finally {
+        clearTimeout(timeout)
+      }
       signal.throwIfAborted()
-      if (typeof original !== 'boolean') throw new Error('Missing entitlement')
-      prepareLibrary(records, owner, original, logText)
-    } else if (!original && ready !== 'private') throw new Error('Unknown library')
-    const native = await bridge.open(owner, original, generation, canVerify)
+    }
+    if (!online && ((!original && ready !== 'private') || (offlineUser ?? session.offlineUser)()?.id !== owner)) throw new Error('Unknown library')
+    const native = await bridge.open(owner, original, generation, online)
     signal.throwIfAborted()
-    const log = createIphoneLog(native.log, {
+    if (online) prepareLibrary(records, owner, original, logText)
+    verified = online
+    const legacyLog = original && storage.get('legacyLog') === 'yes'
+    const log = createIphoneLog(native.log, legacyLog ? {
+      read: logText.read,
+      write: value => { if (!signal.aborted) logText.write(value) },
+    } : {
       read: () => storage.get('log'),
       write: value => storage.set('log', value),
     }, signal)
@@ -115,7 +134,7 @@ export function assembleIphoneServices({ bridge, device: raw, logText, backend, 
       await bridge.prepare(forget)
       if (!(await auth.signOut()).ok) throw new Error('Sign-out incomplete')
       const storage = libraryStorage(records, forget)
-      const keep = (key: string) => key === 'ready' || key === 'log'
+      const keep = (key: string) => key === 'ready' || key === 'log' || key === 'legacyLog'
       forgetLibrary(storage, keep)
       if (storage.keys().some(key => !keep(key))) throw new Error('Library not cleared')
     }

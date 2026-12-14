@@ -23,10 +23,10 @@ it('quarantines the old library, resumes a partial copy and never restores an ac
   expect(libraryStorage(storage, invited).keys()).toEqual(['ready'])
   const write = storage.set.bind(storage)
   const interrupted = vi.spyOn(storage, 'set').mockImplementation((key, value) => {
-    if (key.endsWith(':unsynced')) throw new DOMException('Full', 'QuotaExceededError')
+    if (key.endsWith(':unsynced')) throw new Error('Interrupted')
     write(key, value)
   })
-  expect(() => prepareLibrary(storage, original, true, logText)).toThrow('Full')
+  expect(() => prepareLibrary(storage, original, true, logText)).toThrow('Interrupted')
   expect(storage.get('unsynced')).toBe(change)
   const library = libraryStorage(storage, original)
   expect(library.get('ready')).toBeNull()
@@ -175,12 +175,16 @@ it('holds an offline first upgrade for online proof, then preserves the original
   await expect(open().open(listener, true)).rejects.toThrow('Offline')
   expect(device.storage.get('copy:podcasts')).not.toBeNull()
   const online = open()
+  await online.auth.signIn(owner.email, owner.password)
   const library = await online.open(listener, true)
   native.books.pages = [[{ id: 'wind', title: 'Windward', author: 'Alex Lake', duration: 3660,
     format: 'M4B', edition: 'Read by Robin Green', supported: true }]]
   await library.books.connect()
   online.dispose()
   device.goOffline()
+  await fakeAuth(guest).signIn(guest.email, guest.password)
+  await expect(open().open(listener, false)).rejects.toThrow('Unknown library')
+  await fakeAuth(owner).signIn(owner.email, owner.password)
   const restored = await open().open(listener, false)
   expect((await restored.books.current()).books.map(book => book.title)).toEqual(['Windward'])
   expect(restored.device.storage.get('copy:podcasts')).toEqual(JSON.stringify([show]))
@@ -199,4 +203,63 @@ it('refuses even direct guest reading and writing of book places with the same o
   await expect(library.data.saveBookState({ ...saved, position: 2000 })).rejects.toThrow('Books unavailable')
   expect(await data.listBookStates()).toEqual([saved])
   phone.dispose()
+})
+
+// An upgrade on a nearly full device must not need another copy of the whole library, even after a restart.
+it('moves complete caches and pending work under a fixed quota across an interrupted upgrade', () => {
+  const { storage, logText } = new FakeDevice()
+  const list = JSON.stringify(Array.from({ length: 50 }, (_, id) => ({ ...first, id: String(id) })))
+  const change = JSON.stringify({ changes: [{ episodeId: 'trail', podcastId: 'cedar', positionSeconds: 73 }], episodes: [] })
+  const keys = ['coast', 'cedar', 'birch'].map(id => `copy:episodes:${id}`)
+  for (const key of keys) storage.set(key, list)
+  storage.set('unsynced', change)
+  const write = storage.set.bind(storage)
+  const limit = list.length * 3 + 1024
+  let interrupt = true
+  vi.spyOn(storage, 'set').mockImplementation((key, value) => {
+    const size = storage.keys().filter(k => k !== key).reduce((n, k) => n + k.length + storage.get(k)!.length, 0)
+    if (size + key.length + value.length > limit) throw new DOMException('Full', 'QuotaExceededError')
+    if (interrupt && key === 'originalCopied') throw new Error('Stopped')
+    write(key, value)
+  })
+  expect(() => prepareLibrary(storage, original, true, logText)).toThrow('Stopped')
+  interrupt = false
+  prepareLibrary(storage, original, true, logText)
+  const home = libraryStorage(storage, original)
+  for (const key of keys) {
+    expect(home.get(key)).toBe(list)
+    expect(libraryStorage(storage, invited).get(key)).toBeNull()
+  }
+  expect(home.get('unsynced')).toBe(change)
+  home.remove('unsynced')
+  prepareLibrary(storage, original, true, logText)
+  expect(home.get('unsynced')).toBeNull()
+})
+
+// A captive network can leave the browser online with no route to the entitlement service.
+it('bounds an unreachable check for an already bound listener without accepting a denial or authorizing sync', async () => {
+  const device = new FakeDevice()
+  const native = new FakeNativeBridge()
+  const auth = fakeAuth(owner)
+  await auth.signIn(owner.email, owner.password)
+  const legacyOwner = vi.fn<() => Promise<boolean>>().mockResolvedValueOnce(true)
+    .mockImplementationOnce(() => new Promise(() => {})).mockRejectedValueOnce({ code: 'OFFLINE' }).mockResolvedValueOnce(false)
+  const phone = fakeIphoneServices({ device, native, auth, data: fakeDataApi(), legacyOwner })
+  const user = { id: original, email: owner.email }
+  const initial = await phone.open(user, true)
+  initial.device.storage.set('lastEpisode', 'trail')
+  vi.useFakeTimers()
+  try {
+    const opening = phone.open(user, true)
+    await vi.advanceTimersByTimeAsync(9000)
+    const reopened = await opening
+    expect(reopened.device.storage.get('lastEpisode')).toBe('trail')
+    expect(reopened.verified).toBe(false)
+    await expect(reopened.data.listBookStates()).rejects.toThrow('Inactive library')
+    expect((await phone.open(user, true)).verified).toBe(false)
+    await expect(phone.open(user, true)).rejects.toThrow()
+  } finally {
+    vi.useRealTimers()
+    phone.dispose()
+  }
 })

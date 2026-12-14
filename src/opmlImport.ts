@@ -1,3 +1,4 @@
+import { SUBSCRIBE_DEADLINE_MS } from '../amplify/data/subscribeDeadline'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { type OpmlFeed, parseOpml } from './opml'
 import type { DataApi } from './services'
@@ -11,7 +12,7 @@ const IMPORT_CONCURRENCY = 4
  * request the backend never settles cannot keep the import from finishing.
  * Well past the ingest function's own time limit.
  */
-export const FEED_DEADLINE_MS = 10 * 60_000
+export const FEED_DEADLINE_MS = SUBSCRIBE_DEADLINE_MS
 
 /** Larger files are refused unread. A real export of hundreds of podcasts is well under 1 MB. */
 export const MAX_OPML_BYTES = 5 * 1024 * 1024

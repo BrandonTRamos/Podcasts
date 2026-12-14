@@ -1,3 +1,4 @@
+import { SUBSCRIBE_DEADLINE_MS } from '../amplify/data/subscribeDeadline'
 import { Amplify } from 'aws-amplify'
 import { generateClient } from 'aws-amplify/data'
 import { confirmSignIn, fetchAuthSession, getCurrentUser, signIn, signOut } from 'aws-amplify/auth'
@@ -429,6 +430,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed, binding?: Binding
           done = true
           observer.error()
         }
+        const deadline = setTimeout(fail, SUBSCRIBE_DEADLINE_MS)
         function accept(request: Request | null) {
           if (done || !current()) return
           if (!request || request.id !== id || !attempt || request.attempt !== attempt) return fail()
@@ -460,6 +462,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed, binding?: Binding
         void readSlot()
         return () => {
           done = true
+          clearTimeout(deadline)
           clearTimeout(timer)
           subscription.unsubscribe()
         }

@@ -1,3 +1,4 @@
+import { abandoned, SUBSCRIBE_DEADLINE_MS } from '../../data/subscribeDeadline'
 import { randomUUID } from 'node:crypto'
 import { TransactWriteCommand, type TransactWriteCommandInput } from '@aws-sdk/lib-dynamodb'
 import { subject, bookKey } from '../../data/identity'
@@ -45,7 +46,7 @@ async function commit({ owner, input, attempt }: Event, model: Model, action: Ac
   const condition = snapshot(model, owner, before)
   if (action === 'delete') {
     if (!before) throw new Error('Missing record')
-    if (model === 'SubscribeRequest' && ('attempt' in before && before.attempt !== attempt || 'status' in before && before.status === 'pending')) {
+    if (model === 'SubscribeRequest' && ('attempt' in before && before.attempt !== attempt || 'status' in before && before.status === 'pending' && 'expiresAt' in before && !abandoned(before))) {
       throw new Error('Busy request')
     }
     await db.send(new TransactWriteCommand({ TransactItems: [{ Delete: { ...condition, Key: { id } } }] }))
@@ -64,10 +65,10 @@ async function commit({ owner, input, attempt }: Event, model: Model, action: Ac
       guards.push({ Update: {
         TableName: table('SubscribeRequest'), Key: { id: request },
         UpdateExpression: 'SET podcastId = :id, revision = :revision',
-        ConditionExpression: '#owner = :owner AND #status = :pending AND attempt = :attempt AND attribute_not_exists(podcastId) AND expiresAt > :now',
+        ConditionExpression: '#owner = :owner AND #status = :pending AND attempt = :attempt AND attribute_not_exists(podcastId) AND expiresAt > :now AND createdAt > :cutoff',
         ExpressionAttributeNames: { '#owner': 'owner', '#status': 'status' },
         ExpressionAttributeValues: { ':owner': owner, ':pending': 'pending', ':attempt': requireId(attempt), ':id': id,
-          ':now': Math.floor(Date.now() / 1000), ':revision': randomUUID() },
+          ':now': Math.floor(Date.now() / 1000), ':cutoff': new Date(Date.now() - SUBSCRIBE_DEADLINE_MS).toISOString(), ':revision': randomUUID() },
       } })
     } else if (input.feedUrl !== undefined || (before && 'deleting' in before && attempt !== 'deleting')) throw new Error('Immutable podcast')
     if (attempt === 'deleting') patch.deleting = true
@@ -95,7 +96,7 @@ async function commit({ owner, input, attempt }: Event, model: Model, action: Ac
     if (action === 'create') {
       if (requestKey(owner, requireId(input.feedUrl)) !== id || input.status !== 'pending' || input.podcastId) throw new Error('Invalid request')
     } else {
-      if (!before || !('status' in before) || before.status !== 'pending' || before.attempt !== attempt || input.feedUrl || input.attempt) {
+      if (!before || !('status' in before) || before.status !== 'pending' || abandoned(before) || before.attempt !== attempt || input.feedUrl || input.attempt) {
         throw new Error('Settled request')
       }
       if (before.podcastId && (input.status === 'alreadySubscribed' || (input.podcastId && input.podcastId !== before.podcastId))) {

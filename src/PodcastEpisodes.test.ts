@@ -176,3 +176,21 @@ it('recovers a settled subscribe before live updates start but never reports a d
   expect(requests.get.mock.calls[0][0]).toEqual({ id })
   stale()
 })
+
+// The same abandoned-job deadline applies to a manual subscription, not just an OPML worker.
+it('ends an unanswered subscription even when the status read never returns', async () => {
+  const data = amplifyServices(undefined, { owner: 'example-user', current: () => true }).data
+  api.models.SubscribeRequest.onUpdate.mockReturnValue({ subscribe: () => ({ unsubscribe: vi.fn() }) })
+  api.models.SubscribeRequest.get.mockReturnValue(new Promise(() => {}))
+  const observer = { next: vi.fn(), error: vi.fn() }
+  vi.useFakeTimers()
+  const stop = data.observeSubscribeRequest(`${'a'.repeat(64)}:${crypto.randomUUID()}`, observer)
+  try {
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(observer.error).toHaveBeenCalledOnce()
+    expect(observer.next).not.toHaveBeenCalled()
+  } finally {
+    stop()
+    vi.useRealTimers()
+  }
+})

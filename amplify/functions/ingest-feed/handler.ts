@@ -1,3 +1,4 @@
+import { abandoned } from '../../data/subscribeDeadline'
 import { read } from '../../data/tables'
 import { amplifyFeedStore } from '../../feeds/amplifyFeedStore'
 import { createIngestFeedHandler, type SubscribeRequestStreamEvent } from '../../feeds/ingestFeed'
@@ -12,7 +13,7 @@ export async function handler(event: SubscribeRequestStreamEvent) {
     const request = await read('SubscribeRequest', id)
     // A delayed INSERT must not run a replacement job in the same slot.
     if (!request?.attempt || request.attempt !== record.dynamodb?.NewImage?.attempt?.S) continue
-    if (request.expiresAt <= Date.now() / 1000) continue
+    if (request.expiresAt <= Date.now() / 1000 || (request.status === 'pending' && abandoned(request))) continue
     const store = amplifyFeedStore(request.owner, request.attempt)
     await createIngestFeedHandler({ store, episodeLimit })({ Records: [record] })
   }
