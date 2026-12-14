@@ -82,10 +82,7 @@ export interface FeedStore {
   createPodcast(podcast: PodcastRecord): Promise<PodcastRecord | null>
   /** Changes only the given fields. */
   updatePodcast(id: string, changes: Partial<Omit<PodcastRecord, 'id' | 'feedUrl' | 'listenerId' | 'sourceRequestId'>>): Promise<void>
-  /**
-   * The production store may write too, the first time, to bring an episode
-   * stored under an older schema up to date (see `amplifyFeedStore.ts`).
-   */
+  /** Reads only. Legacy episode migration is a separate, verified operation. */
   getEpisode(id: string): Promise<EpisodeRecord | null>
   /** Fails if an episode with this ID already exists. */
   createEpisode(episode: EpisodeRecord): Promise<void>
