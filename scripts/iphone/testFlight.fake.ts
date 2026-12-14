@@ -42,12 +42,15 @@ globalThis.fetch = async (input, options) => {
     assert.equal(filter('bundleId'), 'com.brandontramos.tincan')
     return list('apps', 'app', { bundleId: 'com.brandontramos.tincan' })
   }
-  assert.equal(filter('app'), 'app')
   if (url.pathname === '/v1/betaGroups') {
     assert.equal(filter('id'), 'listeners')
     if (filter('builds') !== null) {
+      if (filter('app') !== null) return new Response(null, { status: 400 })
       assert.equal(filter('builds'), 'build-52-2')
-      if (process.env.ASSIGN !== 'lost') return Response.json({ data: [] })
+      if (process.env.ASSIGN !== 'lost' || process.env.MATCH === 'missing') return Response.json({ data: [] })
+      if (process.env.MATCH === 'other') return list('betaGroups', 'other', {})
+    } else {
+      assert.equal(filter('app'), 'app')
     }
     const { GROUP } = process.env
     if (GROUP === 'missing') return Response.json({ data: [] })
@@ -59,6 +62,7 @@ globalThis.fetch = async (input, options) => {
     })
   }
   assert.equal(url.pathname, '/v1/builds')
+  assert.equal(filter('app'), 'app')
   assert.equal(filter('preReleaseVersion.platform'), 'IOS')
   assert.equal(filter('preReleaseVersion.version'), '2.0')
   if (filter('version') === '52.1') return list('builds', 'previous', { version: '52.1', processingState: 'VALID', expired: false })

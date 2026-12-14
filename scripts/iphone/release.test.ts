@@ -110,6 +110,14 @@ it('confirms the exact assignment after a lost response without adding a second 
   expect(result.log).not.toContain('fake-issuer')
 })
 
+it.each(['missing', 'other'])('fails without retrying when a lost response leaves the assignment unconfirmed (%s)', (MATCH) => {
+  const result = release({ ASSIGN: 'lost', MATCH })
+  expect(result.status).toBe(1)
+  expect(result.events).toEqual(['upload', 'add build-52-2 to listeners'])
+  expect(result.log).toContain('Could not confirm listener assignment')
+  expect(result.log).not.toContain('fake-issuer')
+})
+
 it('reports a failed assignment if the group still lacks this exact build', () => {
   const result = release({ ASSIGN: 'denied' })
   expect(result.status).toBe(1)
