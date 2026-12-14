@@ -1,7 +1,9 @@
+import { caller } from '../../data/identity'
 import type { Schema } from '../../data/resource'
 import { amplifyFeedStore } from '../../feeds/amplifyFeedStore'
 import { createSearchEpisodesHandler } from '../../feeds/searchEpisodes'
 
-const search = createSearchEpisodesHandler({ store: await amplifyFeedStore() })
-
-export const handler: Schema['searchEpisodes']['functionHandler'] = (event) => search(event)
+export const handler: Schema['searchEpisodes']['functionHandler'] = (event) => {
+  const store = amplifyFeedStore(caller(event))
+  return createSearchEpisodesHandler({ store })(event)
+}

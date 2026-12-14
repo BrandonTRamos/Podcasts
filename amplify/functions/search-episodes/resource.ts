@@ -4,7 +4,6 @@ import { defineFunction } from '@aws-amplify/backend'
 export const searchEpisodesFunction = defineFunction({
   name: 'search-episodes',
   entry: './handler.ts',
-  // Called by, and calling, the data API: it must live in the data stack to avoid a circular dependency.
   resourceGroupName: 'data',
   // As long as AppSync waits for it: the feed is given 15 seconds to answer, and a long one takes a while to read.
   timeoutSeconds: 30,

@@ -2,8 +2,8 @@ import type { ParsedEpisode, ParsedPodcast } from './parseFeed'
 
 /**
  * The backend handlers' boundary with the data API. `amplifyFeedStore.ts`
- * implements it against AppSync (so that clients' data subscriptions see every
- * write); backend tests substitute an in-memory fake.
+ * uses scoped DynamoDB reads and AppSync model writes for live events.
+ * Backend tests substitute an in-memory fake.
  */
 
 /** Why the last refresh of a feed failed: the fetch reasons from `fetchFeed`, or an unexpected error. */
@@ -49,10 +49,11 @@ export type SubscribeStatus =
  * (the table's stream triggers it); the client watches it for the outcome.
  */
 export interface SubscribeRequestRecord {
+  attempt?: string
   id: string
   feedUrl: string
   status: SubscribeStatus
-  /** Set once the request ends with `subscribed` or `alreadySubscribed`. */
+  /** Set on the atomic podcast claim or when settling an existing subscription. */
   podcastId: string | null
 }
 
@@ -64,18 +65,14 @@ export interface FeedStore {
   createPodcast(podcast: Omit<PodcastRecord, 'id'>): Promise<PodcastRecord>
   /** Changes only the given fields. */
   updatePodcast(id: string, changes: Partial<Omit<PodcastRecord, 'id' | 'feedUrl'>>): Promise<void>
-  /**
-   * The production store may write too, the first time, to bring an episode
-   * stored under an older schema up to date (see `amplifyFeedStore.ts`).
-   */
   getEpisode(id: string): Promise<EpisodeRecord | null>
-  /** Fails if an episode with this ID already exists. */
   createEpisode(episode: EpisodeRecord): Promise<void>
   /** Replaces an existing episode's fields. */
   updateEpisode(episode: EpisodeRecord): Promise<void>
   createSubscribeRequest(feedUrl: string): Promise<SubscribeRequestRecord>
   getSubscribeRequest(id: string): Promise<SubscribeRequestRecord | null>
   settleSubscribeRequest(id: string, outcome: { status: SubscribeStatus; podcastId: string | null }): Promise<void>
+  beginDelete(id: string): Promise<boolean>
   /** Removes the podcast record alone. Does nothing if there is none. */
   deletePodcast(id: string): Promise<void>
   /** The IDs of every episode stored for the podcast. */

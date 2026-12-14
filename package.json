@@ -25,8 +25,13 @@
   "devDependencies": {
     "@aws-amplify/backend": "^1.25.1",
     "@aws-amplify/backend-cli": "^1.10.0",
+    "@aws-crypto/sha256-js": "^5.2.0",
+    "@aws-sdk/client-dynamodb": "^3.1189.0",
+    "@aws-sdk/credential-provider-env": "^3.972.88",
+    "@aws-sdk/lib-dynamodb": "^3.1189.0",
     "@capacitor/cli": "^8.6.3",
     "@capacitor/ios": "^8.6.3",
+    "@smithy/signature-v4": "^5.7.6",
     "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.10",

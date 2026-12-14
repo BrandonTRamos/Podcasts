@@ -1,7 +1,9 @@
+import { caller } from '../../data/identity'
 import type { Schema } from '../../data/resource'
 import { createPublishedChaptersHandler } from '../../episodeFiles/publishedChapters'
 import { amplifyFeedStore } from '../../feeds/amplifyFeedStore'
 
-const publishedChapters = createPublishedChaptersHandler({ store: await amplifyFeedStore() })
-
-export const handler: Schema['publishedChapters']['functionHandler'] = (event) => publishedChapters(event)
+export const handler: Schema['publishedChapters']['functionHandler'] = (event) => {
+  const store = amplifyFeedStore(caller(event))
+  return createPublishedChaptersHandler({ store })(event)
+}

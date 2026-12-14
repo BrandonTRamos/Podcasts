@@ -6,7 +6,7 @@ import { storeEpisodes } from './storeEpisodes'
 
 /** The DynamoDB stream event for the subscribe-request table: only the fields used here. */
 export interface SubscribeRequestStreamEvent {
-  Records: { eventName?: string; dynamodb?: { Keys?: Record<string, { S?: string }> } }[]
+  Records: { eventName?: string; dynamodb?: { Keys?: Record<string, { S?: string }>; NewImage?: Record<string, { S?: string }> } }[]
 }
 
 /**
@@ -25,7 +25,13 @@ export function createIngestFeedHandler({
   now = () => new Date(),
 }: FeedHandlerOptions) {
   async function ingest(request: SubscribeRequestRecord) {
-    if (request.status === 'subscribed' && request.podcastId) {
+    if (request.podcastId && (request.status === 'subscribed' || request.status === 'pending')) {
+      const podcast = await store.getPodcast(request.podcastId)
+      if (!podcast || podcast.feedUrl !== request.feedUrl) {
+        if (request.status === 'pending') await store.settleSubscribeRequest(request.id, { status: 'failed', podcastId: null })
+        return
+      }
+      if (request.status === 'pending') await store.settleSubscribeRequest(request.id, { status: 'subscribed', podcastId: podcast.id })
       // A retry after a failure part-way through ingesting episodes.
       const fetched = await fetchFeed(request.feedUrl)
       if (fetched.ok) await storeFeed(request.podcastId, fetched)
@@ -60,7 +66,12 @@ export function createIngestFeedHandler({
       await store.settleSubscribeRequest(request.id, { status: 'subscribed', podcastId: podcast.id })
       await storeFeed(podcast.id, fetched)
     } catch (error) {
-      if (!podcast) await store.settleSubscribeRequest(request.id, { status: 'failed', podcastId: null })
+      if (!podcast) {
+        const current = await store.getSubscribeRequest(request.id)
+        if (current?.status === 'pending' && !current.podcastId) {
+          await store.settleSubscribeRequest(request.id, { status: 'failed', podcastId: null })
+        }
+      }
       throw error
     }
   }

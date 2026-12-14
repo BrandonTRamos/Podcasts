@@ -1,6 +1,7 @@
+import { Amplify } from 'aws-amplify'
 import { generateClient } from 'aws-amplify/data'
-import { getCurrentUser, signIn, signOut } from 'aws-amplify/auth'
-import { LATEST_LISTING, newestFirst } from '../amplify/data/latestEpisodes'
+import { fetchAuthSession, getCurrentUser, signIn, signOut } from 'aws-amplify/auth'
+import { newestFirst } from '../amplify/data/latestEpisodes'
 import { listAll, type GraphQLErrors } from '../amplify/data/pages'
 import { isInProgress } from './episodes'
 import type { Schema } from '../amplify/data/resource'
@@ -27,8 +28,7 @@ import {
 // Never the chapters or transcript address: they are secrets. The transcript's kind says whether there is one.
 const episodeFields = ['id', 'podcastId', 'title', 'publishedAt', 'durationSeconds', 'enclosureUrl', 'transcriptKind'] as const
 
-// Both observeQuery and the lazy podcast.episodes() relationship scan the
-// episode table. Only the nested field queries the podcastId index.
+// The nested field uses the podcastId index, not the full owner partition.
 const podcastEpisodes = `query PodcastEpisodes($id: ID!, $nextToken: String) {
   getPodcast(id: $id) {
     episodes(limit: 1000, nextToken: $nextToken) {
@@ -47,9 +47,58 @@ const categoryFields = ['id', 'name'] as const
 /** Told which of the four calls behind the latest episodes failed, and why. */
 export type LatestFailed = (call: 'query' | 'new' | 'changed' | 'deleted', reason: unknown) => void
 
-/** Production auth and data: Cognito for auth, the AppSync data API for data. `onLatestFailed` only looks on. */
-export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, 'auth' | 'data'> {
-  const client = generateClient<Schema>()
+interface Binding { owner: string; current: () => boolean }
+
+function boundClient({ owner, current }: Binding) {
+  const check = () => {
+    if (!owner || !current()) throw new Error('Listening session ended')
+  }
+  async function headers() {
+    check()
+    const token = (await fetchAuthSession()).tokens?.accessToken
+    check()
+    if (!token || token.payload.sub !== owner) throw new Error('Listening session ended')
+    return { Authorization: token.toString() }
+  }
+  // Explicit authorization also covers subscription handshakes and reconnects.
+  // Don't let Amplify resolve another session after the owner check.
+  const client = generateClient<Schema>({ authMode: 'none', headers })
+  const subscribe = client.graphql.bind(client) as (options: { query: string; variables?: Record<string, unknown> }) => unknown
+  async function request(query: string, variables: unknown) {
+    const url = Amplify.getConfig().API?.GraphQL?.endpoint
+    if (!url) throw new Error('Library unavailable')
+    const authorization = await headers()
+    check()
+    const response = await fetch(url, {
+      method: 'POST', headers: { ...authorization, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query, variables }), redirect: 'error', cache: 'no-store',
+    })
+    if (!response.ok) throw new Error('Library unavailable')
+    const result = await response.json()
+    check()
+    if (result.errors?.length || !result.data) throw new Error('Library operation unavailable')
+    return result
+  }
+  // Generated list pages, observeQuery and custom operations all dispatch via
+  // this client. The built-in POST retries behind the session fence; use one
+  // attempt and let the app retry through the same credential check instead.
+  client.graphql = ((options: { query: string; variables?: Record<string, unknown> }) => {
+    if (/^\s*subscription\b/.test(options.query)) return subscribe(options)
+    return request(options.query, options.variables)
+  }) as typeof client.graphql
+  return client
+}
+
+export async function isLegacyOwner(owner: string): Promise<boolean> {
+  const { data, errors } = await boundClient({ owner, current: () => true }).queries.legacyOwner()
+  if (errors?.length || typeof data !== 'boolean') throw new Error('Could not verify library')
+  return data
+}
+
+/** Unbound services can authenticate but cannot access data. */
+export function amplifyServices(onLatestFailed?: LatestFailed, binding?: Binding): Pick<Services, 'auth' | 'data'> {
+  const { owner, current } = binding ?? { owner: '', current: () => false }
+  const client = boundClient({ owner, current })
 
   type StateFilter = NonNullable<Parameters<typeof client.models.EpisodeState.list>[0]>['filter']
 
@@ -64,51 +113,8 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
     )
   }
 
-  /** Live updates carry only the fields selected by the mutation. */
-  async function updatePodcast(input: Parameters<typeof client.models.Podcast.update>[0]) {
-    const { errors } = await client.models.Podcast.update(input, { selectionSet: [...podcastFields] })
-    throwIfErrors(errors)
-  }
-
-  // ADR 1. The generated model client can't send an update condition. Keep
-  // each mutation's full selection set because live updates carry only those fields.
-  async function saveListeningChange<T>({
-    query, field, input, create, winner, stillSignedIn,
-  }: {
-    query: string
-    field: 'updateEpisodeState' | 'updateBookState'
-    input: { id: string; changedAt: string }
-    create: () => Promise<{ data: T | null; errors?: GraphQLErrors }>
-    winner: () => Promise<{ data: T | null; errors?: GraphQLErrors }>
-    stillSignedIn?: () => boolean
-  }): Promise<T> {
-    const update = async (): Promise<{ data: T | null; errors?: GraphQLErrors }> => {
-      try {
-        const result = (await client.graphql({
-          query,
-          variables: {
-            input,
-            condition: { or: [{ changedAt: { attributeExists: false } }, { changedAt: { le: input.changedAt } }] },
-          },
-        })) as { data?: Record<string, T | null> }
-        return { data: result.data?.[field] ?? null }
-      } catch (error) {
-        const errors = (error as { errors?: GraphQLErrors } | null)?.errors
-        if (!errors) throw error
-        return { data: null, errors }
-      }
-    }
-    // A competing create can win the gap after the first conditional update.
-    // Retry that update before concluding that a newer listening change won.
-    for (const attempt of [update, create, update, winner]) {
-      // Amplify obtains credentials per call. Never retry under a replacement session.
-      if (stillSignedIn && !stillSignedIn()) throw new Error('Listening session ended')
-      const { data, errors } = await attempt()
-      if (!data && failedCondition(errors)) continue
-      if (errors?.length || !data) throw new Error(errors?.map((error) => error.message).join('; ') ?? 'No record saved')
-      return data
-    }
-    throw new Error('Winning listening state unavailable')
+  async function updatePodcast(input: Schema['arrangePodcast']['args']) {
+    required(await client.mutations.arrangePodcast(input))
   }
 
   /** One episode's details, or null if it no longer exists. */
@@ -160,26 +166,21 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
 
     data: {
       observePodcasts: (observer) =>
-        observeList(client.models.Podcast.observeQuery({ selectionSet: [...podcastFields] }), observer, toPodcast),
+        observeList(client.models.Podcast.observeQuery({ selectionSet: [...podcastFields] }), observer, toPodcast, current),
 
       observeCategories: (observer) =>
-        observeList(client.models.Category.observeQuery({ selectionSet: [...categoryFields] }), observer, toCategory),
+        observeList(client.models.Category.observeQuery({ selectionSet: [...categoryFields] }), observer, toCategory, current),
 
       async createCategory(name) {
-        const { data, errors } = await client.models.Category.create({ name }, { selectionSet: [...categoryFields] })
-        throwIfErrors(errors)
-        if (!data) throw new Error('Creating the category returned no record')
-        return toCategory(data)
+        return toCategory(required(await client.mutations.addCategory({ name })))
       },
 
-      async renameCategory(categoryId, name) {
-        const { errors } = await client.models.Category.update({ id: categoryId, name }, { selectionSet: [...categoryFields] })
-        throwIfErrors(errors)
+      async renameCategory(id, name) {
+        required(await client.mutations.renameCategory({ id, name }))
       },
 
-      async deleteCategory(categoryId) {
-        const { errors } = await client.models.Category.delete({ id: categoryId }, { selectionSet: [...categoryFields] })
-        throwIfErrors(errors)
+      async deleteCategory(id) {
+        required(await client.mutations.removeCategory({ id }))
       },
 
       // A null removes a field. Choosing a category resets the manual order.
@@ -192,23 +193,27 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
       // changed episode is watched and sorted in here.
       observeLatestEpisodes(observer) {
         const latest = new Map<string, Episode>()
+        const deleted = new Set<string>()
         let synced = false
         let closed = false
         const failIn = (call: Parameters<LatestFailed>[0]) => (reason: unknown) => {
-          if (closed) return
+          if (!current() || closed) return
           onLatestFailed?.(call, reason)
           observer.error()
         }
         const deliver = () => {
-          if (closed || !synced) return
+          if (!current() || closed || !synced) return
           const dated = newestFirst([...latest.values()].filter((episode) => episode.publishedAt !== null))
           // Those that fall off the end are forgotten, so the map stays small.
           for (const episode of dated.slice(LATEST_EPISODES_LIMIT)) latest.delete(episode.id)
           observer.next(dated.slice(0, LATEST_EPISODES_LIMIT))
         }
         const take = (record: EpisodeFields) => {
+          if (!current() || closed || !record || deleted.has(record.id)) return
+          const wasDated = latest.get(record.id)?.publishedAt
           latest.set(record.id, toEpisode(record))
           deliver()
+          if (wasDated && wasDated !== record.publishedAt) load()
         }
         const selectionSet = [...episodeFields]
         const subscriptions = [
@@ -216,6 +221,8 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
           client.models.Episode.onUpdate({ selectionSet }).subscribe({ next: take, error: failIn('changed') }),
           client.models.Episode.onDelete({ selectionSet }).subscribe({
             next: (record) => {
+              if (!current() || closed || !record) return
+              deleted.add(record.id)
               latest.delete(record.id)
               deliver()
               // Fill the gap from the index with episodes that were past the limit.
@@ -228,27 +235,38 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
         /** One query at a time: deletes that arrive while one runs (an unsubscribe, say) ask for one more. */
         let loading = false
         let loadAgain = false
+        async function readLatest() {
+          let nextToken: string | null = null
+          let count = 0
+          do {
+            const page: { data: EpisodeFields[]; nextToken?: string | null; errors?: GraphQLErrors } = await client.models.Episode.listEpisodesByDate(
+              { listing: owner },
+              { sortDirection: 'DESC', limit: LATEST_EPISODES_LIMIT, selectionSet, nextToken },
+            )
+            if (closed || !current()) return
+            throwIfErrors(page.errors)
+            for (const record of page.data) {
+              // Deletes can reach the phone before the index catches up.
+              if (deleted.has(record.id)) continue
+              if (!latest.has(record.id)) latest.set(record.id, toEpisode(record))
+              if (latest.get(record.id)?.publishedAt) count++
+            }
+            nextToken = page.nextToken ?? null
+          } while (nextToken && count < LATEST_EPISODES_LIMIT)
+          synced = true
+          deliver()
+        }
         function load() {
           if (loading) {
             loadAgain = true
             return
           }
           loading = true
-          client.models.Episode.listEpisodesByDate(
-            { listing: LATEST_LISTING },
-            { sortDirection: 'DESC', limit: LATEST_EPISODES_LIMIT, selectionSet },
-          )
-            .then(({ data, errors }) => {
-              throwIfErrors(errors)
-              // A live event that arrived first is newer than the query's copy.
-              for (const record of data) if (!latest.has(record.id)) latest.set(record.id, toEpisode(record))
-              synced = true
-              deliver()
-            })
+          readLatest()
             .catch(failIn('query'))
             .finally(() => {
               loading = false
-              if (loadAgain && !closed) {
+              if (current() && loadAgain && !closed) {
                 loadAgain = false
                 load()
               }
@@ -274,10 +292,10 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
         let synced = false
         let closed = false
         const fail = () => {
-          if (!closed) observer.error()
+          if (current() && !closed) observer.error()
         }
         const change = (record: EpisodeFields | null, deleted = false) => {
-          if (closed || !record || record.podcastId !== podcastId) return
+          if (!current() || closed || !record || record.podcastId !== podcastId) return
           if (!synced) changed.add(record.id)
           if (deleted) episodes.delete(record.id)
           else episodes.set(record.id, toEpisode(record))
@@ -297,7 +315,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
               query: podcastEpisodes,
               variables: { id: podcastId, nextToken },
             }) as { data?: { getPodcast?: { episodes?: PodcastPage } }; errors?: GraphQLErrors }
-            if (closed) return
+            if (!current() || closed) return
             throwIfErrors(result.errors)
             const page: PodcastPage | undefined = result.data?.getPodcast?.episodes
             if (!Array.isArray(page?.items) || page.nextToken === undefined) throw new Error('Incomplete episode page')
@@ -355,7 +373,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
 
       async keepEpisode(podcastId, episodeId) {
         const { data, errors } = await client.mutations.keepEpisode({ podcastId, episodeId })
-        if (errors?.length || !data?.outcome) throw new Error(errors?.map((e) => e.message).join('; ') ?? 'No result')
+        if (errors?.length || !data?.outcome) throw new Error('No result')
         return data.outcome
       },
 
@@ -389,24 +407,50 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
       },
 
       observeSubscribeRequest(requestId, observer) {
-        const subscription = client.models.SubscribeRequest.observeQuery({
-          filter: { id: { eq: requestId } },
-          selectionSet: ['id', 'status', 'podcastId'],
-        }).subscribe({
-          next: ({ items }) => {
-            const request = items[0]
-            if (!request) return
-            const { status, podcastId } = request
-            if (status === 'subscribed' || status === 'alreadySubscribed') {
-              if (podcastId) observer.next({ status, podcastId })
-              else observer.error()
-            } else {
-              observer.next({ status })
-            }
-          },
-          error: () => observer.error(),
-        })
-        return () => subscription.unsubscribe()
+        const [id, attempt] = requestId.split(':')
+        const selectionSet = ['id', 'attempt', 'status', 'podcastId'] as const
+        type Request = Pick<Schema['SubscribeRequest']['type'], typeof selectionSet[number]>
+        let done = false
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const fail = () => {
+          if (done || !current()) return
+          done = true
+          observer.error()
+        }
+        function accept(request: Request | null) {
+          if (done || !current()) return
+          if (!request || request.id !== id || !attempt || request.attempt !== attempt) return fail()
+          const { status, podcastId } = request
+          if (status === 'pending') return
+          if (status === 'subscribed' || status === 'alreadySubscribed') {
+            if (!podcastId) return fail()
+            done = true
+            observer.next({ status, podcastId })
+          } else {
+            done = true
+            observer.next({ status })
+          }
+        }
+        // An update can beat both socket setup and the owner index. Read the
+        // slot consistently until settled; never accept a later attempt.
+        async function readSlot() {
+          if (done || !current()) return
+          try {
+            accept(required(await client.models.SubscribeRequest.get({ id }, { selectionSet: [...selectionSet] })))
+            if (!done && current()) timer = setTimeout(readSlot, 5000)
+          } catch {
+            fail()
+          }
+        }
+        const subscription = client.models.SubscribeRequest.onUpdate({
+          filter: { attempt: { eq: attempt } }, selectionSet: [...selectionSet],
+        }).subscribe({ next: accept, error: fail })
+        void readSlot()
+        return () => {
+          done = true
+          clearTimeout(timer)
+          subscription.unsubscribe()
+        }
       },
 
       observeEpisodeStates(podcastId, observer) {
@@ -415,7 +459,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
           selectionSet: [...stateFields],
         })
         // Wait for every page before letting the listener resume an episode.
-        return observeList(source, observer, toSavedEpisodeState, true)
+        return observeList(source, observer, toSavedEpisodeState, current, true)
       },
 
       listBookStates() {
@@ -426,45 +470,20 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
         )
       },
 
-      async saveBookState({ bookId: id, position, finished, at }, stillSignedIn) {
-        const input = { id, position, finished, changedAt: new Date(at).toISOString() }
-        const saved = await saveListeningChange<BookRecord>({
-          query: UPDATE_BOOK_STATE,
-          field: 'updateBookState',
-          input,
-          stillSignedIn,
-          create: () => client.models.BookState.create(input),
-          async winner() {
-            const result = await client.models.BookState.get({ id })
-            // An eventually consistent read may not have caught up yet. Keep the change pending then.
-            if (!result.data?.changedAt || !(Date.parse(result.data.changedAt) > at)) {
-              throw new Error('Winning book state unavailable')
-            }
-            return result
-          },
-        })
+      async saveBookState({ bookId, position, finished, at }, stillSignedIn) {
+        const active = () => current() && (stillSignedIn?.() ?? true)
+        const source = stillSignedIn ? boundClient({ owner, current: active }) : client
+        const saved = required(await source.mutations.saveBook({ bookId, position, finished, changedAt: new Date(at).toISOString() }))
+        if (!active() || saved.id !== bookId || !saved.changedAt || !(Date.parse(saved.changedAt) >= at)) {
+          throw new Error('Winning book state unavailable')
+        }
         return toBookState(saved)
       },
 
-      async saveEpisodeState(episodeId, podcastId, change, changedAt): Promise<SavedEpisodeState> {
-        const { queueOrder, addedAt, ...rest } = change
-        const saved = await saveListeningChange<StateRecord>({
-          query: UPDATE_EPISODE_STATE,
-          field: 'updateEpisodeState',
-          input: { id: episodeId, ...change, changedAt },
-          create: () => client.models.EpisodeState.create({
-            id: episodeId,
-            podcastId,
-            positionSeconds: 0,
-            played: false,
-            ...rest,
-            // Omit absent index keys on creation. Updates can explicitly remove them.
-            ...(queueOrder != null && { queueOrder }),
-            ...(addedAt != null && { addedAt }),
-            changedAt,
-          }),
-          winner: () => client.models.EpisodeState.get({ id: episodeId }, { selectionSet: [...stateFields] }),
-        })
+      async saveEpisodeState(id, podcastId, change, changedAt): Promise<SavedEpisodeState> {
+        const { positionSeconds, played, queueOrder, addedAt } = change
+        const saved = required(await client.mutations.saveEpisode({ id, podcastId, changedAt, positionSeconds, played, queueOrder, addedAt }))
+        if (!current() || saved.id !== id || saved.podcastId !== podcastId) throw new Error('Listening state unavailable')
         return toSavedEpisodeState(saved)
       },
 
@@ -511,16 +530,16 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
     let synced = false
     let closed = false
     const fail = () => {
-      if (!closed) observer.error()
+      if (current() && !closed) observer.error()
     }
 
     const shown = (state: SavedEpisodeState) => chosen(state) && !leftOut.has(state.episodeId)
 
     /** Keeps the state if it is the newest seen. Returns whether it changes what is shown. */
     function take(state: SavedEpisodeState, deleted = false): boolean {
-      const current = latest.get(state.episodeId)
-      if (current && Date.parse(current.updatedAt) > Date.parse(state.updatedAt)) return false
-      const wasShown = current !== undefined && shown(current)
+      const prior = latest.get(state.episodeId)
+      if (prior && Date.parse(prior.updatedAt) > Date.parse(state.updatedAt)) return false
+      const wasShown = prior !== undefined && shown(prior)
       latest.set(state.episodeId, state)
       if (deleted) leftOut.add(state.episodeId)
       else leftOut.delete(state.episodeId)
@@ -534,7 +553,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
       let missing = showing().filter((state) => !episodes.has(state.episodeId))
       while (missing.length) {
         const found = await Promise.all(missing.map((state) => fetchEpisode(state.episodeId)))
-        if (closed) return
+        if (!current() || closed) return
         missing.forEach(({ episodeId }, i) => {
           const episode = found[i]
           if (episode) episodes.set(episodeId, episode)
@@ -542,7 +561,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
         })
         missing = showing().filter((state) => !episodes.has(state.episodeId))
       }
-      if (closed) return
+      if (!current() || closed) return
       observer.next({
         entries: showing().map((state) => ({ state, episode: episodes.get(state.episodeId)! })),
         asOf: snapshotAsOf,
@@ -550,6 +569,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
     }
 
     function onEvent(state: SavedEpisodeState, deleted = false) {
+      if (closed || !current()) return
       if (asOf === null || Date.parse(state.updatedAt) > Date.parse(asOf)) asOf = state.updatedAt
       if (take(state, deleted) && synced) deliver(asOf).catch(fail)
     }
@@ -565,7 +585,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
 
     list()
       .then((states) => {
-        if (closed) return
+        if (!current() || closed) return
         for (const state of states) take(state)
         synced = true
         // A fresh fetch: it takes account of every save so far.
@@ -590,40 +610,11 @@ const SESSION_ENDED = [
   'RefreshTokenReuseException',
 ]
 
-const UPDATE_BOOK_STATE = /* GraphQL */ `
-  mutation UpdateBookState($input: UpdateBookStateInput!, $condition: ModelBookStateConditionInput) {
-    updateBookState(input: $input, condition: $condition) {
-      id
-      position
-      finished
-      changedAt
-      createdAt
-      updatedAt
-    }
-  }
-`
-
 type BookRecord = Pick<Schema['BookState']['type'], 'id' | 'position' | 'finished' | 'changedAt'>
 
 function toBookState({ id, position, finished, changedAt }: BookRecord): BookState {
   return { bookId: id, position, finished, at: changedAt ? Date.parse(changedAt) : 0 }
 }
-
-const UPDATE_EPISODE_STATE = /* GraphQL */ `
-  mutation UpdateEpisodeState($input: UpdateEpisodeStateInput!, $condition: ModelEpisodeStateConditionInput) {
-    updateEpisodeState(input: $input, condition: $condition) {
-      id
-      podcastId
-      positionSeconds
-      played
-      queueOrder
-      addedAt
-      changedAt
-      createdAt
-      updatedAt
-    }
-  }
-`
 
 type StateRecord = Pick<Schema['EpisodeState']['type'], (typeof stateFields)[number]>
 
@@ -729,29 +720,25 @@ function observeList<T, Item>(
   },
   observer: Observer<Item[]>,
   convert: (item: T) => Item,
+  current: () => boolean,
   waitForSync = false,
 ) {
   const subscription = source.subscribe({
     next: ({ items, isSynced }) => {
-      if (!waitForSync || isSynced) observer.next(items.map(convert))
+      if (current() && (!waitForSync || isSynced)) observer.next(items.map(convert))
     },
-    error: () => observer.error(),
+    error: () => { if (current()) observer.error() },
   })
   return () => subscription.unsubscribe()
 }
 
 function required<T>({ data, errors }: { data: T; errors?: GraphQLErrors }, missing = 'No result'): NonNullable<T> {
-  if (errors?.length || !data) throw new Error(errors?.map((e) => e.message).join('; ') ?? missing)
+  if (errors?.length || !data) throw new Error(missing)
   return data
 }
 
 function throwIfErrors(errors: GraphQLErrors | undefined) {
-  if (errors?.length) throw new Error(errors.map((e) => e.message).join('; '), { cause: errors })
-}
-
-/** The data API refused a write because the record did, or did not, exist. */
-function failedCondition(errors: readonly { errorType?: string }[] | undefined): boolean {
-  return errors?.some((error) => error.errorType?.includes('ConditionalCheckFailed')) ?? false
+  if (errors?.length) throw new Error('Library unavailable')
 }
 
 /** Signs in; if leftover tokens make Cognito think a session exists, drops them and retries once. */

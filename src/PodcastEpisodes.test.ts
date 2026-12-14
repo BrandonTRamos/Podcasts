@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { amplifyServices } from './amplifyServices'
 import { withLocalCopy } from './localCopy'
 import type { Episode, Observer } from './services'
@@ -8,10 +8,24 @@ import { first, second, third } from './test/shows'
 // Library reopens must never replace the saved list with a page or a live event alone.
 const api = vi.hoisted(() => ({
   graphql: vi.fn(),
-  models: { Episode: { onCreate: vi.fn(), onUpdate: vi.fn(), onDelete: vi.fn() } },
+  models: {
+    Episode: { onCreate: vi.fn(), onUpdate: vi.fn(), onDelete: vi.fn(), listEpisodesByDate: vi.fn() },
+    SubscribeRequest: { onUpdate: vi.fn(), get: vi.fn() },
+  },
 }))
-vi.mock('aws-amplify/data', () => ({ generateClient: () => api }))
-beforeEach(() => vi.resetAllMocks())
+vi.mock('aws-amplify/data', () => ({ generateClient: () => ({ ...api }) }))
+vi.mock('aws-amplify', () => ({ Amplify: { getConfig: () => ({ API: { GraphQL: { endpoint: 'https://data.example.com/graphql' } } }) } }))
+vi.mock('aws-amplify/auth', () => ({ fetchAuthSession: async () => ({
+  tokens: { accessToken: { payload: { sub: 'example-user' }, toString: () => 'fake-access' } },
+}) }))
+beforeEach(() => {
+  vi.resetAllMocks()
+  vi.stubGlobal('fetch', async (_url: string, request: RequestInit) => {
+    const result = await api.graphql(JSON.parse(String(request.body)))
+    return Response.json(result)
+  })
+})
+afterEach(() => vi.unstubAllGlobals())
 
 const podcastId = 'example'
 const one = { ...first, id: 'example:1', podcastId }
@@ -23,7 +37,7 @@ const page = (items: typeof one[], nextToken: string | null = null) => ({
 
 function library() {
   const device = new FakeDevice()
-  const data = withLocalCopy(amplifyServices().data, device)
+  const data = withLocalCopy(amplifyServices(undefined, { owner: 'example-user', current: () => true }).data, device)
   function stream(method: typeof api.models.Episode.onCreate) {
     let listener: Observer<typeof one | null>
     const unsubscribe = vi.fn()
@@ -108,7 +122,8 @@ it('merges live changes over stale pages and continues observing just this show 
   })
   const visit = open()
   await vi.waitFor(() => expect(visit.seen).toEqual([['Corrected', three.title]]))
-  for (const method of Object.values(api.models.Episode)) {
+  const { onCreate, onUpdate, onDelete } = api.models.Episode
+  for (const method of [onCreate, onUpdate, onDelete]) {
     expect(method).toHaveBeenCalledWith(expect.objectContaining({ filter: { podcastId: { eq: podcastId } } }))
   }
   for (const stream of [create, update, remove]) stream.send(null)
@@ -121,4 +136,43 @@ it('merges live changes over stale pages and continues observing just this show 
   expect(saved()?.map(row => row.title).sort()).toEqual(['Corrected', 'Revised'])
   visit.stop()
   for (const stream of [create, update, remove]) expect(stream.unsubscribe).toHaveBeenCalledOnce()
+})
+
+it('uses the bound Latest partition and fills a deleted place even when the date index still contains that episode', async () => {
+  const episodes = Array.from({ length: 51 }, (_, index) => ({
+    ...one, id: `example:${index}`, publishedAt: new Date(Date.UTC(2026, 10, 20 - index)).toISOString(),
+  }))
+  const list = api.models.Episode.listEpisodesByDate.mockResolvedValueOnce({ data: episodes.slice(0, 50) })
+    .mockResolvedValueOnce({ data: episodes.slice(0, 50), nextToken: 'more' })
+    .mockResolvedValueOnce({ data: episodes.slice(50) })
+  const { remove } = library()
+  const observer = { next: vi.fn(), error: vi.fn() }
+  const stop = amplifyServices(undefined, { owner: 'example-user', current: () => true }).data.observeLatestEpisodes(observer)
+  try {
+    await vi.waitFor(() => expect(observer.next).toHaveBeenCalledOnce())
+    expect(list.mock.calls[0][0]).toEqual({ listing: 'example-user' })
+    remove.send(episodes[0])
+    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(3))
+    expect(observer.next.mock.calls.at(-1)![0].map((row: Episode) => row.id)).toEqual(episodes.slice(1).map(row => row.id))
+  } finally {
+    stop()
+  }
+})
+
+it('recovers a settled subscribe before live updates start but never reports a different attempt in the same slot', async () => {
+  const data = amplifyServices(undefined, { owner: 'example-user', current: () => true }).data
+  const requests = api.models.SubscribeRequest
+  const id = 'a'.repeat(64)
+  const attempt = crypto.randomUUID()
+  requests.onUpdate.mockReturnValue({ subscribe: () => ({ unsubscribe: vi.fn() }) })
+  requests.get.mockResolvedValue({ data: { id, attempt, status: 'subscribed', podcastId } })
+  const observer = { next: vi.fn(), error: vi.fn() }
+  const stop = data.observeSubscribeRequest(`${id}:${attempt}`, observer)
+  await vi.waitFor(() => expect(observer.next).toHaveBeenCalledWith({ status: 'subscribed', podcastId }))
+  stop()
+  const stale = data.observeSubscribeRequest(`${id}:${crypto.randomUUID()}`, observer)
+  await vi.waitFor(() => expect(observer.error).toHaveBeenCalledOnce())
+  expect(observer.next).toHaveBeenCalledOnce()
+  expect(requests.get.mock.calls[0][0]).toEqual({ id })
+  stale()
 })

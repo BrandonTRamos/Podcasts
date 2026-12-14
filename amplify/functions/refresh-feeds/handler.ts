@@ -1,12 +1,8 @@
+import { caller } from '../../data/identity'
 import { amplifyFeedStore } from '../../feeds/amplifyFeedStore'
 import { createRefreshFeedsHandler, type RefreshFeedsEvent } from '../../feeds/refreshFeeds'
 
-const episodeLimit = Number(process.env.EPISODE_LIMIT)
-if (!Number.isInteger(episodeLimit) || episodeLimit < 1) {
-  throw new Error('EPISODE_LIMIT must be a positive integer (see refresh-feeds/resource.ts)')
+export function handler(event: RefreshFeedsEvent & { identity?: unknown }) {
+  const store = amplifyFeedStore(caller(event))
+  return createRefreshFeedsHandler({ store, episodeLimit: Number(process.env.EPISODE_LIMIT) })(event)
 }
-
-const refresh = createRefreshFeedsHandler({ store: await amplifyFeedStore(), episodeLimit })
-
-/** Invoked by the hourly schedule, and asynchronously by the `refreshPodcast` mutation. */
-export const handler = (event: RefreshFeedsEvent | null) => refresh(event)

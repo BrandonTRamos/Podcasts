@@ -15,7 +15,6 @@ export const FIRST_INGEST_EPISODE_LIMIT = 100
 export const ingestFeedFunction = defineFunction({
   name: 'ingest-feed',
   entry: './handler.ts',
-  // Triggered by, and calling, the data API: it must live in the data stack to avoid a circular dependency.
   resourceGroupName: 'data',
   timeoutSeconds: 300,
   environment: { FIRST_INGEST_EPISODE_LIMIT: String(FIRST_INGEST_EPISODE_LIMIT) },

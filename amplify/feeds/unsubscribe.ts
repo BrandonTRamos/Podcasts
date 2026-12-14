@@ -1,5 +1,5 @@
 import type { FeedStore } from './feedStore'
-import { redactUrls, withUrlsRedactedFromErrors } from './feedUrl'
+import { withUrlsRedactedFromErrors } from './feedUrl'
 
 export interface UnsubscribeEvent {
   arguments: { podcastId: string }
@@ -14,9 +14,8 @@ const CONCURRENCY = 10
  * once all of it is gone, including when it was gone already.
  *
  * The podcast goes last, so that one that fails part-way stays in the library
- * and unsubscribing again finishes the job. A last sweep then catches an
- * episode or state written meanwhile, by a refresh under way, say, or another
- * device saving its place. That sweep failing is logged, not reported: the
+ * and unsubscribing again finishes the job. A deletion marker prevents new
+ * child writes during both sweeps. A final sweep failure is logged: the
  * podcast has left the library, so there is nothing left to try again from.
  */
 export function createUnsubscribeHandler({ store }: { store: FeedStore }) {
@@ -25,19 +24,22 @@ export function createUnsubscribeHandler({ store }: { store: FeedStore }) {
     await deleteEach(await store.listEpisodeIds(podcastId), (id) => store.deleteEpisode(id))
   }
 
-  return withUrlsRedactedFromErrors('unsubscribe', async ({ arguments: { podcastId } }: UnsubscribeEvent) => {
-    // Without an ID the data API drops the `podcastId` filter, and every episode and state would be listed and deleted.
-    if (typeof podcastId !== 'string' || podcastId.trim() === '') throw new Error('unsubscribe needs a podcast ID')
+  const remove = withUrlsRedactedFromErrors('unsubscribe', async (podcastId: string) => {
+    if (!await store.beginDelete(podcastId)) return true
     await removeEpisodesAndStates(podcastId)
     await store.deletePodcast(podcastId)
     try {
       await removeEpisodesAndStates(podcastId)
-    } catch (error) {
-      // The podcast is gone, so the listener can no longer ask again: report success, and log what was left.
-      console.error(`Unsubscribe from podcast ${podcastId} left records behind: ${redactUrls(String(error))}`)
+    } catch {
+      // The podcast is gone, so the listener can no longer ask again: report success, and flag the interruption.
+      console.error('Unsubscribe cleanup interrupted')
     }
     return true
   })
+  return async ({ arguments: { podcastId } }: UnsubscribeEvent) => {
+    if (typeof podcastId !== 'string' || podcastId.trim() === '') throw new Error('unsubscribe needs a podcast ID')
+    return remove(podcastId)
+  }
 }
 
 /** Deletes each, a few at a time. Rejects, once those under way have finished, if any failed. */

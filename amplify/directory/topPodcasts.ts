@@ -9,6 +9,7 @@ export interface TopPodcastsEvent {
 }
 
 export type TopPodcastsResult = DirectoryResult
+export type ChartCache = Map<string, { listed: DirectoryListing[]; readAt: number }>
 
 /** Charts are per country: this is the one whose charts are listed. */
 const CHART_COUNTRY = 'us'
@@ -25,9 +26,9 @@ const CHART_KEPT_MS = 60 * 60 * 1000
  * Each chart read is kept for an hour, for as long as the function stays warm;
  * what is in the library is checked every time.
  */
-export function createTopPodcastsHandler({ store, now = () => new Date() }: { store: FeedStore; now?: () => Date }) {
-  const kept = new Map<string, { listed: DirectoryListing[]; readAt: number }>()
-
+export function createTopPodcastsHandler({ store, now = () => new Date(), kept = new Map() }: {
+  store: FeedStore; now?: () => Date; kept?: ChartCache
+}) {
   return withUrlsRedactedFromErrors('topPodcasts', async (event: TopPodcastsEvent): Promise<TopPodcastsResult> => {
     const genre = event.arguments.genre ?? null
     // The data API accepts only the genres it lists; anything else has no chart.

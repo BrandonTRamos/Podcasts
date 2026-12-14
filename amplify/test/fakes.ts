@@ -78,6 +78,9 @@ export function fakeFeedStore() {
       if (!existing) throw new Error(`No subscribe request ${id}`)
       requests.set(id, { ...existing, ...outcome })
     },
+    async beginDelete(id) {
+      return podcasts.has(id)
+    },
     async deletePodcast(id) {
       failIfAsked(id)
       podcasts.delete(id)

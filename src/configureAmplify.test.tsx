@@ -92,7 +92,7 @@ afterEach(() => {
 
 it('refreshes every podcast of a large library at once, with no call to the identity pool to be refused', async () => {
   configureAmplify(deployedOutputs)
-  const amplify = amplifyServices()
+  const amplify = amplifyServices(undefined, { owner: 'example-user', current: () => true })
   expect(await amplify.auth.signIn('owner@example.com', 'correct horse battery')).toMatchObject({ ok: true })
   const data = fakeDataApi()
   const ids = Array.from({ length: PODCASTS }, (_, i) =>

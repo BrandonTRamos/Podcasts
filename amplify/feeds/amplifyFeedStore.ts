@@ -1,121 +1,95 @@
-import { getAmplifyDataClientConfig } from '@aws-amplify/backend/function/runtime'
-import { Amplify } from 'aws-amplify'
-import { generateClient } from 'aws-amplify/data'
-import { LATEST_LISTING } from '../data/latestEpisodes'
-import { type GraphQLErrors, listAll } from '../data/pages'
+import { randomUUID } from 'node:crypto'
+import { subject } from '../data/identity'
+import { write } from '../data/internal'
+import { requestKey } from '../data/requestKey'
+import { owned, rows } from '../data/tables'
 import type { Schema } from '../data/resource'
 import type { EpisodeRecord, FeedStore, PodcastRecord, SubscribeRequestRecord } from './feedStore'
 
-/**
- * Production `FeedStore`: the AppSync data API, reached with the function's IAM
- * role. Writing through the API (not straight to DynamoDB) is what lets the
- * client's data subscriptions see new podcasts and episodes as they land.
- */
-export async function amplifyFeedStore(): Promise<FeedStore> {
-  const { resourceConfig, libraryOptions } = await getAmplifyDataClientConfig(
-    process.env as Parameters<typeof getAmplifyDataClientConfig>[0],
-  )
-  Amplify.configure(resourceConfig, libraryOptions)
-  const { Podcast, Episode, EpisodeState, SubscribeRequest } = generateClient<Schema>().models
-  const idQuery = (podcastId: string, nextToken: string | null) => ({
-    filter: { podcastId: { eq: podcastId } },
-    selectionSet: ['id'] as ['id'],
-    limit: 1000,
-    nextToken,
-  })
-  const idOf = ({ id }: { id: string }) => id
+export function amplifyFeedStore(listener: string, attempt?: string): FeedStore {
+  const owner = subject(listener)
+  const find = async (feedUrl: string) => {
+    const [podcast] = await rows('Podcast', owner, { feedUrl })
+    return podcast ? toPodcast(podcast) : null
+  }
+  async function remove(model: 'Episode' | 'Podcast' | 'EpisodeState', id: string) {
+    try {
+      await write(owner, 'delete', model, { id })
+    } catch {
+      if (await owned(model, owner, id)) throw new Error('Delete interrupted')
+    }
+  }
 
   return {
-    async findPodcastByFeedUrl(feedUrl) {
-      const [podcast] = checked(await Podcast.listPodcastByFeedUrl({ feedUrl }))
-      return podcast ? toPodcast(podcast) : null
-    },
-
-    listPodcasts: () => listAll((nextToken) => Podcast.list({ limit: 1000, nextToken }), toPodcast, throwIfErrors),
-
+    findPodcastByFeedUrl: find,
+    listPodcasts: async () => (await rows('Podcast', owner)).map(toPodcast),
     async getPodcast(id) {
-      const data = checked(await Podcast.get({ id }))
-      return data ? toPodcast(data) : null
+      const data = await owned('Podcast', owner, id)
+      return data && !('deleting' in data) ? toPodcast(data) : null
     },
-
     async createPodcast(podcast) {
-      const data = checked(await Podcast.create(podcast))
-      if (!data) throw new Error('Creating the podcast returned no record')
-      return toPodcast(data)
+      return toPodcast(await write(owner, 'create', 'Podcast', { ...podcast, id: randomUUID() }, attempt))
     },
-
     async updatePodcast(id, changes) {
-      // A null removes the field.
-      checked(await Podcast.update({ id, ...changes }))
+      await write(owner, 'update', 'Podcast', { id, ...changes })
     },
-
     async getEpisode(id) {
-      const data = checked(await Episode.get({ id }))
-      if (!data) return null
-      if (data.listing !== LATEST_LISTING) {
-        // Stored before the latest-episodes index existed: put it in the index.
-        // A one-off for each such episode, the first time a refresh looks at it.
-        checked(await Episode.update({ id, listing: LATEST_LISTING, publishedAt: data.publishedAt ?? null }))
+      const data = await owned('Episode', owner, id)
+      return data ? toEpisode(data) : null
+    },
+    async createEpisode(episode) {
+      try {
+        await write(owner, 'create', 'Episode', { ...episode, listing: owner })
+      } catch {
+        const existing = await owned('Episode', owner, episode.id)
+        if (existing?.podcastId !== episode.podcastId) throw new Error('Episode unavailable')
       }
-      return toEpisode(data)
     },
-
-    async createEpisode({ publishedAt, ...episode }) {
-      // Left out rather than null when undated: a null can't be stored in the index's sort key.
-      const { errors } = await Episode.create({
-        ...episode,
-        ...(publishedAt !== null && { publishedAt }),
-        listing: LATEST_LISTING,
-      })
-      throwIfErrors(errors)
-    },
-
     async updateEpisode(episode) {
-      // An update removes a field set to null, so an episode that loses its date leaves the index.
-      checked(await Episode.update({ ...episode, listing: LATEST_LISTING }))
+      await write(owner, 'update', 'Episode', { ...episode, listing: owner })
     },
-
     async createSubscribeRequest(feedUrl) {
-      const expiresAt = Math.floor(Date.now() / 1000) + REQUEST_LIFETIME_SECONDS
-      const data = checked(await SubscribeRequest.create({ feedUrl, status: 'pending', expiresAt }))
-      if (!data) throw new Error('Creating the subscribe request returned no record')
-      return toSubscribeRequest(data)
+      const id = requestKey(owner, feedUrl)
+      const previous = await owned('SubscribeRequest', owner, id)
+      if (previous?.status === 'pending') return toSubscribeRequest(previous)
+      if (previous) {
+        // A new INSERT, never a reset of the old status, starts each job.
+        try {
+          await write(owner, 'delete', 'SubscribeRequest', { id }, previous.attempt ?? undefined)
+        } catch {
+          const current = await owned('SubscribeRequest', owner, id)
+          if (current?.attempt === previous.attempt) throw new Error('Subscribe unavailable')
+          if (current) return toSubscribeRequest(current)
+        }
+      }
+      const expiresAt = Math.floor(Date.now() / 1000) + 86400
+      try {
+        return toSubscribeRequest(await write(owner, 'create', 'SubscribeRequest', {
+          id, attempt: randomUUID(), feedUrl, status: 'pending', expiresAt,
+        }))
+      } catch {
+        const winner = await owned('SubscribeRequest', owner, id)
+        if (!winner) throw new Error('Subscribe unavailable')
+        return toSubscribeRequest(winner)
+      }
     },
-
     async getSubscribeRequest(id) {
-      const data = checked(await SubscribeRequest.get({ id }))
-      return data ? toSubscribeRequest(data) : null
+      const data = await owned('SubscribeRequest', owner, id)
+      return data && data.attempt === attempt ? toSubscribeRequest(data) : null
     },
-
     async settleSubscribeRequest(id, { status, podcastId }) {
-      checked(await SubscribeRequest.update({ id, status, podcastId }))
+      await write(owner, 'update', 'SubscribeRequest', { id, status, podcastId }, attempt)
     },
-
-    deletePodcast: (id) => remove(Podcast.delete({ id })),
-    deleteEpisode: (id) => remove(Episode.delete({ id })),
-    deleteEpisodeState: (id) => remove(EpisodeState.delete({ id })),
-    listEpisodeIds: (id) => listAll((token) => Episode.list(idQuery(id, token)), idOf, throwIfErrors),
-    listEpisodeStateIds: (id) => listAll((token) => EpisodeState.list(idQuery(id, token)), idOf, throwIfErrors),
-  }
-}
-
-/** Deleting a record that is already gone fails its condition. That counts as done. */
-async function remove(operation: Promise<{ errors?: GraphQLErrors }>) {
-  const { errors } = await operation
-  throwIfErrors(errors?.filter((error) => !error.errorType?.includes('ConditionalCheckFailed')))
-}
-
-function checked<T>({ data, errors }: { data: T; errors?: GraphQLErrors }): T {
-  throwIfErrors(errors)
-  return data
-}
-
-/** Requests only matter while the client waits for the outcome; DynamoDB removes them after this. */
-const REQUEST_LIFETIME_SECONDS = 24 * 60 * 60
-
-function throwIfErrors(errors: GraphQLErrors | undefined) {
-  if (errors?.length) {
-    throw new Error(errors.map((error) => `${error.errorType ?? 'Error'}: ${error.message}`).join('; '))
+    async beginDelete(id) {
+      if (!await owned('Podcast', owner, id)) return false
+      await write(owner, 'update', 'Podcast', { id }, 'deleting')
+      return true
+    },
+    deletePodcast: (id) => remove('Podcast', id),
+    deleteEpisode: (id) => remove('Episode', id),
+    deleteEpisodeState: (id) => remove('EpisodeState', id),
+    listEpisodeIds: async (podcastId) => (await rows('Episode', owner, { podcastId })).map(row => row.id),
+    listEpisodeStateIds: async (podcastId) => (await rows('EpisodeState', owner, { podcastId })).map(row => row.id),
   }
 }
 
@@ -138,6 +112,7 @@ function toPodcast(podcast: Schema['Podcast']['type']): PodcastRecord {
 function toSubscribeRequest(request: Schema['SubscribeRequest']['type']): SubscribeRequestRecord {
   return {
     id: request.id,
+    attempt: request.attempt ?? undefined,
     feedUrl: request.feedUrl,
     status: request.status,
     podcastId: request.podcastId ?? null,

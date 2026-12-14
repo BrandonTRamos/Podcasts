@@ -50,8 +50,10 @@ export function feedHandlers({ episodeLimit = 100 } = {}) {
       await ingest(data.takeStreamEvent())
       return data.request(requestId!)!
     },
-    /** The hourly run, as EventBridge Scheduler invokes it (with an empty event). */
-    refreshAll: () => refresh({}),
+    async refreshAll() {
+      const results = await Promise.allSettled(data.podcasts().map(({ id }) => refresh({ arguments: { podcastId: id } })))
+      if (results.some(result => result.status === 'rejected')) throw new Error('Refresh failed')
+    },
     /** The `refreshPodcast` mutation, as AppSync invokes its handler asynchronously. */
     refreshPodcast: (podcastId: string) => refresh({ arguments: { podcastId } }),
     /** The `unsubscribe` mutation. */

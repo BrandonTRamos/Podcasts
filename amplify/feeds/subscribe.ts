@@ -26,6 +26,6 @@ export function createSubscribeHandler({ store }: { store: FeedStore }) {
     if (existing) return { outcome: 'alreadySubscribed', requestId: null, podcastId: existing.id }
 
     const request = await store.createSubscribeRequest(feedUrl)
-    return { outcome: 'pending', requestId: request.id, podcastId: null }
+    return { outcome: 'pending', requestId: request.attempt ? `${request.id}:${request.attempt}` : request.id, podcastId: null }
   })
 }
