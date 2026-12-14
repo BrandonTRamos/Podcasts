@@ -10,7 +10,7 @@ import type { DownloadFailure, Episode } from '../services'
  * that is why. What is kept is then as it was.
  */
 export interface NativeDownloads {
-  /** Each page or account change invalidates earlier commands and reports. */
+  /** A replaced page or binding rejects stale commands with `REPLACED`. */
   bindAccount(options: { owner?: string; adoptLegacy?: boolean }): Promise<{ binding: string }>
   /** Cancel transfers and erase the outgoing listener’s files, including partial copies. */
   clear(options: { owner: string }): Promise<void>

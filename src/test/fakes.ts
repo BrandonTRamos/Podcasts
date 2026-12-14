@@ -922,6 +922,7 @@ class FakeDeviceStorage implements DeviceStorage {
  */
 export class FakeDevice implements Omit<Device, 'playbackLog'> {
   readonly storage = new FakeDeviceStorage()
+  readonly legacySettings = new FakeDeviceStorage()
   /** Inject damaged records and storage faults at the same boundary as the app. */
   library({ email }: { email: string }) {
     return accountStorage(this.storage, 'fake-' + email)
@@ -970,6 +971,7 @@ export function fakeIphoneServices({
   return assembleIphoneServices({
     bridge: native.openPage(),
     device,
+    legacySettings: device.legacySettings,
     logText: device.logText,
     backend: () => ({ auth, data }),
   })

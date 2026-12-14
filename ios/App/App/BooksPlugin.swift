@@ -22,7 +22,7 @@ public class BooksPlugin: CAPPlugin, CAPBridgedPlugin {
             TokenItem(keychain: .phone, service: .audiobookshelf, account: "listener:" + owner)
         }
         return Audiobookshelf(folder: { owner in
-            let key = owner.utf8.map { String(format: "%02x", $0) }.joined()
+            let key = listenerPathComponent(owner)
             return URL.cachesDirectory.appendingPathComponent("Audiobookshelf-" + key, isDirectory: true)
         }, read: { owner in
             // The books actor does its file and keychain work off the main actor.

@@ -20,6 +20,11 @@ export function browserDevice(): Omit<Device, 'playbackLog'> {
   }
 }
 
+/** Player settings predating private libraries have standalone keys. */
+export function legacyPlayerSettings(): Pick<DeviceStorage, 'get' | 'remove'> {
+  return localStorageRecords('')
+}
+
 /**
  * Records in `localStorage` under keys starting with `prefix`, apart from
  * anything else the app keeps there. Storage can be unavailable (private

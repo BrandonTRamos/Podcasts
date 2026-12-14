@@ -194,6 +194,7 @@ final class DownloadStore {
             let destination = folder.appending(path: file.url.lastPathComponent)
             if !exists(destination) {
                 try FileManager.default.linkItem(at: file.url, to: destination)
+                protect(destination)
             }
         }
         all += missing
@@ -588,6 +589,16 @@ final class DownloadStore {
     }
 }
 
+/// The download bridge reports codes only. Errors can contain private URLs.
+enum DownloadAccess: Error {
+    case replaced
+
+    static func refusal(_ error: Error) -> String {
+        if case DownloadAccess.replaced = error { return "REPLACED" }
+        return Failure(error).isOutOfSpace ? "NO_SPACE" : "UNAVAILABLE"
+    }
+}
+
 /// Keep the original Downloads folder separate until the verified upgrade.
 /// An account has a random directory ID, renewed after sign-out. Only this ID
 /// needs to travel with iOS's tasks. Never put the listener in a task or log.
@@ -603,8 +614,7 @@ final class DownloadLibraries {
     }
 
     private func index(_ owner: String) -> URL {
-        // A single, case-insensitive-filesystem-safe path component.
-        root.appending(path: "listener-" + owner.utf8.map { String(format: "%02x", $0) }.joined())
+        root.appending(path: "listener-" + listenerPathComponent(owner))
     }
 
     private func existing(_ owner: String) throws -> UUID? {

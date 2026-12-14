@@ -1,3 +1,4 @@
+import { conditionFailed, saveByDeviceTime } from '../../data/conditions'
 import { listenerIdOf, type ListenerEvent } from '../../data/listener'
 import type { GraphQLErrors } from '../../data/pages'
 
@@ -40,20 +41,27 @@ export async function saveBookState(event: ListenerEvent & { arguments: BookChan
     listenerId: { eq: listenerId }, bookId: { eq: bookId },
     or: [{ changedAt: { attributeExists: false } }, { changedAt: { le: changedAt } }],
   }
-  // A concurrent first save can win the gap between update and create. Retry
-  // the conditional update before reading the newer winner (ADR 1).
-  for (const operation of [update, create, update, get]) {
-    const result = await (operation === get ? request(get, { id }) :
-      operation === create ? request(create, { input: { ...input, listenerId, bookId } }) :
-        request(update, { input, condition })).catch((error: { errors?: GraphQLErrors }) => {
-      if (error?.errors?.length && error.errors.every(({ errorType }) => errorType?.includes('ConditionalCheckFailed'))) return null
+  async function run(query: string, variables: Record<string, unknown>) {
+    const result = await request(query, variables).catch((error: { errors?: GraphQLErrors }) => {
+      if (error?.errors?.length && error.errors.every(conditionFailed)) return null
       throw new Error('Could not save book state')
     })
-    if (!result) continue
+    if (!result) return null
     const row = result.data?.updateBookState ?? result.data?.createBookState ?? result.data?.getBookState
-    if (result.errors?.length || !row || row.id !== id || row.listenerId !== listenerId || row.bookId !== bookId ||
-        (operation === get && !(Date.parse(row.changedAt) > Date.parse(changedAt)))) break
+    if (result.errors?.length || !row || row.id !== id || row.listenerId !== listenerId || row.bookId !== bookId) {
+      throw new Error('Winning book state unavailable')
+    }
     return row
   }
-  throw new Error('Winning book state unavailable')
+  return saveByDeviceTime(
+    () => run(update, { input, condition }),
+    () => run(create, { input: { ...input, listenerId, bookId } }),
+    async () => {
+      const winner = await run(get, { id })
+      if (!winner || !(Date.parse(winner.changedAt) > Date.parse(changedAt))) {
+        throw new Error('Winning book state unavailable')
+      }
+      return winner
+    },
+  )
 }

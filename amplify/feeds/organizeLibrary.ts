@@ -1,12 +1,12 @@
 import { listenerIdOf, type ListenerEvent } from '../data/listener'
-import type { FeedStore } from './feedStore'
+import type { CategoryStore, FeedStore } from './feedStore'
 import { withUrlsRedactedFromErrors } from './feedUrl'
 
 export interface EditCategoryEvent extends ListenerEvent {
   arguments: { categoryId?: string | null; name?: string | null }
 }
 
-export function createEditCategoryHandler(store: FeedStore) {
+export function createEditCategoryHandler(store: CategoryStore) {
   return withUrlsRedactedFromErrors('editCategory', async (event: EditCategoryEvent) => {
     const listenerId = listenerIdOf(event)
     const { categoryId, name } = event.arguments
@@ -35,7 +35,7 @@ export interface OrganizePodcastEvent extends ListenerEvent {
   }
 }
 
-export function createOrganizePodcastHandler(store: FeedStore) {
+export function createOrganizePodcastHandler(store: Pick<FeedStore, 'getCategory' | 'getPodcast' | 'updatePodcast'>) {
   return withUrlsRedactedFromErrors('organizePodcast', async (event: OrganizePodcastEvent) => {
     const listenerId = listenerIdOf(event)
     const { podcastId, categoryId, libraryOrder, favoriteOrder } = event.arguments
