@@ -56,7 +56,7 @@ export function createRefreshFeedsHandler({
       return
     }
 
-    await storeEpisodes(store, podcast.id, fetched.feed.episodes, episodeLimit, { andOlderStored: behind })
+    await storeEpisodes(store, podcast, fetched.feed.episodes, episodeLimit, { andOlderStored: behind })
     // Last, so a run that fails part-way leaves the old versions, and the next fetches the feed in full again.
     await store.updatePodcast(podcast.id, {
       ...fetched.feed.podcast,

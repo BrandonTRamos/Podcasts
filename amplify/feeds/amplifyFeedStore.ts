@@ -1,6 +1,7 @@
 import { getAmplifyDataClientConfig } from '@aws-amplify/backend/function/runtime'
 import { Amplify } from 'aws-amplify'
 import { generateClient } from 'aws-amplify/data'
+import { hasListener } from '../data/listener'
 import { LATEST_LISTING } from '../data/latestEpisodes'
 import { type GraphQLErrors, listAll } from '../data/pages'
 import type { Schema } from '../data/resource'
@@ -16,7 +17,7 @@ export async function amplifyFeedStore(): Promise<FeedStore> {
     process.env as Parameters<typeof getAmplifyDataClientConfig>[0],
   )
   Amplify.configure(resourceConfig, libraryOptions)
-  const { Podcast, Episode, EpisodeState, SubscribeRequest } = generateClient<Schema>().models
+  const { Podcast, Category, Episode, EpisodeState, SubscribeRequest } = generateClient<Schema>().models
   const idQuery = (podcastId: string, nextToken: string | null) => ({
     filter: { podcastId: { eq: podcastId } },
     selectionSet: ['id'] as ['id'],
@@ -26,20 +27,44 @@ export async function amplifyFeedStore(): Promise<FeedStore> {
   const idOf = ({ id }: { id: string }) => id
 
   return {
-    async findPodcastByFeedUrl(feedUrl) {
-      const [podcast] = checked(await Podcast.listPodcastByFeedUrl({ feedUrl }))
+    async createCategory(name, listenerId) {
+      const category = checked(await Category.create({ name, listenerId }))
+      if (!category) throw new Error('Creating the category returned no record')
+      return { id: category.id, name, listenerId }
+    },
+    async getCategory(id) {
+      const category = checked(await Category.get({ id }))
+      return hasListener(category) ? { id, name: category.name, listenerId: category.listenerId } : null
+    },
+    async renameCategory(id, name) {
+      checked(await Category.update({ id, name }))
+    },
+    deleteCategory: (id) => remove(Category.delete({ id })),
+
+    async findPodcastByFeedUrl(feedUrl, listenerId) {
+      const [podcast] = await listAll(
+        (nextToken) => Podcast.listPodcastByFeedUrl({ feedUrl }, { filter: { listenerId: { eq: listenerId } }, nextToken }),
+        (item) => item,
+        throwIfErrors,
+      )
       return podcast ? toPodcast(podcast) : null
     },
 
-    listPodcasts: () => listAll((nextToken) => Podcast.list({ limit: 1000, nextToken }), toPodcast, throwIfErrors),
+    async listPodcasts(listenerId) {
+      const filter = listenerId === undefined ? undefined : { listenerId: { eq: listenerId } }
+      const podcasts = await listAll((nextToken) => Podcast.list({ filter, limit: 1000, nextToken }), toPodcast, throwIfErrors)
+      return podcasts.filter(hasListener)
+    },
 
     async getPodcast(id) {
       const data = checked(await Podcast.get({ id }))
-      return data ? toPodcast(data) : null
+      return hasListener(data) ? toPodcast(data) : null
     },
 
     async createPodcast(podcast) {
-      const data = checked(await Podcast.create(podcast))
+      const result = await Podcast.create(podcast)
+      if (result.errors?.some((error) => error.errorType?.includes('ConditionalCheckFailed'))) return null
+      const data = checked(result)
       if (!data) throw new Error('Creating the podcast returned no record')
       return toPodcast(data)
     },
@@ -51,7 +76,7 @@ export async function amplifyFeedStore(): Promise<FeedStore> {
 
     async getEpisode(id) {
       const data = checked(await Episode.get({ id }))
-      if (!data) return null
+      if (!hasListener(data)) return null
       if (data.listing !== LATEST_LISTING) {
         // Stored before the latest-episodes index existed: put it in the index.
         // A one-off for each such episode, the first time a refresh looks at it.
@@ -75,9 +100,9 @@ export async function amplifyFeedStore(): Promise<FeedStore> {
       checked(await Episode.update({ ...episode, listing: LATEST_LISTING }))
     },
 
-    async createSubscribeRequest(feedUrl) {
+    async createSubscribeRequest(feedUrl, listenerId) {
       const expiresAt = Math.floor(Date.now() / 1000) + REQUEST_LIFETIME_SECONDS
-      const data = checked(await SubscribeRequest.create({ feedUrl, status: 'pending', expiresAt }))
+      const data = checked(await SubscribeRequest.create({ feedUrl, listenerId, status: 'pending', expiresAt }))
       if (!data) throw new Error('Creating the subscribe request returned no record')
       return toSubscribeRequest(data)
     },
@@ -122,6 +147,11 @@ function throwIfErrors(errors: GraphQLErrors | undefined) {
 function toPodcast(podcast: Schema['Podcast']['type']): PodcastRecord {
   return {
     id: podcast.id,
+    listenerId: podcast.listenerId ?? '',
+    sourceRequestId: podcast.sourceRequestId,
+    categoryId: podcast.categoryId,
+    favoriteOrder: podcast.favoriteOrder,
+    libraryOrder: podcast.libraryOrder,
     feedUrl: podcast.feedUrl,
     title: podcast.title,
     author: podcast.author ?? null,
@@ -138,6 +168,7 @@ function toPodcast(podcast: Schema['Podcast']['type']): PodcastRecord {
 function toSubscribeRequest(request: Schema['SubscribeRequest']['type']): SubscribeRequestRecord {
   return {
     id: request.id,
+    listenerId: request.listenerId ?? '',
     feedUrl: request.feedUrl,
     status: request.status,
     podcastId: request.podcastId ?? null,
@@ -147,6 +178,7 @@ function toSubscribeRequest(request: Schema['SubscribeRequest']['type']): Subscr
 function toEpisode(episode: Schema['Episode']['type']): EpisodeRecord {
   return {
     id: episode.id,
+    listenerId: episode.listenerId ?? '',
     podcastId: episode.podcastId,
     guid: episode.guid,
     title: episode.title,

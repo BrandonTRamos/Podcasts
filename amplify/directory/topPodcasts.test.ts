@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { fakeHttp, fixture } from '../test/fakes'
-import { feedHandlers } from '../test/feedHandlers'
+import { feedHandlers, firstListener } from '../test/feedHandlers'
 
 /** Apple's chart of the top history podcasts, and of the top podcasts over all. */
 const historyChart = 'https://itunes.apple.com/us/rss/toppodcasts/limit=50/genre=1487/json'
@@ -61,6 +61,8 @@ describe('the topPodcasts query', () => {
     fakeHttp(history)
     const { data, top } = feedHandlers()
     const inLibrary = await data.store.createPodcast({
+      id: 'library-podcast',
+      listenerId: firstListener,
       feedUrl: 'https://feeds.example.com/rome-daily.xml',
       title: 'Rome Daily',
       author: null,
@@ -77,7 +79,7 @@ describe('the topPodcasts query', () => {
 
     expect(result.podcasts.map(({ title, podcastId }) => [title, podcastId])).toEqual([
       ['The History of Rome', null],
-      ['Rome Daily', inLibrary.id],
+      ['Rome Daily', inLibrary!.id],
       ['Rome Gossip', null],
     ])
   })
@@ -90,6 +92,8 @@ describe('the topPodcasts query', () => {
     // Subscribed to since the chart was read.
     http.requests.length = 0
     const podcast = await data.store.createPodcast({
+      id: 'library-podcast',
+      listenerId: firstListener,
       feedUrl: 'https://feeds.example.com/rome-gossip.xml',
       title: 'Rome Gossip',
       author: 'Anon',
@@ -108,7 +112,7 @@ describe('the topPodcasts query', () => {
     expect(again.podcasts.map(({ title, podcastId }) => [title, podcastId])).toEqual([
       ['The History of Rome', null],
       ['Rome Daily', null],
-      ['Rome Gossip', podcast.id],
+      ['Rome Gossip', podcast!.id],
     ])
 
     clock.now = new Date('2026-11-14T10:00:00.000Z')

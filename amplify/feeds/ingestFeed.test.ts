@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { fakeHttp, feedWithEpisodes, fixture } from '../test/fakes'
-import { feedHandlers } from '../test/feedHandlers'
+import { feedHandlers, firstListener } from '../test/feedHandlers'
 
 const feedUrl = 'https://feeds.example.com/show.xml'
 
@@ -14,6 +14,8 @@ describe('the background step of subscribing', () => {
     expect(data.podcasts()).toEqual([
       {
         id: expect.any(String),
+        listenerId: firstListener,
+        sourceRequestId: request.id,
         feedUrl,
         title: 'The Example Show',
         author: 'Example Media',
@@ -47,6 +49,7 @@ describe('the background step of subscribing', () => {
     expect(sortByTitle(data.episodesOf(podcastId!))).toEqual([
       {
         id: expect.any(String),
+        listenerId: firstListener,
         podcastId,
         guid: 'example-show-ep-1',
         title: 'Episode 1: The Beginning',
@@ -61,6 +64,7 @@ describe('the background step of subscribing', () => {
       },
       {
         id: expect.any(String),
+        listenerId: firstListener,
         podcastId,
         guid: 'example-show-ep-2',
         title: 'Episode 2: The Sequel',

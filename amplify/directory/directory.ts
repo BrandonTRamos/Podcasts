@@ -57,9 +57,9 @@ export function listingOf(entry: unknown): DirectoryListing | null {
 }
 
 /** The listings, each marked with its podcast's ID when it is already in the library. */
-export async function markInLibrary(store: FeedStore, listings: DirectoryListing[]): Promise<DirectoryPodcast[]> {
+export async function markInLibrary(store: FeedStore, listenerId: string, listings: DirectoryListing[]): Promise<DirectoryPodcast[]> {
   if (listings.length === 0) return []
-  const library = new Map((await store.listPodcasts()).map((podcast) => [podcast.feedUrl, podcast.id]))
+  const library = new Map((await store.listPodcasts(listenerId)).map((podcast) => [podcast.feedUrl, podcast.id]))
   return listings.map((podcast) => ({ ...podcast, podcastId: library.get(podcast.feedUrl) ?? null }))
 }
 
