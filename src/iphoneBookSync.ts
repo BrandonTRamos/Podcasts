@@ -13,6 +13,7 @@ export function createBookSync(
   // A save can supersede an equal-time result for that book in an outstanding list.
   let refreshing: Set<string> | undefined
   const sending = new Set<string>()
+  let refreshPending = false
 
   async function send(change: StoredBook) {
     const { owner: listener, bookId, position, finished, at, id } = change
@@ -33,16 +34,19 @@ export function createBookSync(
     if (current()) page()
   }
 
-  return {
+  const sync = {
     owner,
     connect(read: () => void) {
       reread = read
       const stop = device.watchConnectivity(() => {
-        if (device.isOnline()) read()
+        if (!device.isOnline()) return
+        read()
+        if (refreshPending) void sync.refresh()
       })
       return () => {
         stop()
         reread = undefined
+        refreshPending = false
         refreshing = undefined
         sending.clear()
       }
@@ -57,7 +61,10 @@ export function createBookSync(
     async refresh() {
       const page = reread
       const listener = owner()
-      if (!page || !listener || !device.isOnline()) return
+      if (!page || !listener) return
+      // Foreground can arrive just before the same listener's session renews.
+      refreshPending = !device.isOnline()
+      if (refreshPending) return
       const superseded = (refreshing = new Set<string>())
       try {
         const all = await data.listBookStates()
@@ -73,4 +80,5 @@ export function createBookSync(
       }
     },
   }
+  return sync
 }

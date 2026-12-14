@@ -31,7 +31,7 @@ describe('Voice Boost on the iPhone app', () => {
     // Full app restart: fresh native audio receives the persisted setting automatically on launch.
     reloaded.unmount()
     const freshNative = new FakeNativeBridge()
-    const relaunched = await launch(app.data, freshNative)
+    const relaunched = await launch(app.data, freshNative, app.device)
     await waitFor(() => expect(freshNative.audio.voiceBoost).toBe(true))
     expect(freshNative.audio.smartSpeed).toBe(false)
     expect(app.data.stateWrites().every((write) => !('voiceBoost' in write))).toBe(true)

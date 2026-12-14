@@ -18,7 +18,11 @@ const COPY_PREFIX = 'copy:'
  *
  * Everything else, writes included, goes straight to the backend.
  */
-export function withLocalCopy(data: DataApi, device: Pick<Device, 'storage' | 'isOnline' | 'watchConnectivity'>): DataApi {
+export function withLocalCopy(
+  data: DataApi,
+  device: Pick<Device, 'storage' | 'isOnline' | 'watchConnectivity'>,
+  current: () => boolean = () => true,
+): DataApi {
   const { storage } = device
 
   function observeWithCopy<T>(
@@ -44,9 +48,14 @@ export function withLocalCopy(data: DataApi, device: Pick<Device, 'storage' | 'i
     }
 
     function startLive() {
+      if (!current()) {
+        if (!delivered && copy === undefined) queueMicrotask(() => { if (!closed && !delivered) observer.error() })
+        waitForNetwork()
+        return
+      }
       stopLive = observe({
         next(value) {
-          if (closed) return
+          if (closed || !current()) return
           delivered = true
           writeJson(storage, COPY_PREFIX + key, toCopy(value))
           observer.next(value)
@@ -64,7 +73,7 @@ export function withLocalCopy(data: DataApi, device: Pick<Device, 'storage' | 'i
     function waitForNetwork() {
       stopWaiting?.()
       const retry = () => {
-        if (closed || !device.isOnline() || document.visibilityState === 'hidden') return
+        if (closed || !current() || !device.isOnline() || document.visibilityState === 'hidden') return
         stopWaiting?.()
         stopWaiting = null
         startLive()
@@ -113,14 +122,6 @@ function copyOfQueue(snapshot: QueueSnapshot): QueueSnapshot {
   let asOf = snapshot.asOf ?? new Date(0).toISOString()
   for (const { state } of snapshot.entries) if (Date.parse(state.updatedAt) > Date.parse(asOf)) asOf = state.updatedAt
   return { entries: snapshot.entries, asOf }
-}
-
-/**
- * Forgets everything this device keeps of the library, changes not yet
- * synced included, as signing out does: every record but those `keep` picks.
- */
-export function forgetLibrary(storage: DeviceStorage, keep: (key: string) => boolean) {
-  for (const key of storage.keys()) if (!keep(key)) storage.remove(key)
 }
 
 export function readJson<T>(storage: DeviceStorage, key: string): T | undefined {

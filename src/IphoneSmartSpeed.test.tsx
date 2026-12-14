@@ -94,7 +94,7 @@ describe('Smart Speed on the iPhone app', () => {
     // Full app restart: fresh native audio receives persisted settings automatically on launch.
     reloaded.unmount()
     const freshNative = new FakeNativeBridge()
-    const relaunched = await launch(app.data, freshNative)
+    const relaunched = await launch(app.data, freshNative, app.device)
     await waitFor(() => {
       expect(freshNative.audio.voiceBoost).toBe(true)
       expect(freshNative.audio.smartSpeed).toBe(true)

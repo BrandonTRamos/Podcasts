@@ -1,3 +1,4 @@
+import { accountStorage } from './deviceAccount'
 import { createBookSync } from './iphoneBookSync'
 import { createIphoneDownloads } from './iphoneDownloads'
 import { createIphoneLog } from './iphoneLog'
@@ -31,14 +32,37 @@ export function assembleIphoneServices({
   const playbackLog = createIphoneLog(bridge.log, logText)
   const session = createIphoneSession(tokens, playbackLog)
   const { auth, data } = backend(session, playbackLog)
-  const device = session.withWaiting({ ...anyDevice, playbackLog })
-  const bookSync = createBookSync(bridge.changes, data, device, session.bookOwner)
+  const device = {
+    ...session.withWaiting({ ...anyDevice, playbackLog }),
+    get storage() { return accountStorage(anyDevice.storage, session.owner()) },
+  }
+  const bookSync = createBookSync(bridge.changes, data, {
+    watchConnectivity: device.watchConnectivity,
+    isOnline: () => session.confirmed() && device.isOnline(),
+  }, session.owner)
   const downloads = createIphoneDownloads(bridge.downloads, device)
+  const player = createIphonePlayer(bridge, playbackLog, downloads.copiesKnown, bookSync, device)
   return {
+    canSync: session.confirmed,
+    accountOwner: session.owner,
+    async prepareAccount() {
+      const previous = await session.pendingCleanup()
+      const owner = session.owner()
+      if (previous) {
+        await player.bindAccount(undefined)
+        await bridge.changes.forget({ owner: previous, includeBooks: !owner })
+        const records = accountStorage(anyDevice.storage, previous)
+        for (const key of records.keys()) records.remove(key)
+        await playbackLog.clear()
+        await session.cleaned()
+      }
+      await player.bindAccount(owner)
+      return !!owner
+    },
     books: bridge.books,
-    auth: session.withTokens(auth),
+    auth: session.withTokens(auth, () => player.bindAccount(undefined)),
     data,
-    player: createIphonePlayer(bridge, playbackLog, downloads.copiesKnown, bookSync),
+    player,
     device,
     downloads,
   }

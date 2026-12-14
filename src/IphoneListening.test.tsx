@@ -106,7 +106,7 @@ async function relaunch<T extends Phone>(phone: T, app: { unmount: () => void },
 describe('a change that native code stored while JavaScript was stopped', () => {
   /** A place at 15:00 in the first episode, stored at 10:00. It is now 11:00. */
   function storePlace({ native, firstId, podcastId }: Awaited<ReturnType<typeof setUp>>) {
-    native.changes.store({ kind: 'position', at: at('10:00'), episodeId: firstId, podcastId, position: 900 })
+    native.changes.store({ owner: 'fake-' + owner.email, kind: 'position', at: at('10:00'), episodeId: firstId, podcastId, position: 900 })
     setTime('11:00')
   }
 
@@ -201,7 +201,7 @@ describe('a stored change', () => {
     const phone = await setUp()
     const unknown = { kind: 'from a later version', at: at('08:00'), episodeId: phone.firstId, podcastId: phone.podcastId }
     phone.native.changes.store(unknown as never)
-    phone.native.changes.store({ kind: 'position', at: at('08:30'), episodeId: phone.secondId, podcastId: phone.podcastId, position: 60 })
+    phone.native.changes.store({ owner: 'fake-' + owner.email, kind: 'position', at: at('08:30'), episodeId: phone.secondId, podcastId: phone.podcastId, position: 60 })
 
     await launch(phone)
 
@@ -223,7 +223,7 @@ describe('a stored change', () => {
     expect(app.audio.loaded).toBeNull()
     expect(phone.native.changes.stored).toEqual([])
     expect(phone.data.stateWrites()).toEqual([])
-    expect(phone.device.storage.keys()).not.toContain('unsynced')
+    expect(phone.device.library(owner).keys()).not.toContain('unsynced')
   })
 
   it('to a podcast unsubscribed from is forgotten, and others are kept', async () => {

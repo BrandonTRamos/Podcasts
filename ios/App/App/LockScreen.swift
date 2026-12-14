@@ -17,6 +17,8 @@ final class LockScreen {
     private let keptArtwork: @MainActor (URL) -> URL?
     /// Those that are on while an episode is loaded.
     private var commands: [MPRemoteCommand] = []
+    private var handlers: [(MPRemoteCommand, Any)] = []
+    private var generation = 0
     private var areOn = false
     /// There is an episode to move on to.
     private var hasNext = false
@@ -35,6 +37,16 @@ final class LockScreen {
     ) {
         self.keptArtwork = keptArtwork
         self.use = use
+        resetControls()
+    }
+
+    /// Called with nothing loaded. A press may already be waiting for the main
+    /// queue when accounts change, even if both listeners play the same item.
+    func resetControls() {
+        generation += 1
+        for (command, target) in handlers { command.removeTarget(target) }
+        handlers.removeAll()
+        commands.removeAll()
         add(center.playCommand) { _ in .play }
         add(center.pauseCommand) { _ in .pause }
         add(center.togglePlayPauseCommand) { _ in .togglePlayPause }
@@ -165,9 +177,13 @@ final class LockScreen {
     /// `control` is which control an event is, or nil for one that says nothing to act on.
     private func handle(_ command: MPRemoteCommand, _ control: @escaping @Sendable (MPRemoteCommandEvent) -> Control?) {
         command.isEnabled = false
-        let use = use
+        let installed = generation
+        let use: @MainActor @Sendable (Control) -> Void = { [weak self] control in
+            guard let self, self.generation == installed, self.areOn else { return }
+            self.use(control)
+        }
         // Apple doesn't say which thread this is called on.
-        command.addTarget { @Sendable event in
+        let target = command.addTarget { @Sendable event in
             guard let control = control(event) else { return .commandFailed }
             if Thread.isMainThread {
                 // Done before this returns. After it, iOS may suspend the app again, as when it was paused and locked.
@@ -178,6 +194,7 @@ final class LockScreen {
             }
             return .success
         }
+        handlers.append((command, target))
     }
 }
 

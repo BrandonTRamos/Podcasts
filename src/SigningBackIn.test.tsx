@@ -125,7 +125,7 @@ describe('playback, after signing out and back in', () => {
     )
   }
 
-  it('uses the speed chosen before signing out', async () => {
+  it('resets playback speed on signing out', async () => {
     const { native, user } = await setUpIphone()
     await playAndOpenNowPlaying(user)
     await user.click(screen.getByRole('button', { name: /Change speed/ }))
@@ -136,6 +136,6 @@ describe('playback, after signing out and back in', () => {
     await signInToShow(user)
     await playAndOpenNowPlaying(user)
 
-    await waitFor(() => expect(native.audio.speed).toBe(1.85))
+    await waitFor(() => expect(native.audio.speed).toBe(1))
   })
 })
