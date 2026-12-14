@@ -64,10 +64,8 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
     )
   }
 
-  /** Live updates carry only the fields selected by the mutation. */
-  async function updatePodcast(input: Parameters<typeof client.models.Podcast.update>[0]) {
-    const { errors } = await client.models.Podcast.update(input, { selectionSet: [...podcastFields] })
-    throwIfErrors(errors)
+  async function updatePodcast(input: Parameters<typeof client.mutations.organizePodcast>[0]) {
+    required(await client.mutations.organizePodcast(input))
   }
 
   // ADR 1. The generated model client can't send an update condition. Keep
@@ -166,26 +164,21 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
         observeList(client.models.Category.observeQuery({ selectionSet: [...categoryFields] }), observer, toCategory),
 
       async createCategory(name) {
-        const { data, errors } = await client.models.Category.create({ name }, { selectionSet: [...categoryFields] })
-        throwIfErrors(errors)
-        if (!data) throw new Error('Creating the category returned no record')
-        return toCategory(data)
+        return toCategory(required(await client.mutations.editCategory({ name })))
       },
 
       async renameCategory(categoryId, name) {
-        const { errors } = await client.models.Category.update({ id: categoryId, name }, { selectionSet: [...categoryFields] })
-        throwIfErrors(errors)
+        required(await client.mutations.editCategory({ categoryId, name }))
       },
 
       async deleteCategory(categoryId) {
-        const { errors } = await client.models.Category.delete({ id: categoryId }, { selectionSet: [...categoryFields] })
-        throwIfErrors(errors)
+        required(await client.mutations.editCategory({ categoryId }))
       },
 
       // A null removes a field. Choosing a category resets the manual order.
-      setPodcastCategory: (id, categoryId) => updatePodcast({ id, categoryId, libraryOrder: null }),
-      placePodcast: (id, categoryId, libraryOrder) => updatePodcast({ id, categoryId, libraryOrder }),
-      placeFavorite: (id, favoriteOrder) => updatePodcast({ id, favoriteOrder }),
+      setPodcastCategory: (id, categoryId) => updatePodcast({ podcastId: id, categoryId, libraryOrder: null }),
+      placePodcast: (id, categoryId, libraryOrder) => updatePodcast({ podcastId: id, categoryId, libraryOrder }),
+      placeFavorite: (id, favoriteOrder) => updatePodcast({ podcastId: id, favoriteOrder }),
 
       // Not observeQuery: it can't query an index in order, or stop at a limit.
       // Instead the newest are queried from the date index, and every new or

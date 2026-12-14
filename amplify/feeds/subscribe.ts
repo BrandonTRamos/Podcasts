@@ -1,7 +1,8 @@
+import { listenerIdOf, type ListenerEvent } from '../data/listener'
 import type { FeedStore } from './feedStore'
 import { normaliseFeedUrl, withUrlsRedactedFromErrors } from './feedUrl'
 
-export interface SubscribeEvent {
+export interface SubscribeEvent extends ListenerEvent {
   arguments: { feedUrl: string }
 }
 
@@ -19,13 +20,14 @@ export type SubscribeResult =
  */
 export function createSubscribeHandler({ store }: { store: FeedStore }) {
   return withUrlsRedactedFromErrors('subscribe', async (event: SubscribeEvent): Promise<SubscribeResult> => {
+    const listenerId = listenerIdOf(event)
     const feedUrl = normaliseFeedUrl(event.arguments.feedUrl)
     if (!feedUrl) return { outcome: 'invalidUrl', requestId: null, podcastId: null }
 
-    const existing = await store.findPodcastByFeedUrl(feedUrl)
+    const existing = await store.findPodcastByFeedUrl(feedUrl, listenerId)
     if (existing) return { outcome: 'alreadySubscribed', requestId: null, podcastId: existing.id }
 
-    const request = await store.createSubscribeRequest(feedUrl)
+    const request = await store.createSubscribeRequest(feedUrl, listenerId)
     return { outcome: 'pending', requestId: request.id, podcastId: null }
   })
 }

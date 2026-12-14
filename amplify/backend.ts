@@ -7,6 +7,7 @@ import { auth } from './auth/resource'
 import { data } from './data/resource'
 import { ingestFeedFunction } from './functions/ingest-feed/resource'
 import { keepEpisodeFunction } from './functions/keep-episode/resource'
+import { organizeLibraryFunction } from './functions/organize-library/resource'
 import { previewPodcastFunction } from './functions/preview-podcast/resource'
 import { publishedChaptersFunction } from './functions/published-chapters/resource'
 import { refreshFeedsFunction } from './functions/refresh-feeds/resource'
@@ -24,6 +25,7 @@ const backend = defineBackend({
   subscribeFunction,
   unsubscribeFunction,
   ingestFeedFunction,
+  organizeLibraryFunction,
   refreshFeedsFunction,
   searchPodcastsFunction,
   searchEpisodesFunction,

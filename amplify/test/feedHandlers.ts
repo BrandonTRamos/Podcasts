@@ -5,12 +5,19 @@ import { createPublishedChaptersHandler } from '../episodeFiles/publishedChapter
 import { createTranscriptHandler } from '../episodeFiles/transcript'
 import { createIngestFeedHandler } from '../feeds/ingestFeed'
 import { createKeepEpisodeHandler } from '../feeds/keepEpisode'
+import { createEditCategoryHandler, createOrganizePodcastHandler, type EditCategoryEvent, type OrganizePodcastEvent } from '../feeds/organizeLibrary'
 import { createPreviewPodcastHandler } from '../feeds/previewPodcast'
 import { createRefreshFeedsHandler } from '../feeds/refreshFeeds'
 import { createSearchEpisodesHandler } from '../feeds/searchEpisodes'
 import { createSubscribeHandler } from '../feeds/subscribe'
 import { createUnsubscribeHandler } from '../feeds/unsubscribe'
 import { fakeFeedStore } from './fakes'
+
+export function identityOf(sub: string) {
+  return { sub, claims: { sub } }
+}
+
+export const firstListener = '00000000-0000-4000-8000-000000000001'
 
 /**
  * The backend's handlers over one fake store: the `subscribe` mutation, the
@@ -25,6 +32,8 @@ export function feedHandlers({ episodeLimit = 100 } = {}) {
   const data = fakeFeedStore()
   const clock = { now: new Date('2026-11-14T09:00:00.000Z') }
   const now = () => clock.now
+  const organizePodcast = createOrganizePodcastHandler(data.store)
+  const editCategory = createEditCategoryHandler(data.store)
   const subscribeHandler = createSubscribeHandler({ store: data.store })
   const ingest = createIngestFeedHandler({ store: data.store, episodeLimit, now })
   const refresh = createRefreshFeedsHandler({ store: data.store, episodeLimit, now })
@@ -41,12 +50,16 @@ export function feedHandlers({ episodeLimit = 100 } = {}) {
     data,
     clock,
     ingest,
-    subscribe: (feedUrl: string) => subscribeHandler({ arguments: { feedUrl } }),
+    organizePodcast: (args: OrganizePodcastEvent['arguments'], sub = firstListener) =>
+      organizePodcast({ identity: identityOf(sub), arguments: args }),
+    editCategory: (args: EditCategoryEvent['arguments'], sub = firstListener) =>
+      editCategory({ identity: identityOf(sub), arguments: args }),
+    subscribe: (feedUrl: string, sub = firstListener) => subscribeHandler({ identity: identityOf(sub), arguments: { feedUrl } }),
     /** Delivers the stream's pending inserts to the background ingest, as Lambda does. */
     runBackground: () => ingest(data.takeStreamEvent()),
     /** Subscribes and lets the background step finish; returns the settled request. */
-    async subscribeAndIngest(feedUrl: string) {
-      const { requestId } = await subscribeHandler({ arguments: { feedUrl } })
+    async subscribeAndIngest(feedUrl: string, sub = firstListener) {
+      const { requestId } = await subscribeHandler({ identity: identityOf(sub), arguments: { feedUrl } })
       await ingest(data.takeStreamEvent())
       return data.request(requestId!)!
     },
@@ -65,9 +78,9 @@ export function feedHandlers({ episodeLimit = 100 } = {}) {
     /** The `transcript` query: the cues in the transcript an episode's feed points to. */
     transcript: (episodeId: string) => transcriptHandler({ arguments: { episodeId } }),
     /** The `searchPodcasts` query. */
-    search: (term: string) => searchHandler({ arguments: { term } }),
+    search: (term: string, sub = firstListener) => searchHandler({ identity: identityOf(sub), arguments: { term } }),
     /** The `topPodcasts` query: one genre's chart, or with none the chart of all podcasts. */
-    top: (genre?: DirectoryGenre) => topHandler({ arguments: { genre } }),
+    top: (genre?: DirectoryGenre, sub = firstListener) => topHandler({ identity: identityOf(sub), arguments: { genre } }),
     /** The `previewPodcast` query: fetches a public RSS feed without storing anything. */
     previewPodcast: (feedUrl: string) => previewPodcastHandler({ arguments: { feedUrl } }),
   }

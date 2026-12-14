@@ -1,8 +1,9 @@
+import { listenerIdOf, type ListenerEvent } from '../data/listener'
 import type { FeedStore } from '../feeds/feedStore'
 import { withUrlsRedactedFromErrors } from '../feeds/feedUrl'
 import { askDirectory, DIRECTORY_ORIGIN, type DirectoryListing, type DirectoryResult, listingOf, markInLibrary } from './directory'
 
-export interface SearchPodcastsEvent {
+export interface SearchPodcastsEvent extends ListenerEvent {
   arguments: { term: string }
 }
 
@@ -18,12 +19,13 @@ const RESULT_LIMIT = 25
  */
 export function createSearchPodcastsHandler({ store }: { store: FeedStore }) {
   return withUrlsRedactedFromErrors('searchPodcasts', async (event: SearchPodcastsEvent): Promise<SearchPodcastsResult> => {
+    const listenerId = listenerIdOf(event)
     const term = event.arguments.term.trim()
     if (!term) return { outcome: 'found', podcasts: [] }
 
     const listed = await searchDirectory(term)
     if (!listed) return { outcome: 'directoryUnavailable', podcasts: [] }
-    return { outcome: 'found', podcasts: await markInLibrary(store, listed) }
+    return { outcome: 'found', podcasts: await markInLibrary(store, listenerId, listed) }
   })
 }
 

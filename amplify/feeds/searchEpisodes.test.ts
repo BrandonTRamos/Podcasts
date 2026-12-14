@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { fakeHttp, feedWithEpisodes, fixture } from '../test/fakes'
-import { feedHandlers } from '../test/feedHandlers'
+import { feedHandlers, firstListener } from '../test/feedHandlers'
 
 const showUrl = 'https://feeds.example.com/show.xml'
 const longUrl = 'https://feeds.example.com/long.xml'
@@ -168,6 +168,7 @@ describe('the keepEpisode mutation', () => {
     expect(flow.data.episodesOf(podcastId)).toHaveLength(6)
     expect(flow.data.episodesOf(podcastId).find((episode) => episode.id === found.id)).toEqual({
       id: found.id,
+      listenerId: firstListener,
       podcastId,
       guid: 'long-7',
       title: 'Episode 7',
