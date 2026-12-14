@@ -4,6 +4,7 @@ import { Policy, PolicyStatement } from 'aws-cdk-lib/aws-iam'
 import { EventSourceMapping, FilterCriteria, FilterRule, StartingPosition } from 'aws-cdk-lib/aws-lambda'
 import { backendFunctions, defineAlerts, deploymentType, readAlertsConfig } from './alerts/alerts'
 import { auth } from './auth/resource'
+import { subject } from './data/identity'
 import { secureModels } from './data/resolvers'
 import { data } from './data/resource'
 import type { Model } from './data/tables'
@@ -67,9 +68,11 @@ Aspects.of(backend.stack).add({
   },
 }, { priority: AspectPriority.DEFAULT + 1 })
 const writer = graphqlApi.addLambdaDataSource('PrivateWrites', backend.writeModelFunction.resources.lambda)
-secureModels(cfnResources, writer, process.env.TINCAN_LEGACY_SUB)
+const library = graphqlApi.addLambdaDataSource('BookAccess', backend.libraryFunction.resources.lambda)
+secureModels(cfnResources, writer, library)
+const original = process.env.TINCAN_LEGACY_SUB
 for (const worker of [backend.libraryFunction, backend.writeModelFunction]) {
-  worker.addEnvironment('TINCAN_LEGACY_SUB', process.env.TINCAN_LEGACY_SUB ?? '')
+  worker.addEnvironment('TINCAN_LEGACY_SUB', original ? subject(original) : '')
 }
 
 type Worker = typeof backend.libraryFunction

@@ -118,6 +118,34 @@ async function probe(listener: Listener, other: Listener, victim: Awaited<Return
   } while (nextToken)
 }
 
+// An expected Unauthorized closes Amplify’s shared connection. Keep deliberate denials off the listener event stream.
+async function rejectBookSubscription(url: string, token: string, field: string) {
+  const authorization = { host: new URL(url).host, Authorization: token }
+  const endpoint = url.replace('https:', 'wss:').replace('.appsync-api.', '.appsync-realtime-api.')
+  const header = Buffer.from(JSON.stringify(authorization)).toString('base64url')
+  const socket = new WebSocket(endpoint, ['graphql-ws', `header-${header}`])
+  const id = randomUUID()
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Subscription timeout')), 15000)
+      const fail = () => { clearTimeout(timer); reject(new Error('Expected an explicit subscription denial')) }
+      socket.onerror = socket.onclose = fail
+      socket.onopen = () => socket.send(JSON.stringify({ type: 'connection_init' }))
+      socket.onmessage = event => {
+        const message = JSON.parse(String(event.data))
+        if (message.type === 'ka') return
+        if (message.type === 'connection_ack') {
+          const data = JSON.stringify({ query: `subscription { ${field} { id owner } }`, variables: {} })
+          socket.send(JSON.stringify({ id, type: 'start', payload: { data, extensions: { authorization } } }))
+        } else if (message.id === id && message.type === 'error' && message.payload?.errors?.[0]?.errorType === 'Unauthorized') {
+          clearTimeout(timer)
+          resolve()
+        } else fail()
+      }
+    })
+  } finally { socket.close() }
+}
+
 async function run() {
   const env = process.env
   check(env.TINCAN_CHECK === 'disposable' && env.TINCAN_SANDBOX_OUTPUTS && env.TINCAN_SANDBOX_API_ID)
@@ -142,15 +170,11 @@ async function run() {
   stage = 'book entitlement and stream isolation'
   const bookId = createHash('sha256').update(randomUUID()).digest('hex')
   const book = { bookId, changedAt: new Date().toISOString(), position: 81, finished: false }
-  const rejected = new Set<string>()
   let ownBook = false
-  for (const method of ['onCreate', 'onUpdate', 'onDelete'] as const) {
-    observers.push(b.api.models.BookState[method]().subscribe({
-      next: () => { violation = true }, error: () => { rejected.add(method) },
-    }))
-  }
   observers.push(a.api.models.BookState.onCreate().subscribe({ next: row => { ownBook = row?.owner === a.owner && row.id === bookId }, error: () => { violation = true } }))
-  await until(() => rejected.size === 3)
+  for (const field of ['onCreateBookState', 'onUpdateBookState', 'onDeleteBookState']) {
+    await rejectBookSubscription(url, env.TINCAN_TOKEN_B!, field)
+  }
   check(ok(await a.api.mutations.saveBook(book)).id === bookId)
   await until(() => ownBook)
   denied(await b.api.models.BookState.get({ id: bookId }))
