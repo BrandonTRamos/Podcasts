@@ -84,6 +84,37 @@ final class DownloadStoreTests: XCTestCase {
 
     // MARK: - Private libraries
 
+    func testAdoptionMergesDownloadsAndRoutesUntaggedReportsOnlyToThatDirectory() throws {
+        _ = try finish(start())
+        store.keepArtwork(Data(count: 10), for: "one")
+        let late = try start("two")
+        _ = try finish(start("both"))
+        let root = folder.appending(path: "private")
+        let libraries = DownloadLibraries(in: root)
+        try libraries.bind("original")
+        let legacy = try XCTUnwrap(store)
+        store = try XCTUnwrap(libraries.active)
+        _ = try finish(start("both"), bytes: 20, total: 20)
+        try libraries.adoptLegacy(legacy)
+        let reopened = DownloadLibraries(in: root)
+        try reopened.bind("original")
+        try reopened.adoptLegacy(legacy)
+        store = try XCTUnwrap(reopened.active)
+        _ = try store.check()
+        XCTAssertEqual(try store.downloads().count, 3)
+        XCTAssertEqual(try download("both").bytes, 20)
+        XCTAssertNotNil(store.copy(of: "one"))
+        XCTAssertNotNil(store.artwork(at: artwork))
+        let report = try XCTUnwrap(reopened.transfer(late.description))
+        XCTAssertTrue(reopened.forReport(report) === store)
+        _ = try finish(report.task)
+        XCTAssertNotNil(store.copy(of: "two"))
+        try reopened.clear("original")
+        try reopened.bind("second")
+        XCTAssertNil(reopened.forReport(report))
+        XCTAssertTrue(try XCTUnwrap(reopened.active).downloads().isEmpty)
+    }
+
     func testLegacyFilesStaySeparateAndOnlyTheSameListenerCanReopenDownloads() throws {
         _ = try finish(start())
         let legacy = try XCTUnwrap(store.copy(of: "one"))

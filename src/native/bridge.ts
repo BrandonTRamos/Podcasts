@@ -13,7 +13,7 @@ import type { NativeTokens } from './tokens'
  */
 export interface NativeBridge {
   books: BookService & {
-    bindAccount(options: { owner?: string; clearing?: string }): Promise<void>
+    bindAccount(options: { owner?: string; clearing?: string; adoptLegacy?: boolean }): Promise<void>
   }
   audio: NativeAudio
   changes: NativeChanges

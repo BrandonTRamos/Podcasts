@@ -182,6 +182,32 @@ final class DownloadStore {
         return found
     }
 
+    /// A restart may find both copies. Publish the merged index before retiring
+    /// any old files. Hard links keep a large audio library within the free space.
+    fileprivate func importDownloads(from legacy: DownloadStore) throws {
+        _ = try legacy.check()
+        var all = try downloads()
+        let episodes = Set(all.map { $0.wanted.episode })
+        let missing = try legacy.downloads().filter { !episodes.contains($0.wanted.episode) && $0.isRemoved != true }
+        let names = Set(missing.map(\.name))
+        for file in try legacy.storedFiles() where names.contains(file.download) {
+            let destination = folder.appending(path: file.url.lastPathComponent)
+            if !exists(destination) {
+                try FileManager.default.linkItem(at: file.url, to: destination)
+            }
+        }
+        all += missing
+        try records.write(all)
+        kept = all
+    }
+
+    fileprivate func retireImportedDownloads() throws {
+        for download in try downloads() {
+            _ = try discard(download)
+        }
+        try records.write([])
+    }
+
     // MARK: - The check at launch
 
     /// Checks the records against the files. **Do this as the app launches, before anything else**: a file that isn't
@@ -605,6 +631,30 @@ final class DownloadLibraries {
         }
         library = id
         active = DownloadStore(in: root.appending(path: id.uuidString), protect: protect)
+    }
+
+    /// Untagged URLSession tasks continue to belong to this exact directory,
+    /// even before a page opens. After sign-out the directory is gone forever.
+    private var adopted: URL { root.appending(path: "legacy-directory") }
+
+    func transfer(_ description: String?) -> DownloadTransfer? {
+        if let tagged = DownloadTransfer(description) { return tagged }
+        guard let task = DownloadTask(description), UUID(uuidString: task.attempt) != nil,
+              let id = try? JSONDecoder().decode(UUID.self, from: Data(contentsOf: adopted)) else { return nil }
+        return DownloadTransfer(id, task)
+    }
+
+    func adoptLegacy(_ legacy: DownloadStore) throws {
+        guard let library, let active else { throw CocoaError(.fileWriteUnknown) }
+        do {
+            let previous = try JSONDecoder().decode(UUID.self, from: Data(contentsOf: adopted))
+            guard previous == library else { return }
+        } catch CocoaError.fileReadNoSuchFile {
+            try active.importDownloads(from: legacy)
+            try JSONEncoder().encode(library).write(to: adopted, options: .atomic)
+            protect(adopted)
+        }
+        try legacy.retireImportedDownloads()
     }
 
     /// The keychain cleanup marker survives until this succeeds. Remove the

@@ -1,4 +1,4 @@
-import { accountStorage } from './deviceAccount'
+import { accountStorage, adoptDeviceRecords } from './deviceAccount'
 import { createBookSync } from './iphoneBookSync'
 import { createIphoneDownloads } from './iphoneDownloads'
 import { createIphoneLog } from './iphoneLog'
@@ -58,10 +58,28 @@ export function assembleIphoneServices({
         await bridge.books.bindAccount({ clearing: previous })
         await session.cleaned()
       }
-      await bridge.books.bindAccount({ owner })
-      await downloads.bindAccount(owner)
+      let adoptLegacy = false
+      if (owner && session.confirmed() && device.isOnline() && auth.originalListener &&
+          !anyDevice.storage.get('legacyAdopted')) {
+        const original = await auth.originalListener().catch(() => undefined)
+        if (session.owner() !== owner || !session.confirmed()) throw new Error('Session changed')
+        if (original === owner) {
+          adoptDeviceRecords(anyDevice.storage, owner)
+          await bridge.changes.adoptLegacy({ owner })
+          adoptLegacy = true
+        }
+      }
+      // Before the first private session even the diagnostic log may contain
+      // unassigned episode IDs. Retain only this page's startup diagnostics.
+      if (auth.originalListener && !anyDevice.storage.get('privateLog')) {
+        if (!adoptLegacy) await playbackLog.clear(true)
+        anyDevice.storage.set('privateLog', 'true')
+      }
+      await bridge.books.bindAccount({ owner, adoptLegacy })
+      await downloads.bindAccount(owner, adoptLegacy)
+      if (adoptLegacy) anyDevice.storage.set('legacyAdopted', 'true')
       await player.bindAccount(owner)
-      return !!owner
+      return { known: !!owner, adopted: adoptLegacy }
     },
     books: bridge.books,
     auth: session.withTokens(auth, () => player.bindAccount(undefined)),

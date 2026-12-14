@@ -26,7 +26,7 @@ Either of the first two would also need npm in both macOS jobs, the signing one 
 ## What is kept on the phone
 Each listener has a random directory under `Application Support/ListenerDownloads/`. The index for the authenticated subject holds its UUID. This storage is outside the Files app and survives cache eviction. A task description prefixes the attempt and episode with the directory UUID. iOS can deliver a file before the app knows who is signed in. Only the transfer’s existing directory receives it. No page or player has access until `prepareAccount` binds the listener.
 
-**For ticket 08**, the original `Application Support/Downloads/` folder is separate. Untagged transfers can still finish there. No login adopts or clears that folder. After verifying the original listener, reconcile that folder with their private store before opening it. Account for any untagged transfers still running and preserve the newer records. The files in either store use the same format.
+Before [verified adoption](../library-migration.md), untagged transfers can still finish in the original `Application Support/Downloads/` folder. On the serial download queue the app links missing copies into the original listener’s directory, keeps existing private downloads, saves the merged index and records the directory UUID before retiring old copies. Untagged tasks follow that UUID across launches. After cleanup they cannot recreate the directory or attach to a new login.
 
 | File | What it is |
 |---|---|

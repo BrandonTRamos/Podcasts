@@ -77,6 +77,10 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
 
   return {
     auth: {
+      async originalListener() {
+        const { data, errors } = await client.models.LibraryUpgrade.get({ id: 'legacy-v1' })
+        if (!errors?.length && data?.ready) return data.listenerId
+      },
       async storedSession(): Promise<StoredSession> {
         try {
           const user = await getCurrentUser()

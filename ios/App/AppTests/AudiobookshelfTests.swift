@@ -443,3 +443,27 @@ extension AudiobookshelfTests {
         XCTAssertEqual(original.books.first?.title, "North")
     }
 }
+
+extension AudiobookshelfTests {
+    func testVerifiedAdoptionKeepsTheShelfNativeAndClearsTheOldCredential() async throws {
+        let fixture = Fixture()
+        fixture.handler = { try Fixture.catalog($0) }
+        _ = await fixture.login(fixture.launch())
+        let data = Data(try XCTUnwrap(fixture.secret).utf8)
+        var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        fields.removeValue(forKey: "owner")
+        fixture.secrets.removeAll()
+        var legacy = String(decoding: try JSONSerialization.data(withJSONObject: fields), as: UTF8.self)
+        let folder = fixture.folder.appendingPathComponent("legacy")
+        try FileManager.default.moveItem(at: fixture.folder.appendingPathComponent("first"), to: folder)
+        let app = fixture.launch()
+        try await app.adoptLegacy(folder: folder, read: { legacy }, clear: { legacy = "" })
+        XCTAssertTrue(legacy.isEmpty)
+        let reopened = fixture.launch()
+        let original = await reopened.current()
+        XCTAssertEqual(original.books.first?.title, "North")
+        await reopened.bindAccount("second")
+        let other = await reopened.current()
+        XCTAssertNil(other.library)
+    }
+}

@@ -89,6 +89,30 @@ actor Audiobookshelf {
         owner = next
     }
 
+    /// Only after the administrator receipt. Never replace a private connection,
+    /// including a deliberate disconnect. The credential stays in native code.
+    func adoptLegacy(folder old: URL, read legacy: () throws -> String?, clear: () throws -> Void) throws {
+        guard let owner, let text = try legacy(), !text.isEmpty else { return }
+        if try read(owner) == nil {
+            guard var fields = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+                  fields["owner"] == nil else { throw BookProblem.storage }
+            fields["owner"] = owner
+            let data = try JSONSerialization.data(withJSONObject: fields)
+            let saved = try JSONDecoder().decode(Connection.self, from: data)
+            let from = old.appendingPathComponent(saved.cache.uuidString)
+            let to = directory(saved)
+            if FileManager.default.fileExists(atPath: from.path) && !FileManager.default.fileExists(atPath: to.path) {
+                try FileManager.default.createDirectory(at: folder(owner), withIntermediateDirectories: true)
+                try FileManager.default.moveItem(at: from, to: to)
+            }
+            let scoped = String(decoding: data, as: UTF8.self)
+            try write(owner, scoped)
+            guard try read(owner) == scoped else { throw BookProblem.storage }
+        }
+        if FileManager.default.fileExists(atPath: old.path) { try FileManager.default.removeItem(at: old) }
+        try clear()
+    }
+
     func current() -> BookShelf {
         guard let owner else { return BookShelf() }
         if connection == nil {

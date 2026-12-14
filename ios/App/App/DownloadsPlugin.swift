@@ -23,7 +23,7 @@ public class DownloadsPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func bindAccount(_ call: CAPPluginCall) {
-        Downloader.shared.bindAccount(call.getString("owner"), page: page, answer(call))
+        Downloader.shared.bindAccount(call.getString("owner"), adoptLegacy: call.getBool("adoptLegacy") ?? false, page: page, answer(call))
     }
 
     @objc func clear(_ call: CAPPluginCall) {

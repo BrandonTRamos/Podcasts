@@ -20,6 +20,12 @@ import { unsubscribeFunction } from '../functions/unsubscribe/resource'
 // ownership, forge requests or attach episodes to someone else's podcast.
 const schema = a
   .schema({
+    // One fixed key per deployment, written only by the verified administrator migration.
+    LibraryUpgrade: a.model({
+      listenerId: a.string().required(),
+      ready: a.boolean().required(),
+    }).authorization((allow) => [allow.ownerDefinedIn('listenerId').identityClaim('sub').to(['read'])]),
+
     Podcast: a
       .model({
         listenerId: a.string(),

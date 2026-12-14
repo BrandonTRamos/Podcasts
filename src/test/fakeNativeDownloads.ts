@@ -8,6 +8,7 @@ import type { DownloadFailure } from '../services'
 export class FakeNativeDownloads {
   /** Each download asked for, in order: one that is resumed is here again. */
   readonly started: { title: string; address: string; artworkUrl: string | null }[] = []
+  legacy: NativeDownload[] = []
   #downloads: NativeDownload[] = []
   #owner?: string
   #binding = ''
@@ -38,9 +39,13 @@ export class FakeNativeDownloads {
       if (!binding || binding !== this.#binding) throw Object.assign(new Error('Replaced'), { code: 'REPLACED' })
     }
     return {
-      bindAccount: async ({ owner }) => {
+      bindAccount: async ({ owner, adoptLegacy }) => {
         if (!page.open) return gone()
         if (owner && this.#owner && this.#owner !== owner) throw new Error('Cleanup required')
+        if (owner && adoptLegacy) {
+          this.#downloads.push(...this.legacy.filter((old) => !this.#downloads.some((d) => d.episode.id === old.episode.id)))
+          this.legacy = []
+        }
         if (owner) this.#owner = owner
         this.#binding = owner ? String(++this.#version) : ''
         return { binding: this.#binding }

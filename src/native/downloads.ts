@@ -11,7 +11,7 @@ import type { DownloadFailure, Episode } from '../services'
  */
 export interface NativeDownloads {
   /** Each page or account change invalidates earlier commands and reports. */
-  bindAccount(options: { owner?: string }): Promise<{ binding: string }>
+  bindAccount(options: { owner?: string; adoptLegacy?: boolean }): Promise<{ binding: string }>
   /** Cancel transfers and erase the outgoing listener’s files, including partial copies. */
   clear(options: { owner: string }): Promise<void>
   /** The downloads as they are now, asking iOS how far each has got. */

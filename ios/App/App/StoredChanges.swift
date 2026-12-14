@@ -163,6 +163,34 @@ final class StoredChanges {
         return applied
     }
 
+    /// Keep the original IDs, timestamps and any fields this build does not know.
+    /// A legacy book change already carries its TinCan subject.
+    func adoptLegacy(owner: String) throws {
+        try readFile()
+        var next = entries
+        for (index, entry) in entries.enumerated() {
+            var change = entry.change
+            guard change.owner == nil, [Change.position, Change.finished, Change.taken].contains(change.kind),
+                  var fields = try JSONSerialization.jsonObject(with: entry.line) as? [String: Any],
+                  fields["owner"] == nil else { continue }
+            fields["owner"] = owner
+            change.owner = owner
+            let line = try JSONSerialization.data(withJSONObject: fields)
+            next[index] = Entry(change: change, line: line, isWritten: false)
+        }
+        guard next.contains(where: { !$0.isWritten }) else { return }
+        let before = entries
+        entries = next
+        do { try writeAfresh() } catch {
+            entries = before
+            throw error
+        }
+        for entry in entries where entry.change.owner == owner && entry.change.synced != true {
+            let key = entry.change.recording
+            latest[key] = max(latest[key] ?? 0, entry.change.at)
+        }
+    }
+
     /// Only this listener's changes. A nil owner reads legacy records for migration.
     func read(owner: String? = nil) throws -> [[String: Any]] {
         try orReport("listening changes not read") { try readFile() }

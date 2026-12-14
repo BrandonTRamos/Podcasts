@@ -67,6 +67,20 @@ final class StoredChangesTests: XCTestCase {
         """
     }
 
+    func testVerifiedUpgradeKeepsTheJournalAndDoesNotReassignOtherListeners() throws {
+        let file = newFile()
+        let original = store(file)
+        add(101, in: "one", to: original)
+        original.episodeOwner = "B"
+        add(42, in: "one", to: original)
+        let upgraded = store(file)
+        try upgraded.adoptLegacy(owner: "A")
+        try store(file).adoptLegacy(owner: "A")
+        XCTAssertEqual(try store(file).read(owner: "A").compactMap { $0["position"] as? Double }, [101])
+        XCTAssertEqual(try store(file).read(owner: "B").compactMap { $0["position"] as? Double }, [42])
+        XCTAssertTrue(try store(file).read().isEmpty)
+    }
+
     func testAnUnassignedEpisodeCannotBeReadByTheFirstListener() throws {
         let file = newFile()
         add(101, in: "one", to: store(file))
