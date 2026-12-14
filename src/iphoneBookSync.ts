@@ -22,7 +22,7 @@ export function createBookSync(
     if (!page || !current() || sending.has(bookId)) return
     sending.add(bookId)
     try {
-      const winner = await data.saveBookState({ bookId, position, finished, at }, current)
+      const winner = await data.saveBookState({ bookId, position, finished, at }, (sub) => sub === listener && current())
       if (!current()) return
       refreshing?.add(bookId)
       await journal.reconcile({ owner: listener, states: [winner], answering: id })
@@ -67,7 +67,7 @@ export function createBookSync(
       if (refreshPending) return
       const superseded = (refreshing = new Set<string>())
       try {
-        const all = await data.listBookStates()
+        const all = await data.listBookStates((sub) => sub === listener && page === reread && listener === owner())
         if (refreshing !== superseded || page !== reread || listener !== owner()) return
         const states = all.filter(({ bookId }) => !superseded.has(bookId))
         if (!states.length) return

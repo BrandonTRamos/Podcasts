@@ -888,3 +888,70 @@ it('stops a surviving native book before a different account can sign in and iso
   expect(await data.listBookStates()).toEqual([])
   expect(native.changes.stored).toContainEqual(expect.objectContaining({ kind: 'book', position: 455 }))
 })
+
+it('keeps the same recording separate across a replacement login, late playback and reconnection', async () => {
+  const device = new FakeDevice()
+  const native = new FakeNativeBridge()
+  const firstData = fakeDataApi()
+  const secondData = fakeDataApi()
+  const user = userEvent.setup()
+  const open = async (account: typeof owner, data: ReturnType<typeof fakeDataApi>) => {
+    const auth = fakeAuth(account, { device })
+    await auth.signIn(account.email, account.password)
+    const app = render(<App services={fakeIphoneServices({ auth, device, data, native })} />)
+    await openLibrary(user)
+    await user.click(booksTab())
+    return () => { native.endPage(); app.unmount() }
+  }
+  native.books.pages = [[book]]
+  const closeFirst = await open(owner, firstData)
+  await user.click(await button('Connect Audiobookshelf'))
+  await user.click(await button(/Windward/))
+  await user.click(await button('Play'))
+  const oldSkip = native.audio.dispatchControl('skipForward')
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => { release = resolve })
+  const save = firstData.saveBookState
+  const sent = vi.spyOn(firstData, 'saveBookState').mockImplementationOnce(async (change) => {
+    await pending
+    return save(change)
+  })
+  await act(async () => native.audio.scrubTo(915))
+  await waitFor(() => expect(sent).toHaveBeenCalled())
+  closeFirst()
+
+  const closeSecond = await open({ email: 'second@example.com', password: 'test' }, secondData)
+  expect(native.audio.loaded).toBeNull()
+  expect(screen.queryByText(book.title)).toBeNull()
+  expect(screen.queryByRole('img', { name: 'Windward cover' })).toBeNull()
+  native.books.pages = [[{ ...book, cover: undefined }]]
+  await user.click(await button('Connect Audiobookshelf'))
+  await user.click(await button(/Windward/))
+  await act(async () => native.audio.scrubTo(1830))
+  await act(async () => { oldSkip(); release() })
+  expect(native.audio.loaded?.position).toBe(1830)
+  await waitFor(async () => expect(await secondData.listBookStates()).toMatchObject([{ position: 1830 }]))
+  expect(await firstData.listBookStates()).toMatchObject([{ position: 915 }])
+  closeSecond()
+
+  await open(owner, firstData)
+  await user.click(await button('Connect Audiobookshelf'))
+  expect(await screen.findByRole('region', { name: 'Continue listening' })).toHaveTextContent('25%')
+  expect(await secondData.listBookStates()).toMatchObject([{ position: 1830 }])
+  expect(firstData.stateWrites()).toEqual([])
+  expect(secondData.stateWrites()).toEqual([])
+})
+
+it('withholds shelf access while the keychain is unreadable and restores it for the same listener', async () => {
+  const { user, native, relaunch } = await openBook()
+  native.tokens.unreadable = true
+  const next = await relaunch()
+  await openLibrary(user)
+  await user.click(booksTab())
+  expect(screen.queryByText(book.title)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Connect Audiobookshelf' })).toBeNull()
+  next.tokens.unreadable = false
+  await setIphoneVisibility({ native: next }, 'hidden')
+  await setIphoneVisibility({ native: next }, 'visible')
+  expect(await button(/Windward/)).toBeVisible()
+})

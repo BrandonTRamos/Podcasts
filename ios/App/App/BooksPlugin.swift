@@ -9,6 +9,7 @@ public class BooksPlugin: CAPPlugin, CAPBridgedPlugin {
     public let jsName = "Books"
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "join", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "bindAccount", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "current", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "connect", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "refresh", returnType: CAPPluginReturnPromise),
@@ -17,13 +18,18 @@ public class BooksPlugin: CAPPlugin, CAPBridgedPlugin {
     ]
 
     static let books: Audiobookshelf = {
-        let item = TokenItem(keychain: .phone, service: .audiobookshelf)
-        let folder = URL.cachesDirectory.appendingPathComponent("Audiobookshelf", isDirectory: true)
-        return Audiobookshelf(folder: folder, read: {
+        // Leave the unassigned "tokens" item and Audiobookshelf folder for verified migration.
+        func item(_ owner: String) -> TokenItem {
+            TokenItem(keychain: .phone, service: .audiobookshelf, account: "listener:" + owner)
+        }
+        return Audiobookshelf(folder: { owner in
+            let key = owner.utf8.map { String(format: "%02x", $0) }.joined()
+            return URL.cachesDirectory.appendingPathComponent("Audiobookshelf-" + key, isDirectory: true)
+        }, read: { owner in
             // The books actor does its file and keychain work off the main actor.
             let unlocked = DispatchQueue.main.sync { UIApplication.shared.isProtectedDataAvailable }
-            return try item.read(isUnlocked: unlocked)
-        }, write: { try item.write($0) }, onExpiry: {
+            return try item(owner).read(isUnlocked: unlocked)
+        }, write: { try item($0).write($1) }, onExpiry: {
             DispatchQueue.main.async {
                 guard UIApplication.shared.applicationState == .active else { return }
                 BooksPlugin.active?.notifyListeners("expired", data: [:])
@@ -66,6 +72,21 @@ public class BooksPlugin: CAPPlugin, CAPBridgedPlugin {
         accept(call) {
             self.cancelSignIn()
             call.resolve()
+        }
+    }
+
+    @objc func bindAccount(_ call: CAPPluginCall) {
+        let owner = call.getString("owner")
+        let clearing = call.getString("clearing")
+        accept(call) {
+            self.cancelSignIn()
+            Self.commands.submit { books in
+                books.bindAccount(owner)
+                do {
+                    if let clearing { try books.clearAccount(clearing) }
+                    call.resolve()
+                } catch { call.reject("Could not clear books", "STORAGE") }
+            }
         }
     }
 

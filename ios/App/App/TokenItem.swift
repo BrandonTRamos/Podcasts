@@ -18,7 +18,7 @@ struct Keychain {
     )
 }
 
-/// One atomic keychain item per service. Only TinCan sign-in uses the JavaScript tokens bridge.
+/// One atomic keychain item per service and account. Only TinCan sign-in uses the JavaScript tokens bridge.
 /// The Audiobookshelf item stays native. Neither value may ever be logged.
 struct TokenItem {
     /// The keychain's own status for why it didn't do it. There is nothing else here, so an error can't hold a token.
@@ -34,10 +34,11 @@ struct TokenItem {
     }
     let keychain: Keychain
     var service: Service = .signIn
+    var account = "tokens"
     private var identity: [String: Any] { [
         kSecClass as String: kSecClassGenericPassword,
         kSecAttrService as String: service.rawValue,
-        kSecAttrAccount as String: "tokens",
+        kSecAttrAccount as String: account,
         kSecAttrSynchronizable as String: false
     ] }
 

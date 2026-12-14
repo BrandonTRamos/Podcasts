@@ -1,5 +1,5 @@
 import { generateClient } from 'aws-amplify/data'
-import { getCurrentUser, signIn, signOut } from 'aws-amplify/auth'
+import { fetchAuthSession, getCurrentUser, signIn, signOut } from 'aws-amplify/auth'
 import { LATEST_LISTING, newestFirst } from '../amplify/data/latestEpisodes'
 import { listAll, type GraphQLErrors } from '../amplify/data/pages'
 import { isInProgress } from './episodes'
@@ -76,7 +76,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
     query, field, input, create, winner, stillSignedIn,
   }: {
     query: string
-    field: 'updateEpisodeState' | 'updateBookState'
+    field: 'updateEpisodeState'
     input: { id: string; changedAt: string }
     create: () => Promise<{ data: T | null; errors?: GraphQLErrors }>
     winner: () => Promise<{ data: T | null; errors?: GraphQLErrors }>
@@ -418,32 +418,19 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
         return observeList(source, observer, toSavedEpisodeState, true)
       },
 
-      listBookStates() {
+      async listBookStates(stillSignedIn) {
+        const authToken = await bookToken(stillSignedIn)
         return listAll(
-          (nextToken) => client.models.BookState.list({ limit: 1000, nextToken }),
+          (nextToken) => client.models.BookState.list({ limit: 1000, nextToken, authToken }),
           toBookState,
           throwIfErrors,
         )
       },
 
-      async saveBookState({ bookId: id, position, finished, at }, stillSignedIn) {
-        const input = { id, position, finished, changedAt: new Date(at).toISOString() }
-        const saved = await saveListeningChange<BookRecord>({
-          query: UPDATE_BOOK_STATE,
-          field: 'updateBookState',
-          input,
-          stillSignedIn,
-          create: () => client.models.BookState.create(input),
-          async winner() {
-            const result = await client.models.BookState.get({ id })
-            // An eventually consistent read may not have caught up yet. Keep the change pending then.
-            if (!result.data?.changedAt || !(Date.parse(result.data.changedAt) > at)) {
-              throw new Error('Winning book state unavailable')
-            }
-            return result
-          },
-        })
-        return toBookState(saved)
+      async saveBookState({ bookId, position, finished, at }, stillSignedIn) {
+        const authToken = await bookToken(stillSignedIn)
+        const input = { bookId, position, finished, changedAt: new Date(at).toISOString() }
+        return toBookState(required(await client.mutations.saveBookState(input, { authToken })))
       },
 
       async saveEpisodeState(episodeId, podcastId, change, changedAt, stillSignedIn): Promise<SavedEpisodeState> {
@@ -591,23 +578,20 @@ const SESSION_ENDED = [
   'RefreshTokenReuseException',
 ]
 
-const UPDATE_BOOK_STATE = /* GraphQL */ `
-  mutation UpdateBookState($input: UpdateBookStateInput!, $condition: ModelBookStateConditionInput) {
-    updateBookState(input: $input, condition: $condition) {
-      id
-      position
-      finished
-      changedAt
-      createdAt
-      updatedAt
-    }
-  }
-`
+// Pin each save and every page of one read to the original credentials.
+// Amplify can otherwise fetch a replacement login while sending the request.
+async function bookToken(stillSignedIn?: (subject: string) => boolean) {
+  const token = (await fetchAuthSession()).tokens?.accessToken
+  const subject = token?.payload?.sub
+  if (!token || !subject || (stillSignedIn && !stillSignedIn(subject))) throw new Error('Listening session ended')
+  return token.toString()
+}
 
-type BookRecord = Pick<Schema['BookState']['type'], 'id' | 'position' | 'finished' | 'changedAt'>
+type BookRecord = Pick<Schema['BookState']['type'], 'bookId' | 'position' | 'finished' | 'changedAt'>
 
-function toBookState({ id, position, finished, changedAt }: BookRecord): BookState {
-  return { bookId: id, position, finished, at: changedAt ? Date.parse(changedAt) : 0 }
+function toBookState({ bookId, position, finished, changedAt }: BookRecord): BookState {
+  if (!bookId) throw new Error('Missing recording')
+  return { bookId, position, finished, at: changedAt ? Date.parse(changedAt) : 0 }
 }
 
 const UPDATE_EPISODE_STATE = /* GraphQL */ `

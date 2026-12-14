@@ -10,6 +10,7 @@ import { keepEpisodeFunction } from './functions/keep-episode/resource'
 import { previewPodcastFunction } from './functions/preview-podcast/resource'
 import { publishedChaptersFunction } from './functions/published-chapters/resource'
 import { refreshFeedsFunction } from './functions/refresh-feeds/resource'
+import { saveBookStateFunction } from './functions/save-book-state/resource'
 import { searchEpisodesFunction } from './functions/search-episodes/resource'
 import { searchPodcastsFunction } from './functions/search-podcasts/resource'
 import { subscribeFunction } from './functions/subscribe/resource'
@@ -26,6 +27,7 @@ const backend = defineBackend({
   ingestFeedFunction,
   refreshFeedsFunction,
   searchPodcastsFunction,
+  saveBookStateFunction,
   searchEpisodesFunction,
   keepEpisodeFunction,
   publishedChaptersFunction,
