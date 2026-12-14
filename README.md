@@ -29,7 +29,7 @@ npx ampx sandbox delete          # tear it down
 
 Deploying writes `amplify_outputs.json` at the repo root. The client reads it at startup. It is git-ignored.
 
-## Create the owner's account
+## Create a listener's account
 
 Sign-up is disabled. An administrator creates each account. For a new sandbox, use the commands below. For an existing library or a new internal tester, follow the [rollout and onboarding checks](docs/iphone/onboarding.md) first.
 
@@ -56,7 +56,7 @@ A look at the iPhone app's screens in a desktop browser, so a change to a screen
 npm run dev
 ```
 
-Open the printed URL and sign in with an account in the sandbox's user pool ("Create the owner's account", above). Each account sees its own library. For an existing shared backend, follow [the migration procedure](docs/library-migration.md) before onboarding anyone.
+Open the printed URL and sign in with an account in the sandbox's user pool ("Create a listener's account", above). Each account sees its own library. For an existing shared backend, follow [the migration procedure](docs/library-migration.md) before onboarding anyone.
 
 The page is the iPhone app's, put together as the iPhone app is, with the real sign-in and data against the sandbox, but over the stand-in native bridge that the tests use (`src/lookAtTheScreens.ts`, over `src/test/fakeNativeBridge.ts`). So what it can't do:
 
@@ -280,7 +280,7 @@ To change the failure threshold, edit `FAILURE_ALERT` (`failures`, `withinHours`
 
 A sandbox gets no alerts unless `TINCAN_ALERT_EMAIL` is set in the shell that runs `npm run sandbox`; if it is, the sandbox gets its own copy of both alerts (a second budget on the same account).
 
-## Create the owner's account in production
+## Create a listener's account in production
 
 Only for a new deployment. Keep the existing login during an upgrade. See [private library rollout](docs/iphone/onboarding.md) before adding anyone.
 
@@ -292,7 +292,7 @@ npx ampx generate outputs --app-id "$APP_ID" --branch main --out-dir /tmp/tincan
 POOL=$(node -p 'require("/tmp/tincan-prod/amplify_outputs.json").auth.user_pool_id')
 ```
 
-Then run the `read`/`aws cognito-idp` commands from "Create the owner's account" above.
+Then run the `read`/`aws cognito-idp` commands from "Create a listener's account" above.
 
 ## Roll back to a previous commit
 

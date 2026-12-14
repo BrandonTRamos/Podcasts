@@ -20,32 +20,47 @@
 
 ### 2026-12-14 · Onboarding blocked
 
-The [rollout and onboarding procedure](../../../docs/iphone/onboarding.md) covers the outstanding checks. No signed release, production access, Apple changes, real listeners or invitations were involved.
+The [rollout and onboarding procedure](../../../docs/iphone/onboarding.md) covers the outstanding checks. Keep listener distribution and invitations off. No production migration or signed release took place. The administrator’s TestFlight group checks are recorded below.
 
-### Regression checks
+### Initial regression checks at `5903f67`
 
 - Tested integration `5903f67`, the same tree as ticket 08 head `cc5162b`. On Linux with Node 24, `npm ci` left the lockfile unchanged. `npm run check` passed lint, typechecks and 1,112 client, backend and build tests in 84 files. All 60 build tests passed separately. `npm run sync:iphone` passed the client build and Capacitor sync. Release selection used simulated Apple responses.
 - The [integration Swift job](https://github.com/BrandonTRamos/Podcasts/actions/runs/49332339045/job/151804632531) and [08 rerun](https://github.com/BrandonTRamos/Podcasts/actions/runs/49330184415/job/151796893007) each logged 410 macOS tests with zero failures, including the corrected download fixture. The [08 unsigned compile](https://github.com/BrandonTRamos/Podcasts/actions/runs/49330184415/job/151797643035) passed. The [integration unsigned compile](https://github.com/BrandonTRamos/Podcasts/actions/runs/49332339045/job/151805425631) for `5903f67` also passed. No installed build was tested.
 
-### Migration and real authorization
+### Initial migration and two-listener checks
 
 - Reused only [08’s isolated rehearsal](08-existing-data-migration.md) after matching the AWS account, region, repository, root and nested resources, generated outputs, API endpoint, seven active tables, two confirmed synthetic logins and original listener receipt. In 08, deployment removed the synthetic feed files. The pending request failed as unreachable until the fixtures were restored and that same test request rearmed. The rerun then preserved newer saves. This manual fixture recovery does not establish automatic recovery for failed production requests.
 - Signed B in first. B saw seven empty lists. A had the receipt, one category, two shows, four episodes, a queued state, a book place and a settled request. 08 recorded three episodes in total. The original show now had one extra episode with a distinct GUID and an update time after the receipt. The other model counts matched 08.
 - A separate read-only sandbox check traced the fourth episode to the first hourly refresh after 08’s fixture restoration. Both original episodes retained their legacy timestamps. The fourth episode’s metadata and derived ID matched the restored feed item. The show’s fetch timestamp followed the episode’s creation by 250 ms. No ingestion invocation occurred near that time. This gives high confidence that normal feed refresh explains the increase from three episodes to four. No migration gap was found.
-- Used independent Cognito sessions, direct AppSync queries and mutations, and simultaneous WebSocket subscriptions. For each change, compared the other login’s model data before and after. Checked denials against successful owner operations. Both directions passed.
+- Used independent Cognito sessions, direct AppSync queries and mutations, and simultaneous WebSocket subscriptions. For each change, compared the other login’s model data before and after. Compared denials with successful operations in each listener’s own library. Both directions passed.
 
 | Check | Result |
 | --- | --- |
-| Reads | Followed one-item pages through empty filtered pages to exhaustion, 33 pages per login across seven models. Matched each visible row to its owner’s direct read. Known foreign IDs, foreign owner filters and the unassigned recording hash yielded no data. Checked both directions of the show and episode relationship, nested pages, feed index and Latest. |
-| Shared private fixture | Both could follow the same signed feed independently. A repeat returned only the caller’s own subscription. Each could organize, search, keep an additional item, refresh changed content and retrieve chapters and transcript. Foreign requests returned no private content or changes. For asynchronous refresh, checked unchanged data after 6.5 seconds per foreign request, then observed the owner’s refresh change the show and episodes. |
+| Reads | Followed one-item pages through empty filtered pages to exhaustion, 33 pages per login across seven models. Matched each visible row to the corresponding listener’s direct read. Known foreign IDs, filters for the other listener and the unassigned recording hash yielded no data. Checked both directions of the show and episode relationship, nested pages, feed index and Latest. |
+| Shared private fixture | Both could follow the same signed feed independently. A repeat returned only the caller’s own subscription. Each could organize, search, keep an additional item, refresh changed content and retrieve chapters and transcript. Foreign requests returned no private content or changes. For asynchronous refresh, checked unchanged data after 6.5 seconds per foreign request, then observed the subscribed listener’s refresh change the show and episodes. |
 | Changes and removal | Foreign category changes, category assignments and mismatched episode and show saves failed. The same episode and recording kept independent positions of 11 and 41 with distinct flags. Foreign unsubscribe left both libraries intact. B’s own unsubscribe removed B’s show, episodes and state while A kept the show, queue and position. A could then unsubscribe independently. |
-| Live events | Each login received 24 deliveries across 16 create, update and delete subscriptions plus an old-style category subscription without a listener argument. Every tested subscription delivered a matching owner event. No foreign deliveries occurred. Both attempts to subscribe explicitly as the other listener failed. |
+| Live events | Each login received 24 deliveries across 16 create, update and delete subscriptions plus an old-style category subscription without a listener argument. Every tested subscription delivered a matching event for that listener. No foreign deliveries occurred. Both attempts to subscribe explicitly as the other listener failed. |
 | Earlier clients | Unscoped reads stayed private and the former `latest` partition was empty. AppSync rejected 42 direct creates, updates and deletes across all models, plus 24 attempts to change ownership or delete owned rows directly. Tested API requests, without installing an old binary. |
 
-The request outcome arrived before all episodes were stored. The check waited for ingestion to finish before comparing the list. No isolation failure required a code change. Removed 09’s synthetic data and private fixture objects and verified both API views matched their starting snapshots. The temporary sandbox remains for immediate review fixes with cleanup instructions held privately.
+The request outcome arrived before all episodes were stored. The check waited for ingestion to finish before comparing the list. The initial API checks found no isolation failures. Removed 09’s synthetic data and private fixture objects and verified both API views matched their starting snapshots.
 
-### Owner checks still required
+### After the review fixes
 
-- No clean test iPhone or approved sandbox-targeted signed build was available. Normal ticket builds use production. Both phone criteria remain open, including actual playback, download removal, preferences, shelf access and restoration.
-- No authenticated read-only App Store Connect access was available. The groups, role and app scope, key access and actual build selections remain unverified. The next safe step is to open TinCan’s TestFlight tab in App Store Connect and inspect the internal groups without editing them.
-- Keep listener distribution and invitations off. Production migration, the original listener’s upgrade and release verification remain separate authorized rollout work.
+[PR #197](https://github.com/BrandonTRamos/Podcasts/pull/197) integrated the account switching, reconnect, download and conditional save fixes into [PR #189](https://github.com/BrandonTRamos/Podcasts/pull/189). All four checks passed at `1d0ca2f`.
+
+- [Lint, typechecks and 1,115 tests](https://github.com/BrandonTRamos/Podcasts/actions/runs/49338494560/job/151826845798)
+- [411 Swift tests](https://github.com/BrandonTRamos/Podcasts/actions/runs/49338494760/job/151826847869)
+- [Client build and Capacitor sync](https://github.com/BrandonTRamos/Podcasts/actions/runs/49338494760/job/151826849087)
+- [Unsigned iPhone compile](https://github.com/BrandonTRamos/Podcasts/actions/runs/49338494760/job/151827448420)
+
+The isolated backend ran `941dff4`, which has the same Git tree as `1d0ca2f`. Both listeners passed independent saves, rewinds, stale write handling, category changes, feed operations, pagination and unsubscribe. All 126 checks of the other account passed. AppSync rejected 66 unauthorized mutations. Each listener received 26 live events and zero events from the other account. Removing all synthetic additions restored both API views and all seven tables exactly to their starting state.
+
+Ticket 08’s original repeat migration passed independently, preserving newer saves. For the final check, the original inventory was missing. When it was removed is unknown. Two read-only migration reports using a reconstructed inventory matched and showed no pending work. They could not verify the original inventory fingerprint.
+
+Teardown verification confirmed removal of all 13 sandbox stacks and found no remaining resources from the rehearsal.
+
+### Human checks and rollout still open
+
+- **iPhone.** Neither handover check has run on a device. Use a fresh isolated sandbox, a clean test iPhone and an approved signed build targeting that sandbox. Standard signed ticket builds connect to production.
+- **TestFlight.** The administrator confirmed automatic distribution of Xcode builds for the existing administrator group and recreated **TinCan Listeners** with automatic distribution unchecked. A screenshot showed zero testers and zero builds in the replacement group. The `IPHONE_LISTENER_GROUP_ID` secret and `IPHONE_LISTENER_FIRST_RUN` variable are unset. Verify the replacement group ID, key permissions, actual build assignments in both groups and TinCan-only Marketing access before onboarding.
+- **Production.** Inventory the original library before merging to `main`. After deployment, verify continuity, apply and recheck the migration, then verify the original listener’s in-place upgrade. Actual release selection requires a safe post-merge `main` build. No invitations have been sent.
