@@ -12,7 +12,7 @@ export const refreshFeedsFunction = defineFunction({
   entry: './handler.ts',
   // Called by, and calling, the data API: it must live in the data stack to avoid a circular dependency.
   resourceGroupName: 'data',
-  schedule: 'every 1h',
+  // backend.ts sets the hourly schedule with an explicit invocation payload.
   // Feeds are fetched a few at a time, each with a 15-second timeout.
   timeoutSeconds: 900,
   environment: { EPISODE_LIMIT: String(FIRST_INGEST_EPISODE_LIMIT) },

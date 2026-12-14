@@ -1,3 +1,4 @@
+import { listenerIdOf, type ListenerEvent } from '../data/listener'
 import type { FeedStore } from './feedStore'
 import { withUrlsRedactedFromErrors } from './feedUrl'
 import { fetchFeed } from './fetchFeed'
@@ -6,7 +7,7 @@ import type { ParsedEpisode } from './parseFeed'
 import { newestFirst } from '../data/latestEpisodes'
 import { episodeId } from './storeEpisodes'
 
-export interface SearchEpisodesEvent {
+export interface SearchEpisodesEvent extends ListenerEvent {
   arguments: { podcastId: string; term: string }
 }
 
@@ -46,12 +47,14 @@ export const EPISODE_SEARCH_LIMIT = 50
 export function createSearchEpisodesHandler({ store }: { store: FeedStore }) {
   return withUrlsRedactedFromErrors(
     'searchEpisodes',
-    async ({ arguments: { podcastId, term } }: SearchEpisodesEvent): Promise<SearchEpisodesResult> => {
+    async (event: SearchEpisodesEvent): Promise<SearchEpisodesResult> => {
+      const listenerId = listenerIdOf(event)
+      const { podcastId, term } = event.arguments
       const matches = wordMatcher(term)
       if (!matches) return { outcome: 'found', episodes: [], more: false }
 
       const podcast = await store.getPodcast(podcastId)
-      const fetched = podcast && (await fetchFeed(podcast.feedUrl))
+      const fetched = podcast?.listenerId === listenerId ? await fetchFeed(podcast.feedUrl) : null
       if (!fetched?.ok) return { outcome: 'feedUnavailable', episodes: [], more: false }
 
       const found = newestFirst(fetched.feed.episodes.filter((episode) => matches(searchedText(episode))))

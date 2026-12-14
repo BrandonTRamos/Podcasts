@@ -1,6 +1,6 @@
 export type GraphQLErrors = readonly { errorType?: string; message: string }[]
 
-interface Page<T> {
+export interface Page<T> {
   data: T[]
   errors?: GraphQLErrors
   nextToken?: string | null
