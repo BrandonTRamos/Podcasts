@@ -106,7 +106,7 @@ const schema = a
         transcriptUrl: a.string(),
         // Present whenever transcriptUrl is.
         transcriptKind: a.ref('TranscriptKind'),
-        // Always LATEST_LISTING (see latestEpisodes.ts): puts every episode in one index partition.
+        // Mirror listenerId in the existing date index so its limit applies to one library.
         listing: a.string(),
       })
       // The latest episodes across all podcasts, by date. Undated episodes are not in it.

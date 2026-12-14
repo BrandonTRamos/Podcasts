@@ -1,7 +1,7 @@
 import { generateClient } from 'aws-amplify/data'
 import { fetchAuthSession, getCurrentUser, signIn, signOut } from 'aws-amplify/auth'
-import { LATEST_LISTING, newestFirst } from '../amplify/data/latestEpisodes'
-import { listAll, type GraphQLErrors } from '../amplify/data/pages'
+import { newestFirst } from '../amplify/data/latestEpisodes'
+import { listAll, type GraphQLErrors, type Page } from '../amplify/data/pages'
 import { isInProgress } from './episodes'
 import type { Schema } from '../amplify/data/resource'
 import {
@@ -199,7 +199,8 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
           for (const episode of dated.slice(LATEST_EPISODES_LIMIT)) latest.delete(episode.id)
           observer.next(dated.slice(0, LATEST_EPISODES_LIMIT))
         }
-        const take = (record: EpisodeFields) => {
+        const take = (record: EpisodeFields | null) => {
+          if (closed || !record) return
           latest.set(record.id, toEpisode(record))
           deliver()
         }
@@ -209,6 +210,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
           client.models.Episode.onUpdate({ selectionSet }).subscribe({ next: take, error: failIn('changed') }),
           client.models.Episode.onDelete({ selectionSet }).subscribe({
             next: (record) => {
+              if (closed || !record) return
               latest.delete(record.id)
               deliver()
               // Fill the gap from the index with episodes that were past the limit.
@@ -217,6 +219,29 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
             error: failIn('deleted'),
           }),
         ]
+
+        // Keep one partition for the entire observation, including gap fills.
+        // AppSync enforces ownership separately, even for a forged partition key.
+        const listener = getCurrentUser()
+        async function loadPages() {
+          const { userId } = await listener
+          let nextToken: string | null = null
+          let remaining = LATEST_EPISODES_LIMIT
+          do {
+            if (closed) return
+            const page: Page<EpisodeFields> = await client.models.Episode.listEpisodesByDate(
+              { listing: userId },
+              { sortDirection: 'DESC', limit: remaining, nextToken, selectionSet },
+            )
+            throwIfErrors(page.errors)
+            // A live event that arrived first is newer than the query's copy.
+            for (const record of page.data) if (!latest.has(record.id)) latest.set(record.id, toEpisode(record))
+            remaining -= page.data.length
+            nextToken = page.nextToken ?? null
+          } while (remaining > 0 && nextToken)
+          synced = true
+          deliver()
+        }
 
         /** One query at a time: deletes that arrive while one runs (an unsubscribe, say) ask for one more. */
         let loading = false
@@ -227,17 +252,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
             return
           }
           loading = true
-          client.models.Episode.listEpisodesByDate(
-            { listing: LATEST_LISTING },
-            { sortDirection: 'DESC', limit: LATEST_EPISODES_LIMIT, selectionSet },
-          )
-            .then(({ data, errors }) => {
-              throwIfErrors(errors)
-              // A live event that arrived first is newer than the query's copy.
-              for (const record of data) if (!latest.has(record.id)) latest.set(record.id, toEpisode(record))
-              synced = true
-              deliver()
-            })
+          loadPages()
             .catch(failIn('query'))
             .finally(() => {
               loading = false
