@@ -117,3 +117,128 @@ it('keeps the previous unassigned screen, theme and pending changes private for 
   expect(device.storage.get('unsynced')).toContain('one')
   expect(device.storage.get('view')).toContain('search')
 })
+
+it('restores legacy playback, screen, preferences and pending edits only for the verified original listener', async () => {
+  const device = new FakeDevice()
+  const native = new FakeNativeBridge()
+  const data = fakeDataApi()
+  const second = { ...owner, email: 'second@example.com' }
+  const original = 'fake-' + owner.email
+  const episode = { id: 'one', podcastId: 'show', title: 'Old favorite', enclosureUrl: 'https://example.com/one.mp3' }
+  device.storage.set('lastEpisode', JSON.stringify(episode))
+  device.storage.set('view', JSON.stringify({ screen: { name: 'search' }, nowPlayingOpen: false }))
+  device.storage.set('theme', 'dark')
+  device.storage.set('unsynced', JSON.stringify({
+    episodes: [],
+    changes: [{ podcastId: 'show', episodeId: 'one', changedAt: new Date().toISOString(), change: { played: true } }],
+  }))
+  localStorage.setItem('tincan.playbackSpeed', '1.5')
+  const user = userEvent.setup()
+  async function launch(account: typeof owner) {
+    const auth = { ...fakeAuth(account), originalListener: async () => original }
+    await auth.signIn(account.email, account.password)
+    const app = render(<App services={fakeIphoneServices({ auth, data, device, native })} />)
+    await screen.findByRole('navigation')
+    return app
+  }
+  const other = await launch(second)
+  expect(screen.queryByText('Old favorite')).toBeNull()
+  expect(data.stateWrites()).toEqual([])
+  await openLibrary(user)
+  await chooseLibraryAction(user, 'Sign out')
+  await screen.findByLabelText('Password')
+  other.unmount()
+  await launch(owner)
+  expect(within(screen.getByRole('navigation')).getByRole('button', { name: 'Search' })).toHaveAttribute('aria-current', 'page')
+  expect(document.documentElement.dataset.theme).toBe('dark')
+  expect(await screen.findByText('Old favorite')).toBeInTheDocument()
+  expect(data.stateWrites()).toHaveLength(1)
+  expect(native.audio.speed).toBe(1.5)
+  expect(localStorage.getItem('tincan.playbackSpeed')).toBeNull()
+})
+
+it('keeps unassigned transfers and native saves through another login, then adopts once before playback', async () => {
+  const native = new FakeNativeBridge()
+  const device = new FakeDevice()
+  const data = fakeDataApi()
+  const episode = { id: 'one', podcastId: 'show', title: 'Saved copy', enclosureUrl: 'https://example.com/one.mp3',
+    publishedAt: null, durationSeconds: 200 }
+  native.downloads.legacy = [{ episode, bytes: 100, url: 'file:///one.mp3', status: 'downloaded' }]
+  native.changes.store({ kind: 'position', episodeId: 'one', podcastId: 'show', position: 71, at: Date.now() })
+  const user = userEvent.setup()
+  const auth = { ...fakeAuth(owner), originalListener: async () => 'fake-' + owner.email }
+  const launch = () => render(<App services={fakeIphoneServices({ auth, data, native, device })} />)
+  await fakeAuth({ ...owner, email: 'other@example.com' }).signIn('other@example.com', owner.password)
+  const other = launch()
+  await user.click(await screen.findByRole('button', { name: 'Downloads' }))
+  expect(screen.queryByText('Saved copy')).toBeNull()
+  expect(data.stateWrites()).toEqual([])
+  await openLibrary(user)
+  await chooseLibraryAction(user, 'Sign out')
+  await screen.findByLabelText('Password')
+  other.unmount()
+  await auth.signIn(owner.email, owner.password)
+  const first = launch()
+  await user.click(await screen.findByRole('button', { name: 'Downloads' }))
+  await screen.findByText('Saved copy')
+  expect(data.stateWrites()).toHaveLength(1)
+  await openLibrary(user)
+  await chooseLibraryAction(user, 'Sign out')
+  await screen.findByLabelText('Password')
+  first.unmount()
+  await auth.signIn(owner.email, owner.password)
+  launch()
+  await user.click(await screen.findByRole('button', { name: 'Downloads' }))
+  expect(screen.queryByText('Saved copy')).toBeNull()
+  expect(data.stateWrites()).toHaveLength(1)
+})
+
+it('keeps both offline edits and newer preferences when verification succeeds on a later launch', async () => {
+  const device = new FakeDevice()
+  const native = new FakeNativeBridge()
+  const data = fakeDataApi()
+  const auth = { ...fakeAuth(owner), originalListener: async () => 'fake-' + owner.email }
+  await auth.signIn(owner.email, owner.password)
+  const pending = (episodeId: string, played: boolean) => JSON.stringify({ episodes: [],
+    changes: [{ podcastId: 'show', episodeId, changedAt: new Date().toISOString(), change: { played } }] })
+  device.library(owner).set('theme', 'light')
+  device.storage.set('theme', 'dark')
+  device.library(owner).set('unsynced', pending('two', false))
+  device.storage.set('unsynced', pending('one', true))
+  render(<App services={fakeIphoneServices({ auth, data, device, native })} />)
+  await screen.findByRole('navigation')
+  expect(document.documentElement.dataset.theme).toBe('light')
+  expect(data.stateWrites()).toEqual(expect.arrayContaining([{ played: true }, { played: false }]))
+})
+
+it('waits for authentication after an offline upgrade, then opens the adopted library on renewal', async () => {
+  const device = new FakeDevice()
+  const native = new FakeNativeBridge()
+  const data = fakeDataApi()
+  const auth = { ...fakeAuth(owner, { device }), originalListener: async () => 'fake-' + owner.email }
+  await auth.signIn(owner.email, owner.password)
+  device.storage.set('theme', 'dark')
+  device.storage.set('lastEpisode', JSON.stringify({ id: 'one', podcastId: 'show', title: 'Waiting for renewal',
+    enclosureUrl: 'https://example.com/one.mp3' }))
+  auth.expireSession()
+  device.goOffline()
+  render(<App services={fakeIphoneServices({ auth, data, device, native })} />)
+  await screen.findByRole('navigation')
+  expect(screen.queryByText('Waiting for renewal')).toBeNull()
+  device.goOnline()
+  await screen.findByText('Waiting for renewal')
+  expect(document.documentElement.dataset.theme).toBe('dark')
+})
+
+it('does not disclose the old playback log to a different first login', async () => {
+  const device = new FakeDevice()
+  const native = new FakeNativeBridge()
+  native.log.write('playing', '2026-11-29T08:00:05.250Z', 'legacy-episode')
+  device.logText.write(JSON.stringify({ lines: [{ at: 10, text: 'legacy-episode' }] }))
+  const auth = { ...fakeAuth(owner), originalListener: async () => undefined }
+  await auth.signIn(owner.email, owner.password)
+  const services = fakeIphoneServices({ auth, device, native, data: fakeDataApi() })
+  render(<App services={services} />)
+  await screen.findByRole('navigation')
+  expect(services.device.playbackLog.lines().join(' ')).not.toContain('legacy-episode')
+})

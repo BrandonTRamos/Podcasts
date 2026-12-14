@@ -29,7 +29,7 @@ export function toSpeedStep(speed: number): number {
   return Math.min(MAX_SPEED, Math.max(MIN_SPEED, snapped))
 }
 
-const storageKeys = {
+export const storageKeys = {
   speed: 'tincan.playbackSpeed',
   bookSpeed: 'tincan.bookSpeed',
   skip: 'tincan.skipSeconds',

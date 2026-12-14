@@ -39,6 +39,10 @@ export class FakeNativeChanges {
   forPage(page: { open: boolean }): NativeChanges {
     const answer = async <T>(act: () => T): Promise<T> => (page.open ? act() : new Promise<T>(() => {}))
     return {
+      adoptLegacy: ({ owner }) => answer(() => {
+        if (this.refuseReading) throw new Error('Not read')
+        for (const change of this.stored) if (change.owner === undefined) change.owner = owner
+      }),
       read: ({ owner }) =>
         answer(() => {
           if (this.refuseReading) throw new Error('Not read')

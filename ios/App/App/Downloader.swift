@@ -99,12 +99,13 @@ final class Downloader: NSObject, @unchecked Sendable {
 
     // MARK: - For JavaScript (`src/native/downloads.ts`). Each is answered on `queue`.
 
-    func bindAccount(_ owner: String?, page: UUID, _ answer: @escaping Answer) {
+    func bindAccount(_ owner: String?, adoptLegacy: Bool, page: UUID, _ answer: @escaping Answer) {
         queue.async {
             answer(Result {
                 guard page == self.page else { throw Access.replaced }
                 self.detach()
                 try self.libraries.bind(owner)
+                if adoptLegacy { try self.libraries.adoptLegacy(self.legacy) }
                 if let store = self.libraries.active {
                     self.binding = UUID().uuidString
                     self.check(store)
@@ -123,7 +124,7 @@ final class Downloader: NSObject, @unchecked Sendable {
                     answer(Result {
                         guard page == self.page else { throw Access.replaced }
                         try self.libraries.clear(owner) { library in
-                            for task in tasks where DownloadTransfer(task.taskDescription)?.library == library {
+                            for task in tasks where self.libraries.transfer(task.taskDescription)?.library == library {
                                 task.cancel()
                             }
                         }
@@ -274,7 +275,7 @@ final class Downloader: NSObject, @unchecked Sendable {
     }
 
     private func activeTask(_ task: URLSessionTask) -> DownloadTask? {
-        guard let transfer = DownloadTransfer(task.taskDescription), transfer.library == libraries.library else { return nil }
+        guard let transfer = libraries.transfer(task.taskDescription), transfer.library == libraries.library else { return nil }
         return transfer.task
     }
 
@@ -410,7 +411,7 @@ final class Downloader: NSObject, @unchecked Sendable {
     /// Until migration, an untagged task can finish only in the old folder.
     /// An inactive library may receive a file, never a player lookup or log entry.
     private func destination(_ task: URLSessionTask) -> (DownloadStore, DownloadTask)? {
-        if let transfer = DownloadTransfer(task.taskDescription) {
+        if let transfer = libraries.transfer(task.taskDescription) {
             guard let store = libraries.forReport(transfer) else { return nil }
             return (store, transfer.task)
         }

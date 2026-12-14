@@ -8,7 +8,7 @@ import type { Device, DownloadFailure, Downloads, DownloadsService, DownloadStat
 export interface IphoneDownloads extends DownloadsService {
   /** Resolves once native code has said what is stored, or that it can't. Until then, no episode has a stored copy. */
   copiesKnown(): Promise<void>
-  bindAccount(owner: string | undefined): Promise<void>
+  bindAccount(owner: string | undefined, adoptLegacy?: boolean): Promise<void>
   clear(owner: string): Promise<void>
 }
 
@@ -48,8 +48,8 @@ export function createIphoneDownloads(
       current = libraryDownloads(native, device)
       await native.clear({ owner })
     },
-    async bindAccount(owner) {
-      if (owner && current.owner === owner) {
+    async bindAccount(owner, adoptLegacy) {
+      if (!adoptLegacy && owner && current.owner === owner) {
         current.refreshCopies()
         return
       }
@@ -57,7 +57,7 @@ export function createIphoneDownloads(
         current.close()
         current = libraryDownloads(native, device)
       }
-      const { binding } = await native.bindAccount({ owner })
+      const { binding } = await native.bindAccount({ owner, adoptLegacy })
       if (owner) current.bind(owner, binding)
     },
   }

@@ -8,11 +8,22 @@ public class ChangesPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "ChangesPlugin"
     public let jsName = "Changes"
     public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "adoptLegacy", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "read", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "reconcile", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "remove", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "forget", returnType: CAPPluginReturnPromise)
     ]
+
+    @objc func adoptLegacy(_ call: CAPPluginCall) {
+        guard let owner = call.getString("owner"), !owner.isEmpty else {
+            return call.reject("Missing listener", "INVALID")
+        }
+        perform(call) { changes in
+            try changes.adoptLegacy(owner: owner)
+            return [:]
+        }
+    }
 
     @objc func read(_ call: CAPPluginCall) {
         guard let owner = call.getString("owner"), !owner.isEmpty else {

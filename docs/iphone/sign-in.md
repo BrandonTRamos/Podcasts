@@ -60,7 +60,7 @@ A failed copy left web storage as it was. The app went on from memory, and tried
 - The authenticated Cognito subject selects a local library. `accountStorage` in `src/deviceAccount.ts` scopes the library copy, pending podcast edits, last episode, restored screen, theme and player settings. A mounted library can renew, but it cannot follow a replacement login. Each listening retry checks that the original session is still current.
 - Switching after expiry writes the incoming subject and outgoing cleanup marker together. The new library waits until cleanup succeeds. Losing connectivity or renewing the same login alone does not clear the library.
 - **Downloads (05) and shelf (06).** Await account-specific removal in `prepareAccount` before `session.cleaned()`. Repeat safely on restart. Bind incoming resources before returning, and keep them inaccessible while identity is unknown. Existing shelf disconnect on definitive session loss and owner-specific book journals remain in effect. See [download isolation and upgrade notes](downloads.md#what-is-kept-on-the-phone) for the private download store and legacy transfers.
-- **Verified adoption (08).** Existing unprefixed device records, original standalone player settings (`tincan.playbackSpeed`, `tincan.bookSpeed`, `tincan.skipSeconds`, `tincan.voiceBoost`, `tincan.smartSpeed`) and ownerless native journal entries are outside account cleanup. Adopt these only after verifying the original listener, before opening that library. A successful login alone does not authorize adoption.
+- **Verified adoption (08).** Follow [the migration procedure](../library-migration.md). The authenticated API must return the completed original listener receipt matching the confirmed subject. Before opening that library, the app adopts the unprefixed device records, standalone player settings and ownerless native episode journal. It merges pending edits by device time, keeps private preferences and binds legacy downloads and shelf access. The completion marker survives sign-out. Unverified log history is cleared on first preparation. A missing or unavailable receipt leaves unassigned records private for a later online launch.
 
 ## Audiobookshelf access
 
@@ -73,7 +73,7 @@ The listener’s refresh credential lives in a separate Keychain service. Each T
 
 ### Upgrade and book places
 
-- The old Audiobookshelf Keychain account `tokens` and the old `Audiobookshelf` cache folder stay unassigned. For verified adoption in 08, see `BooksPlugin.swift` for the new account and directory and `Connection.owner` in `Audiobookshelf.swift` for the TinCan subject. The Audiobookshelf server’s own listener ID cannot establish that subject.
+- Only verified adoption may read the original Audiobookshelf Keychain item and move its cached shelf. Swift binds the connection to the TinCan subject, verifies the scoped credential before clearing the old one and leaves an existing private connection or disconnect in charge. The Audiobookshelf server’s own listener ID cannot establish that subject.
 - The recording ID remains the native SHA-256 hash. Use `bookStateId(subject, recordingId)` in `amplify/functions/save-book-state/saveBookState.ts` for a new cloud row with `listenerId` and `bookId`. Preserve device time and any newer owned place. The app uses the same signed subject for book journal replay and every page of a read. User-pool clients can only read their own model rows. The authenticated `saveBookState` mutation handles writes.
 
 ## Keeping tokens private

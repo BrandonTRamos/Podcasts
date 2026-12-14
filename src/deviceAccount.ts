@@ -1,3 +1,5 @@
+import { mergePending } from './listening'
+import { storageKeys } from './playerSettings'
 import { withLocalCopy } from './localCopy'
 import type { DeviceStorage, Services } from './services'
 
@@ -13,6 +15,27 @@ export function accountStorage(records: DeviceStorage, owner?: string): DeviceSt
       if (owner) records.remove(prefix + key)
     },
     keys: () => owner ? records.keys().filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length)) : [],
+  }
+}
+
+/** Only after the authenticated API has confirmed the original listener. Copy before
+ * removal so a failed write can be retried. A private preference always wins. */
+export function adoptDeviceRecords(records: DeviceStorage, owner: string) {
+  const target = accountStorage(records, owner)
+  for (const key of records.keys()) {
+    if (!key.startsWith('copy:') && !['lastEpisode', 'view', 'theme', 'unsynced'].includes(key)) continue
+    const value = records.get(key)
+    if (value === null) continue
+    const current = target.get(key)
+    if (current === null) target.set(key, value)
+    else if (key === 'unsynced') target.set(key, mergePending(value, current))
+    records.remove(key)
+  }
+  for (const key of Object.values(storageKeys)) {
+    const value = localStorage.getItem(key)
+    if (value === null) continue
+    if (target.get(key) === null) target.set(key, value)
+    localStorage.removeItem(key)
   }
 }
 

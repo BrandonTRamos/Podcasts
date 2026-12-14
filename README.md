@@ -2,7 +2,7 @@
 
 [Architecture guide](docs/architecture.html) · Download and open the HTML file in a browser for system diagrams, data flows and the table inventory.
 
-A single-user podcast player: an iPhone app around web code ("iPhone app", below). The web app is retired, and the iPhone app is the only client (`docs/adr/0003-the-iphone-app-is-the-only-client.md`). React + TypeScript client (Vite), AWS Amplify Gen 2 backend (Cognito, AppSync + DynamoDB). See `.scratch/tincan-podcast-app/spec.md`.
+A podcast player with a private library per account: an iPhone app around web code ("iPhone app", below). The web app is retired, and the iPhone app is the only client (`docs/adr/0003-the-iphone-app-is-the-only-client.md`). React + TypeScript client (Vite), AWS Amplify Gen 2 backend (Cognito, AppSync + DynamoDB). See `.scratch/tincan-podcast-app/spec.md`.
 
 **Production:** AWS Amplify Hosting app `TinCan`, id `d1s9jkcv1hp6j9`, us-east-1. Its address, https://main.d1s9jkcv1hp6j9.amplifyapp.com, shows the retirement page ("Pipeline").
 
@@ -56,7 +56,7 @@ A look at the iPhone app's screens in a desktop browser, so a change to a screen
 npm run dev
 ```
 
-Open the printed URL and sign in with an account in the sandbox's user pool ("Create the owner's account", above). Every signed-in account sees the same library.
+Open the printed URL and sign in with an account in the sandbox's user pool ("Create the owner's account", above). Each account sees its own library. For an existing shared backend, follow [the migration procedure](docs/library-migration.md) before onboarding anyone.
 
 The page is the iPhone app's, put together as the iPhone app is, with the real sign-in and data against the sandbox, but over the stand-in native bridge that the tests use (`src/lookAtTheScreens.ts`, over `src/test/fakeNativeBridge.ts`). So what it can't do:
 

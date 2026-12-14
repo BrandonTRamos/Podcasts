@@ -32,7 +32,7 @@ export function App({ services }: { services: Services }) {
       .catch((): StoredSession => ({ status: 'unconfirmed' }))
     void storedSession.then(async (stored) => {
       if (cancelled) return
-      const known = await services.prepareAccount()
+      const { known } = await services.prepareAccount()
       if (cancelled) return
       if (stored.status === 'signedOut') {
         await books.disconnect()
@@ -80,7 +80,10 @@ export function App({ services }: { services: Services }) {
             setSession({ status: 'loading', result: stored })
           } else if (stored.status === 'signedIn' && session.status === 'unconfirmed') {
             void services.prepareAccount().then(
-              () => { if (!cancelled) setSession({ status: 'signedIn' }) },
+              ({ adopted }) => {
+                // Only a newly adopted library needs to re-read its restored screen and pending edits.
+                if (!cancelled) setSession(adopted ? { status: 'loading', result: stored } : { status: 'signedIn' })
+              },
               () => { if (!cancelled) setSession({ status: 'clearFailed' }) },
             )
           } else if (stored.status === 'unconfirmed' && session.status === 'signedIn') {

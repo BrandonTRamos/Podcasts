@@ -18,7 +18,6 @@ public class BooksPlugin: CAPPlugin, CAPBridgedPlugin {
     ]
 
     static let books: Audiobookshelf = {
-        // Leave the unassigned "tokens" item and Audiobookshelf folder for verified migration.
         func item(_ owner: String) -> TokenItem {
             TokenItem(keychain: .phone, service: .audiobookshelf, account: "listener:" + owner)
         }
@@ -78,12 +77,20 @@ public class BooksPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func bindAccount(_ call: CAPPluginCall) {
         let owner = call.getString("owner")
         let clearing = call.getString("clearing")
+        let adoptLegacy = call.getBool("adoptLegacy") ?? false
         accept(call) {
             self.cancelSignIn()
             Self.commands.submit { books in
                 books.bindAccount(owner)
                 do {
                     if let clearing { try books.clearAccount(clearing) }
+                    if adoptLegacy {
+                        let item = TokenItem(keychain: .phone, service: .audiobookshelf)
+                        try books.adoptLegacy(folder: URL.cachesDirectory.appendingPathComponent("Audiobookshelf"), read: {
+                            let unlocked = DispatchQueue.main.sync { UIApplication.shared.isProtectedDataAvailable }
+                            return try item.read(isUnlocked: unlocked)
+                        }, clear: { try item.write("") })
+                    }
                     call.resolve()
                 } catch { call.reject("Could not clear books", "STORAGE") }
             }

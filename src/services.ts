@@ -39,6 +39,8 @@ export type StoredSession =
   | { status: 'unconfirmed' }
 
 export interface AuthService {
+  /** Only the verified original account can read the completed migration receipt. */
+  originalListener?(): Promise<string | undefined>
   /** The session stored on this device. Needs no network unless it has expired. */
   storedSession(): Promise<StoredSession>
   signIn(email: string, password: string): Promise<SignInResult>
@@ -730,7 +732,7 @@ export interface Services {
   canSync(): boolean
   accountOwner(): string | undefined
   /** Finish any interrupted handover, then attach native playback. Whether a listener is known. */
-  prepareAccount(): Promise<boolean>
+  prepareAccount(): Promise<{ known: boolean; adopted: boolean }>
   books: BookService
   auth: AuthService
   data: DataApi

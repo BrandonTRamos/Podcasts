@@ -8,6 +8,7 @@ import type { BookState } from '../books'
  * place stays available for offline playback without being sent again.
  */
 export interface NativeChanges {
+  adoptLegacy(options: { owner: string }): Promise<void>
   /** Only this owner's changes, oldest first. Rejects when storage is unavailable. */
   read(options: { owner?: string }): Promise<StoredChanges>
   /** Cache remote places atomically, leaving every pending change except the one answered intact. */
