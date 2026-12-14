@@ -119,9 +119,15 @@ class Verdict:
 
     def accept(self, event):
         code, _, seconds = event.partition(" ")
-        if code == "failure" and seconds in (
-            "startup", "keychain", "shelf-network", "shelf-storage", "download", "player",
-            "alert", "login", "dialog", "assertion", "promise", "script",
+        # Only fixed labels and TokensPlugin's numeric OSStatus / lock flag
+        # may cross from the page into a public failure message.
+        if code == "failure" and re.fullmatch(
+            r"promise|script|"
+            r"(startup|initial-session|email|password|submit|latest|identity|restore-session|"
+            r"shelf-connect|shelf-cover|shelf-refresh|handover) "
+            r"(startup|prepare-account|fixture-rejected|session-unconfirmed|keychain-(format|remove|save)|"
+            r"shelf-network|shelf-storage|download|player|alert|login|dialog|assertion)"
+            r"( keychain-(read|written) status=-?[0-9]{1,10} unlocked=(true|false))?", seconds
         ):
             raise ValueError("app failure / " + seconds)
         if code != self.expected:

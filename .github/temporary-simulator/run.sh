@@ -22,9 +22,26 @@ sips -Z 64 -s format jpeg ios/App/App/Assets.xcassets/AppIcon.appiconset/*.png -
 # Only this job supplies the two UIAlertController answers. Real native HTTPS,
 # Keychain, catalog, player, download, sign-out and account bindings throughout.
 python3 -B "$here/inputs.py" ios/App/App/BooksPlugin.swift
-xcodebuild build -quiet -project ios/App/App.xcodeproj -scheme App -configuration Release \
-  -destination 'generic/platform=iOS Simulator' -derivedDataPath "$work/build" CODE_SIGNING_ALLOWED=NO
 app="$work/build/Build/Products/Release-iphonesimulator/App.app"
+build_simulator() {
+  xcodebuild build -quiet -project ios/App/App.xcodeproj -scheme App -configuration Release \
+    -destination 'generic/platform=iOS Simulator' -derivedDataPath "$work/build" \
+    ARCHS="$(uname -m)" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- \
+    DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= CODE_SIGNING_ALLOWED="$1"
+}
+
+# Compare the old build setting without installing or launching that product.
+# Simulator entitlements are linked into the executable, not the host signature.
+build_simulator NO
+unsigned=$(python3 -B "$here/entitlements.py" "$app/App" unsigned)
+build_simulator YES
+codesign --verify "$app"
+if ! codesign -dvv "$app" 2>&1 | grep -Fx 'Signature=adhoc'; then
+  echo "::error::Expected simulator-local ad hoc signature"
+  exit 1
+fi
+echo "$unsigned"
+python3 -B "$here/entitlements.py" "$app/App" adhoc
 bundle=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")
 test "$bundle" = com.brandontramos.tincan
 echo "TinCan $(plutil -extract CFBundleShortVersionString raw "$app/Info.plist") build $(plutil -extract CFBundleVersion raw "$app/Info.plist")"

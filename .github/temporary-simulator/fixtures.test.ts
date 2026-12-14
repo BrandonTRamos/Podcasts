@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { watchKeychain } from './diagnostics'
 import { fixture, feed } from './fixtures'
 
 test('a second login sees a fresh subscription and cannot remove the first save', async () => {
@@ -44,4 +45,26 @@ test('the fixture delivers an outstanding A snapshot on demand after the session
   backend.deliverLate()
   assert.deepEqual(seen.at(-1), ['Handover FM'])
   stopB()
+})
+
+test('preserve native log answers and retain only the Keychain status across startup cleanup', async () => {
+  const lines = [
+    { number: 1, at: 0, text: 'keychain not read status=-34018 unlocked=true' },
+    { number: 2, at: 0, text: 'keychain not written status=-1 unlocked=false extra' },
+  ]
+  const pending = { log: 'local', lines }
+  const log = {
+    read: async () => pending,
+    stored: async () => {},
+    onLines: () => () => {},
+  }
+  const failure = watchKeychain(log)
+  assert.equal(failure(), undefined)
+  assert.equal(await log.read(), pending)
+  lines.length = 0
+  await log.read()
+  assert.equal(failure(), 'keychain-read status=-34018 unlocked=true')
+  lines.push({ number: 3, at: 1, text: 'keychain not written status=-25308 unlocked=false' })
+  await log.read()
+  assert.equal(failure(), 'keychain-written status=-25308 unlocked=false')
 })

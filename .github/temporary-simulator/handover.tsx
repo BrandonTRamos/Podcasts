@@ -7,6 +7,7 @@ import { assembleIphoneServices } from '../../src/iphoneAssembly'
 import { capacitorBridge } from '../../src/native/capacitorBridge'
 import { localStorageText } from '../../src/playbackLog'
 import '../../src/index.css'
+import { watchKeychain } from './diagnostics'
 import { episode, feed, fixture, next, origin, show } from './fixtures'
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
@@ -18,6 +19,7 @@ async function event(body: string) {
   check(response.ok)
 }
 
+let stage = 'startup'
 let diagnosis = () => 'startup'
 async function handover() {
   const { phase } = await (await fetch(origin + '/phase')).json()
@@ -28,15 +30,23 @@ async function handover() {
   }
   await event(phase === 'start' ? 'ios' : 'ios-again')
   const bridge = capacitorBridge()
+  const keychainFailure = watchKeychain(bridge.log)
   const backend = fixture()
   const services = assembleIphoneServices({
     bridge, device: browserDevice(), legacySettings: legacyPlayerSettings(),
     logText: localStorageText('tincan.playbackLog'),
     backend: session => backend.connect(session.storage),
   })
-  diagnosis = () => {
+  function reason() {
     const log = services.device.playbackLog.lines().join('\n')
-    if (/keychain not|not .*keychain/.test(log)) return 'keychain'
+    if (has('Couldn’t prepare this device')) return 'prepare-account'
+    if (has('Unknown fixture login')) return 'fixture-rejected'
+    if (log.includes('sign-in item not understood')) return 'keychain-format'
+    if (log.includes('sign-in not removed')) return 'keychain-remove'
+    if (log.includes('sign-in not saved to the keychain')) return 'keychain-save'
+    if (log.includes('sign-in not read from the keychain') && !log.includes('sign-in read from the keychain after all')) {
+      return 'session-unconfirmed'
+    }
     if (has('unreachable')) return 'shelf-network'
     if (has('Couldn’t access')) return 'shelf-storage'
     if (has('couldn’t be downloaded') || has('Download interrupted')) return 'download'
@@ -46,17 +56,25 @@ async function handover() {
     if (document.querySelector('dialog[open]')) return 'dialog'
     return 'assertion'
   }
+  diagnosis = () => [reason(), keychainFailure()].filter(Boolean).join(' ')
+  stage = 'initial-session'
   createRoot(document.getElementById('root')!).render(<StrictMode><App services={services} /></StrictMode>)
   await until(() => !document.getElementById('splash'))
   const { A, B } = backend.libraries
 
   async function login(id: 'A' | 'B') {
     const name = id.toLowerCase()
+    stage = 'email'
     await type('email', name + '@example.invalid')
+    stage = 'password'
     await type('password', 'synthetic-' + name)
+    stage = 'submit'
     await click('Sign in')
+    stage = 'latest'
     await until(() => document.querySelector('h1')?.textContent === 'Latest episodes')
+    stage = 'identity'
     check(services.listenerId() === id && services.canSync())
+    stage = 'handover'
   }
 
   async function emptyPlayer() {
@@ -97,8 +115,10 @@ async function handover() {
     document.querySelector<HTMLInputElement>('input[value=dark]')!.click()
     await until(() => checked('dark') && document.documentElement.dataset.theme === 'dark')
     await event('A-dark')
+    stage = 'shelf-connect'
     await click('Connect Audiobookshelf')
     await until(() => has('Fixture shelf') && button('Refresh books'))
+    stage = 'shelf-cover'
     await click('Library', 'nav[aria-label=Sections]')
     await click('Audiobooks')
     await until(() => document.querySelector<HTMLImageElement>('img[alt="Fixture novel cover"]')?.naturalWidth)
@@ -111,6 +131,7 @@ async function handover() {
   }
 
   // Fresh process. No credential input or fixture backend state survives.
+  stage = 'restore-session'
   await until(() => button('Settings'))
   check(services.listenerId() === 'A' && services.canSync())
   await click('Settings')
@@ -118,10 +139,12 @@ async function handover() {
   const shelf = await bridge.books.current()
   const book = shelf.books[0]
   check(!shelf.problem && book?.title === 'Fixture novel' && (await bridge.books.cover({ id: book.id })).image)
+  stage = 'shelf-refresh'
   await click('Refresh books')
   await until(() => button('Refresh books'))
   check(!(await bridge.books.current()).problem)
   await event('A-restored')
+  stage = 'handover'
 
   const a = await subscribe('A')
   await action(episode, 'Download')
@@ -250,7 +273,7 @@ async function handover() {
 
 window.addEventListener('unhandledrejection', () => { void event('failure promise').catch(() => {}) })
 window.addEventListener('error', () => { void event('failure script').catch(() => {}) })
-void handover().catch(() => event('failure ' + diagnosis()).catch(() => {}))
+void handover().catch(() => event('failure ' + stage + ' ' + diagnosis()).catch(() => {}))
 
 async function until<T>(read: () => T | Promise<T>, timeout = 20000): Promise<NonNullable<Exclude<T, false>>> {
   const end = Date.now() + timeout

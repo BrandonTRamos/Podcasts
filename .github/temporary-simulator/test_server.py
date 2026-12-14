@@ -1,9 +1,41 @@
 import http.client
+import plistlib
 import tempfile
 import threading
 import unittest
 from pathlib import Path
 from server import serve, Verdict
+from entitlements import has_app_id
+
+
+class Diagnostics(unittest.TestCase):
+    def test_only_allowlisted_errors_are_printable(self):
+        message = "email session-unconfirmed keychain-read status=-34018 unlocked=true"
+        result = Verdict()
+        with self.assertRaisesRegex(ValueError, "^app failure / " + message + "$"):
+            result.accept("failure " + message)
+        for bad in [message + "\nextra", "email untrusted", "unknown login", message.replace("-34018", "private")]:
+            with self.assertRaisesRegex(ValueError, "^expected ios$"):
+                result.accept("failure " + bad)
+        self.assertEqual(result.index, 0)
+
+    def test_simulator_app_identifier(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            executable = Path(tmp) / "App"
+            for identifier, expected in [("com.brandontramos.tincan", True),
+                                         ("SIMULATOR.com.brandontramos.tincan", True),
+                                         ("org.invalid", False)]:
+                data = plistlib.dumps({"application-identifier": identifier}) + b"\0"
+                executable.write_bytes(b"head" + data + b"tail")
+                commands = f"""
+                sectname __entitlements
+                 segname __TEXT
+                    addr 0x0000000100000004
+                    size {len(data):#018x}
+                  offset 4
+                """
+                self.assertEqual(has_app_id(executable, commands), expected)
+                self.assertFalse(has_app_id(executable, ""))
 
 
 class Fixture(unittest.TestCase):
