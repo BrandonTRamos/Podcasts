@@ -177,8 +177,15 @@ function reconcile(store: Store, snapshot: Snapshot, action: Action) {
   requireThat(snapshot.version === 1 && store.source === snapshot.source && store.owner === snapshot.owner,
     'Backup belongs to another source or listener')
   const danglingCategories = validateLegacy(snapshot.rows)
-  const current = inventory(store).rows
   const forward = action === 'apply' || action === 'verify'
+  // Backups and restore rehearsals predate the deployment. Only the forward path needs its new indexes.
+  if (forward) {
+    for (const model of models) {
+      requireThat(store.indexes[model].some(index => index.name === 'byOwner' && index.keys.length === 1 && index.keys[0] === 'owner'),
+        `Missing ${model} owner index`)
+    }
+  }
+  const current = inventory(store).rows
   const pending: { model: Model; before: Item; after: Item }[] = []
   const expired: string[] = []
   const now = Math.floor(Date.now() / 1000)

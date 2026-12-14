@@ -51,8 +51,12 @@ export function fixture(directory: string): Store {
   const { owner, source } = read()
   return {
     owner, source,
-    indexes: byModel(model => model === 'Episode' ? [{ name: 'Latest', keys: ['listing', 'publishedAt'] }]
-      : model === 'Podcast' ? [{ name: 'byFeed', keys: ['feedUrl'] }] : []),
+    indexes: byModel(model => {
+      const indexes = [{ name: 'byOwner', keys: ['owner'] }]
+      if (model === 'Episode') indexes.push({ name: 'Latest', keys: ['listing', 'publishedAt'] })
+      if (model === 'Podcast') indexes.push({ name: 'byFeed', keys: ['feedUrl'] })
+      return indexes
+    }),
     scan(model, cursor, index) {
       const items = read().rows[model].filter(row => !index || index.keys.every(key => row[key]))
       const start = cursor ? items.findIndex(row => id(row) === id(cursor)) + 1 : 0

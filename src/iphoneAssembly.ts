@@ -40,7 +40,7 @@ export function assembleIphoneServices({ bridge, device: raw, logText, backend, 
     auth: AuthService
     data(binding: Binding, log: PlaybackLog): DataApi
   }
-  legacyOwner(owner: string): Promise<boolean>
+  legacyOwner(owner: string, current: () => boolean): Promise<boolean>
   offlineUser?(): User | undefined
   restart?(): void | Promise<never>
 }) {
@@ -75,7 +75,7 @@ export function assembleIphoneServices({ bridge, device: raw, logText, backend, 
     let original = ready === 'original'
     const canVerify = verified && device.isOnline()
     if (canVerify) {
-      original = await legacyOwner(owner)
+      original = await legacyOwner(owner, () => !signal.aborted)
       signal.throwIfAborted()
       if (typeof original !== 'boolean') throw new Error('Missing entitlement')
       prepareLibrary(records, owner, original, logText)

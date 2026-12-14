@@ -3,6 +3,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { amplifyServices } from './amplifyServices'
 import { App } from './App'
 import { configureAmplify } from './configureAmplify'
+import { iphoneServices } from './iphoneServices'
+import { FakeNativeBridge } from './test/fakeNativeBridge'
 import { FakeCognito, fakeOutputs } from './test/fakeCognito'
 import { fakeDataApi, fakeIphoneServices } from './test/fakes'
 import { pull } from './test/ui'
@@ -38,6 +40,7 @@ const deployedOutputs = {
           fields: { success: { name: 'success', isArray: false, type: 'Boolean', isRequired: true, attributes: [] } },
         },
       },
+      queries: { legacyOwner: { name: 'legacyOwner', isArray: false, type: 'Boolean', isRequired: true } },
       mutations: {
         refreshPodcast: {
           name: 'refreshPodcast',
@@ -53,6 +56,8 @@ const deployedOutputs = {
 
 /** The podcasts that the data API was asked to refresh, by requests with a token. */
 let refreshed: string[]
+let proofs: unknown[]
+let cognito: FakeCognito
 /** The calls made to the identity pool. */
 let identityCalls: string[]
 
@@ -61,13 +66,18 @@ const json = (body: object, status = 200) => new Response(JSON.stringify(body), 
 beforeEach(() => {
   refreshed = []
   identityCalls = []
-  new FakeCognito()
+  proofs = []
+  cognito = new FakeCognito()
   const userPool = globalThis.fetch
   vi.stubGlobal('fetch', async (url: string | URL, init?: RequestInit) => {
     const headers = new Headers(init?.headers)
     if (String(url) === DATA_API) {
       if (!headers.get('authorization')?.startsWith('fake-access.')) return json({ errors: [{ message: 'Unauthorized' }] }, 401)
-      const { variables } = JSON.parse(String(init!.body)) as { variables: { podcastId: string } }
+      const { query, variables } = JSON.parse(String(init!.body)) as { query: string; variables: { podcastId: string } }
+      if (query.includes('legacyOwner')) {
+        proofs.push(variables)
+        return json({ data: { legacyOwner: false } })
+      }
       refreshed.push(variables.podcastId)
       return json({ data: { refreshPodcast: { success: true } } })
     }
@@ -109,4 +119,30 @@ it('refreshes every podcast of a large library at once, with no call to the iden
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   expect([...refreshed].sort()).toEqual([...ids].sort())
   expect(identityCalls).toEqual([])
+})
+
+// Private library upgrade: test the actual phone assembly and Amplify adapter together, not a data seam.
+it('fences an abandoned owner check and binds an invited session only after password confirmation', async () => {
+  configureAmplify(deployedOutputs)
+  const phone = iphoneServices(new FakeNativeBridge().openPage())
+  const email = 'listener@example.com'
+  cognito.invitation = 'new'
+  const challenge = await phone.auth.signIn(email, 'Temporary9!')
+  expect(challenge).toMatchObject({ ok: false, newPassword: true })
+  const signedIn = await phone.auth.confirmPassword!(email, 'Private9!Password')
+  if (!signedIn.ok) throw new Error('Invitation failed')
+  phone.device.storage.set('lastEpisode', 'original-only')
+  const abandoned = phone.open(signedIn.user, true)
+  phone.dispose()
+  await expect(abandoned).rejects.toThrow()
+  expect(proofs).toEqual([])
+  const library = await phone.open(signedIn.user, true)
+  expect(proofs).toEqual([{}])
+  expect(library.original).toBe(false)
+  expect(library.device.storage.get('lastEpisode')).toBeNull()
+  expect(phone.device.storage.get('lastEpisode')).toBe('original-only')
+  await library.data.refreshPodcast('my-show')
+  phone.dispose()
+  await expect(library.data.refreshPodcast('late-show')).rejects.toThrow()
+  expect(refreshed).toEqual(['my-show'])
 })

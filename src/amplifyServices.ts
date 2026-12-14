@@ -89,8 +89,8 @@ function boundClient({ owner, current }: Binding) {
   return client
 }
 
-export async function isLegacyOwner(owner: string): Promise<boolean> {
-  const { data, errors } = await boundClient({ owner, current: () => true }).queries.legacyOwner()
+export async function isLegacyOwner(owner: string, current = () => true): Promise<boolean> {
+  const { data, errors } = await boundClient({ owner, current }).queries.legacyOwner()
   if (errors?.length || typeof data !== 'boolean') throw new Error('Could not verify library')
   return data
 }

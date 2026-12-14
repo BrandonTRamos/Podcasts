@@ -106,6 +106,16 @@ describe('Private library upgrade: preserve the original listener, including own
     expect(read().rows.SubscribeRequest).toEqual([])
   })
 
+  it('stops the upgrade before writing if any server owner partition is missing or keyed incorrectly', () => {
+    const store = fixture(directory)
+    const before = read()
+    store.indexes.BookState = []
+    expect(() => migrate(store, original, 'apply')).toThrow('Missing BookState owner index')
+    expect(read()).toEqual(before)
+    store.indexes.BookState = [{ name: 'byOwner', keys: ['id'] }]
+    expect(() => migrate(store, original, 'verify')).toThrow('Missing BookState owner index')
+  })
+
   it('refuses a stale date index even if the base table is correct', () => {
     const store = fixture(directory)
     migrate(store, original, 'apply')
