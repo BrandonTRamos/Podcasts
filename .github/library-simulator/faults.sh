@@ -3,6 +3,8 @@ set -euo pipefail
 work=$(mktemp -d "$RUNNER_TEMP/faults.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 cp -R ios/App "$work/App"
+# AppTests uses Debug, whose project configuration lives one level above App.
+cp ios/debug.xcconfig "$work/"
 # The disposable target breaks three independent invariants. A compile failure is not a negative control.
 python3 - "$work/App/App/LibraryFiles.swift" <<'PY'
 from pathlib import Path
@@ -26,5 +28,9 @@ if xcodebuild test -project "$work/App/App.xcodeproj" -scheme AppTests \
   exit 1
 fi
 for test in InterruptedCopy InterruptedLogout BackgroundLabels; do
-  grep -E "Test Case .*LibraryFilesTests.*test${test}.* failed" "$log"
+  if ! grep -E "Test Case .*LibraryFilesTests.*test${test}.* failed" "$log"; then
+    echo "Missing expected XCTest failure: test${test}" >&2
+    tail -60 "$log" >&2
+    exit 1
+  fi
 done
