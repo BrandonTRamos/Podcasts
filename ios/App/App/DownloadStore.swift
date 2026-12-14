@@ -182,6 +182,33 @@ final class DownloadStore {
         return found
     }
 
+    /// A restart may find both copies. Publish the merged index before retiring
+    /// any old files. Hard links keep a large audio library within the free space.
+    fileprivate func importDownloads(from legacy: DownloadStore) throws {
+        _ = try legacy.check()
+        var all = try downloads()
+        let episodes = Set(all.map { $0.wanted.episode })
+        let missing = try legacy.downloads().filter { !episodes.contains($0.wanted.episode) && $0.isRemoved != true }
+        let names = Set(missing.map(\.name))
+        for file in try legacy.storedFiles() where names.contains(file.download) {
+            let destination = folder.appending(path: file.url.lastPathComponent)
+            if !exists(destination) {
+                try FileManager.default.linkItem(at: file.url, to: destination)
+                protect(destination)
+            }
+        }
+        all += missing
+        try records.write(all)
+        kept = all
+    }
+
+    fileprivate func retireImportedDownloads() throws {
+        for download in try downloads() {
+            _ = try discard(download)
+        }
+        try records.write([])
+    }
+
     // MARK: - The check at launch
 
     /// Checks the records against the files. **Do this as the app launches, before anything else**: a file that isn't
@@ -560,4 +587,128 @@ final class DownloadStore {
     private func delete(_ file: URL) throws {
         if exists(file) { try FileManager.default.removeItem(at: file) }
     }
+}
+
+/// The download bridge reports codes only. Errors can contain private URLs.
+enum DownloadAccess: Error {
+    case replaced
+
+    static func refusal(_ error: Error) -> String {
+        if case DownloadAccess.replaced = error { return "REPLACED" }
+        return Failure(error).isOutOfSpace ? "NO_SPACE" : "UNAVAILABLE"
+    }
+}
+
+/// Keep the original Downloads folder separate until the verified upgrade.
+/// An account has a random directory ID, renewed after sign-out. Only this ID
+/// needs to travel with iOS's tasks. Never put the listener in a task or log.
+final class DownloadLibraries {
+    private let root: URL
+    private let protect: (URL) -> Void
+    private(set) var active: DownloadStore?
+    private(set) var library: UUID?
+
+    init(in root: URL, protect: @escaping (URL) -> Void = { _ in }) {
+        self.root = root
+        self.protect = protect
+    }
+
+    private func index(_ owner: String) -> URL {
+        root.appending(path: "listener-" + listenerPathComponent(owner))
+    }
+
+    private func existing(_ owner: String) throws -> UUID? {
+        do {
+            return try JSONDecoder().decode(UUID.self, from: Data(contentsOf: index(owner)))
+        } catch CocoaError.fileReadNoSuchFile {
+            return nil
+        }
+    }
+
+    func bind(_ owner: String?) throws {
+        active = nil
+        library = nil
+        guard let owner, !owner.isEmpty else { return }
+        let id: UUID
+        if let found = try existing(owner) {
+            id = found
+        } else {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            protect(root)
+            id = UUID()
+            try JSONEncoder().encode(id).write(to: index(owner), options: .atomic)
+            protect(index(owner))
+        }
+        library = id
+        active = DownloadStore(in: root.appending(path: id.uuidString), protect: protect)
+    }
+
+    /// Untagged URLSession tasks continue to belong to this exact directory,
+    /// even before a page opens. After sign-out the directory is gone forever.
+    private var adopted: URL { root.appending(path: "legacy-directory") }
+
+    func transfer(_ description: String?) -> DownloadTransfer? {
+        if let tagged = DownloadTransfer(description) { return tagged }
+        guard let task = DownloadTask(description), UUID(uuidString: task.attempt) != nil,
+              let id = try? JSONDecoder().decode(UUID.self, from: Data(contentsOf: adopted)) else { return nil }
+        return DownloadTransfer(id, task)
+    }
+
+    func adoptLegacy(_ legacy: DownloadStore) throws {
+        guard let library, let active else { throw CocoaError(.fileWriteUnknown) }
+        do {
+            let previous = try JSONDecoder().decode(UUID.self, from: Data(contentsOf: adopted))
+            guard previous == library else { return }
+        } catch CocoaError.fileReadNoSuchFile {
+            try active.importDownloads(from: legacy)
+            try JSONEncoder().encode(library).write(to: adopted, options: .atomic)
+            protect(adopted)
+        }
+        try legacy.retireImportedDownloads()
+    }
+
+    /// The keychain cleanup marker survives until this succeeds. Remove the
+    /// index last so a retry can find even a partially deleted directory.
+    func clear(_ owner: String, cancel: (UUID) -> Void = { _ in }) throws {
+        guard let id = try existing(owner) else { return }
+        if id == library { try bind(nil) }
+        cancel(id)
+        do {
+            try FileManager.default.removeItem(at: root.appending(path: id.uuidString))
+        } catch CocoaError.fileNoSuchFile {
+            // Already removed, or no download was ever started.
+        }
+        try FileManager.default.removeItem(at: index(owner))
+    }
+
+    /// iOS can wake the app without a page. An old transfer must never
+    /// recreate a directory or look up its episode in another library.
+    func forReport(_ transfer: DownloadTransfer) -> DownloadStore? {
+        if transfer.library == library { return active }
+        let folder = root.appending(path: transfer.library.uuidString)
+        guard FileManager.default.fileExists(atPath: folder.path) else { return nil }
+        let store = DownloadStore(in: folder, protect: protect)
+        _ = try? store.downloads()
+        return store
+    }
+}
+
+/// The prefix is absent on transfers from the original, unassigned library.
+struct DownloadTransfer {
+    let library: UUID
+    let task: DownloadTask
+
+    init(_ library: UUID, _ task: DownloadTask) {
+        self.library = library
+        self.task = task
+    }
+
+    init?(_ description: String?) {
+        guard let parts = description?.split(separator: ":", maxSplits: 1), parts.count == 2,
+              let library = UUID(uuidString: String(parts[0])),
+              let task = DownloadTask(String(parts[1])) else { return nil }
+        self.init(library, task)
+    }
+
+    var description: String { "\(library.uuidString):\(task.description)" }
 }

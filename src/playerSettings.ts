@@ -1,4 +1,4 @@
-import type { SkipSeconds } from './services'
+import type { DeviceStorage, SkipSeconds } from './services'
 
 // What the player goes by: how soon it saves and shows things, and
 // the speed and skips, as chosen on this device.
@@ -29,7 +29,7 @@ export function toSpeedStep(speed: number): number {
   return Math.min(MAX_SPEED, Math.max(MIN_SPEED, snapped))
 }
 
-const storageKeys = {
+export const storageKeys = {
   speed: 'tincan.playbackSpeed',
   bookSpeed: 'tincan.bookSpeed',
   skip: 'tincan.skipSeconds',
@@ -37,9 +37,9 @@ const storageKeys = {
   smartSpeed: 'tincan.smartSpeed',
 }
 
-function read(key: keyof typeof storageKeys) {
+function read(storage: DeviceStorage, key: keyof typeof storageKeys) {
   try {
-    return localStorage.getItem(storageKeys[key])
+    return storage.get(storageKeys[key])
   } catch {
     return null
   }
@@ -49,9 +49,9 @@ export const isSkipSeconds = (seconds: unknown): seconds is number =>
   typeof seconds === 'number' && Number.isInteger(seconds) && seconds > 0
 
 /** The skips last chosen on this device, or the defaults. */
-function storedSkip(): SkipSeconds {
+function storedSkip(storage: DeviceStorage): SkipSeconds {
   try {
-    const stored: unknown = JSON.parse(read('skip') ?? 'null')
+    const stored: unknown = JSON.parse(read(storage, 'skip') ?? 'null')
     if (typeof stored !== 'object' || stored === null) return DEFAULT_SKIP
     const { back, forward } = stored as Record<string, unknown>
     return {
@@ -63,23 +63,23 @@ function storedSkip(): SkipSeconds {
   }
 }
 
-export function storedSpeed(key: 'speed' | 'bookSpeed') {
-  const speed = Number(read(key))
+export function storedSpeed(storage: DeviceStorage, key: 'speed' | 'bookSpeed') {
+  const speed = Number(read(storage, key))
   return Number.isFinite(speed) && speed > 0 ? toSpeedStep(speed) : 1
 }
 
-export function storedSettings() {
+export function storedSettings(storage: DeviceStorage) {
   return {
-    speed: storedSpeed('speed'),
-    skip: storedSkip(),
-    voiceBoost: read('voiceBoost') === 'true',
-    smartSpeed: read('smartSpeed') === 'true',
+    speed: storedSpeed(storage, 'speed'),
+    skip: storedSkip(storage),
+    voiceBoost: read(storage, 'voiceBoost') === 'true',
+    smartSpeed: read(storage, 'smartSpeed') === 'true',
   }
 }
 
-export function storeSetting<K extends keyof typeof storageKeys>(key: K, value: (ReturnType<typeof storedSettings> & { bookSpeed: number })[K]) {
+export function storeSetting<K extends keyof typeof storageKeys>(storage: DeviceStorage, key: K, value: (ReturnType<typeof storedSettings> & { bookSpeed: number })[K]) {
   try {
-    localStorage.setItem(storageKeys[key], JSON.stringify(value))
+    storage.set(storageKeys[key], JSON.stringify(value))
   } catch {
     // The choice lasts until the app closes if storage is unavailable.
   }

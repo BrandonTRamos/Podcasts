@@ -150,11 +150,11 @@ describe('the controls', () => {
     fireEvent.change(screen.getByRole('slider', { name: 'Playback speed' }), { target: { value: '0.5' } })
     await waitFor(() => expect(app.audio.speed).toBe(0.5))
     expect(screen.getByText('0.50×')).toBeInTheDocument()
-    localStorage.setItem('tincan.skipSeconds', JSON.stringify({ back: 10, forward: 45 }))
+    await act(async () => app.player.setSkip('forward', 45))
     app.unmount()
 
     // The phone has been restarted, so native code starts again from nothing.
-    const next = await launch(app.data)
+    const next = await launch(app.data, app.native.endApp(), app.device)
     await playTo({ ...next, data: app.data }, 100)
     await openNowPlaying(next.user)
     expect(next.audio.speed).toBe(0.5)

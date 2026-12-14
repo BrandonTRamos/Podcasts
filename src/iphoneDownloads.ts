@@ -7,7 +7,9 @@ import type { Device, DownloadFailure, Downloads, DownloadsService, DownloadStat
 /** The iPhone app's downloads service. */
 export interface IphoneDownloads extends DownloadsService {
   /** Resolves once native code has said what is stored, or that it can't. Until then, no episode has a stored copy. */
-  copiesKnown: Promise<void>
+  copiesKnown(): Promise<void>
+  bindAccount(owner: string | undefined, adoptLegacy?: boolean): Promise<void>
+  clear(owner: string): Promise<void>
 }
 
 /**
@@ -18,7 +20,7 @@ export interface IphoneDownloads extends DownloadsService {
  * over anything reported before native code has taken it up. As JavaScript is
  * stopped in the background, it asks for the state on each return.
  *
- * Each opening shows the same downloads, with any still running: only why one
+ * Each opening by the same listener shows their downloads: only why one
  * could not be started is forgotten.
  *
  * iOS carries on by itself after a dropped connection. If it gives up, the
@@ -37,6 +39,40 @@ export function createIphoneDownloads(
   native: NativeDownloads,
   device: Pick<Device, 'storage' | 'playbackLog' | 'isOnline' | 'watchConnectivity'>,
 ): IphoneDownloads {
+  let current = libraryDownloads(native, device)
+  return {
+    copiesKnown: () => current.copiesKnown,
+    open: () => current.open(),
+    async clear(owner) {
+      current.close()
+      current = libraryDownloads(native, device)
+      await native.clear({ owner })
+    },
+    async bindAccount(owner, adoptLegacy) {
+      if (!adoptLegacy && owner && current.owner === owner) {
+        current.refreshCopies()
+        return
+      }
+      if (current.owner) {
+        current.close()
+        current = libraryDownloads(native, device)
+      }
+      const { binding } = await native.bindAccount({ owner, adoptLegacy })
+      if (owner) current.bind(owner, binding)
+    },
+  }
+}
+
+// Keep the handles given to an old library separate. Even a delayed unsubscribe
+// or a retry waiting on removal must never touch the next listener's files.
+function libraryDownloads(
+  native: NativeDownloads,
+  device: Pick<Device, 'storage' | 'playbackLog' | 'isOnline' | 'watchConnectivity'>,
+) {
+  let binding: string | undefined
+  let owner: string | undefined
+  let copiesKnown = Promise.resolve()
+  let stop = () => {}
   const log = device.playbackLog
   let latest = -1
   let settled = false
@@ -72,7 +108,7 @@ export function createIphoneDownloads(
 
   /** Takes up what native code reports, unless it is from before what it last reported. */
   function take(state: NativeDownloadsState) {
-    if (state.version < latest) return
+    if (!binding || state.binding !== binding || state.version < latest) return
     const before = reported
     latest = state.version
     settled = state.settled
@@ -97,8 +133,10 @@ export function createIphoneDownloads(
   const canStart = () => watching && document.visibilityState === 'visible'
 
   function refresh() {
-    return native.read().then(
+    if (!binding) return Promise.resolve()
+    return native.read({ binding }).then(
       (state) => {
+        if (!binding) return
         readingFails = false
         // Only now: what was reported before may have been settled for the last time that the app was opened.
         toResume = true
@@ -107,6 +145,7 @@ export function createIphoneDownloads(
         resumeOnceSettled()
       },
       (error: unknown) => {
+        if (!binding) return
         if (!readingFails) log.record(`downloads not read: ${refusal(error)}`)
         readingFails = true
       },
@@ -126,6 +165,7 @@ export function createIphoneDownloads(
   }
 
   function download(episode: Episode) {
+    if (!binding) return
     const { id } = episode
     const removal = removing.get(id)
     if (removal) {
@@ -141,6 +181,7 @@ export function createIphoneDownloads(
     const artworkUrl = copiedPodcasts(device.storage).find(({ id }) => id === episode.podcastId)?.artworkUrl ?? null
     native
       .start({
+        binding,
         episode,
         address: overHttps(episode.enclosureUrl),
         artworkUrl: artworkUrl && overHttps(artworkUrl),
@@ -152,6 +193,7 @@ export function createIphoneDownloads(
         },
         (error: unknown) => {
           starting.delete(id)
+          if (!binding) return
           const reason = refusal(error)
           log.record(`download not started: ${reason} episode=${id}`)
           refused.set(id, reason === 'NO_SPACE' ? 'noSpace' : 'other')
@@ -161,11 +203,14 @@ export function createIphoneDownloads(
   }
 
   function remove(episodeId: string): Promise<void> {
+    if (!binding) return Promise.resolve()
     const already = removing.get(episodeId)
     if (already) return already
     const done = native
-      .remove({ episodeId })
-      .then(take, (error: unknown) => log.record(`download not removed: ${refusal(error)} episode=${episodeId}`))
+      .remove({ binding, episodeId })
+      .then(take, (error: unknown) => {
+        if (binding) log.record(`download not removed: ${refusal(error)} episode=${episodeId}`)
+      })
       .finally(() => {
         removing.delete(episodeId)
         refused.delete(episodeId)
@@ -177,10 +222,6 @@ export function createIphoneDownloads(
     changed()
     return done
   }
-
-  // Before asking for the state, so that no change after that is missed.
-  native.onState(take)
-  const copiesKnown = refresh()
 
   const downloads: Downloads = {
     get,
@@ -229,7 +270,23 @@ export function createIphoneDownloads(
   }
 
   return {
-    copiesKnown,
+    get owner() { return owner },
+    get copiesKnown() { return copiesKnown },
+    refreshCopies() { copiesKnown = refresh() },
+    bind(listener: string, id: string) {
+      owner = listener
+      binding = id
+      stop = native.onState(take)
+      copiesKnown = refresh()
+    },
+    close() {
+      binding = undefined
+      stop()
+      reported.clear()
+      starting.clear()
+      refused.clear()
+      changed()
+    },
     open() {
       refused.clear()
       return downloads

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { fakeHttp, fixture } from '../test/fakes'
-import { feedHandlers } from '../test/feedHandlers'
+import { feedHandlers, firstListener } from '../test/feedHandlers'
 
 /** The iTunes Search API, asked for podcasts matching "rome". */
 const romeSearch = 'https://itunes.apple.com/search?media=podcast&entity=podcast&limit=25&term=rome'
@@ -46,6 +46,8 @@ describe('the searchPodcasts query', () => {
     fakeHttp({ [romeSearch]: fixture('itunes-search.json') })
     const { data, search } = feedHandlers()
     const inLibrary = await data.store.createPodcast({
+      id: 'library-podcast',
+      listenerId: firstListener,
       feedUrl: 'https://feeds.example.com/rome-daily.xml',
       title: 'Rome Daily',
       author: null,
@@ -62,7 +64,7 @@ describe('the searchPodcasts query', () => {
 
     expect(result.podcasts.map(({ title, podcastId }) => [title, podcastId])).toEqual([
       ['The History of Rome', null],
-      ['Rome Daily', inLibrary.id],
+      ['Rome Daily', inLibrary!.id],
       ['Rome Gossip', null],
     ])
   })

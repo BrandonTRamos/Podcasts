@@ -7,6 +7,7 @@ export type NewChange = StoredChange extends infer Change ? (Change extends Stor
 export class FakeNativeChanges {
   /** What is stored, oldest first. */
   stored: StoredChange[] = []
+  episodeOwner?: string
   adopted?: (owner: string, state: BookState) => void
   /** Removing changes fails, as with no room to write to. */
   refuseRemoving = false
@@ -28,19 +29,24 @@ export class FakeNativeChanges {
 
   /** Native code stores a change. */
   store(change: NewChange) {
+    const owner = change.owner ?? this.episodeOwner
     const last = this.stored.at(-1)
-    if (last?.kind === 'position' && last.episodeId === change.episodeId && change.kind === 'position') this.stored.pop()
-    this.stored.push({ ...change, id: `change-${++this.#made}` })
+    if (last?.kind === 'position' && last.owner === owner && last.episodeId === change.episodeId && change.kind === 'position') this.stored.pop()
+    this.stored.push({ owner, ...change, id: `change-${++this.#made}` })
   }
 
   /** The stored changes as one page sees them, until that page is no longer open. */
   forPage(page: { open: boolean }): NativeChanges {
     const answer = async <T>(act: () => T): Promise<T> => (page.open ? act() : new Promise<T>(() => {}))
     return {
+      adoptLegacy: ({ owner }) => answer(() => {
+        if (this.refuseReading) throw new Error('Not read')
+        for (const change of this.stored) if (change.owner === undefined) change.owner = owner
+      }),
       read: ({ owner }) =>
         answer(() => {
           if (this.refuseReading) throw new Error('Not read')
-          const visible = this.stored.filter((change) => change.kind !== 'book' || change.owner === owner)
+          const visible = this.stored.filter((change) => owner && change.owner === owner)
           return { changes: visible.map((change) => ({ ...change })) }
         }).then(async (read) => {
           if (this.#heldReads) await new Promise<void>((resolve) => this.#heldReads!.push(resolve))
@@ -67,9 +73,11 @@ export class FakeNativeChanges {
           if (this.refuseRemoving) throw new Error('Not removed')
           this.stored = this.stored.filter(({ id }) => !ids.includes(id))
         }),
-      forget: ({ podcastId }) =>
+      forget: ({ owner, podcastId, includeBooks }) =>
         answer(() => {
-          this.stored = podcastId === undefined ? [] : this.stored.filter((change) => change.podcastId !== podcastId)
+          if (this.refuseRemoving || this.refuseReading) throw new Error('Not forgotten')
+          this.stored = this.stored.filter((change) => change.owner !== owner ||
+            (!includeBooks && change.kind === 'book') || (podcastId !== undefined && change.podcastId !== podcastId))
         }),
     }
   }

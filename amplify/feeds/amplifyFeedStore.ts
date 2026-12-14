@@ -1,10 +1,13 @@
 import { getAmplifyDataClientConfig } from '@aws-amplify/backend/function/runtime'
 import { Amplify } from 'aws-amplify'
 import { generateClient } from 'aws-amplify/data'
-import { LATEST_LISTING } from '../data/latestEpisodes'
+import { conditionFailed } from '../data/conditions'
+import { hasListener } from '../data/listener'
 import { type GraphQLErrors, listAll } from '../data/pages'
 import type { Schema } from '../data/resource'
-import type { EpisodeRecord, FeedStore, PodcastRecord, SubscribeRequestRecord } from './feedStore'
+import type {
+  CategoryStore, EpisodeRecord, EpisodeStateRecord, EpisodeStateStore, FeedStore, PodcastRecord, SubscribeRequestRecord,
+} from './feedStore'
 
 /**
  * Production `FeedStore`: the AppSync data API, reached with the function's IAM
@@ -16,30 +19,37 @@ export async function amplifyFeedStore(): Promise<FeedStore> {
     process.env as Parameters<typeof getAmplifyDataClientConfig>[0],
   )
   Amplify.configure(resourceConfig, libraryOptions)
-  const { Podcast, Episode, EpisodeState, SubscribeRequest } = generateClient<Schema>().models
-  const idQuery = (podcastId: string, nextToken: string | null) => ({
-    filter: { podcastId: { eq: podcastId } },
-    selectionSet: ['id'] as ['id'],
-    limit: 1000,
-    nextToken,
-  })
-  const idOf = ({ id }: { id: string }) => id
+  const client = generateClient<Schema>()
+  const { Podcast, Category, Episode, SubscribeRequest } = client.models
 
   return {
-    async findPodcastByFeedUrl(feedUrl) {
-      const [podcast] = checked(await Podcast.listPodcastByFeedUrl({ feedUrl }))
+    ...categoryStore(Category),
+    ...episodeStateStore(client),
+
+    async findPodcastByFeedUrl(feedUrl, listenerId) {
+      const [podcast] = await listAll(
+        (nextToken) => Podcast.listPodcastByFeedUrl({ feedUrl }, { filter: { listenerId: { eq: listenerId } }, nextToken }),
+        (item) => item,
+        throwIfErrors,
+      )
       return podcast ? toPodcast(podcast) : null
     },
 
-    listPodcasts: () => listAll((nextToken) => Podcast.list({ limit: 1000, nextToken }), toPodcast, throwIfErrors),
+    async listPodcasts(listenerId) {
+      const filter = listenerId === undefined ? undefined : { listenerId: { eq: listenerId } }
+      const podcasts = await listAll((nextToken) => Podcast.list({ filter, limit: 1000, nextToken }), toPodcast, throwIfErrors)
+      return podcasts.filter(hasListener)
+    },
 
     async getPodcast(id) {
       const data = checked(await Podcast.get({ id }))
-      return data ? toPodcast(data) : null
+      return hasListener(data) ? toPodcast(data) : null
     },
 
     async createPodcast(podcast) {
-      const data = checked(await Podcast.create(podcast))
+      const result = await Podcast.create(podcast)
+      if (result.errors?.some(conditionFailed)) return null
+      const data = checked(result)
       if (!data) throw new Error('Creating the podcast returned no record')
       return toPodcast(data)
     },
@@ -51,13 +61,7 @@ export async function amplifyFeedStore(): Promise<FeedStore> {
 
     async getEpisode(id) {
       const data = checked(await Episode.get({ id }))
-      if (!data) return null
-      if (data.listing !== LATEST_LISTING) {
-        // Stored before the latest-episodes index existed: put it in the index.
-        // A one-off for each such episode, the first time a refresh looks at it.
-        checked(await Episode.update({ id, listing: LATEST_LISTING, publishedAt: data.publishedAt ?? null }))
-      }
-      return toEpisode(data)
+      return hasListener(data) ? toEpisode(data) : null
     },
 
     async createEpisode({ publishedAt, ...episode }) {
@@ -65,19 +69,19 @@ export async function amplifyFeedStore(): Promise<FeedStore> {
       const { errors } = await Episode.create({
         ...episode,
         ...(publishedAt !== null && { publishedAt }),
-        listing: LATEST_LISTING,
+        listing: episode.listenerId,
       })
       throwIfErrors(errors)
     },
 
     async updateEpisode(episode) {
       // An update removes a field set to null, so an episode that loses its date leaves the index.
-      checked(await Episode.update({ ...episode, listing: LATEST_LISTING }))
+      checked(await Episode.update({ ...episode, listing: episode.listenerId }))
     },
 
-    async createSubscribeRequest(feedUrl) {
+    async createSubscribeRequest(feedUrl, listenerId) {
       const expiresAt = Math.floor(Date.now() / 1000) + REQUEST_LIFETIME_SECONDS
-      const data = checked(await SubscribeRequest.create({ feedUrl, status: 'pending', expiresAt }))
+      const data = checked(await SubscribeRequest.create({ feedUrl, listenerId, status: 'pending', expiresAt }))
       if (!data) throw new Error('Creating the subscribe request returned no record')
       return toSubscribeRequest(data)
     },
@@ -93,16 +97,101 @@ export async function amplifyFeedStore(): Promise<FeedStore> {
 
     deletePodcast: (id) => remove(Podcast.delete({ id })),
     deleteEpisode: (id) => remove(Episode.delete({ id })),
-    deleteEpisodeState: (id) => remove(EpisodeState.delete({ id })),
-    listEpisodeIds: (id) => listAll((token) => Episode.list(idQuery(id, token)), idOf, throwIfErrors),
-    listEpisodeStateIds: (id) => listAll((token) => EpisodeState.list(idQuery(id, token)), idOf, throwIfErrors),
+    listEpisodeIds: (id, listenerId) => listAll((token) => Episode.list(idQuery(id, listenerId, token)), idOf, throwIfErrors),
   }
 }
+
+type Client = ReturnType<typeof generateClient<Schema>>
+
+function categoryStore(Category: Client['models']['Category']): CategoryStore {
+  return {
+    async createCategory(name, listenerId) {
+      const category = checked(await Category.create({ name, listenerId }))
+      if (!category) throw new Error('Creating the category returned no record')
+      return { id: category.id, name, listenerId }
+    },
+    async getCategory(id) {
+      const category = checked(await Category.get({ id }))
+      return hasListener(category) ? { id, name: category.name, listenerId: category.listenerId } : null
+    },
+    async renameCategory(id, name) {
+      checked(await Category.update({ id, name }))
+    },
+    deleteCategory: (id) => remove(Category.delete({ id })),
+  }
+}
+
+function episodeStateStore(client: Client): EpisodeStateStore {
+  const { Episode, EpisodeState } = client.models
+  return {
+    async getEpisodeParent(id) {
+      return checked(await Episode.get({ id }, { selectionSet: ['podcastId', 'listenerId'] }))
+    },
+    async getEpisodeState(id) {
+      return checked(await EpisodeState.get({ id }))
+    },
+    async updateEpisodeState(listenerId, podcastId, input) {
+      // The generated model client cannot send conditions. Select the full
+      // result, including listenerId for AppSync's subscription filters.
+      try {
+        const result = await client.graphql({
+          query: UPDATE_EPISODE_STATE,
+          variables: {
+            input,
+            condition: {
+              listenerId: { eq: listenerId },
+              podcastId: { eq: podcastId },
+              or: [{ changedAt: { attributeExists: false } }, { changedAt: { le: input.changedAt } }],
+            },
+          },
+        }) as { data: { updateEpisodeState: EpisodeStateRecord } }
+        return result.data.updateEpisodeState
+      } catch (error) {
+        const errors = (error as { errors?: GraphQLErrors } | null)?.errors
+        if (errors?.some(conditionFailed)) return null
+        throw error
+      }
+    },
+    async createEpisodeState(state) {
+      const result = await EpisodeState.create(state)
+      if (result.errors?.some(conditionFailed)) return null
+      return checked(result)
+    },
+    async deleteEpisodeState(id, listenerId, podcastId, updatedAt) {
+      try {
+        await client.graphql({
+          query: DELETE_EPISODE_STATE,
+          variables: {
+            input: { id },
+            condition: {
+              listenerId: { eq: listenerId },
+              podcastId: { eq: podcastId },
+              ...(updatedAt !== undefined && { updatedAt: { eq: updatedAt } }),
+            },
+          },
+        })
+      } catch (error) {
+        // Already gone or no longer the state this operation may remove.
+        const errors = (error as { errors?: GraphQLErrors } | null)?.errors
+        if (!errors?.some(conditionFailed)) throw error
+      }
+    },
+    listEpisodeStateIds: (id, listenerId) => listAll((token) => EpisodeState.list(idQuery(id, listenerId, token)), idOf, throwIfErrors),
+  }
+}
+
+const idQuery = (podcastId: string, listenerId: string, nextToken: string | null) => ({
+  filter: { podcastId: { eq: podcastId }, listenerId: { eq: listenerId } },
+  selectionSet: ['id'] as ['id'],
+  limit: 1000,
+  nextToken,
+})
+const idOf = ({ id }: { id: string }) => id
 
 /** Deleting a record that is already gone fails its condition. That counts as done. */
 async function remove(operation: Promise<{ errors?: GraphQLErrors }>) {
   const { errors } = await operation
-  throwIfErrors(errors?.filter((error) => !error.errorType?.includes('ConditionalCheckFailed')))
+  throwIfErrors(errors?.filter((error) => !conditionFailed(error)))
 }
 
 function checked<T>({ data, errors }: { data: T; errors?: GraphQLErrors }): T {
@@ -122,6 +211,11 @@ function throwIfErrors(errors: GraphQLErrors | undefined) {
 function toPodcast(podcast: Schema['Podcast']['type']): PodcastRecord {
   return {
     id: podcast.id,
+    listenerId: podcast.listenerId ?? '',
+    sourceRequestId: podcast.sourceRequestId,
+    categoryId: podcast.categoryId,
+    favoriteOrder: podcast.favoriteOrder,
+    libraryOrder: podcast.libraryOrder,
     feedUrl: podcast.feedUrl,
     title: podcast.title,
     author: podcast.author ?? null,
@@ -138,6 +232,7 @@ function toPodcast(podcast: Schema['Podcast']['type']): PodcastRecord {
 function toSubscribeRequest(request: Schema['SubscribeRequest']['type']): SubscribeRequestRecord {
   return {
     id: request.id,
+    listenerId: request.listenerId ?? '',
     feedUrl: request.feedUrl,
     status: request.status,
     podcastId: request.podcastId ?? null,
@@ -147,6 +242,7 @@ function toSubscribeRequest(request: Schema['SubscribeRequest']['type']): Subscr
 function toEpisode(episode: Schema['Episode']['type']): EpisodeRecord {
   return {
     id: episode.id,
+    listenerId: episode.listenerId ?? '',
     podcastId: episode.podcastId,
     guid: episode.guid,
     title: episode.title,
@@ -161,3 +257,19 @@ function toEpisode(episode: Schema['Episode']['type']): EpisodeRecord {
     transcriptKind: episode.transcriptKind ?? null,
   }
 }
+
+const UPDATE_EPISODE_STATE = /* GraphQL */ `
+  mutation UpdateEpisodeState($input: UpdateEpisodeStateInput!, $condition: ModelEpisodeStateConditionInput) {
+    updateEpisodeState(input: $input, condition: $condition) {
+      id listenerId podcastId positionSeconds played queueOrder addedAt changedAt createdAt updatedAt
+    }
+  }
+`
+
+const DELETE_EPISODE_STATE = /* GraphQL */ `
+  mutation DeleteEpisodeState($input: DeleteEpisodeStateInput!, $condition: ModelEpisodeStateConditionInput) {
+    deleteEpisodeState(input: $input, condition: $condition) {
+      id listenerId podcastId positionSeconds played queueOrder addedAt changedAt createdAt updatedAt
+    }
+  }
+`

@@ -2,9 +2,12 @@ import { type ClientSchema, a, defineData } from '@aws-amplify/backend'
 import { DIRECTORY_GENRES } from '../directory/genres'
 import { ingestFeedFunction } from '../functions/ingest-feed/resource'
 import { keepEpisodeFunction } from '../functions/keep-episode/resource'
+import { organizeLibraryFunction } from '../functions/organize-library/resource'
 import { previewPodcastFunction } from '../functions/preview-podcast/resource'
 import { publishedChaptersFunction } from '../functions/published-chapters/resource'
 import { refreshFeedsFunction } from '../functions/refresh-feeds/resource'
+import { saveBookStateFunction } from '../functions/save-book-state/resource'
+import { saveEpisodeStateFunction } from '../functions/save-episode-state/resource'
 import { searchEpisodesFunction } from '../functions/search-episodes/resource'
 import { searchPodcastsFunction } from '../functions/search-podcasts/resource'
 import { subscribeFunction } from '../functions/subscribe/resource'
@@ -12,13 +15,22 @@ import { topPodcastsFunction } from '../functions/top-podcasts/resource'
 import { transcriptFunction } from '../functions/transcript/resource'
 import { unsubscribeFunction } from '../functions/unsubscribe/resource'
 
-// Single-user app: every model is readable and writable by the signed-in user
-// only, with no per-owner rules. Requests without a Cognito token are refused.
-// The feed functions reach the data API with their own IAM role.
+// listenerId is the Cognito sub. Keep it nullable for unmigrated rows. Only
+// trusted functions write these models, via IAM, so clients cannot transfer
+// ownership, forge requests or attach episodes to someone else's podcast.
 const schema = a
   .schema({
+    // One fixed key per deployment, written only by the verified administrator migration.
+    LibraryUpgrade: a.model({
+      listenerId: a.string().required(),
+      ready: a.boolean().required(),
+    }).authorization((allow) => [allow.ownerDefinedIn('listenerId').identityClaim('sub').to(['read'])]),
+
     Podcast: a
       .model({
+        listenerId: a.string(),
+        // Distinguishes a redelivered insert from a second subscription to the same feed.
+        sourceRequestId: a.id(),
         // A secret: private feeds carry access tokens. Only the signed-in user can read it.
         feedUrl: a.string().required(),
         title: a.string().required(),
@@ -48,12 +60,31 @@ const schema = a
         favoriteOrder: a.float(),
         episodes: a.hasMany('Episode', 'podcastId'),
       })
+      .authorization((allow) => [allow.ownerDefinedIn('listenerId').identityClaim('sub').to(['read'])])
       .secondaryIndexes((index) => [index('feedUrl')]),
 
     // A group of podcasts the listener made, such as News or Movies.
     Category: a.model({
+      listenerId: a.string(),
       name: a.string().required(),
-    }),
+    }).authorization((allow) => [allow.ownerDefinedIn('listenerId').identityClaim('sub').to(['read'])]),
+
+    EditedCategory: a.customType({ id: a.id().required(), name: a.string().required() }),
+
+    // No ID creates a category. With an ID, supplying the name renames it and omitting it deletes it.
+    editCategory: a
+      .mutation()
+      .arguments({ categoryId: a.id(), name: a.string() })
+      .returns(a.ref('EditedCategory').required())
+      .authorization((allow) => [allow.authenticated()])
+      .handler(a.handler.function(organizeLibraryFunction)),
+
+    organizePodcast: a
+      .mutation()
+      .arguments({ podcastId: a.id().required(), categoryId: a.id(), libraryOrder: a.float(), favoriteOrder: a.float() })
+      .returns(a.boolean().required())
+      .authorization((allow) => [allow.authenticated()])
+      .handler(a.handler.function(organizeLibraryFunction)),
 
     FeedError: a.enum(['invalidUrl', 'unreachable', 'notAFeed', 'failed']),
 
@@ -62,6 +93,7 @@ const schema = a
 
     Episode: a
       .model({
+        listenerId: a.string(),
         // Derived from the podcast and the item's GUID (see feeds/storeEpisodes.ts).
         id: a.id().required(),
         podcastId: a.id().required(),
@@ -81,10 +113,11 @@ const schema = a
         transcriptUrl: a.string(),
         // Present whenever transcriptUrl is.
         transcriptKind: a.ref('TranscriptKind'),
-        // Always LATEST_LISTING (see latestEpisodes.ts): puts every episode in one index partition.
+        // Mirror listenerId in the existing date index so its limit applies to one library.
         listing: a.string(),
       })
       // The latest episodes across all podcasts, by date. Undated episodes are not in it.
+      .authorization((allow) => [allow.ownerDefinedIn('listenerId').identityClaim('sub').to(['read'])])
       .secondaryIndexes((index) => [index('listing').sortKeys(['publishedAt']).queryField('listEpisodesByDate')]),
 
     // The listener's place in an episode, whether they have heard it, and
@@ -94,6 +127,7 @@ const schema = a
     // even when an older one, made offline, arrives after it. `updatedAt`
     // (kept by the data API) orders the saves the backend kept.
     EpisodeState: a.model({
+      listenerId: a.string(),
       // The episode's ID.
       id: a.id().required(),
       podcastId: a.id().required(),
@@ -108,15 +142,54 @@ const schema = a
       // When the change last kept was made, by the device's clock (ISO 8601).
       // Absent on states saved before it was recorded: any change then wins.
       changedAt: a.datetime(),
+    }).authorization((allow) => [allow.ownerDefinedIn('listenerId').identityClaim('sub').to(['read'])]),
+
+    SavedEpisodeState: a.customType({
+      id: a.id().required(),
+      podcastId: a.id().required(),
+      positionSeconds: a.float().required(),
+      played: a.boolean().required(),
+      queueOrder: a.float(),
+      addedAt: a.datetime(),
+      updatedAt: a.datetime().required(),
     }),
 
-    // One per opaque recording ID. The catalog and playback addresses stay on the phone.
+    saveEpisodeState: a
+      .mutation()
+      .arguments({
+        episodeId: a.id().required(),
+        podcastId: a.id().required(),
+        positionSeconds: a.float(),
+        played: a.boolean(),
+        queueOrder: a.float(),
+        addedAt: a.datetime(),
+        changedAt: a.datetime().required(),
+      })
+      .returns(a.ref('SavedEpisodeState').required())
+      .authorization((allow) => [allow.authenticated()])
+      .handler(a.handler.function(saveEpisodeStateFunction)),
+
+    // Keep legacy hashes in place. Only verified migration may assign their listener and recording.
     BookState: a.model({
       id: a.id().required(),
+      listenerId: a.string(),
+      bookId: a.id(),
       position: a.float().required(),
       finished: a.boolean().required(),
       changedAt: a.datetime(),
-    }),
+    }).authorization((allow) => [allow.ownerDefinedIn('listenerId').identityClaim('sub').to(['read'])]),
+
+    saveBookState: a
+      .mutation()
+      .arguments({
+        bookId: a.id().required(),
+        position: a.float().required(),
+        finished: a.boolean().required(),
+        changedAt: a.datetime().required(),
+      })
+      .returns(a.ref('BookState').required())
+      .authorization((allow) => [allow.authenticated()])
+      .handler(a.handler.function(saveBookStateFunction)),
 
     SubscribeStatus: a.enum([
       'pending',
@@ -131,12 +204,13 @@ const schema = a
     // One subscribe in progress. Creating it starts the background ingest (its
     // table's stream triggers ingest-feed); the client watches it for the outcome.
     SubscribeRequest: a.model({
+      listenerId: a.string(),
       feedUrl: a.string().required(),
       status: a.ref('SubscribeStatus').required(),
       podcastId: a.id(),
       // DynamoDB deletes the request a day after it was made (time to live, set in backend.ts).
       expiresAt: a.integer().required(),
-    }),
+    }).authorization((allow) => [allow.ownerDefinedIn('listenerId').identityClaim('sub').to(['read'])]),
 
     SubscribeOutcome: a.enum(['pending', 'alreadySubscribed', 'invalidUrl']),
 
@@ -353,11 +427,14 @@ const schema = a
   })
   .authorization((allow) => [
     allow.authenticated(),
+    allow.resource(saveBookStateFunction),
+    allow.resource(organizeLibraryFunction),
     allow.resource(subscribeFunction),
     allow.resource(unsubscribeFunction),
     allow.resource(ingestFeedFunction),
     allow.resource(refreshFeedsFunction),
     allow.resource(searchPodcastsFunction),
+    allow.resource(saveEpisodeStateFunction),
     allow.resource(searchEpisodesFunction),
     allow.resource(keepEpisodeFunction),
     allow.resource(publishedChaptersFunction),

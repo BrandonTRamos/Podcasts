@@ -21,6 +21,8 @@ import type { PlayableEpisode, SkipSeconds } from '../services'
  * one hears of changes, and a command from any other is refused.
  */
 export interface NativeAudio {
+  /** A surviving player can be joined only by the same listener. No owner stops and empties it. */
+  bindAccount(options: Command & { owner?: string }): Promise<NativeAudioState>
   /** The native shelf resolves the opaque ID. Reopening a loaded book keeps its playback intent. */
   loadBook(options: Command & { book: Book; owner: string; speed: number }): Promise<NativeAudioState>
   /**
@@ -112,9 +114,8 @@ export interface NativeUpcomingEpisode extends Copy {
 export interface Copy {
   /**
    * Where the stored copy is (`NativeDownload.url`), as far as JavaScript
-   * knows, or null. Native code also looks for one by itself whenever it loads
-   * a file or plays one on, and passes over one that has gone or can't be
-   * played: that can change while JavaScript is stopped.
+   * knows, or null. A change tells the player to reconsider the queue.
+   * Native playback resolves the file from its active store every time.
    */
   localCopy: string | null
 }

@@ -1,9 +1,10 @@
+import { listenerIdOf, type ListenerEvent } from '../data/listener'
 import type { FeedStore } from '../feeds/feedStore'
 import { withUrlsRedactedFromErrors } from '../feeds/feedUrl'
 import { askDirectory, DIRECTORY_ORIGIN, type DirectoryListing, type DirectoryResult, listingOf, markInLibrary } from './directory'
 import { APPLE_GENRE_IDS, type DirectoryGenre } from './genres'
 
-export interface TopPodcastsEvent {
+export interface TopPodcastsEvent extends ListenerEvent {
   /** No genre: the chart of all podcasts. */
   arguments: { genre?: DirectoryGenre | null }
 }
@@ -29,6 +30,7 @@ export function createTopPodcastsHandler({ store, now = () => new Date() }: { st
   const kept = new Map<string, { listed: DirectoryListing[]; readAt: number }>()
 
   return withUrlsRedactedFromErrors('topPodcasts', async (event: TopPodcastsEvent): Promise<TopPodcastsResult> => {
+    const listenerId = listenerIdOf(event)
     const genre = event.arguments.genre ?? null
     // The data API accepts only the genres it lists; anything else has no chart.
     if (genre !== null && !Object.hasOwn(APPLE_GENRE_IDS, genre)) return { outcome: 'found', podcasts: [] }
@@ -42,7 +44,7 @@ export function createTopPodcastsHandler({ store, now = () => new Date() }: { st
       // An empty chart is more likely a hiccup than the truth, so it is asked for again next time.
       if (listed.length > 0) kept.set(key, { listed, readAt: now().getTime() })
     }
-    return { outcome: 'found', podcasts: await markInLibrary(store, listed) }
+    return { outcome: 'found', podcasts: await markInLibrary(store, listenerId, listed) }
   })
 }
 

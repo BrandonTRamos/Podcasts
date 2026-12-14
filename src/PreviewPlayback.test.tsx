@@ -263,18 +263,18 @@ describe('ephemeral guarantees (no persistence, no listening state, no relaunch 
     expect(data.stateWrites()).toEqual([])
     expect(data.savedState(previewEp1.id)).toBeUndefined()
     expect(data.episodeStatesObservedFor(previewEp1.podcastId)).toBe(0)
-    expect(device.storage.get('lastEpisode')).toBeNull()
-    expect(device.storage.get('unsynced')).toBeNull()
+    expect(device.library(owner).get('lastEpisode')).toBeNull()
+    expect(device.library(owner).get('unsynced')).toBeNull()
 
     // Hiding while Now Playing is open on a preview episode stores nowPlayingOpen: false.
     await openPreview(user, rome.title)
     await user.click(within(episodeRow(ep1.title)).getByRole('button', { name: ep1.title }))
     await user.click(within(miniPlayer()).getByRole('button', { name: new RegExp(ep1.title) }))
     await setIphoneVisibility({ native }, 'hidden')
-    const storedView = JSON.parse(device.storage.get('view')!)
+    const storedView = JSON.parse(device.library(owner).get('view')!)
     expect(storedView.nowPlayingOpen).toBe(false)
     expect(storedView.screen).toEqual({ name: 'search' })
-    expect(device.storage.get('lastEpisode')).toBeNull()
+    expect(device.library(owner).get('lastEpisode')).toBeNull()
 
     // Relaunching restores no preview episode in MiniPlayer.
     const relaunched = native.endApp()
@@ -289,7 +289,7 @@ describe('ephemeral guarantees (no persistence, no listening state, no relaunch 
     const device = new FakeDevice()
     const previewPid = previewPodcastId(rome.feedUrl)
     const previewEid = previewEpisodeId(rome.feedUrl, 'ep-1')
-    device.storage.set(
+    device.library(owner).set(
       'lastEpisode',
       JSON.stringify({
         id: previewEid,

@@ -319,9 +319,9 @@ describe('renewing the session', () => {
     const native = await expired()
     cognito.sessionOver = true
 
-    launch(native)
-
-    await signIn(userEvent.setup())
+    const { user } = launch(native)
+    await user.click(await screen.findByRole('button', { name: 'Sign in' }))
+    await signIn(user)
     cognito.sessionOver = false
     await appOpen()
     expect(JSON.stringify(inKeychain(native))).toContain('fake-refresh-2')
@@ -364,6 +364,7 @@ describe('signing out', () => {
     await signOut(app.user)
 
     await waitFor(() => expect(revoking.waiting()).toBe(1))
+    expect(screen.queryByRole('navigation')).toBeNull()
     await expectSignedOutForGood(native, app)
   })
 

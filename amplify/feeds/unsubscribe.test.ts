@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { feedWithEpisodes, fakeHttp, fixture } from '../test/fakes'
-import { feedHandlers } from '../test/feedHandlers'
+import { feedHandlers, firstListener } from '../test/feedHandlers'
 
 const feedUrl = 'https://feeds.example.com/show.xml'
 const otherUrl = 'https://feeds.example.com/other.xml'
@@ -13,8 +13,8 @@ async function libraryOfTwo() {
   const { podcastId: otherId } = await flow.subscribeAndIngest(otherUrl)
   const [episode] = flow.data.episodesOf(podcastId!)
   const [otherEpisode] = flow.data.episodesOf(otherId!)
-  flow.data.seedEpisodeState({ id: episode.id, podcastId: podcastId!, queueOrder: 1 })
-  flow.data.seedEpisodeState({ id: otherEpisode.id, podcastId: otherId!, queueOrder: 2 })
+  flow.data.seedEpisodeState({ listenerId: firstListener, id: episode.id, podcastId: podcastId!, queueOrder: 1 })
+  flow.data.seedEpisodeState({ listenerId: firstListener, id: otherEpisode.id, podcastId: otherId!, queueOrder: 2 })
   return { ...flow, podcastId: podcastId!, otherId: otherId!, episode, otherEpisode }
 }
 
@@ -23,6 +23,35 @@ afterEach(() => {
 })
 
 describe('the unsubscribe mutation', () => {
+  it('treats a foreign subscription as absent, even for a listener following the same feed', async () => {
+    const { data, unsubscribe, subscribeAndIngest, podcastId } = await libraryOfTwo()
+    const second = '00000000-0000-4000-8000-000000000002'
+    const other = await subscribeAndIngest(feedUrl, second)
+    const episodes = data.episodesOf(podcastId)
+    const states = data.episodeStates()
+    expect(await unsubscribe(podcastId, second)).toBe(true)
+    expect(data.podcast(podcastId)).toBeDefined()
+    expect(data.episodesOf(podcastId)).toEqual(episodes)
+    expect(data.episodeStates()).toEqual(states)
+    expect(await unsubscribe(other.podcastId!, second)).toBe(true)
+    expect(await unsubscribe(other.podcastId!, second)).toBe(true)
+    expect(data.podcast(other.podcastId!)).toBeUndefined()
+    expect(data.episodesOf(podcastId)).toEqual(episodes)
+    expect(data.episodeStates()).toEqual(states)
+  })
+
+  it('skips unowned and foreign children even if they name the removed podcast', async () => {
+    const { data, unsubscribe, podcastId, episode } = await libraryOfTwo()
+    const second = '00000000-0000-4000-8000-000000000002'
+    for (const [id, listenerId] of [['legacy', ''], ['foreign', second]]) {
+      await data.store.createEpisode({ ...episode, id, listenerId })
+      data.seedEpisodeState({ id, podcastId, listenerId, queueOrder: 1 })
+    }
+    await unsubscribe(podcastId)
+    expect(data.episodesOf(podcastId).map(({ id }) => id)).toEqual(['legacy', 'foreign'])
+    expect(data.episodeStates().filter((s) => s.podcastId === podcastId).map(({ id }) => id)).toEqual(['legacy', 'foreign'])
+  })
+
   it('removes the podcast, its episodes and their listening state, queue places included', async () => {
     const { data, unsubscribe, podcastId } = await libraryOfTwo()
     expect(data.episodesOf(podcastId)).toHaveLength(2)
@@ -41,7 +70,7 @@ describe('the unsubscribe mutation', () => {
 
     expect(data.podcasts().map((podcast) => podcast.id)).toEqual([otherId])
     expect(data.episodesOf(otherId)).toHaveLength(3)
-    expect(data.episodeStates()).toEqual([{ id: otherEpisode.id, podcastId: otherId, queueOrder: 2 }])
+    expect(data.episodeStates()).toMatchObject([{ listenerId: firstListener, id: otherEpisode.id, podcastId: otherId, queueOrder: 2 }])
   })
 
   it('removes episodes nobody has listened to, and podcasts with no episodes', async () => {
@@ -75,7 +104,7 @@ describe('the unsubscribe mutation', () => {
 
   it('also removes listening state saved while it ran, as by another device still playing an episode', async () => {
     const { data, unsubscribe, podcastId, episode } = await libraryOfTwo()
-    data.whenDeleting(podcastId, () => data.seedEpisodeState({ id: episode.id, podcastId }))
+    data.whenDeleting(podcastId, () => data.seedEpisodeState({ listenerId: firstListener, id: episode.id, podcastId }))
 
     await unsubscribe(podcastId)
 
@@ -85,7 +114,7 @@ describe('the unsubscribe mutation', () => {
   it('reports success once the podcast is gone, even if clearing up after it fails', async () => {
     const { data, unsubscribe, podcastId, episode } = await libraryOfTwo()
     data.whenDeleting(podcastId, () => {
-      data.seedEpisodeState({ id: episode.id, podcastId })
+      data.seedEpisodeState({ listenerId: firstListener, id: episode.id, podcastId })
       data.failNextDelete(episode.id)
     })
     vi.spyOn(console, 'error').mockImplementation(() => {})

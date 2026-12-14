@@ -1,0 +1,281 @@
+import { act, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { expect, it } from 'vitest'
+import { App } from './App'
+import type { DataApi } from './services'
+import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
+import { download, startDownload } from './test/nativePlayback'
+import { owner, first, show, second } from './test/shows'
+import { chooseAction, chooseLibraryAction, episodeRow, openExampleShow, openLibrary } from './test/ui'
+
+const other = { email: 'other@example.com', password: 'different password' }
+
+/** Each API request goes to the library that was signed in when it began. */
+async function phone(beforeUnsubscribing?: Promise<void>) {
+  const device = new FakeDevice()
+  const one = fakeDataApi()
+  const two = fakeDataApi()
+  const unsubscribe = one.unsubscribe
+  if (beforeUnsubscribing) one.unsubscribe = async (id) => {
+    await beforeUnsubscribing
+    return unsubscribe(id)
+  }
+  const podcast = one.seedPodcast('https://example.com/feed', show)
+  const [episode] = one.ingest(podcast, [first, second])
+  const auth = fakeAuth(owner, { device })
+  await auth.signIn(owner.email, owner.password)
+  let backend = one
+  const signIn = async (email: string, password: string) => {
+    const result = await fakeAuth(email === owner.email ? owner : other).signIn(email, password)
+    if (result.ok) backend = email === owner.email ? one : two
+    return result
+  }
+  let late = () => {}
+  const data: DataApi = new Proxy(one, {
+    get(_, key: keyof DataApi) {
+      if (key === 'observePodcasts' && backend === one) {
+        const observe: DataApi['observePodcasts'] = (observer) => one.observePodcasts({
+          ...observer,
+          next(value) {
+            late = () => observer.next(value)
+            observer.next(value)
+          },
+        })
+        return observe
+      }
+      return backend[key]
+    },
+  })
+  function launch(native: FakeNativeBridge) {
+    const services = fakeIphoneServices({ auth: { ...auth, signIn, storedSession: () => auth.storedSession() }, device, native, data })
+    const { unmount } = render(<App services={services} />)
+    return () => {
+      const next = native.endApp()
+      unmount()
+      launch(next)
+    }
+  }
+  const native = new FakeNativeBridge()
+  const restart = launch(native)
+  const user = userEvent.setup()
+  await openExampleShow(user)
+  return {
+    one, two, episode, user, native, restart, auth, device, deliverLate: () => late(),
+    async login(account: typeof owner) {
+      await user.type(await screen.findByLabelText('Email'), account.email)
+      await user.type(screen.getByLabelText('Password'), account.password)
+      await user.click(screen.getByRole('button', { name: 'Sign in' }))
+      await screen.findByRole('heading', { name: 'Latest episodes' })
+    },
+    async signOut() {
+      await openLibrary(user)
+      await chooseLibraryAction(user, 'Sign out')
+    },
+  }
+}
+
+it('rejects a late library snapshot, lock-screen report and follow-up save after the next login', async () => {
+  const app = await phone()
+  const { user, native, one, two } = app
+  await user.click(within(episodeRow(first.title)).getByRole('button', { name: first.title }))
+  one.holdSaves()
+  await chooseAction(user, episodeRow(first.title), 'Mark played')
+  await chooseAction(user, episodeRow(first.title), 'Add to queue')
+  native.audio.holdReports()
+  act(() => native.audio.playTo(203))
+
+  await app.signOut()
+  await app.login(other)
+  await openLibrary(user)
+  await act(async () => {
+    app.deliverLate()
+    native.audio.releaseReports()
+    one.releaseSaves()
+  })
+  expect(screen.queryByText(show.title)).toBeNull()
+  expect(screen.queryByRole('region', { name: 'Mini player' })).toBeNull()
+  expect(native.audio.loaded).toBeNull()
+  expect(native.audio.queue).toEqual([])
+  expect(two.stateWrites()).toEqual([])
+  expect(one.savedState(app.episode)).toMatchObject({ played: true, queueOrder: null })
+
+  await app.signOut()
+  await app.login(owner)
+  await openExampleShow(user)
+  expect(await within(episodeRow(first.title)).findByText('Played')).toBeVisible()
+  expect(within(episodeRow(first.title)).queryByText('Queued')).toBeNull()
+})
+
+it('keeps the device closed across a restart until the old native changes can be cleared', async () => {
+  const app = await phone()
+  const { user, native } = app
+  await user.click(within(episodeRow(first.title)).getByRole('button', { name: first.title }))
+  act(() => native.audio.playTo(99))
+  native.changes.refuseRemoving = true
+  await app.signOut()
+  expect(await screen.findByRole('alert')).toHaveTextContent(/Try again/)
+  expect(native.audio.loaded).toBeNull()
+  expect(native.changes.stored).toHaveLength(1)
+  app.restart()
+  await screen.findByRole('alert')
+  expect(screen.queryByLabelText('Email')).toBeNull()
+  expect(screen.queryByRole('navigation')).toBeNull()
+  native.changes.refuseRemoving = false
+  await user.click(screen.getByRole('button', { name: 'Retry' }))
+  await app.login(other)
+  await waitFor(() => expect(native.changes.stored).toEqual([]))
+  expect(app.two.stateWrites()).toEqual([])
+  expect(screen.queryByRole('region', { name: 'Mini player' })).toBeNull()
+})
+
+it('ignores a remote control already dispatched for another listener playing the same episode', async () => {
+  const app = await phone()
+  app.two.ingest(app.two.seedPodcast('https://example.com/feed', show), [first])
+  const play = async () => {
+    await app.user.click(within(episodeRow(first.title)).getByRole('button', { name: first.title }))
+    act(() => app.native.audio.playTo(20))
+  }
+  await play()
+  const lateSkip = app.native.audio.dispatchControl('skipForward')
+  await app.signOut()
+  await app.login(other)
+  await openExampleShow(app.user)
+  await play()
+  await act(async () => lateSkip())
+  expect(app.native.audio.loaded?.position).toBe(20)
+  expect(app.two.stateWrites()).toEqual([])
+})
+
+it('leaves no episode history in the playback log for the next listener', async () => {
+  const app = await phone()
+  app.native.log.write('player paused', new Date().toISOString(), 'previous-episode')
+  await app.signOut()
+  await app.login(other)
+  await app.user.click(screen.getByRole('button', { name: 'Settings' }))
+  await app.user.click(screen.getByRole('button', { name: 'Copy playback log' }))
+  expect(await navigator.clipboard.readText()).not.toContain('previous-episode')
+})
+
+it('waits for a durable handover if the replacement login cannot be saved', async () => {
+  const app = await phone()
+  act(() => app.device.goOffline())
+  app.auth.expireSession({ renewable: false })
+  act(() => app.device.goOnline())
+  const notice = await screen.findByRole('status', { name: 'Session expired' })
+  await app.user.click(within(notice).getByRole('button', { name: 'Sign in' }))
+  app.native.tokens.unwritable = true
+  await app.user.type(await screen.findByLabelText('Email'), other.email)
+  await app.user.type(screen.getByLabelText('Password'), other.password)
+  await app.user.click(screen.getByRole('button', { name: 'Sign in' }))
+  await screen.findByRole('alert')
+  expect(screen.queryByRole('navigation')).toBeNull()
+  app.native.tokens.unwritable = false
+  await app.user.click(screen.getByRole('button', { name: 'Retry' }))
+  await screen.findByRole('heading', { name: 'Latest episodes' })
+  expect(screen.queryByText(first.title)).toBeNull()
+})
+
+it('ignores a previous session check that finishes after a different login', async () => {
+  const app = await phone()
+  const id = app.two.seedPodcast('https://example.com/feed', show)
+  const [episode] = app.two.ingest(id, [first])
+  const earlier = await app.auth.storedSession()
+  let finish!: () => void
+  const held = new Promise<void>((resolve) => { finish = resolve })
+  app.auth.storedSession = async () => {
+    await held
+    return earlier
+  }
+  await act(async () => app.device.goOnline())
+  await app.signOut()
+  await app.login(other)
+  await openExampleShow(app.user)
+  await act(async () => finish())
+  await chooseAction(app.user, episodeRow(first.title), 'Mark played')
+  await waitFor(() => expect(app.two.savedState(episode)?.played).toBe(true))
+  expect(app.one.savedState(app.episode)).toBeUndefined()
+})
+
+it('a late unsubscribe cannot erase unsynced edits in a fresh login', async () => {
+  let finish!: () => void
+  const app = await phone(new Promise<void>((resolve) => { finish = resolve }))
+  const { user, one } = app
+  await act(async () => {
+    one.ingest(one.seedPodcast('https://example.com/other', { title: 'Another show' }), [second])
+  })
+  await user.click(screen.getByRole('button', { name: 'Show details' }))
+  await user.click(screen.getByRole('button', { name: 'Unsubscribe' }))
+  await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Unsubscribe' }))
+  await app.signOut()
+  await app.login(owner)
+  async function openAnother() {
+    await openLibrary(user)
+    await user.click(await screen.findByRole('button', { name: /Another show/ }))
+    await screen.findByRole('list', { name: 'Episodes' })
+  }
+  await openAnother()
+  one.holdSaves()
+  await chooseAction(user, episodeRow(second.title), 'Mark played')
+  await act(async () => finish())
+  act(() => {
+    one.goOffline()
+    app.device.goOffline()
+  })
+  app.restart()
+  await openAnother()
+  expect(within(episodeRow(second.title)).getByText('Played')).toBeVisible()
+})
+
+it('keeps delayed downloads out of the next listener’s badges, queue and playback after expiry', async () => {
+  const app = await phone()
+  const { user, native, auth, device } = app
+  app.two.ingest(app.two.seedPodcast('https://example.com/feed', show), [first, second])
+  await download(app, first.title, episodeRow(first.title))
+  const report = native.downloads.delayReport()
+  const release = native.downloads.holdStarting()
+  await startDownload(app, episodeRow(second.title))
+  act(() => device.goOffline())
+  auth.expireSession({ renewable: false })
+  act(() => device.goOnline())
+  const notice = await screen.findByRole('status', { name: 'Session expired' })
+  await user.click(within(notice).getByRole('button', { name: 'Sign in' }))
+  const read = native.downloads.holdReading()
+  await app.login(other)
+  await openExampleShow(user)
+  await act(async () => {
+    release()
+    report()
+  })
+  expect(native.downloads.running()).toEqual([])
+  expect(screen.queryByText('Downloaded')).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Downloads' }))
+  expect(screen.getByText('Nothing is downloaded to this device.')).toBeVisible()
+  await act(async () => read())
+  await openExampleShow(user)
+  await chooseAction(user, episodeRow(first.title), 'Add to queue')
+  await user.click(within(episodeRow(second.title)).getByRole('button', { name: second.title }))
+  await waitFor(() => expect(native.audio.queue).toMatchObject([{ localCopy: null }]))
+  act(() => native.audio.playToEnd())
+  expect(native.audio.loaded?.episode?.title).toBe(first.title)
+  expect(native.audio.localCopy).toBeNull()
+})
+
+it('finds a download that finished in the background while the same listener signed back in', async () => {
+  const app = await phone()
+  const { user, native, auth, device } = app
+  await startDownload(app, episodeRow(first.title))
+  act(() => device.goOffline())
+  auth.expireSession({ renewable: false })
+  act(() => device.goOnline())
+  const notice = await screen.findByRole('status', { name: 'Session expired' })
+  await user.click(within(notice).getByRole('button', { name: 'Sign in' }))
+  await screen.findByLabelText('Password')
+  native.background(true)
+  native.downloads.finish(first.title)
+  native.background(false)
+  await app.login(owner)
+  await openExampleShow(user)
+  expect(within(episodeRow(first.title)).getByText('Downloaded')).toBeVisible()
+  await user.click(within(episodeRow(first.title)).getByRole('button', { name: first.title }))
+  expect(native.audio.localCopy).not.toBeNull()
+})

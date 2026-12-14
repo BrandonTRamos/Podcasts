@@ -135,7 +135,7 @@ final class BookPlaybackTests: XCTestCase {
                              "Content-Length": String(range.count)], bytes, interrupted: cut)
         }
         let (app, id) = try await server.connect()
-        let source = PlaybackEngineSource(book: try await app.stream(id: id))
+        let source = PlaybackEngineSource(book: try await app.stream(id: id, owner: "first"))
         let player = AVQueuePlayer()
         let engine = AVQueuePlaybackEngine(player: player)
         defer { engine.unload() }
@@ -149,7 +149,7 @@ final class BookPlaybackTests: XCTestCase {
             started.fulfill()
         }
         let (previous, oldID) = try await obsolete.connect()
-        let old = PlaybackEngineSource(book: try await previous.stream(id: oldID))
+        let old = PlaybackEngineSource(book: try await previous.stream(id: oldID, owner: "first"))
         engine.load(source: old, at: 0, generation: 0)
         await fulfillment(of: [started], timeout: 5)
         let ready = expectation(description: "Ready from partial content")
@@ -236,7 +236,7 @@ extension BookPlaybackTests {
                 XCTAssertEqual(error as? BookStreamError, problem)
                 failed.fulfill()
             }
-            engine.load(source: PlaybackEngineSource(book: try await app.stream(id: id)), at: 42, generation: 9)
+            engine.load(source: PlaybackEngineSource(book: try await app.stream(id: id, owner: "first")), at: 42, generation: 9)
             await fulfillment(of: [failed, rejected].compactMap { $0 }, timeout: 10)
             engine.play(atRate: 1)
             XCTAssertFalse(engine.isRateNonZero)

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { LONG_PRESS_MS } from './longPress'
 import { MAX_SPEED, MIN_SPEED, PLAY_ON_GRACE_MS } from './playerSettings'
-import { fakeAuth, type FakeDataApi, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
+import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { failFile, loadLength, playback, playTo } from './test/nativePlayback'
 import { openLibrary } from './test/ui'
 import { owner, first, second } from './test/shows'
@@ -32,17 +32,17 @@ async function renderShowOnIphone() {
 }
 
 /** Launches the iPhone app and opens the show's page from the library. Native code starts from nothing, as after the app was closed. */
-async function launchOnIphone(data: FakeDataApi) {
+async function launchOnIphone(data: FakeDataApi, device = new FakeDevice()) {
   const native = new FakeNativeBridge()
-  const { unmount } = render(<App services={fakeIphoneServices({ auth: fakeAuth(owner), data, native })} />)
+  const { unmount } = render(<App services={fakeIphoneServices({ auth: fakeAuth(owner), data, native, device })} />)
   const user = userEvent.setup()
   await openShow(user)
-  return { native, user, unmount }
+  return { native, user, unmount, device }
 }
 
 async function openShow(user: ReturnType<typeof userEvent.setup>) {
   await openLibrary(user)
-  await user.click(await screen.findByRole('button', { name: /The Example Show/ }))
+  await user.click(within(await screen.findByRole('list', { name: 'Podcasts' })).getByRole('button', { name: /The Example Show/ }))
   await screen.findByRole('list', { name: 'Episodes' })
 }
 
@@ -213,11 +213,11 @@ describe('choosing how far the skips move', () => {
   }
 
   async function playFirstOnIphone() {
-    const { native, user, data, unmount } = await renderShowOnIphone()
+    const { native, user, data, unmount, device } = await renderShowOnIphone()
     await user.click(screen.getByRole('button', { name: first.title }))
     await openNowPlaying(user, first.title)
     await playTo(native, 750, 2712)
-    return { native, user, data, unmount }
+    return { native, user, data, unmount, device }
   }
 
   it('asks how far skip back moves when it is held, without skipping', async () => {
@@ -274,14 +274,14 @@ describe('choosing how far the skips move', () => {
   })
 
   it('remembers the chosen skips after the app is closed and opened again', async () => {
-    const { data, user, unmount } = await playFirstOnIphone()
+    const { data, user, unmount, device } = await playFirstOnIphone()
     hold(screen.getByRole('button', { name: 'Skip back 15 seconds' }))
     await user.click(screen.getByRole('button', { name: '5 seconds' }))
     hold(screen.getByRole('button', { name: 'Skip forward 30 seconds' }))
     await user.click(screen.getByRole('button', { name: '90 seconds' }))
     unmount()
 
-    const relaunched = await launchOnIphone(data)
+    const relaunched = await launchOnIphone(data, device)
     await relaunched.user.click(screen.getByRole('button', { name: second.title }))
     await openNowPlaying(relaunched.user, second.title)
 

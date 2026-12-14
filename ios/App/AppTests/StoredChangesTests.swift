@@ -67,6 +67,47 @@ final class StoredChangesTests: XCTestCase {
         """
     }
 
+    func testVerifiedUpgradeKeepsTheJournalAndDoesNotReassignOtherListeners() throws {
+        let file = newFile()
+        let original = store(file)
+        add(101, in: "one", to: original)
+        original.episodeOwner = "B"
+        add(42, in: "one", to: original)
+        let upgraded = store(file)
+        try upgraded.adoptLegacy(owner: "A")
+        try store(file).adoptLegacy(owner: "A")
+        XCTAssertEqual(try store(file).read(owner: "A").compactMap { $0["position"] as? Double }, [101])
+        XCTAssertEqual(try store(file).read(owner: "B").compactMap { $0["position"] as? Double }, [42])
+        XCTAssertTrue(try store(file).read().isEmpty)
+    }
+
+    func testAnUnassignedEpisodeCannotBeReadByTheFirstListener() throws {
+        let file = newFile()
+        add(101, in: "one", to: store(file))
+        XCTAssertTrue(try store(file).read(owner: "B").isEmpty)
+        XCTAssertEqual(try given(store(file)), ["one position 101.0"])
+    }
+
+    func testEpisodePositionsQueueAndCleanupArePerListenerEvenForTheSameID() throws {
+        let file = newFile()
+        let changes = store(file)
+        add(7, in: "one", to: changes)
+        changes.episodeOwner = "A"
+        add(98, in: "one", to: changes, after: 30)
+        changes.episodeOwner = "B"
+        add(43, in: "one", to: changes)
+        addTaken("one", to: changes)
+        XCTAssertEqual(changes.taken(except: []), ["one"])
+        changes.episodeOwner = "A"
+        XCTAssertTrue(changes.taken(except: []).isEmpty)
+        XCTAssertEqual(try store(file).read(owner: "A").first?["position"] as? Double, 98)
+        try changes.forget(podcastId: nil, owner: "A")
+        let restarted = store(file)
+        XCTAssertTrue(try restarted.read(owner: "A").isEmpty)
+        XCTAssertEqual(try restarted.read(owner: "B").compactMap { $0["at"] as? Int }, [1794657600000, 1794657600000])
+        XCTAssertEqual(try given(restarted), ["one position 7.0"])
+    }
+
     func testBookChangesSurviveInOrderOnlyForTheirOwnerAndIndependentOfEpisodes() throws {
         let file = newFile()
         let changes = store(file)

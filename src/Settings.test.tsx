@@ -90,7 +90,7 @@ describe('the theme', () => {
     expect(screen.getByRole('radio', { name: 'Dark' })).toBeChecked()
   })
 
-  it('outlasts signing out, being the device’s own', async () => {
+  it('returns to the system default at sign-out', async () => {
     const { user } = await launch()
     await openSettings(user)
     await user.click(screen.getByRole('radio', { name: 'Light' }))
@@ -99,7 +99,7 @@ describe('the theme', () => {
     await chooseLibraryAction(user, 'Sign out')
 
     expect(await screen.findByRole('heading', { name: 'Sign in to TinCan' })).toBeInTheDocument()
-    expect(pageTheme()).toBe('light')
+    expect(pageTheme()).toBe('system')
   })
 })
 

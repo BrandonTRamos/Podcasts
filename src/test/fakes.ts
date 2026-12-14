@@ -36,6 +36,7 @@ import {
 } from '../services'
 import { newestFirst } from '../../amplify/data/latestEpisodes'
 import { isInProgress } from '../episodes'
+import { accountStorage } from '../deviceAccount'
 import { assembleIphoneServices } from '../iphoneAssembly'
 import { memoryText } from '../playbackLog'
 import { wordMatcher } from '../../amplify/feeds/matchWords'
@@ -921,6 +922,11 @@ class FakeDeviceStorage implements DeviceStorage {
  */
 export class FakeDevice implements Omit<Device, 'playbackLog'> {
   readonly storage = new FakeDeviceStorage()
+  readonly legacySettings = new FakeDeviceStorage()
+  /** Inject damaged records and storage faults at the same boundary as the app. */
+  library({ email }: { email: string }) {
+    return accountStorage(this.storage, 'fake-' + email)
+  }
   /** What the playback log keeps between launches. */
   readonly logText = memoryText()
   #online = true
@@ -965,6 +971,7 @@ export function fakeIphoneServices({
   return assembleIphoneServices({
     bridge: native.openPage(),
     device,
+    legacySettings: device.legacySettings,
     logText: device.logText,
     backend: () => ({ auth, data }),
   })

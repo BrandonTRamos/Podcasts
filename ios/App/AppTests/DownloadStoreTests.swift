@@ -2,7 +2,6 @@ import XCTest
 
 final class DownloadStoreTests: XCTestCase {
     private let folder = URL.temporaryDirectory.appending(path: "downloads-\(UUID().uuidString)")
-    private let arrived = URL.temporaryDirectory.appending(path: "arrived-\(UUID().uuidString)")
     private let artwork = URL(string: "https://cdn.example.com/artwork.jpg")!
     private let cancelled = Failure(URLError(.cancelled))
     private let lostConnection = Failure(URLError(.networkConnectionLost))
@@ -19,7 +18,6 @@ final class DownloadStoreTests: XCTestCase {
     override func tearDown() {
         try? allow(0o700, at: folder)
         try? FileManager.default.removeItem(at: folder)
-        try? FileManager.default.removeItem(at: arrived)
     }
 
     /// The app is launched, with what is in the folder, and checks it.
@@ -68,6 +66,9 @@ final class DownloadStoreTests: XCTestCase {
     private func finish(
         _ task: DownloadTask, status: Int = 200, bytes: Int = 1000, total: Int64? = 1000
     ) throws -> DownloadStore.Outcome {
+        // A fresh URL per delivery keeps Foundation from reusing the previous file's cached size.
+        let arrived = URL.temporaryDirectory.appending(path: "arrived-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: arrived) }
         try Data(count: bytes).write(to: arrived)
         let address = URL(string: "https://cdn.example.com/a.mp3")
         let answer = DownloadAnswer(status: status, type: "audio/mpeg", address: address, total: total)
@@ -80,6 +81,144 @@ final class DownloadStoreTests: XCTestCase {
 
     private func files() throws -> [String] {
         try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+    }
+
+    // MARK: - Private libraries
+
+    func testDownloadRefusalsDistinguishReplacedCommandsFromStorageFailures() {
+        XCTAssertEqual(DownloadAccess.refusal(DownloadAccess.replaced), "REPLACED")
+        XCTAssertEqual(DownloadAccess.refusal(CocoaError(.fileWriteOutOfSpace)), "NO_SPACE")
+        XCTAssertEqual(DownloadAccess.refusal(CocoaError(.fileReadNoPermission)), "UNAVAILABLE")
+    }
+
+    func testAdoptionMergesDownloadsAndRoutesUntaggedReportsOnlyToThatDirectory() throws {
+        XCTAssertEqual(try finish(start()), .stored(bytes: 1000))
+        store.keepArtwork(Data(count: 10), for: "one")
+        let late = try start("two")
+        XCTAssertEqual(try finish(start("both")), .stored(bytes: 1000))
+        let root = folder.appending(path: "private")
+        var protectedCopies: [URL] = []
+        let libraries = DownloadLibraries(in: root) { protectedCopies.append($0) }
+        try libraries.bind("original")
+        let legacy = try XCTUnwrap(store)
+        store = try XCTUnwrap(libraries.active)
+        XCTAssertEqual(try finish(start("both"), bytes: 20, total: 20), .stored(bytes: 20))
+        protectedCopies.removeAll()
+        try libraries.adoptLegacy(legacy)
+        XCTAssertTrue(protectedCopies.contains(try XCTUnwrap(store.copy(of: "one"))))
+        XCTAssertTrue(protectedCopies.contains(try XCTUnwrap(store.artwork(at: artwork))))
+        let reopened = DownloadLibraries(in: root)
+        try reopened.bind("original")
+        try reopened.adoptLegacy(legacy)
+        store = try XCTUnwrap(reopened.active)
+        _ = try store.check()
+        XCTAssertEqual(try store.downloads().count, 3)
+        XCTAssertEqual(try download("both").bytes, 20)
+        let retained = try XCTUnwrap(store.copy(of: "both"))
+        XCTAssertEqual(try Data(contentsOf: retained).count, 20)
+        XCTAssertNotNil(store.copy(of: "one"))
+        XCTAssertNotNil(store.artwork(at: artwork))
+        let report = try XCTUnwrap(reopened.transfer(late.description))
+        XCTAssertTrue(reopened.forReport(report) === store)
+        XCTAssertEqual(try finish(report.task), .stored(bytes: 1000))
+        XCTAssertNotNil(store.copy(of: "two"))
+        try reopened.clear("original")
+        try reopened.bind("second")
+        XCTAssertNil(reopened.forReport(report))
+        XCTAssertTrue(try XCTUnwrap(reopened.active).downloads().isEmpty)
+    }
+
+    func testLegacyFilesStaySeparateAndOnlyTheSameListenerCanReopenDownloads() throws {
+        _ = try finish(start())
+        let legacy = try XCTUnwrap(store.copy(of: "one"))
+        let libraries = DownloadLibraries(in: folder)
+        XCTAssertNil(libraries.active)
+        try libraries.bind("first")
+        store = try XCTUnwrap(libraries.active)
+        XCTAssertTrue(try store.downloads().isEmpty)
+        XCTAssertNil(store.copy(of: "one"))
+        _ = try finish(start())
+        store.keepArtwork(Data(count: 20), for: "one")
+        let copy = try XCTUnwrap(store.copy(of: "one"))
+        XCTAssertNotEqual(copy, legacy)
+
+        let reopened = DownloadLibraries(in: folder)
+        XCTAssertNil(reopened.active)
+        try reopened.bind("second")
+        XCTAssertTrue(try XCTUnwrap(reopened.active).downloads().isEmpty)
+        XCTAssertNil(reopened.active?.artwork(at: artwork))
+        XCTAssertNil(try reopened.active?.remove("one"))
+        try reopened.bind(nil)
+        XCTAssertNil(reopened.active)
+        try reopened.bind("first")
+        XCTAssertEqual(reopened.active?.copy(of: "one"), copy)
+        XCTAssertNotNil(reopened.active?.artwork(at: artwork))
+        XCTAssertEqual(try Data(contentsOf: legacy).count, 1000)
+    }
+
+    func testRestartDuringCleanupErasesAudioArtworkPartialFilesAndRecordsOnlyForThatListener() throws {
+        _ = try finish(start())
+        let legacy = try XCTUnwrap(store.copy(of: "one"))
+        let libraries = DownloadLibraries(in: folder)
+        try libraries.bind("second")
+        store = try XCTUnwrap(libraries.active)
+        _ = try finish(start())
+        let other = try XCTUnwrap(store.copy(of: "one"))
+        try libraries.bind("first")
+        store = try XCTUnwrap(libraries.active)
+        _ = try finish(start())
+        store.keepArtwork(Data(count: 4), for: "one")
+        let partial = try start("two")
+        _ = store.stopped(partial, cancelled, isCancelled: true, bytes: 50, resumeData: Data(count: 50))
+        let directory = try XCTUnwrap(store.copy(of: "one")).deletingLastPathComponent()
+        try allow(0o500, at: folder)
+        XCTAssertThrowsError(try libraries.clear("first"))
+        XCTAssertNil(libraries.active)
+        try allow(0o700, at: folder)
+
+        let restarted = DownloadLibraries(in: folder)
+        try restarted.clear("first")
+        try restarted.clear("first")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+        try restarted.bind("first")
+        XCTAssertTrue(try XCTUnwrap(restarted.active).downloads().isEmpty)
+        try restarted.bind("second")
+        XCTAssertEqual(restarted.active?.copy(of: "one"), other)
+        XCTAssertEqual(try Data(contentsOf: legacy).count, 1000)
+    }
+
+    func testBackgroundCompletionBeforeBindingAndLateAfterAnotherListenerStartsTheSameEpisode() throws {
+        let libraries = DownloadLibraries(in: folder)
+        try libraries.bind("first")
+        store = try XCTUnwrap(libraries.active)
+        let id = try XCTUnwrap(libraries.library)
+        let first = try start()
+        let another = try start("two")
+        let description = DownloadTransfer(id, first).description
+        let report = try XCTUnwrap(DownloadTransfer(description))
+        XCTAssertEqual(report.task, first)
+        XCTAssertEqual(report.library, id)
+        XCTAssertNil(DownloadTransfer(first.description))
+
+        let restarted = DownloadLibraries(in: folder)
+        store = try XCTUnwrap(restarted.forReport(report))
+        XCTAssertEqual(try finish(report.task), .stored(bytes: 1000))
+        XCTAssertNil(restarted.active)
+        try restarted.bind("first")
+        XCTAssertNotNil(restarted.active?.copy(of: "one"))
+        var cancelled: UUID?
+        try restarted.clear("first") { cancelled = $0 }
+        XCTAssertEqual(cancelled, id)
+        try restarted.bind("second")
+        store = try XCTUnwrap(restarted.active)
+        let current = try start("two")
+        XCTAssertNil(restarted.forReport(DownloadTransfer(id, another)))
+        XCTAssertTrue(store.isWanted(current))
+        XCTAssertNil(store.copy(of: "two"))
+        XCTAssertEqual(try finish(current), .stored(bytes: 1000))
+        try restarted.bind("first")
+        XCTAssertNil(restarted.forReport(report))
+        XCTAssertNil(restarted.active?.copy(of: "one"))
     }
 
     // MARK: - Finishing

@@ -11,6 +11,11 @@ export type FeedError = 'invalidUrl' | 'unreachable' | 'notAFeed' | 'failed'
 
 export interface PodcastRecord extends ParsedPodcast {
   id: string
+  listenerId: string
+  sourceRequestId?: string | null
+  categoryId?: string | null
+  libraryOrder?: number | null
+  favoriteOrder?: number | null
   /** Treated as a secret: private feeds carry access tokens. Never logged. */
   feedUrl: string
   /** The feed's version as last fetched in full, sent back to ask whether it has changed since. */
@@ -31,6 +36,7 @@ export interface PodcastRecord extends ParsedPodcast {
 export interface EpisodeRecord extends ParsedEpisode {
   /** Derived from the podcast and the item's GUID, so re-ingesting is idempotent. */
   id: string
+  listenerId: string
   podcastId: string
 }
 
@@ -50,42 +56,84 @@ export type SubscribeStatus =
  */
 export interface SubscribeRequestRecord {
   id: string
+  listenerId: string
   feedUrl: string
   status: SubscribeStatus
   /** Set once the request ends with `subscribed` or `alreadySubscribed`. */
   podcastId: string | null
 }
 
-export interface FeedStore {
-  findPodcastByFeedUrl(feedUrl: string): Promise<PodcastRecord | null>
-  /** Every podcast in the library. */
-  listPodcasts(): Promise<PodcastRecord[]>
+export interface CategoryRecord {
+  id: string
+  name: string
+  listenerId: string
+}
+
+export interface EpisodeStateRecord {
+  id: string
+  listenerId?: string | null
+  podcastId: string
+  positionSeconds: number
+  played: boolean
+  queueOrder?: number | null
+  addedAt?: string | null
+  changedAt?: string | null
+  updatedAt: string
+}
+
+export interface EpisodeStateUpdate {
+  id: string
+  changedAt: string
+  positionSeconds?: number
+  played?: boolean
+  queueOrder?: number | null
+  addedAt?: string | null
+}
+
+export interface CategoryStore {
+  createCategory(name: string, listenerId: string): Promise<CategoryRecord>
+  getCategory(id: string): Promise<CategoryRecord | null>
+  renameCategory(id: string, name: string): Promise<void>
+  deleteCategory(id: string): Promise<void>
+}
+
+export interface EpisodeStateStore {
+  /** Read only. A save must never backfill a foreign episode's index entry. */
+  getEpisodeParent(id: string): Promise<{ podcastId: string; listenerId?: string | null } | null>
+  getEpisodeState(id: string): Promise<EpisodeStateRecord | null>
+  /** Conditional writes return null only on a failed condition. */
+  updateEpisodeState(listenerId: string, podcastId: string, change: EpisodeStateUpdate): Promise<EpisodeStateRecord | null>
+  createEpisodeState(state: Omit<EpisodeStateRecord, 'updatedAt'> & { listenerId: string; changedAt: string }): Promise<EpisodeStateRecord | null>
+  /** The IDs of the listening states (each its episode's ID) kept for the podcast's episodes. */
+  listEpisodeStateIds(podcastId: string, listenerId: string): Promise<string[]>
+  /** With updatedAt, only remove the late insert if it has not changed. */
+  deleteEpisodeState(id: string, listenerId: string, podcastId: string, updatedAt?: string): Promise<void>
+}
+
+export interface FeedStore extends CategoryStore, EpisodeStateStore {
+  findPodcastByFeedUrl(feedUrl: string, listenerId: string): Promise<PodcastRecord | null>
+  /** Omit the listener only for the scheduled refresh across libraries. */
+  listPodcasts(listenerId?: string): Promise<PodcastRecord[]>
   getPodcast(id: string): Promise<PodcastRecord | null>
-  createPodcast(podcast: Omit<PodcastRecord, 'id'>): Promise<PodcastRecord>
+  /** Conditional insert. Null means a concurrent request won this ID. */
+  createPodcast(podcast: PodcastRecord): Promise<PodcastRecord | null>
   /** Changes only the given fields. */
-  updatePodcast(id: string, changes: Partial<Omit<PodcastRecord, 'id' | 'feedUrl'>>): Promise<void>
-  /**
-   * The production store may write too, the first time, to bring an episode
-   * stored under an older schema up to date (see `amplifyFeedStore.ts`).
-   */
+  updatePodcast(id: string, changes: Partial<Omit<PodcastRecord, 'id' | 'feedUrl' | 'listenerId' | 'sourceRequestId'>>): Promise<void>
+  /** Reads only. Legacy episode migration is a separate, verified operation. */
   getEpisode(id: string): Promise<EpisodeRecord | null>
   /** Fails if an episode with this ID already exists. */
   createEpisode(episode: EpisodeRecord): Promise<void>
   /** Replaces an existing episode's fields. */
   updateEpisode(episode: EpisodeRecord): Promise<void>
-  createSubscribeRequest(feedUrl: string): Promise<SubscribeRequestRecord>
+  createSubscribeRequest(feedUrl: string, listenerId: string): Promise<SubscribeRequestRecord>
   getSubscribeRequest(id: string): Promise<SubscribeRequestRecord | null>
   settleSubscribeRequest(id: string, outcome: { status: SubscribeStatus; podcastId: string | null }): Promise<void>
   /** Removes the podcast record alone. Does nothing if there is none. */
   deletePodcast(id: string): Promise<void>
   /** The IDs of every episode stored for the podcast. */
-  listEpisodeIds(podcastId: string): Promise<string[]>
+  listEpisodeIds(podcastId: string, listenerId: string): Promise<string[]>
   /** Does nothing if there is no such episode. */
   deleteEpisode(id: string): Promise<void>
-  /** The IDs of the listening states (each its episode's ID) kept for the podcast's episodes. */
-  listEpisodeStateIds(podcastId: string): Promise<string[]>
-  /** Does nothing if there is no such state. */
-  deleteEpisodeState(id: string): Promise<void>
 }
 
 /** What the feed handlers that store episodes are built with. */

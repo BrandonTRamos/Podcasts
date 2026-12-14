@@ -26,6 +26,7 @@ export class FakeNativeAudio {
   /** The name of each call made, in order, but those that only read. */
   readonly calls: string[] = []
   #command: string | undefined
+  #controls = 0
   #inBackground = false
   #listeners = new Set<(state: NativeAudioState) => void>()
   #failNext: string | null = null
@@ -86,8 +87,18 @@ export class FakeNativeAudio {
       return this.#state()
     }
     return {
+      bindAccount: ({ command: id, owner }) =>
+        command('bindAccount', id, () => {
+          if (!owner || this.#changes.episodeOwner !== owner) {
+            this.#stop()
+            this.queue = []
+            this.#controls++
+            this.#changes.episodeOwner = owner
+          }
+        }),
       loadBook: ({ command: id, book, owner, speed }) =>
         command('loadBook', id, () => {
+          if (owner !== this.#changes.episodeOwner) return
           this.#storePlace()
           this.localCopy = null
           this.speed = speed
@@ -156,7 +167,7 @@ export class FakeNativeAudio {
       setQueue: ({ command: id, queue, known }) =>
         command('setQueue', id, () => {
           this.queuesGiven.push(queue)
-          const unknown = this.#changes.stored.filter((change) => change.kind === 'taken' && !known.includes(change.id))
+          const unknown = this.#changes.stored.filter((change) => change.owner === this.#changes.episodeOwner && change.kind === 'taken' && !known.includes(change.id))
           this.queue = queue.filter(({ episode }) => !unknown.some(({ episodeId }) => episodeId === episode.id))
         }),
       next: ({ command: id, episodeId }) => command('next', id, () => this.#moveOn(), episodeId),
@@ -214,6 +225,13 @@ export class FakeNativeAudio {
    * A control is used on the lock screen, or a button on headphones. Native
    * code acts on it alone, and JavaScript hears only of what that changed.
    */
+  dispatchControl(control: 'skipForward') {
+    const installed = this.#controls
+    return () => {
+      if (installed === this.#controls) this.useControl(control)
+    }
+  }
+
   useControl(control: 'play' | 'pause' | 'skipBack' | 'skipForward' | 'next') {
     if (!this.loaded) throw new Error('The controls are off with nothing loaded')
     if (control === 'play') {

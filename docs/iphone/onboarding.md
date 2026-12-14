@@ -1,0 +1,29 @@
+# Adding a trusted TinCan listener
+
+**Onboarding is blocked.** Keep distribution off until the controlled release check below. Send no invitations until the [verification record](../../.scratch/tincan-private-libraries/issues/09-final-verification-and-onboarding.md) covers the phone and actual Apple settings. No invitation is needed to run the checks.
+
+## Before rollout
+
+1. The administrator confirmed automatic distribution for the existing TestFlight group and recreated **TinCan Listeners** with automatic distribution off, zero testers and zero builds. In App Store Connect, confirm these settings and verify the replacement group’s ID before following [group preparation](builds-and-signing.md#internal-listener-distribution-private-libraries-ticket-07) with approval. Stop if either group is wrong or missing. Leave `IPHONE_LISTENER_FIRST_RUN` unset.
+2. The two-way backend checks passed and the rehearsal sandbox was removed. For the phone check, use a fresh isolated sandbox, a clean test iPhone and an explicitly approved build pointed at that sandbox. The standard signing workflow uses production for both ticket and main builds. Never run this check by switching accounts on the original listener’s phone.
+
+## One iPhone, two synthetic logins
+
+Record the installed version, build number, revision and environment. Keep that build installed throughout. Use a test shelf with synthetic content to make the audiobook check meaningful. Sign-out erases local data, including downloads.
+
+1. With A, change a preference, connect the shelf, follow a test show, download an episode, queue it and play it partway. Pause and confirm the queue and position synced through A’s authenticated API. Sign out. Check that playback stops and lock-screen controls cannot restart it.
+2. Sign in as an empty B. Verify an empty library and queue and default preferences. Confirm A’s downloads, player, shelf, covers and book playback are inaccessible. Follow the same show, play the same episode to a different position and confirm B’s save. Unsubscribe and sign out.
+3. Return to A. Verify the subscription, queue and A’s synced position survived. The downloaded copy must be gone. Record the observations privately and update the ticket with redacted results. Stop on any mismatch.
+
+## Authorized rollout and distribution
+
+1. **Before merging to `main`**, follow the [inventory steps](../library-migration.md#before-deploying-the-private-backend). Verify the original listener, sync and close old clients, then inventory the original library. Keep clients closed through migration verification.
+2. **After the backend deploys**, verify the target and table continuity. [Check, apply and recheck](../library-migration.md#deploy-check-and-apply) the assignment using the original inventory. A release upload alone does not migrate data.
+3. **After migration**, upgrade in place online with the same login. Never delete the app or sign out to upgrade. Compare subscriptions, private feeds, categories, order, favorites, older episodes, queue, played flags, episode and book positions, pending requests, local edits, preferences and downloads. Relaunch offline and play a download. Report missing counts by type privately to the original listener. Resolve unexpected changes before proceeding. Re-add a missing feed only after checking ownership. Never publish identifiers, links, screenshots or raw logs.
+4. **After the merge to `main`**, verify the first safe release from that branch. Follow [activation and verification](builds-and-signing.md#internal-listener-distribution-private-libraries-ticket-07) with the listener group still empty of people. Verify the key can assign a fresh, processed `main` upload and match the exact version and build against the workflow in both groups. Check every listener build against its source revision and branch. Exclude shared-library and experimental uploads. Confirm the administrator still has experimental builds. Preview the Marketing role and TinCan-only access in Users and Access without sending an invitation. If a check fails, pause assignments and inspect existing selections before continuing.
+
+## Once all checks pass
+
+1. **TinCan login.** Independently confirm the listener’s email and the intended Cognito pool and check for an existing account. For a new listener, use [AdminCreateUser](https://docs.aws.amazon.com/cognito-user-identity-pools/latest/APIReference/API_AdminCreateUser.html) with that verified email and `MessageAction=SUPPRESS`. Use [AdminSetUserPassword](https://docs.aws.amazon.com/cognito-user-identity-pools/latest/APIReference/API_AdminSetUserPassword.html) with a unique generated password and `Permanent=true`. Confirm the account is enabled and confirmed. Deliver the password privately. First-login password setup and self-service recovery remain deferred.
+2. **App Store Connect invitation.** In [Users and Access](https://developer.apple.com/help/app-store-connect/manage-your-team/add-and-edit-users/), review the invitation before sending. Select **Marketing** and **only TinCan**. Leave **Access to Reports** and **Certificates, Identifiers & Profiles** off. Granting either prevents [app restrictions](https://developer.apple.com/help/app-store-connect/manage-your-team/edit-access-to-apps/). Marketing can manage internal testing, including adding builds and inviting testers. Restrict this role to trusted people. Stop if scope cannot be verified. After acceptance, recheck effective access.
+3. **TestFlight invitation.** In TinCan’s TestFlight tab, use [Invite Testers](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/) in **TinCan Listeners** only. Keep the listener out of the administrator’s group. They accept in TestFlight, install the verified build and sign in with their separate TinCan login. Their library should be empty.

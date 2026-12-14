@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { newestFirst } from '../data/latestEpisodes'
-import type { EpisodeRecord, FeedStore } from './feedStore'
+import type { EpisodeRecord, FeedStore, PodcastRecord } from './feedStore'
 import type { ParsedEpisode } from './parseFeed'
 
 /**
@@ -12,26 +12,27 @@ import type { ParsedEpisode } from './parseFeed'
  */
 export async function storeEpisodes(
   store: FeedStore,
-  podcastId: string,
+  podcast: PodcastRecord,
   episodes: ParsedEpisode[],
   limit: number,
   { andOlderStored = false } = {},
 ) {
   const sorted = newestFirst(episodes)
-  for (const parsed of sorted.slice(0, limit)) await storeEpisode(store, podcastId, parsed)
+  for (const parsed of sorted.slice(0, limit)) await storeEpisode(store, podcast, parsed)
   if (!andOlderStored) return
   // Episodes kept from further back (see `keepEpisode.ts`), brought up to date too.
-  const stored = new Set(await store.listEpisodeIds(podcastId))
+  const stored = new Set(await store.listEpisodeIds(podcast.id, podcast.listenerId))
   for (const parsed of sorted.slice(limit)) {
-    if (stored.has(episodeId(podcastId, parsed.guid))) await storeEpisode(store, podcastId, parsed)
+    if (stored.has(episodeId(podcast.id, parsed.guid))) await storeEpisode(store, podcast, parsed)
   }
 }
 
 /** Stores one of a feed's episodes: adds it if it is not yet stored, or updates it if the feed has changed it. */
-export async function storeEpisode(store: FeedStore, podcastId: string, parsed: ParsedEpisode) {
-  const episode: EpisodeRecord = { id: episodeId(podcastId, parsed.guid), podcastId, ...parsed }
+export async function storeEpisode(store: FeedStore, podcast: PodcastRecord, parsed: ParsedEpisode) {
+  const episode: EpisodeRecord = { id: episodeId(podcast.id, parsed.guid), podcastId: podcast.id, listenerId: podcast.listenerId, ...parsed }
   const existing = await store.getEpisode(episode.id)
   if (!existing) await store.createEpisode(episode)
+  else if (existing.listenerId !== podcast.listenerId || existing.podcastId !== podcast.id) throw new Error('Episode ownership mismatch')
   else if (!sameEpisode(existing, episode)) await store.updateEpisode(episode)
 }
 
@@ -42,6 +43,7 @@ export function episodeId(podcastId: string, guid: string): string {
 
 /** Every field but the ID, which is derived from two of them. Listed in full so a new field can't be missed. */
 const compared: Record<Exclude<keyof EpisodeRecord, 'id'>, true> = {
+  listenerId: true,
   podcastId: true,
   guid: true,
   title: true,

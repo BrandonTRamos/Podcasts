@@ -1,0 +1,76 @@
+// Preloaded only by release.test.ts. No network or Apple account.
+import { appendFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { strict as assert } from 'node:assert'
+import { verify } from 'node:crypto'
+
+const event = (text: string) => appendFileSync(join(process.env.RUNNER_TEMP!, 'events'), text + '\n')
+
+// Skip the wait between simulated processing checks.
+const states = (process.env.STATES ?? 'VALID').split(',')
+const realTimeout = globalThis.setTimeout
+globalThis.setTimeout = ((callback: () => void) => realTimeout(callback, 0)) as typeof setTimeout
+
+globalThis.fetch = async (input, options) => {
+  const url = new URL(String(input))
+  const filter = (key: string) => url.searchParams.get(`filter[${key}]`)
+  assert.equal(url.origin, 'https://api.appstoreconnect.apple.com')
+  const token = new Headers(options?.headers).get('authorization')!
+  const [header, payload, signature] = token.slice(7).split('.')
+  assert.ok(token.startsWith('Bearer '))
+  assert.ok(verify('sha256', Buffer.from(header + '.' + payload), {
+    key: process.env.API_KEY!, dsaEncoding: 'ieee-p1363',
+  }, Buffer.from(signature, 'base64url')))
+  const claims = JSON.parse(Buffer.from(payload, 'base64url').toString())
+  assert.equal(claims.iss, 'fake-issuer')
+  assert.equal(claims.aud, 'appstoreconnect-v1')
+  assert.ok(claims.exp > Date.now() / 1000 && claims.exp - claims.iat <= 1200)
+
+  const list = (type: string, id: string, attributes: object) => Response.json({ data: [{ type, id, attributes }] })
+  if (options?.method === 'POST') {
+    const { data } = JSON.parse(String(options.body))
+    assert.equal(data.length, 1)
+    assert.equal(data[0].type, 'builds')
+    assert.equal(url.pathname, '/v1/betaGroups/listeners/relationships/builds')
+    if (process.env.ASSIGN === 'denied') return new Response('fake-issuer', { status: 403 })
+    event(`add ${data[0].id} to listeners`)
+    if (process.env.ASSIGN === 'lost') throw new Error('fake-issuer')
+    return new Response(null, { status: 204 })
+  }
+  assert.equal(options?.method ?? 'GET', 'GET')
+  if (url.pathname === '/v1/apps') {
+    assert.equal(filter('bundleId'), 'com.brandontramos.tincan')
+    return list('apps', 'app', { bundleId: 'com.brandontramos.tincan' })
+  }
+  assert.equal(filter('app'), 'app')
+  if (url.pathname === '/v1/betaGroups') {
+    assert.equal(filter('id'), 'listeners')
+    if (filter('builds') !== null) {
+      assert.equal(filter('builds'), 'build-52-2')
+      if (process.env.ASSIGN !== 'lost') return Response.json({ data: [] })
+    }
+    const { GROUP } = process.env
+    if (GROUP === 'missing') return Response.json({ data: [] })
+    if (GROUP === 'denied') return new Response('fake-issuer', { status: 403 })
+    return list('betaGroups', GROUP === 'other' ? 'other' : 'listeners', {
+      name: GROUP === 'renamed' ? 'Other' : 'TinCan Listeners',
+      isInternalGroup: GROUP !== 'external',
+      hasAccessToAllBuilds: GROUP === 'automatic',
+    })
+  }
+  assert.equal(url.pathname, '/v1/builds')
+  assert.equal(filter('preReleaseVersion.platform'), 'IOS')
+  assert.equal(filter('preReleaseVersion.version'), '2.0')
+  if (filter('version') === '52.1') return list('builds', 'previous', { version: '52.1', processingState: 'VALID', expired: false })
+  assert.equal(filter('version'), '52.2')
+  const state = states.length > 1 ? states.shift() : states[0]
+  if (state === 'missing') return Response.json({ data: [] })
+  if (state === 'ambiguous') {
+    const attributes = { version: '52.2', processingState: 'VALID', expired: false }
+    return Response.json({ data: ['one', 'two'].map(id => ({ type: 'builds', id, attributes })) })
+  }
+  if (state === 'wrong') return list('builds', 'other', { version: '51.2', processingState: 'VALID', expired: false })
+  if (state === 'expired') return list('builds', 'old', { version: '52.2', processingState: 'VALID', expired: true })
+  if (state === 'replacement') return list('builds', 'replacement', { version: '52.2', processingState: 'VALID', expired: false })
+  return list('builds', 'build-52-2', { version: '52.2', processingState: state, expired: false })
+}

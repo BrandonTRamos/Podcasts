@@ -83,8 +83,8 @@ describe('iPhone ephemeral preview playback', () => {
     expect(data.showNotesAskedFor(previewEp1.id)).toBe(0)
     expect(data.episodeStatesObservedFor(previewEp1.podcastId)).toBe(0)
     expect(data.stateWrites()).toEqual([])
-    expect(device.storage.get('lastEpisode')).toBeNull()
-    expect(device.storage.get('unsynced')).toBeNull()
+    expect(device.library(owner).get('lastEpisode')).toBeNull()
+    expect(device.library(owner).get('unsynced')).toBeNull()
   })
 
   it('automatically removes native StoredChange records for a preview episode without calling saveEpisodeState', async () => {
@@ -120,8 +120,8 @@ describe('iPhone ephemeral preview playback', () => {
     await waitFor(() => expect(app.native.changes.stored).toEqual([]))
     expect(data.stateWrites()).toEqual([])
     expect(data.savedState(previewEp1.id)).toBeUndefined()
-    expect(app.device.storage.get('lastEpisode')).toBeNull()
-    expect(app.device.storage.get('unsynced')).toBeNull()
+    expect(app.device.library(owner).get('lastEpisode')).toBeNull()
+    expect(app.device.library(owner).get('unsynced')).toBeNull()
   })
 
   it('clears leftover preview StoredChange records (position, finished, taken) on launch without calling saveEpisodeState', async () => {
@@ -129,9 +129,9 @@ describe('iPhone ephemeral preview playback', () => {
     const native = new FakeNativeBridge()
     const previewPid = previewPodcastId(rome.feedUrl)
     const previewEid = previewEpisodeId(rome.feedUrl, 'ep-1')
-    native.changes.store({ kind: 'position', at: Date.parse('2026-10-01T09:00:00.000Z'), episodeId: previewEid, podcastId: previewPid, position: 150 })
-    native.changes.store({ kind: 'finished', at: Date.parse('2026-10-01T09:10:00.000Z'), episodeId: previewEid, podcastId: previewPid, position: 1800 })
-    native.changes.store({ kind: 'taken', at: Date.parse('2026-10-01T09:11:00.000Z'), episodeId: previewEid, podcastId: previewPid })
+    native.changes.store({ owner: 'fake-' + owner.email, kind: 'position', at: Date.parse('2026-10-01T09:00:00.000Z'), episodeId: previewEid, podcastId: previewPid, position: 150 })
+    native.changes.store({ owner: 'fake-' + owner.email, kind: 'finished', at: Date.parse('2026-10-01T09:10:00.000Z'), episodeId: previewEid, podcastId: previewPid, position: 1800 })
+    native.changes.store({ owner: 'fake-' + owner.email, kind: 'taken', at: Date.parse('2026-10-01T09:11:00.000Z'), episodeId: previewEid, podcastId: previewPid })
 
     await launchIphone(data, native)
 
@@ -227,6 +227,6 @@ describe('iPhone ephemeral preview playback', () => {
     expect(data.showNotesAskedFor(previewEp1.id)).toBe(0)
     expect(data.episodeStatesObservedFor(previewEp1.podcastId)).toBe(0)
     expect(data.stateWrites()).toEqual([])
-    expect(device.storage.get('lastEpisode')).toBeNull()
+    expect(device.library(owner).get('lastEpisode')).toBeNull()
   })
 })

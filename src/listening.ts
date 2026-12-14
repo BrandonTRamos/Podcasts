@@ -99,6 +99,18 @@ interface StoredUnsynced {
   episodes: Episode[]
 }
 
+/** A first launch without a migration receipt can have accumulated edits
+ * before adoption. Keep both journals in device-time order, once per edit. */
+export function mergePending(previous: string, current: string) {
+  const old: StoredUnsynced = JSON.parse(previous)
+  const owned: StoredUnsynced = JSON.parse(current)
+  const all = [...old.changes, ...owned.changes]
+  const changes = [...new Map(all.map((entry) => [JSON.stringify(entry), entry])).values()]
+  changes.sort((a, b) => Date.parse(a.changedAt) - Date.parse(b.changedAt))
+  const episodes = [...new Map([...old.episodes, ...owned.episodes].map((episode) => [episode.id, episode])).values()]
+  return JSON.stringify({ changes, episodes } satisfies StoredUnsynced)
+}
+
 export function createListeningStore(
   data: Pick<DataApi, 'observeEpisodeStates' | 'saveEpisodeState' | 'observeQueue'>,
   storage: DeviceStorage,

@@ -12,7 +12,9 @@ import type { NativeTokens } from './tokens'
  * and its own file beside the fake.
  */
 export interface NativeBridge {
-  books: BookService
+  books: BookService & {
+    bindAccount(options: { owner?: string; clearing?: string; adoptLegacy?: boolean }): Promise<void>
+  }
   audio: NativeAudio
   changes: NativeChanges
   downloads: NativeDownloads

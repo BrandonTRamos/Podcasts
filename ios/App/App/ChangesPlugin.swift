@@ -8,14 +8,27 @@ public class ChangesPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "ChangesPlugin"
     public let jsName = "Changes"
     public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "adoptLegacy", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "read", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "reconcile", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "remove", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "forget", returnType: CAPPluginReturnPromise)
     ]
 
+    @objc func adoptLegacy(_ call: CAPPluginCall) {
+        guard let owner = call.getString("owner"), !owner.isEmpty else {
+            return call.reject("Missing listener", "INVALID")
+        }
+        perform(call) { changes in
+            try changes.adoptLegacy(owner: owner)
+            return [:]
+        }
+    }
+
     @objc func read(_ call: CAPPluginCall) {
-        let owner = call.getString("owner")
+        guard let owner = call.getString("owner"), !owner.isEmpty else {
+            return call.resolve(["changes": []])
+        }
         perform(call) { ["changes": try $0.read(owner: owner)] }
     }
 
@@ -24,7 +37,7 @@ public class ChangesPlugin: CAPPlugin, CAPBridgedPlugin {
               let values = call.getArray("states", JSObject.self),
               let data = try? JSONSerialization.data(withJSONObject: values),
               let states = try? JSONDecoder().decode([StoredChanges.BookState].self, from: data) else {
-            return call.reject("Missing book states or owner", "INVALID")
+            return call.reject("Missing book states or listener", "INVALID")
         }
         let id = call.getString("answering")
         perform(call) { changes in
@@ -46,9 +59,13 @@ public class ChangesPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func forget(_ call: CAPPluginCall) {
+        guard let owner = call.getString("owner"), !owner.isEmpty else {
+            return call.reject("Missing listener", "INVALID")
+        }
         let podcastId = call.getString("podcastId")
+        let includeBooks = call.getBool("includeBooks") ?? false
         perform(call) { changes in
-            try changes.forget(podcastId: podcastId)
+            try changes.forget(podcastId: podcastId, owner: owner, includeBooks: includeBooks)
             return [:]
         }
     }

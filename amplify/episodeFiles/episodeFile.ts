@@ -1,3 +1,4 @@
+import { listenerIdOf, type ListenerEvent } from '../data/listener'
 import type { EpisodeRecord, FeedStore } from '../feeds/feedStore'
 import { withUrlsRedactedFromErrors } from '../feeds/feedUrl'
 import { fetchFile } from './fetchFile'
@@ -10,7 +11,7 @@ import { fetchFile } from './fetchFile'
  */
 export type EpisodeFileOutcome = 'found' | 'none' | 'unavailable'
 
-export interface EpisodeFileEvent {
+export interface EpisodeFileEvent extends ListenerEvent {
   arguments: { episodeId: string }
 }
 
@@ -46,9 +47,13 @@ export function createEpisodeFileHandler<Item, Result>({
   /** The query's answer: empty items unless found. */
   answer: (outcome: EpisodeFileOutcome, items: Item[]) => Result
 }): (event: EpisodeFileEvent) => Promise<Result> {
-  return withUrlsRedactedFromErrors(query, async ({ arguments: { episodeId } }: EpisodeFileEvent): Promise<Result> => {
-    const episode = await store.getEpisode(episodeId)
-    const address = episode && addressOf(episode)
+  return withUrlsRedactedFromErrors(query, async (event: EpisodeFileEvent): Promise<Result> => {
+    const listenerId = listenerIdOf(event)
+    const episode = await store.getEpisode(event.arguments.episodeId)
+    if (episode?.listenerId !== listenerId) return answer('none', [])
+    const podcast = await store.getPodcast(episode.podcastId)
+    if (podcast?.listenerId !== listenerId) return answer('none', [])
+    const address = addressOf(episode)
     if (!address) return answer('none', [])
     const fetched = await fetchFile(address, { maxBytes, accept })
     if (!fetched.ok) return answer(fetched.reason === 'invalidUrl' ? 'none' : 'unavailable', [])
