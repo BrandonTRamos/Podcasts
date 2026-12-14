@@ -61,3 +61,13 @@ jobs:
             ios/App/App/config.xml
           if-no-files-found: error
           retention-days: 1
+      # Only the unsigned PR simulator gets this separate page, never the native release artifact.
+      - if: github.event_name == 'pull_request' && !inputs.production
+        run: node_modules/.bin/vite build .github/library-simulator --config vite.config.ts --outDir "$RUNNER_TEMP/library-page"
+      - if: github.event_name == 'pull_request' && !inputs.production
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: library-page
+          path: ${{ runner.temp }}/library-page
+          if-no-files-found: error
+          retention-days: 1

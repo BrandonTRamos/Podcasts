@@ -36,3 +36,9 @@ Use only a matching deployed backend and build from `main` for the real upgrade.
 ## Afterwards
 
 Record the results under the ticket's `## Comments`, and only then tick its phone criteria. Push what you record in one go: each push to the pull request makes another unsigned build. A push that changes only documents doesn't need a new signed build. Check that with `git diff --stat <the commit tested> HEAD`.
+
+### Unsigned private-library simulator check
+
+On pull requests, `iphone-web.yml` builds a separate fixture page on Linux. The simulator job in `iphone.yml` replaces the page and both Keychain services only in a disposable copy of the native project. It uses file storage, fixture sign-ins, in-memory data, locally generated media, no external feed or book requests, and no production configuration. The release workflow never uses the fixture page. The job discovers an available iPhone runtime, creates its own simulator, and requires both phase markers across a termination without uninstalling. It checks a guest-first opening, interrupted journal adoption, stored audio, interrupted logout, stale calls, owner-only shelf controls, queue teardown and the return to the original listener. A missing runtime, missing phase or timeout fails the job.
+
+These checks cannot establish Cognito or AppSync authorization, real Keychain behavior, locked controls, OS suspension or background transfer relaunch. Keep those checks separate. Never use the real installation for destructive sign-out or interrupted-upgrade exercises.

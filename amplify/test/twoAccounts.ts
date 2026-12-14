@@ -142,17 +142,24 @@ async function run() {
   stage = 'book entitlement and stream isolation'
   const bookId = createHash('sha256').update(randomUUID()).digest('hex')
   const book = { bookId, changedAt: new Date().toISOString(), position: 81, finished: false }
-  let rejected = false
+  const rejected = new Set<string>()
   let ownBook = false
-  observers.push(b.api.models.BookState.onCreate().subscribe({ next: () => { violation = true }, error: () => { rejected = true } }))
+  for (const method of ['onCreate', 'onUpdate', 'onDelete'] as const) {
+    observers.push(b.api.models.BookState[method]().subscribe({
+      next: () => { violation = true }, error: () => { rejected.add(method) },
+    }))
+  }
   observers.push(a.api.models.BookState.onCreate().subscribe({ next: row => { ownBook = row?.owner === a.owner && row.id === bookId }, error: () => { violation = true } }))
-  await until(() => rejected)
+  await until(() => rejected.size === 3)
   check(ok(await a.api.mutations.saveBook(book)).id === bookId)
   await until(() => ownBook)
   denied(await b.api.models.BookState.get({ id: bookId }))
   denied(await b.api.models.BookState.list())
   denied(await b.api.mutations.saveBook({ ...book, position: 400 }))
   denied(await b.api.models.BookState.create({ id: bookId, owner: b.owner, position: 1, finished: false }))
+  denied(await b.api.models.BookState.update({ id: bookId, position: 20 }))
+  denied(await b.api.models.BookState.delete({ id: bookId }))
+  denied(await b.api.mutations.saveBook({ ...book, bookId: createHash('sha256').update(randomUUID()).digest('hex') }))
   check(ok(await a.api.models.BookState.get({ id: bookId })).position === 81)
   console.log('Verified original-only book access, event delivery and anonymous denial.')
   stage = 'shared feed, duplicate requests, nested pages and Latest'

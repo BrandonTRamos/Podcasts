@@ -4,7 +4,11 @@ import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
-import { iphoneServices } from './iphoneServices'
+import { cognitoUserPoolsTokenProvider } from 'aws-amplify/auth/cognito'
+import { amplifyServices } from './amplifyServices'
+import { assembleIphoneServices } from './iphoneAssembly'
+import { browserDevice } from './device'
+import { localStorageText } from './playbackLog'
 import { FakeCognito, fakeOutputs } from './test/fakeCognito'
 import { type FakeDataApi, fakeDataApi, FakeNativeBridge } from './test/fakes'
 import { chooseLibraryAction, openLibrary } from './test/ui'
@@ -52,11 +56,17 @@ function needingTokens(api: FakeDataApi): FakeDataApi {
   }
 }
 
-/** Launches the app as `main.tsx` does, or loads its page again. */
 function launch(native: FakeNativeBridge) {
   const bridge = native.openPage()
   Amplify.configure(fakeOutputs)
-  const services = iphoneServices(bridge, { data: needingTokens(data), legacyOwner: async () => true, restart() {} })
+  const services = assembleIphoneServices({
+    bridge, device: browserDevice(), logText: localStorageText('tincan.playbackLog'),
+    legacyOwner: async () => true,
+    backend(session) {
+      cognitoUserPoolsTokenProvider.setKeyValueStorage(session.storage)
+      return { auth: amplifyServices().auth, data: () => needingTokens(data) }
+    },
+  })
   logs.push(() => services.device.playbackLog.lines())
   const { unmount } = render(<App services={services} />)
   return { services, unmount, user: userEvent.setup() }
