@@ -31,7 +31,7 @@ Create `amplifyServices(onLatestFailed, { owner, current })` anew for each verif
 
 **Opt-in, destructive, not a CI step.** Use only an approved empty sandbox with its own pool, API and tables. The check creates and deletes data, fetches a feed and leaves fixture rows for inspection. Never point it at production. Use Node 24 with the locked dependencies. Supply these through the isolated runner, never through command-line token arguments, source control or printed logs:
 
-* `TINCAN_CHECK=disposable`, `TINCAN_SANDBOX_OUTPUTS` (the sandbox's generated outputs file), `TINCAN_SANDBOX_API_ID` (independently verified API ID).
+* `TINCAN_CHECK=disposable`, `TINCAN_SANDBOX_OUTPUTS` (the sandbox's generated outputs file), `TINCAN_SANDBOX_API_ID` (the first hostname label of the GraphQL URL independently read from AppSync `GetGraphqlApi` for the stack’s API ID, not the API ID itself).
 * `TINCAN_TOKEN_A` and `TINCAN_TOKEN_B`: fresh disposable Cognito access tokens from that pool. Configure the sandbox with A as its original listener, B as invited.
 * `TINCAN_FIXTURE_FEED`: a controlled HTTPS feed without a fragment, containing at least 51 distinct dated episodes. No personal subscriptions or credentials.
 

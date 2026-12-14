@@ -7,7 +7,10 @@ type Target = {
   account: string; region: string; stack: string; pool: string; owner: string
   tables: Record<Model, { name: string; id: string }>
 }
-type Restored = Record<Model, { name: string; backupArn: string }>
+type Restored = Record<Model, {
+  TableName: string; TableId: string; TableArn: string
+  RestoreSummary: { SourceBackupArn: string; SourceTableArn: string; RestoreInProgress: boolean }
+}>
 type Call = <T>(service: string, operation: string, input: object) => T
 
 function cli(directory: string, region: string, action: string): Call {
@@ -138,7 +141,7 @@ export function awsStore(directory: string, action: string): Store {
   const restored: Restored | undefined = action === 'check-restore'
     ? JSON.parse(readFileSync(join(directory, 'restored.json'), 'utf8')) : undefined
   requireThat(action !== 'check-restore' || restored, 'Missing restored table inventory')
-  const names = byModel(model => restored ? restored[model].name : tables[model].name)
+  const names = byModel(model => restored ? restored[model].TableName : tables[model].name)
   const indexes = byModel(model => {
     const { name, id } = tables[model]
     const arn = `arn:aws:dynamodb:${region}:${account}:table/${name}`
@@ -149,9 +152,21 @@ export function awsStore(directory: string, action: string): Store {
     const source = indexesFor(table, model)
     if (!restored) return source
     const copy = describe(names[model])
-    const { backupArn } = restored[model]
-    requireThat(backupArn.startsWith(`${arn}/backup/`) && copy.RestoreSummary?.SourceBackupArn === backupArn &&
-      !copy.RestoreSummary.RestoreInProgress && copy.TableId !== id, 'Wrong or incomplete restore')
+    // DynamoDB drops RestoreSummary when a restore completes. Bind the service's creation
+    // response to the active table by immutable ID, not its reusable name.
+    const receipt = restored[model]
+    const backupArn = receipt.RestoreSummary?.SourceBackupArn
+    requireThat(receipt.RestoreSummary?.RestoreInProgress === true && receipt.RestoreSummary.SourceTableArn === arn &&
+      backupArn?.startsWith(`${arn}/backup/`) && receipt.TableId && receipt.TableId === copy.TableId &&
+      copy.TableId !== id && receipt.TableArn === copy.TableArn &&
+      copy.TableArn === `arn:aws:dynamodb:${region}:${account}:table/${receipt.TableName}` &&
+      (!copy.RestoreSummary || (!copy.RestoreSummary.RestoreInProgress && copy.RestoreSummary.SourceBackupArn === backupArn)),
+      'Wrong or incomplete restore')
+    const backup = call<{ BackupDescription: {
+      SourceTableDetails: { TableId: string }; BackupDetails: { BackupArn: string; BackupStatus: string }
+    } }>('dynamodb', 'describe-backup', { BackupArn: backupArn }).BackupDescription
+    requireThat(backup.SourceTableDetails.TableId === id && backup.BackupDetails.BackupArn === backupArn &&
+      backup.BackupDetails.BackupStatus === 'AVAILABLE', 'Wrong or unavailable backup')
     const replica = indexesFor(copy, model)
     requireThat(digest(source.map(digest).sort()) === digest(replica.map(digest).sort()), 'Restored indexes differ')
     return replica
