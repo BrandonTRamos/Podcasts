@@ -44,6 +44,7 @@ final class LockScreen {
     /// queue when accounts change, even if both listeners play the same item.
     func resetControls() {
         generation += 1
+        artwork = Artwork()
         for (command, target) in handlers { command.removeTarget(target) }
         handlers.removeAll()
         commands.removeAll()
@@ -161,9 +162,11 @@ final class LockScreen {
 
     private func fetch(_ address: URL?) {
         guard let address else { return }
+        let installed = generation
         let kept = keptArtwork(address)
         Task {
             let picture = await ArtworkFile.load(address, kept: kept)
+            guard installed == generation else { return }
             if artwork.fetched(picture.map(itemArtwork), from: address), nowPlaying != nil { tell() }
         }
     }
