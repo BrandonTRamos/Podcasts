@@ -37,7 +37,7 @@ export function createKeepEpisodeHandler({ store }: { store: FeedStore }) {
 
       const episode = fetched.feed.episodes.find(({ guid }) => episodeId(podcastId, guid) === wanted)
       if (!episode) return { outcome: 'notFound' }
-      await storeEpisode(store, podcastId, episode)
+      await storeEpisode(store, podcast, episode)
       return { outcome: 'kept' }
     },
   )
