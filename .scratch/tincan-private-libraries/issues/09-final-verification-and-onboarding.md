@@ -25,7 +25,7 @@ The [rollout and onboarding procedure](../../../docs/iphone/onboarding.md) cover
 ### Initial regression checks at `5903f67`
 
 - Tested integration `5903f67`, the same tree as ticket 08 head `cc5162b`. On Linux with Node 24, `npm ci` left the lockfile unchanged. `npm run check` passed lint, typechecks and 1,112 client, backend and build tests in 84 files. All 60 build tests passed separately. `npm run sync:iphone` passed the client build and Capacitor sync. Release selection used simulated Apple responses.
-- The [integration Swift job](https://github.com/BrandonTRamos/Podcasts/actions/runs/49332339045/job/151804632531) and [08 rerun](https://github.com/BrandonTRamos/Podcasts/actions/runs/49330184415/job/151796893007) each logged 410 macOS tests with zero failures, including the corrected download fixture. The [08 unsigned compile](https://github.com/BrandonTRamos/Podcasts/actions/runs/49330184415/job/151797643035) passed. The [integration unsigned compile](https://github.com/BrandonTRamos/Podcasts/actions/runs/49332339045/job/151805425631) for `5903f67` also passed. No installed build was tested.
+- The [integration Swift job](https://github.com/BrandonTRamos/Podcasts/actions/runs/49332339045/job/151804632531) and [08 rerun](https://github.com/BrandonTRamos/Podcasts/actions/runs/49330184415/job/151796893007) each logged 410 macOS tests with zero failures, including the corrected download fixture. The [08 unsigned compile](https://github.com/BrandonTRamos/Podcasts/actions/runs/49330184415/job/151797643035) passed. The [integration unsigned compile](https://github.com/BrandonTRamos/Podcasts/actions/runs/49332339045/job/151805425631) for `5903f67` also passed. These initial jobs did not install the app.
 
 ### Initial migration and two-listener checks
 
@@ -59,8 +59,20 @@ Ticket 08’s original repeat migration passed independently, preserving newer s
 
 Teardown verification confirmed removal of all 13 sandbox stacks and found no remaining resources from the rehearsal.
 
+### 2026-12-14 · Two listeners on one iPhone simulator
+
+The [GitHub Actions handover run](https://github.com/BrandonTRamos/Podcasts/actions/runs/49355441364/job/151900032339) passed **27/27 checkpoints across two launches**. [Draft #198](https://github.com/BrandonTRamos/Podcasts/pull/198) at `dbf25ac` added only temporary test files to `1d0ca2f`. All six checks passed. The draft closed without merging.
+
+The job installed TinCan 1.0 (build 1) with local ad hoc signing on an iPhone 17 simulator running iOS 27.0. It used the real Capacitor plugins, Keychain, native player, file download and shelf cache. Authentication was synthetic. An in-memory backend and local HTTPS fixtures supplied the test data.
+
+1. After relaunch, A’s session, dark mode preference and shelf returned. A followed a show, downloaded and queued an episode, played the download and saved a position of 7.12 seconds. Signing out cleared the files and shelf.
+2. B’s library stayed empty even after a late update. B had default settings and no shelf. B followed the same show, streamed the same episode, saved 21.09 seconds, unsubscribed and signed out.
+3. A signed back in. The queue returned without the download. The saved position and playback resume point both measured 7.12 seconds.
+
+The simulator did not connect to the real backend. Authenticated sync on a physical iPhone, background download delivery and lock-screen behavior remain unverified.
+
 ### Human checks and rollout still open
 
-- **iPhone.** Neither handover check has run on a device. Use a fresh isolated sandbox, a clean test iPhone and an approved signed build targeting that sandbox. Standard signed ticket builds connect to production.
+- **iPhone.** Run both handover checks on a clean physical test iPhone with a fresh isolated sandbox and an approved signed build targeting that sandbox. Standard signed ticket builds connect to production.
 - **TestFlight.** The administrator confirmed automatic distribution of Xcode builds for the existing administrator group and recreated **TinCan Listeners** with automatic distribution unchecked. A screenshot showed zero testers and zero builds in the replacement group. The `IPHONE_LISTENER_GROUP_ID` secret and `IPHONE_LISTENER_FIRST_RUN` variable are unset. Verify the replacement group ID, key permissions, actual build assignments in both groups and TinCan-only Marketing access before onboarding.
 - **Production.** Inventory the original library before merging to `main`. After deployment, verify continuity, apply and recheck the migration, then verify the original listener’s in-place upgrade. Actual release selection requires a safe post-merge `main` build. No invitations have been sent.
