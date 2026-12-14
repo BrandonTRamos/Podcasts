@@ -93,8 +93,7 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func load(_ call: CAPPluginCall) {
-        let copy = Self.copy(call.getString("localCopy"))
-        guard let item = call.getObject("episode").flatMap({ Self.item($0, copy: copy) }),
+        guard let item = call.getObject("episode").flatMap({ Self.item($0) }),
               let position = call.getDouble("position") else {
             call.reject(
                 "Loading needs a position, and an episode with an id, a podcastId, a title and an enclosureUrl",
@@ -108,13 +107,14 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
 
     /// Nil if it lacks something. One whose address is not valid is loaded all the same, and fails as any file that
     /// can't be reached does.
-    private static func item(_ episode: JSObject, copy: URL?) -> QueuePlayer.Item? {
+    private static func item(_ episode: JSObject) -> QueuePlayer.Item? {
         guard let id = episode["id"] as? String, let podcastId = episode["podcastId"] as? String,
               let title = episode["title"] as? String, let address = episode["enclosureUrl"] as? String else {
             return nil
         }
+        let stream = URL(string: address).flatMap { $0.scheme?.lowercased() == "https" ? $0 : nil }
         return QueuePlayer.Item(
-            id: id, podcastId: podcastId, url: URL(string: address), copy: copy, title: title,
+            id: id, podcastId: podcastId, url: stream, title: title,
             episode: episode
         )
     }
@@ -125,8 +125,7 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         let entries = queue.compactMap { entry -> UpcomingQueue<QueuePlayer.Item>.Entry? in
-            let copy = Self.copy(entry["localCopy"] as? String)
-            guard let episode = entry["episode"] as? JSObject, let item = Self.item(episode, copy: copy),
+            guard let episode = entry["episode"] as? JSObject, let item = Self.item(episode),
                   let position = entry["position"] as? Double else { return nil }
             return UpcomingQueue.Entry(item: item, position: position)
         }
@@ -143,9 +142,7 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func play(_ call: CAPPluginCall) {
-        let copy = Self.copy(call.getString("localCopy"))
         performForItem("play", call) {
-            $0.setCopy(copy)
             $0.play(by: "app")
         }
     }
@@ -202,11 +199,6 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func getState(_ call: CAPPluginCall) {
         DispatchQueue.main.async { call.resolve(AudioPlugin.state) }
-    }
-
-    /// Where JavaScript says that the episode's stored copy is.
-    private static func copy(_ address: String?) -> URL? {
-        address.flatMap { URL(string: $0) }.flatMap { $0.isFileURL ? $0 : nil }
     }
 
     private func performForItem(

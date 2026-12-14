@@ -92,8 +92,6 @@ final class QueuePlayer {
         let podcastId: String
         /// Its stream's, which is `https`. Nil if the address given was not valid.
         let url: URL?
-        /// Its stored copy's, as JavaScript last knew.
-        var copy: URL?
         let title: String
         /// As JavaScript gave it, for a page that joins later to show.
         let episode: [String: Any]
@@ -329,7 +327,6 @@ final class QueuePlayer {
     /// than where the episode is, and it stays there.
     func load(_ item: Item, at position: Double, play: Bool) {
         if item.id == loadedId {
-            setCopy(item.copy)
             if play {
                 queue.played(item.id)
                 self.play(by: "app")
@@ -509,13 +506,6 @@ final class QueuePlayer {
     /// bounds it, as the feed's can be wrong.
     private func skip(by seconds: Double) {
         seek(to: Place.within(position + seconds, length: loaded?.duration))
-    }
-
-    /// JavaScript says that the loaded episode's stored copy is here, or that it has none.
-    func setCopy(_ copy: URL?) {
-        guard var item = loaded?.recording.episode else { return }
-        item.copy = copy
-        loaded?.recording = .episode(item)
     }
 
     func setSpeed(_ wanted: Float) {
@@ -809,14 +799,12 @@ final class QueuePlayer {
 
     // MARK: - The file
 
-    /// The episode's copy on the phone, if there is one now. JavaScript may not have run since it came, or went, so
-    /// what JavaScript says is looked at only if native code knows of none.
+    /// Only the active native store can supply a file, including the next
+    /// episode while the page is asleep. A stale page may still know its URL.
     private var storedCopy: URL? { loaded?.recording.episode.flatMap { storedCopy(of: $0) } }
 
     private func storedCopy(of item: Item) -> URL? {
-        // The same file as the same URL, however it was written.
-        let copies = [downloads.copy(of: item.id), item.copy].compactMap { $0 }.map { URL(filePath: $0.path) }
-        return copies.first { FileManager.default.fileExists(atPath: $0.path) }
+        downloads.copy(of: item.id).map { URL(filePath: $0.path) }
     }
 
     /// Loads the stored copy in place of the stream, if there is now one to play. Returns whether it has.

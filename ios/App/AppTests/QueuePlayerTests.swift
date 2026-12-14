@@ -69,7 +69,7 @@ final class QueuePlayerTests: XCTestCase {
 
     private func episode(_ id: String) -> QueuePlayer.Item {
         QueuePlayer.Item(id: id, podcastId: "show", url: URL(string: "https://example.com/\(id).mp3"),
-                         copy: nil, title: id, episode: ["id": id, "title": id])
+                         title: id, episode: ["id": id, "title": id])
     }
 
     private func book(_ id: String) -> CatalogBook {

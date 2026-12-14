@@ -18,13 +18,15 @@ Either of the first two would also need npm in both macOS jobs, the signing one 
 - **iOS fetches the files**, in one background session (`Downloader.swift`). It is made in `didFinishLaunching`, always with the same identifier and settings. It isn't made by the plugin or a scene, as iOS may launch the app in the background only to report on a download. Whether a scene then connects isn't known. **Don't change the identifier**: downloads in progress would be lost.
 - **`DownloadStore.swift` decides everything that can be decided without iOS**, and its tests run on macOS. `DownloadRecords.swift` keeps the records and recovers damaged ones. `DownloadAnswer.swift` decides if what a host sent is the episode, `ReportWait.swift` when iOS has had its time to report, and `WaitingEvents.swift` when to call iOS's handler.
 - **One serial queue** has all of it, and iOS's reports come on it too. So no two things happen at once, and a file is moved before iOS deletes it. The main queue waits for this one to look up a stored copy, **so nothing on this one may wait for the main queue**.
-- **JavaScript** (`src/iphoneDownloads.ts`) shows what native code reports, and starts what it is asked to. It passes over a state with a lower `version`. Native code sends none in the background, so JavaScript reads the state on each return. `Downloader` checks that on the main thread as it sends (`isAway`). Every sign-in shows the same downloads, with any still running.
-- **The player**: `load` and `play` each say where the stored copy is (`localCopy`), and native code also looks for itself, as one can come or go while JavaScript is stopped. So the lock screen's play uses a new copy too. At launch, the player waits for the first answer from native code, right or wrong, before it loads an episode. Otherwise it would load the last one from its stream.
+- **JavaScript** (`src/iphoneDownloads.ts`) shows what native code reports, and starts what it is asked to. It passes over a state with a lower `version`. Native code sends none in the background, so JavaScript reads the state on each return. `Downloader` checks that on the main thread as it sends (`isAway`). Each binding to a listener gets a fresh ID. Reads, starts, removals and events carry that ID. Native code rejects stale requests and JavaScript drops stale replies, including ones that arrive before the new listener’s first read.
+- **The player**: `load` and `play` each say where the stored copy is (`localCopy`), as a hint. Swift resolves files only through the active download store, even when the page supplies a path. So the lock screen's play uses a new copy too. At launch, the player waits for the first answer from native code, right or wrong, before it loads an episode. Otherwise it would load the last one from its stream.
 - **Which file is played** (`EpisodeSource.swift`): the copy, from when a paused episode is next played, or when a playing stream runs out of audio or has to be loaded again. A stream that is playing on is left alone. A copy that never becomes ready to play is passed over for the stream until the episode is next loaded.
 - **The place** is kept as it is, in seconds. If it is at or past a shorter copy's end, the episode goes back to 5 s before that end **once it is played**, as it would otherwise end at once. Since ticket 11, streams do the same, and a file that ends at once with nothing played isn't finished: see "A place at or past the file's end" in [listening-changes.md](listening-changes.md). Until then it isn't moved: that would be a listening change that nobody made. It may not be the same moment in the episode (28 s apart in the spike).
 
 ## What is kept on the phone
-All of it is in `Application Support/Downloads/`. That isn't shown in the Files app, and isn't a cache that iOS clears.
+Each listener has a random directory under `Application Support/ListenerDownloads/`. The index for the authenticated subject holds its UUID. This storage is outside the Files app and survives cache eviction. A task description prefixes the attempt and episode with the directory UUID. iOS can deliver a file before the app knows who is signed in. Only the transfer’s existing directory receives it. No page or player has access until `prepareAccount` binds the listener.
+
+**For ticket 08**, the original `Application Support/Downloads/` folder is separate. Untagged transfers can still finish there. No login adopts or clears that folder. After verifying the original listener, reconcile that folder with their private store before opening it. Account for any untagged transfers still running and preserve the newer records. The files in either store use the same format.
 
 | File | What it is |
 |---|---|
@@ -37,12 +39,12 @@ All of it is in `Application Support/Downloads/`. That isn't shown in the Files 
 | `<name>.artwork` | The show's picture, at most 1024 pixels a side, for the lock screen with no network. It is found by its address, so one download's picture also serves the show's other episodes |
 
 - The folder and each file are left out of backups, and can be read while locked **once the phone has been unlocked since it started**. Both are set again each time a file is made, moved or replaced, as [that can undo them](https://developer.apple.com/documentation/foundation/optimizing-your-app-s-data-for-icloud-backup) (read). Apple calls leaving something out of backups guidance and not a guarantee. If it can't be set, the log says `download file not protected`.
-- `<name>` and `<attempt>` are UUIDs. **Nothing but a file named `<UUID>.<ending>` is ever deleted**, and no folder.
+- `<name>` and `<attempt>` are UUIDs. Individual removals delete only files named `<UUID>.<ending>`. Account cleanup removes the whole private directory.
 - **The records must stay readable by later versions.** A new field has to be optional. An older build can't make out a record with a new state or reason. From ticket 14 on, it keeps that record and its files as they are, but doesn't show the download. **Ticket 13's build treats the whole file as unreadable.**
 - The picture's address comes from the library as last seen (`copiedPodcasts`). The picture is fetched as the download starts. If that fails, it is tried again when JavaScript next reads the downloads, such as on return. If the phone is locked at once and next opened offline, there is none. The audio never depends on it.
 
 ## What deletes a file
-Every case is in `DownloadStore.swift`, but for what iOS deletes itself. **If the records can't be read, nothing is deleted, started or cancelled.**
+Individual downloads need readable records. Sign-out uses the listener’s index, so even damaged records and partial files are removed.
 
 | When | What is deleted |
 |---|---|
@@ -57,7 +59,7 @@ Every case is in `DownloadStore.swift`, but for what iOS deletes itself. **If th
 
 Cancelling needs no mark that outlasts this. iOS's task can still finish, or report, but nothing is taken for a download with no record. iOS deletes its own part of the file, and no page says when. `cancel()` [can lose to a finish](https://developer.apple.com/documentation/foundation/urlsessiontask/cancel()) (read by ticket 14: a task may still send messages before it is cancelled).
 
-**The check at launch** (`DownloadStore.check`) runs once, before iOS's session is made, so before iOS can report. If the records can't be read then, as before the phone is first unlocked, it runs as soon as they can, and before anything is started or removed. **A whole file that arrives meanwhile is kept** under its `<attempt>`. It is all done on the one queue, so nothing finishes while it runs. A file that iOS is still fetching isn't in this folder, and the one it becomes starts with its download's `<name>`, which has a record. In order:
+**The check at launch** (`DownloadStore.check`) runs when the listener binds. The serial queue also handles any earlier background reports. If the records can't be read then, as before the phone is first unlocked, it runs as soon as they can, and before anything is started or removed. **A whole file that arrives meanwhile is kept** under its `<attempt>`. It is all done on the one queue, so nothing finishes while it runs. A file that iOS is still fetching isn't in this folder, and the one it becomes starts with its download's `<name>`, which has a record. In order:
 1. A file kept under its `<attempt>` is moved to its download's `<name>`, if the download still waits for it.
 2. Audio with no record, but with a `<name>.record` beside it, is taken up again. Removing it would have deleted both. If its episode has another download, it is left alone until that one is stored, and only then counts as having no record. It also does if that copy is marked as removed, or if there are records that can't be made out (then step 5 deletes nothing).
 3. Marked removals are finished.
@@ -123,7 +125,11 @@ Each queued episode is given with its `localCopy`. The one fetched ahead has its
 **Nothing has been decided or deleted. It is the owner's choice.** Before ticket 13, the iPhone app used the web's downloads, kept in the page's own storage (OPFS, with `download:` records in web storage). Native code can't play them. **They are neither moved nor deleted.** They no longer show, their episodes can be downloaded again, and **they go on taking up space that the app can't free**. The spec says not to move the installed web app's, but says nothing of deleting these. So deleting them needs the owner's say. To do that, remove every file in OPFS and the `download:` records, in the iPhone app only. The installed web app had storage of its own, which none of this touched. It is retired (ADR 3), and the owner has deleted it from the home screen. **Don't suggest deleting the app**: that deletes the new downloads too.
 
 ## Signing out, and the space shown
-Signing out keeps downloads, as the web app did. Those interrupted are resumed only once the listener is signed in. **The space shown is the audio alone**: not the artwork or records, nor a file that is lost but still partly there.
+Expiry preserves the known listener’s downloads and allows offline playback. Explicit sign-out and switching listeners after expiry both stop playback and invalidate the old binding. The app cancels that directory’s background tasks and artwork fetches, removes the directory, then removes its index. If cleanup fails, the keychain marker keeps the next login blocked until retry succeeds, including across launches. A new download after sign-out uses a different directory UUID, even for the same listener and episode.
+
+Offline artwork comes only from the bound store. Artwork requests bypass the shared HTTP cache. A change of listener invalidates pending lock-screen images too.
+
+**The space shown is the audio alone**: not the artwork or records, nor a file that is lost but still partly there.
 
 ## Not known until a phone shows it
 - whether iOS ever reports on a download while the records can't be read, and if the file can be moved then

@@ -85,7 +85,7 @@ const forNative = (episode: PlayableEpisode): PlayableEpisode => ({
 export function createIphonePlayer(
   { audio, changes }: Pick<NativeBridge, 'audio' | 'changes'>,
   log: PlaybackLog,
-  copiesKnown: Promise<void>,
+  copiesKnown: () => Promise<void>,
   books: ReturnType<typeof createBookSync>,
   device: { storage: DeviceStorage },
 ): Player & { bindAccount(owner?: string): Promise<void> } {
@@ -513,7 +513,7 @@ export function createIphonePlayer(
       }
       // First, so that what waits, such as an episode to load, starts from the place last stored, in its stored copy if
       // it has one.
-      Promise.all([takeChanges(), copiesKnown])
+      Promise.all([takeChanges(), copiesKnown()])
         .then(() => audio.getState())
         .then(joinWith, () => joinWith(null))
       const stopWatchingPage = watchPage()
