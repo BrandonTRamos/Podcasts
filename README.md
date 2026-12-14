@@ -29,9 +29,9 @@ npx ampx sandbox delete          # tear it down
 
 Deploying writes `amplify_outputs.json` at the repo root. The client reads it at startup. It is git-ignored.
 
-## Create the owner's account
+## Create a listener's account
 
-Sign-up is disabled, so the one account is created by an admin. After the sandbox is deployed:
+Sign-up is disabled. An administrator creates each account. For a new sandbox, use the commands below. For an existing library or a new internal tester, follow the [rollout and onboarding checks](docs/iphone/onboarding.md) first.
 
 ```sh
 POOL=$(node -p 'require("./amplify_outputs.json").auth.user_pool_id')
@@ -56,7 +56,7 @@ A look at the iPhone app's screens in a desktop browser, so a change to a screen
 npm run dev
 ```
 
-Open the printed URL and sign in with an account in the sandbox's user pool ("Create the owner's account", above). Each account sees its own library. For an existing shared backend, follow [the migration procedure](docs/library-migration.md) before onboarding anyone.
+Open the printed URL and sign in with an account in the sandbox's user pool ("Create a listener's account", above). Each account sees its own library. For an existing shared backend, follow [the migration procedure](docs/library-migration.md) before onboarding anyone.
 
 The page is the iPhone app's, put together as the iPhone app is, with the real sign-in and data against the sandbox, but over the stand-in native bridge that the tests use (`src/lookAtTheScreens.ts`, over `src/test/fakeNativeBridge.ts`). So what it can't do:
 
@@ -214,7 +214,7 @@ Notes for agents, with what the owner's iPhone did and how to run a check on it,
 - **By hand**: Actions → iPhone release → Run workflow, then choose the branch. GitHub shows that button only once the workflow file is on `main`. A ticket branch must contain the file too.
 - **Internal listeners**: the administrator keeps all uploads. [Listener distribution](docs/iphone/builds-and-signing.md#internal-listener-distribution-private-libraries-ticket-07) is off until isolation is verified. Only eligible, processed `main` uploads go to the separate group.
 - **Build number**: `<run number>.<attempt>`, so every upload is accepted, re-runs included. It comes from the workflow's own count: renaming or replacing `iphone-release.yml` would start it again from 1. If you do that, raise `MARKETING_VERSION` in the Xcode project too.
-- **Production's configuration** (`amplify_outputs.json`) is made by the Amplify deploy and not committed. It holds no secrets, and the deploy publishes it as it was written. So `scripts/iphone/fetchProductionOutputs.ts` fetches it from the live site and needs no AWS access. A signed build without the configuration fails, and so does one where the file is already there. A pull request's build doesn't need it, and the app it makes is never installed. A ticket branch is never deployed, so its build uses production's current published configuration, without the wait below.
+- **Production's configuration** (`amplify_outputs.json`) is made by the Amplify deploy and not committed. It holds no secrets, and the deploy publishes it as it was written. So `scripts/iphone/fetchProductionOutputs.ts` fetches it from the live site and needs no AWS access. A release build without the configuration fails, and so does one where the file is already there. The standard pull request workflow (`iphone.yml`) compiles the app unsigned without that configuration and skips installation. A ticket branch is never deployed, so its release build uses production's current published configuration, without the wait below.
 - **The wait, on `main`**: a build first waits, up to 40 minutes, until all of this is true (`scripts/iphone/deployed.ts`):
   1. The live `deployed-commit.txt` names a commit, and everything the backend is made from is the same at that commit, at this one and at every commit between. That is `amplify/`, and the files listed in `BACKEND_INPUTS`, such as `package-lock.json` and `amplify.yml`. Comparing only the two ends would miss a deploy between them that changed the backend but hasn't published yet, or failed before it could. This is why the job checks out the whole history.
   2. The live `amplify_outputs.json` is the one published with that marker: its SHA-256 is the marker's. Files from different deploys, as a cache can serve, don't pass.
@@ -280,7 +280,9 @@ To change the failure threshold, edit `FAILURE_ALERT` (`failures`, `withinHours`
 
 A sandbox gets no alerts unless `TINCAN_ALERT_EMAIL` is set in the shell that runs `npm run sandbox`; if it is, the sandbox gets its own copy of both alerts (a second budget on the same account).
 
-## Create the owner's account in production
+## Create a listener's account in production
+
+Only for a new deployment. Keep the existing login during an upgrade. See [private library rollout](docs/iphone/onboarding.md) before adding anyone.
 
 Same as for the sandbox, against the production user pool. Fetch the production outputs into a temporary folder (not the repo root, which holds the sandbox's):
 
@@ -290,7 +292,7 @@ npx ampx generate outputs --app-id "$APP_ID" --branch main --out-dir /tmp/tincan
 POOL=$(node -p 'require("/tmp/tincan-prod/amplify_outputs.json").auth.user_pool_id')
 ```
 
-Then run the `read`/`aws cognito-idp` commands from "Create the owner's account" above.
+Then run the `read`/`aws cognito-idp` commands from "Create a listener's account" above.
 
 ## Roll back to a previous commit
 
