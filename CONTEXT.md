@@ -1,8 +1,16 @@
 # TinCan
 
-A podcast player for one person, the owner, whose subscriptions, queue and place in each episode follow them between their devices.
+An invite-only podcast player. Each listener’s subscriptions, queue and place in each episode follow them between their devices.
 
 ## Language
+
+### Listeners
+
+**Private library**:
+One listener’s subscriptions, categories, episodes and listening state. Two listeners following the same feed have independent podcast and episode IDs. Only public directory listings and charts are shared. The phone also separates downloads, pending changes and playback logs.
+
+**Original listener**:
+The one verified account that owns the library from before private libraries. Only this listener can adopt unlabelled phone records or use audiobooks. An invited listener starts with an empty podcast library. First sign-in does not establish ownership.
 
 ### Clients
 
@@ -11,7 +19,7 @@ TinCan running in a desktop browser. Retired: its address now shows only a page 
 _Avoid_: Site, desktop app, PWA
 
 **iPhone app**:
-TinCan as an app built for iOS and installed on the owner's own iPhone, not offered to anyone else. The only client (ADR 3).
+TinCan as an app built for iOS and installed through TestFlight on a listener’s iPhone. The only client (ADR 3).
 _Avoid_: Native app, mobile app, iOS app
 
 **Installed web app**:
@@ -29,7 +37,7 @@ One change the listener makes to an episode's **Listening state**, carrying the 
 _Avoid_: Update, save, sync event
 
 **Playback log**:
-A device's own record of what happened during playback, which the owner copies out of Settings to find the cause of a fault.
+One listener’s record of playback on a device, which they copy out of Settings to find the cause of a fault.
 _Avoid_: Debug log, diagnostics
 
 **Voice Boost**:

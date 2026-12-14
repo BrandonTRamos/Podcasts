@@ -6,6 +6,8 @@ Versions: `aws-amplify` 6.22.2, `@aws-amplify/auth` 6.21.2, `@aws-amplify/core` 
 
 ## Private libraries and first sign-in
 
+See the [server contract](../library-server.md) and [cutover and recovery runbook](../library-migration.md) before preparing any upgrade.
+
 An invited listener uses their own email and temporary password. `CONFIRM_SIGN_IN_WITH_NEW_PASSWORD_REQUIRED` opens a fresh password field. A rejected password can be retried; an expired challenge starts again. Neither challenge grants library access. There is no account list or public registration. Settings identifies the active account and offers the same sign-out as Library.
 
 - The immutable library key is Cognito `sub`, never email or sign-in order. Build a new service for each opening, with that subject and a generation check. Observations, replies, OPML workers and writes from closed generations must stop. The adapter must also check the token subject at each request, including retries. The phone's checks are not server authorization.
@@ -20,14 +22,14 @@ An invited listener uses their own email and temporary password. `CONFIRM_SIGN_I
 - Read: by default, Cognito's refresh token [expires 30 days after sign-in](https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-using-the-refresh-token.html), and using the app doesn't extend that. Rotating the token doesn't either. It can be set from 60 minutes to 10 years.
 - `amplify/` sets no length. The app client's template, made offline with the installed `auth-construct` from this repo's `defineAuth` settings, has no `RefreshTokenValidity`, `TokenValidityUnits` or `RefreshTokenRotation`. The user pool has no `DeviceConfiguration`, so there should be no device keys. `backend.ts` changes none of these.
 - So 30 days is **expected**. **The deployed value hasn't been looked at**, and could have been changed by hand.
-- Once Cognito refuses to renew a session, Amplify deletes its tokens, and the next launch asks to sign in. **That is so offline too, where nobody can sign in, so downloads can't be reached.** A session that ran out but hasn't been refused opens the app offline. Both were tried in a test that wasn't kept, on the web app, which used the same code.
+- Once Cognito refuses to renew a session, Amplify deletes its tokens, and the next launch asks to sign in. **That is so offline too, where nobody can sign in, so downloads can't be reached.** If renewal is merely unavailable, only the prepared, identity-bound library above can open offline.
 - A longer session needs a backend change, which the spec rules out, so it is the owner's decision.
 
 ## Amplify, and where it keeps tokens
 - Source: **each `Amplify.configure` sets its storage back to `localStorage`**. `main.tsx` calls it once, through `configureAmplify`, and `iphoneServices()` then sets ours (`setKeyValueStorage`), before anything asks for a token. Never call `configure` after that.
 - Source: **`loadTokens` takes any error for there being no session.** A first read that failed, with the next one working, showed the sign-in screen (tested). So `iphoneSession.ts` asks Amplify nothing until the keychain has been read, and then answers from memory.
 - Source: Amplify deletes tokens only when Cognito clearly refuses them, not for a network or storage error. **An error from our storage must never be named like one of those** (`NotAuthorizedException` and others, matched by how they start).
-- Source: `signOut()` doesn't wait for its tokens to be removed. It also ignores an error from Cognito, so **signing out offline removes them only from the phone**.
+- Source: Amplify’s `signOut()` doesn't wait for its tokens to be removed. It also ignores an error from Cognito, so **signing out offline removes them only from the phone**.
 - Source: renewing keeps the refresh token, unless rotation is on. It's off, going by the template. **If it is ever turned on**, a new refresh token that isn't saved can sign the owner out, and a renewal from before signing out can no longer be told by its refresh token (see below). Look at both again.
 
 ## What is kept

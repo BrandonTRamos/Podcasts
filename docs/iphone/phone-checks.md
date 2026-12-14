@@ -2,6 +2,8 @@
 
 For any ticket with a step on the iPhone. Also follow "Guiding the owner" in `docs/agents/issue-tracker.md`.
 
+**Private library upgrade:** skip the ticket build instructions. Follow the [migration runbook](../library-migration.md) and [upgrade checks](#private-library-upgrade-checks). Never fall back to an older shared-library build after cutover.
+
 ## Get the ticket's build onto the iPhone
 
 1. Push the `ticket/*` branch, open its pull request as a **draft**, and wait for its checks to pass. `iphone.yml` compiles the Swift there.

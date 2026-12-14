@@ -81,7 +81,7 @@
   <span class="tag">Podcasts / Architecture guide</span>
   <h1>How TinCan works</h1>
   <svg class="wave" viewBox="0 0 240 100" aria-hidden="true"><path stroke="#95ead2" stroke-width="6" stroke-linecap="round" d="M5 48v4m11-11v18m11-32v46m11-58v70m11-50v30m11-20v10m11-23v36m11-60v84m11-70v56m11-40v24m11-16v8m11-10v12m11-28v44m11-54v64m11-47v30m11-22v14m11-29v44m11-62v80m11-58v36m11-29v22m11-16v10m11-7v4"/></svg>
-  <div class="stats"><span><strong>1</strong> iPhone client</span><span><strong>6</strong> schema tables</span><span><strong>10</strong> custom API operations</span><span><strong>11</strong> app functions</span></div>
+  <div class="stats"><span><strong>1</strong> iPhone client</span><span><strong>6</strong> schema tables</span><span><strong>17</strong> custom API operations</span><span><strong>14</strong> app functions</span></div>
 </header>
 <p class="hint">Swipe across each diagram to follow its arrows.</p>
     <section id="system">
@@ -102,16 +102,16 @@
     <text x="800" y="48" text-anchor="start" class="label">EXTERNAL SOURCES</text>
     <rect x="36" y="90" width="232" height="78" rx="12" class="node"/>
     <text x="152" y="122" text-anchor="middle" class="title">React + TypeScript</text>
-    <text x="152" y="147" text-anchor="middle">Screens · local copy</text>
+    <text x="152" y="147" text-anchor="middle">Per-listener copy</text>
     <rect x="36" y="340" width="232" height="78" rx="12" class="node"/>
     <text x="152" y="372" text-anchor="middle" class="title">Swift plugins</text>
     <text x="152" y="397" text-anchor="middle">Audio · downloads</text>
     <rect x="416" y="62" width="210" height="78" rx="12" class="node"/>
     <text x="521" y="94" text-anchor="middle" class="title">Cognito</text>
-    <text x="521" y="119" text-anchor="middle">Listener sign-in</text>
+    <text x="521" y="119" text-anchor="middle">Account identity</text>
     <rect x="416" y="194" width="210" height="78" rx="12" class="node"/>
     <text x="521" y="226" text-anchor="middle" class="title">AppSync</text>
-    <text x="521" y="251" text-anchor="middle">GraphQL · live updates</text>
+    <text x="521" y="251" text-anchor="middle">Private reads · events</text>
     <rect x="416" y="340" width="210" height="78" rx="12" class="node"/>
     <text x="521" y="372" text-anchor="middle" class="title">DynamoDB</text>
     <text x="521" y="397" text-anchor="middle">6 application tables</text>
@@ -133,18 +133,22 @@
     <text x="169" y="265" text-anchor="start">Commands</text>
     <text x="169" y="287" text-anchor="start">and events</text>
     <path class="edge" d="M521 272V340" marker-end="url(#system-arrow)" marker-start="url(#system-arrow)"/>
-    <text x="547" y="312" text-anchor="start" class="caption">Read / write</text>
+    <text x="547" y="312" text-anchor="start" class="caption">Reads</text>
     <path class="edge" d="M626 233H660" marker-end="url(#system-arrow)" marker-start="url(#system-arrow)"/>
     <rect x="660" y="194" width="98" height="78" rx="12" class="dark"/>
     <text x="709" y="226" text-anchor="middle" class="light">Lambda</text>
-    <text x="709" y="249" text-anchor="middle" class="count light">11 functions</text>
+    <text x="709" y="249" text-anchor="middle" class="count light">14 functions</text>
+    <path class="edge" d="M709 272V379H626" marker-end="url(#system-arrow)" marker-start="url(#system-arrow)"/>
+    <text x="695" y="312" text-anchor="end" class="caption">Scoped</text>
+    <text x="695" y="333" text-anchor="end" class="caption">writes</text>
     <path class="edge" d="M709 194V101H798" marker-end="url(#system-arrow)" marker-start="url(#system-arrow)"/>
     <path class="edge" d="M758 233H798" marker-end="url(#system-arrow)" marker-start="url(#system-arrow)"/>
     <path class="media" d="M901 418V480H152V418" marker-end="url(#system-sound)"/>
     <text x="527" y="502" text-anchor="middle" class="audio">Direct stream or download · no audio in DynamoDB</text>
     </svg>
   </figure>
-    <p>Six custom queries + four mutations call ten functions. A table stream triggers the eleventh.</p>
+    <p>Cognito identifies each listener by a permanent subject (<code>sub</code>). AppSync limits reads and live updates to that listener. Public charts can be shared; subscription status cannot.</p>
+    <p>Seven custom queries and ten mutations call eleven functions. Three more handle transactional writes, stream ingestion and hourly refresh.</p>
     <p class="refs">Source <a href="https://github.com/BrandonTRamos/Podcasts/blob/main/src/iphoneAssembly.ts">Service assembly</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/amplify/backend.ts">Backend wiring</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/docs/adr/0003-the-iphone-app-is-the-only-client.md">Client decision</a></p>
 </section>
     <section id="feeds">
@@ -172,7 +176,7 @@
     <text x="256" y="120" text-anchor="middle" class="caption">Subscribe with feed URL</text>
     <text x="28" y="122" text-anchor="start" class="label">01</text>
     <path class="soft" d="M388 188H124" marker-end="url(#feeds-arrow)"/>
-    <text x="256" y="178" text-anchor="middle" class="caption">Pending request ID</text>
+    <text x="256" y="178" text-anchor="middle" class="caption">Request and attempt ID</text>
     <text x="28" y="180" text-anchor="start" class="label">02</text>
     <path class="edge" d="M388 246H652" marker-end="url(#feeds-arrow)"/>
     <text x="520" y="236" text-anchor="middle" class="caption">New request · stream insert</text>
@@ -190,11 +194,12 @@
     <text x="520" y="468" text-anchor="middle" class="caption">Store newest 100 at most</text>
     <text x="28" y="470" text-anchor="start" class="label">07</text>
     <path class="soft" d="M388 478H124" marker-end="url(#feeds-arrow)"/>
-    <text x="256" y="468" text-anchor="middle" class="caption">Live library updates</text>
+    <text x="256" y="468" text-anchor="middle" class="caption">Listener’s updates</text>
     </svg>
   </figure>
-    <p>Refresh: hourly for all feeds or on demand for one. Search can reach older episodes beyond the intake window.</p>
-    <p class="refs">Source <a href="https://github.com/BrandonTRamos/Podcasts/blob/main/amplify/feeds/subscribe.ts">Subscribe</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/amplify/feeds/ingestFeed.ts">Ingest</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/amplify/functions/ingest-feed/resource.ts">Intake limit</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/amplify/feeds/refreshFeeds.ts">Refresh</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/amplify/functions/refresh-feeds/resource.ts">Schedule</a></p>
+    <p>Concurrent requests for one listener and feed share an attempt. Two listeners following the same feed get different podcast IDs. A replay cannot recreate a deleted subscription.</p>
+    <p>Only the hourly job visits all libraries. On-demand refresh checks one owned podcast. Search can reach older episodes beyond the intake window.</p>
+    <p class="refs">Source <a href="https://github.com/BrandonTRamos/Podcasts/blob/main/amplify/feeds/subscribe.ts">Subscribe</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/amplify/feeds/ingestFeed.ts">Ingest</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/amplify/functions/ingest-feed/resource.ts">Intake limit</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/amplify/feeds/refreshFeeds.ts">Refresh</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/amplify/functions/hourly/resource.ts">Schedule</a></p>
 </section>
     <section id="playback">
   <span class="tag">03 / Playback</span>
@@ -216,7 +221,7 @@
     <text x="242" y="198" text-anchor="middle" class="caption">Bridge</text>
     <rect x="285" y="22" width="190" height="78" rx="12" class="node"/>
     <text x="380" y="54" text-anchor="middle" class="title">Stored file</text>
-    <text x="380" y="79" text-anchor="middle">Preferred</text>
+    <text x="380" y="79" text-anchor="middle">Listener’s copy</text>
     <rect x="285" y="322" width="190" height="78" rx="12" class="node"/>
     <text x="380" y="354" text-anchor="middle" class="title">Media host</text>
     <text x="380" y="379" text-anchor="middle">Stream if needed</text>
@@ -242,6 +247,7 @@
     <text x="109" y="335" text-anchor="middle">and records changes.</text>
     </svg>
   </figure>
+    <p>Swift checks the active library before playing a download. A background transfer finishes in its original library, even after sign-out. Switching listeners stops playback and clears the queue and lock screen.</p>
     <p class="refs">Source <a href="https://github.com/BrandonTRamos/Podcasts/blob/main/src/iphonePlayer.ts">Player bridge</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/ios/App/App/QueuePlayer.swift">Queue player</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/ios/App/App/PlaybackEngineRouter.swift">Engine selection</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/src/chapterSources.ts">Chapters</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/src/iphoneBookSync.ts">Book sync</a></p>
 </section>
     <section id="data">
@@ -273,13 +279,13 @@
     <text x="766" y="176" text-anchor="start">Expires after one day</text>
     <rect x="24" y="304" width="268" height="178" rx="12" class="zone"/>
     <text x="42" y="342" text-anchor="start" class="title">BookState</text>
-    <text x="42" y="371" text-anchor="start" class="caption">Audiobook listening</text>
+    <text x="42" y="371" text-anchor="start" class="caption">Original listener only</text>
     <path stroke="#b0c7c1" d="M42 389h232"/>
     <text x="42" y="422" text-anchor="start">id · position · finished</text>
     <text x="42" y="452" text-anchor="start">Independent recording ID</text>
     <rect x="386" y="304" width="268" height="178" rx="12" class="cloud"/>
     <text x="404" y="342" text-anchor="start" class="title">Episode</text>
-    <text x="404" y="371" text-anchor="start" class="caption">Feed item</text>
+    <text x="404" y="371" text-anchor="start" class="caption">listing = owner</text>
     <path stroke="#b0c7c1" d="M404 389h232"/>
     <text x="404" y="422" text-anchor="start">id · podcastId · GUID</text>
     <text x="404" y="452" text-anchor="start">Media URL · date · notes</text>
@@ -305,7 +311,8 @@
     <text x="1005" y="537" text-anchor="end" class="caption">Queue = states ordered by queueOrder</text>
     </svg>
   </figure>
-    <p>One table per Amplify <code>.model()</code>. Excludes indexes, enums, result types, device files and managed infrastructure. Not a live AWS inventory.</p>
+    <p>All six tables keep their primary keys. Each record’s <code>owner</code> is its listener’s <code>sub</code>. Each table has a <code>byOwner</code> index. Latest reads the newest 50 dated episodes in that listener’s partition.</p>
+    <p>Only the verified original listener can use audiobooks. Book IDs remain unchanged. This diagram shows the schema, not a live AWS inventory.</p>
     <p class="refs">Source <a href="https://github.com/BrandonTRamos/Podcasts/blob/main/amplify/data/resource.ts">Schema and operations</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/amplify/backend.ts">Function registrations and expiry</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/amplify/feeds/storeEpisodes.ts">Episode identity</a></p>
 </section>
     <section id="sync">
@@ -325,7 +332,7 @@
     <text x="388" y="54" text-anchor="middle" class="title light">Listening store</text>
     <path class="rail" d="M652 72V435"/>
     <rect x="549" y="22" width="206" height="50" rx="12" class="dark"/>
-    <text x="652" y="54" text-anchor="middle" class="title light">AppSync</text>
+    <text x="652" y="54" text-anchor="middle" class="title light">Guarded save</text>
     <path class="rail" d="M916 72V435"/>
     <rect x="813" y="22" width="206" height="50" rx="12" class="dark"/>
     <text x="916" y="54" text-anchor="middle" class="title light">EpisodeState</text>
@@ -349,8 +356,10 @@
     <text x="28" y="412" text-anchor="start" class="label">06</text>
     </svg>
   </figure>
-    <p>The newest device timestamp wins for the whole episode, even if an older offline edit arrives last.</p>
-    <p class="refs">Source <a href="https://github.com/BrandonTRamos/Podcasts/blob/main/src/localCopy.ts">Local copy</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/ios/App/App/StoredChanges.swift">Native journal</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/src/listening.ts">Listening store</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/src/amplifyServices.ts">Conditional writes</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/docs/adr/0001-most-recent-listening-change-wins.md">Conflict rule</a></p>
+    <p>The newest device timestamp wins for the whole episode, even if an older offline edit arrives last. The server checks ownership of the episode and podcast in the same transaction.</p>
+    <p>Expiry keeps unsent changes for the same listener. Signing out discards that listener’s pending changes. If the phone cannot identify the listener, it shows Retry instead of opening a library.</p>
+    <p>On upgrade, the server answers only whether the caller is the original listener. The phone waits for proof before adopting unlabelled records. The server migration is separate and requires a verified backup.</p>
+    <p class="refs">Source <a href="https://github.com/BrandonTRamos/Podcasts/blob/main/src/localCopy.ts">Local copy</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/ios/App/App/StoredChanges.swift">Native journal</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/src/listening.ts">Listening store</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/amplify/functions/write-model/handler.ts">Conditional writes</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/docs/library-migration.md">Migration and recovery</a><a href="https://github.com/BrandonTRamos/Podcasts/blob/main/docs/adr/0001-most-recent-listening-change-wins.md">Conflict rule</a></p>
 </section>
 <footer>Read offline · Source links open the main branch on GitHub.<a href="#top">Back to top ↑</a></footer>
 </main>
