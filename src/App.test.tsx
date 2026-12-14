@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from './App'
@@ -132,7 +132,8 @@ it('restores legacy playback, screen, preferences and pending edits only for the
     episodes: [],
     changes: [{ podcastId: 'show', episodeId: 'one', changedAt: new Date().toISOString(), change: { played: true } }],
   }))
-  localStorage.setItem('tincan.playbackSpeed', '1.5')
+  device.legacySettings.set('tincan.playbackSpeed', '1.5')
+  localStorage.setItem('tincan.playbackSpeed', '2')
   const user = userEvent.setup()
   async function launch(account: typeof owner) {
     const auth = { ...fakeAuth(account), originalListener: async () => original }
@@ -154,7 +155,8 @@ it('restores legacy playback, screen, preferences and pending edits only for the
   expect(await screen.findByText('Old favorite')).toBeInTheDocument()
   expect(data.stateWrites()).toHaveLength(1)
   expect(native.audio.speed).toBe(1.5)
-  expect(localStorage.getItem('tincan.playbackSpeed')).toBeNull()
+  expect(device.legacySettings.get('tincan.playbackSpeed')).toBeNull()
+  expect(localStorage.getItem('tincan.playbackSpeed')).toBe('2')
 })
 
 it('keeps unassigned transfers and native saves through another login, then adopts once before playback', async () => {
@@ -211,7 +213,7 @@ it('keeps both offline edits and newer preferences when verification succeeds on
   expect(data.stateWrites()).toEqual(expect.arrayContaining([{ played: true }, { played: false }]))
 })
 
-it('waits for authentication after an offline upgrade, then opens the adopted library on renewal', async () => {
+it.each(['valid', 'expired'])('adopts on reconnect after an offline upgrade with %s tokens', async (tokens) => {
   const device = new FakeDevice()
   const native = new FakeNativeBridge()
   const data = fakeDataApi()
@@ -220,7 +222,7 @@ it('waits for authentication after an offline upgrade, then opens the adopted li
   device.storage.set('theme', 'dark')
   device.storage.set('lastEpisode', JSON.stringify({ id: 'one', podcastId: 'show', title: 'Waiting for renewal',
     enclosureUrl: 'https://example.com/one.mp3' }))
-  auth.expireSession()
+  if (tokens === 'expired') auth.expireSession()
   device.goOffline()
   render(<App services={fakeIphoneServices({ auth, data, device, native })} />)
   await screen.findByRole('navigation')
@@ -228,6 +230,60 @@ it('waits for authentication after an offline upgrade, then opens the adopted li
   device.goOnline()
   await screen.findByText('Waiting for renewal')
   expect(document.documentElement.dataset.theme).toBe('dark')
+})
+
+it('ignores an upgrade receipt if the next reconnect finds a replacement login', async () => {
+  const device = new FakeDevice()
+  const native = new FakeNativeBridge()
+  let finish!: (listener: string) => void
+  const receipt = new Promise<string>((resolve) => { finish = resolve })
+  const original = 'fake-' + owner.email
+  const second = { ...owner, email: 'second@example.com' }
+  const login = fakeAuth(owner, { device })
+  const auth = {
+    ...login,
+    async originalListener() {
+      const session = await login.storedSession()
+      if (session.status === 'signedIn' && session.user.id === original) return receipt
+    },
+  }
+  await auth.signIn(owner.email, owner.password)
+  device.storage.set('theme', 'dark')
+  device.library(owner).set('theme', 'light')
+  device.goOffline()
+  render(<App services={fakeIphoneServices({ auth, device, native, data: fakeDataApi() })} />)
+  await screen.findByRole('navigation')
+  expect(document.documentElement.dataset.theme).toBe('light')
+  await act(async () => device.goOnline())
+  act(() => device.goOffline())
+  await fakeAuth(second).signIn(second.email, second.password)
+  await act(async () => device.goOnline())
+  await screen.findByRole('navigation')
+  expect(document.documentElement.dataset.theme).toBeUndefined()
+  await act(async () => finish(original))
+  expect(document.documentElement.dataset.theme).toBeUndefined()
+  expect(device.storage.get('theme')).toBe('dark')
+})
+
+it('finishes handover when a late keychain read reveals the outgoing listener', async () => {
+  const device = new FakeDevice()
+  const native = new FakeNativeBridge()
+  const auth = fakeAuth(owner, { device })
+  await auth.signIn(owner.email, owner.password)
+  device.library(owner).set('theme', 'light')
+  const first = renderApp(auth, device, native)
+  await screen.findByRole('navigation')
+  first.unmount()
+  const second = { ...owner, email: 'second@example.com' }
+  await fakeAuth(second).signIn(second.email, second.password)
+  device.library(second).set('theme', 'dark')
+  native.tokens.unreadable = true
+  renderApp(auth, device, native)
+  await screen.findByRole('navigation')
+  native.tokens.unreadable = false
+  await act(async () => device.goOnline())
+  expect(document.documentElement.dataset.theme).toBe('dark')
+  expect(device.library(owner).get('theme')).toBeNull()
 })
 
 it('does not disclose the old playback log to a different first login', async () => {

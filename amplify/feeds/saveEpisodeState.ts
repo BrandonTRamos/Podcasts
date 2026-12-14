@@ -1,5 +1,6 @@
+import { saveByDeviceTime } from '../data/conditions'
 import { listenerIdOf, type ListenerEvent } from '../data/listener'
-import type { FeedStore } from './feedStore'
+import type { EpisodeStateStore, FeedStore } from './feedStore'
 import { withUrlsRedactedFromErrors } from './feedUrl'
 
 export interface SaveEpisodeStateEvent extends ListenerEvent {
@@ -14,13 +15,13 @@ export interface SaveEpisodeStateEvent extends ListenerEvent {
   }
 }
 
-export function createSaveEpisodeStateHandler(store: FeedStore) {
+export function createSaveEpisodeStateHandler(store: EpisodeStateStore & Pick<FeedStore, 'getPodcast'>) {
   return withUrlsRedactedFromErrors('saveEpisodeState', async (event: SaveEpisodeStateEvent) => {
     const listenerId = listenerIdOf(event)
     const { episodeId: id, podcastId, positionSeconds, played, queueOrder, addedAt } = event.arguments
     // DynamoDB compares ISO strings lexically. Use the same UTC form as the phone.
     const changedAt = new Date(event.arguments.changedAt).toISOString()
-    const [podcast, episode] = await Promise.all([store.getPodcast(podcastId), store.episodeSubscription(id)])
+    const [podcast, episode] = await Promise.all([store.getPodcast(podcastId), store.getEpisodeParent(id)])
     if (podcast?.listenerId !== listenerId || episode?.listenerId !== listenerId || episode.podcastId !== podcastId) {
       throw new Error('Episode unavailable')
     }
@@ -32,14 +33,13 @@ export function createSaveEpisodeStateHandler(store: FeedStore) {
       ...(queueOrder !== undefined && { queueOrder }),
       ...(addedAt !== undefined && { addedAt }),
     })
-    const updated = await update()
-    if (updated) return updated
-    const created = await store.createEpisodeState({
-      id, listenerId, podcastId, changedAt, positionSeconds: positionSeconds ?? 0, played: played ?? false,
-      ...(queueOrder != null && { queueOrder }),
-      ...(addedAt != null && { addedAt }),
-    })
-    if (created) {
+    async function create() {
+      const created = await store.createEpisodeState({
+        id, listenerId, podcastId, changedAt, positionSeconds: positionSeconds ?? 0, played: played ?? false,
+        ...(queueOrder != null && { queueOrder }),
+        ...(addedAt != null && { addedAt }),
+      })
+      if (!created) return null
       // A first insert can land after unsubscribe's final sweep. Remove only
       // our own insert, never a change another device has made since.
       if ((await store.getPodcast(podcastId))?.listenerId !== listenerId) {
@@ -48,16 +48,16 @@ export function createSaveEpisodeStateHandler(store: FeedStore) {
       }
       return created
     }
-    // A competing first insert may have won between the update and create.
-    const retried = await update()
-    if (retried) return retried
-    const winner = await store.getEpisodeState(id)
-    // A failed condition might be an ownership mismatch or a stale read.
-    // Acknowledge a loss only after seeing this listener's newer change.
-    if (winner?.listenerId !== listenerId || winner.podcastId !== podcastId ||
-      !winner.changedAt || !(Date.parse(winner.changedAt) > Date.parse(changedAt))) {
-      throw new Error('Listening state unavailable')
+    async function readWinner() {
+      const winner = await store.getEpisodeState(id)
+      // A failed condition might be an ownership mismatch or a stale read.
+      // Acknowledge a loss only after seeing this listener's newer change.
+      if (winner?.listenerId !== listenerId || winner.podcastId !== podcastId ||
+        !winner.changedAt || !(Date.parse(winner.changedAt) > Date.parse(changedAt))) {
+        throw new Error('Listening state unavailable')
+      }
+      return winner
     }
-    return winner
+    return saveByDeviceTime(update, create, readWinner)
   })
 }

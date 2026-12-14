@@ -874,7 +874,7 @@ it('offers Reconnect on the shelf when artwork renewal fails during a refresh, e
   expect(screen.getByRole('list', { name: 'Audiobooks' })).toHaveTextContent('Windward')
 })
 
-it('stops a surviving native book before a different account can sign in and isolates unsent changes', async () => {
+it('stops a surviving native book and discards unsent changes when a different listener signs in after expiry', async () => {
   const { native, device, auth, data, user, replacePage } = await openBook()
   await user.click(await button('Play'))
   await act(async () => {
@@ -897,7 +897,7 @@ it('stops a surviving native book before a different account can sign in and iso
   await button('Connect Audiobookshelf')
   expect(screen.queryByText(book.title)).toBeNull()
   expect(await data.listBookStates()).toEqual([])
-  expect(native.changes.stored).toContainEqual(expect.objectContaining({ kind: 'book', position: 455 }))
+  expect(native.changes.stored).not.toContainEqual(expect.objectContaining({ kind: 'book', position: 455 }))
 })
 
 it('keeps the same recording separate across a replacement login, late playback and reconnection', async () => {

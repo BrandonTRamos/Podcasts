@@ -20,7 +20,7 @@ export function accountStorage(records: DeviceStorage, owner?: string): DeviceSt
 
 /** Only after the authenticated API has confirmed the original listener. Copy before
  * removal so a failed write can be retried. A private preference always wins. */
-export function adoptDeviceRecords(records: DeviceStorage, owner: string) {
+export function adoptDeviceRecords(records: DeviceStorage, settings: Pick<DeviceStorage, 'get' | 'remove'>, owner: string) {
   const target = accountStorage(records, owner)
   for (const key of records.keys()) {
     if (!key.startsWith('copy:') && !['lastEpisode', 'view', 'theme', 'unsynced'].includes(key)) continue
@@ -32,24 +32,24 @@ export function adoptDeviceRecords(records: DeviceStorage, owner: string) {
     records.remove(key)
   }
   for (const key of Object.values(storageKeys)) {
-    const value = localStorage.getItem(key)
+    const value = settings.get(key)
     if (value === null) continue
     if (target.get(key) === null) target.set(key, value)
-    localStorage.removeItem(key)
+    settings.remove(key)
   }
 }
 
 /** One mount, including a renewal, but never a second login. A late save cannot
  * drain its remaining changes into a new library or rewrite the old cache. */
 export function openLibrary(services: Services) {
-  let owner = services.accountOwner()
+  let owner = services.listenerId()
   let connected = true
   // A locked keychain may reveal the first identity after this mount.
   // Once known, the identity is fixed until unmount.
   const active = () => {
     if (!connected) return false
-    owner ??= services.accountOwner()
-    return !!owner && services.accountOwner() === owner
+    owner ??= services.listenerId()
+    return !!owner && services.listenerId() === owner
   }
   const current = () => active() && services.canSync()
   const storage: DeviceStorage = {

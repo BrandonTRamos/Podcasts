@@ -85,18 +85,28 @@ final class DownloadStoreTests: XCTestCase {
 
     // MARK: - Private libraries
 
+    func testDownloadRefusalsDistinguishReplacedCommandsFromStorageFailures() {
+        XCTAssertEqual(DownloadAccess.refusal(DownloadAccess.replaced), "REPLACED")
+        XCTAssertEqual(DownloadAccess.refusal(CocoaError(.fileWriteOutOfSpace)), "NO_SPACE")
+        XCTAssertEqual(DownloadAccess.refusal(CocoaError(.fileReadNoPermission)), "UNAVAILABLE")
+    }
+
     func testAdoptionMergesDownloadsAndRoutesUntaggedReportsOnlyToThatDirectory() throws {
         XCTAssertEqual(try finish(start()), .stored(bytes: 1000))
         store.keepArtwork(Data(count: 10), for: "one")
         let late = try start("two")
         XCTAssertEqual(try finish(start("both")), .stored(bytes: 1000))
         let root = folder.appending(path: "private")
-        let libraries = DownloadLibraries(in: root)
+        var protectedCopies: [URL] = []
+        let libraries = DownloadLibraries(in: root) { protectedCopies.append($0) }
         try libraries.bind("original")
         let legacy = try XCTUnwrap(store)
         store = try XCTUnwrap(libraries.active)
         XCTAssertEqual(try finish(start("both"), bytes: 20, total: 20), .stored(bytes: 20))
+        protectedCopies.removeAll()
         try libraries.adoptLegacy(legacy)
+        XCTAssertTrue(protectedCopies.contains(try XCTUnwrap(store.copy(of: "one"))))
+        XCTAssertTrue(protectedCopies.contains(try XCTUnwrap(store.artwork(at: artwork))))
         let reopened = DownloadLibraries(in: root)
         try reopened.bind("original")
         try reopened.adoptLegacy(legacy)

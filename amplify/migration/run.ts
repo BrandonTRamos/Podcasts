@@ -86,13 +86,13 @@ async function connect(target: Target, upgrading: boolean) {
 
 type Plan = { start: ReturnType<typeof inventory>; ids: Record<string, string> }
 
-type Site = Awaited<ReturnType<typeof connect>>
+type VerifiedBackend = Awaited<ReturnType<typeof connect>>
 
 /** The receipt locks even an interrupted migration to one account and inventory.
  * After completion only an exact, already assigned pending request can resume.
  * A rerun cannot resurrect removed private records. */
-async function apply(site: Site, plan: Plan, result: ReturnType<typeof migrate>) {
-  const { db, tables, identity: { subject, region } } = site
+async function apply(backend: VerifiedBackend, plan: Plan, result: ReturnType<typeof migrate>) {
+  const { db, tables, identity: { subject, region } } = backend
   const TableName = tables.LibraryUpgrade
   const Key = marshall({ id: 'legacy-v1' })
   const fingerprint = hash(plan)
@@ -113,7 +113,7 @@ async function apply(site: Site, plan: Plan, result: ReturnType<typeof migrate>)
 
   for (const { before, after } of result.writes) {
     stage = 'conditional ' + before.model + ' assignment'
-    await assign(site, before, after)
+    await assign(backend, before, after)
   }
 
   // The normal stream mapping observes INSERT only. Invoke it synchronously
@@ -121,12 +121,12 @@ async function apply(site: Site, plan: Plan, result: ReturnType<typeof migrate>)
   const lambda = new Lambda({ region })
   for (const id of result.requeue) {
     stage = 'pending request'
-    const response = await lambda.invoke({ FunctionName: site.ingest,
+    const response = await lambda.invoke({ FunctionName: backend.ingest,
       Payload: Buffer.from(JSON.stringify({ Records: [{ eventName: 'INSERT', dynamodb: { Keys: { id: { S: id } } } }] })) })
     requireMatch(response.StatusCode === 200 && !response.FunctionError)
   }
 
-  const checked = migrate(plan.start, site.identity, await site.scan())
+  const checked = migrate(plan.start, backend.identity, await backend.scan())
   console.log(checked.report)
   stage = 'post-migration verification'
   requireMatch(!checked.writes.length && !checked.requeue.length)
@@ -138,7 +138,7 @@ async function apply(site: Site, plan: Plan, result: ReturnType<typeof migrate>)
       ':now': new Date().toISOString() }) })
 }
 
-async function assign({ db, tables, identity: { subject } }: Site, before: Row, after: Row) {
+async function assign({ db, tables, identity: { subject } }: VerifiedBackend, before: Row, after: Row) {
   const { model, ...source } = before
   const names: Record<string, string> = {}
   const values: Record<string, unknown> = {}
@@ -180,21 +180,21 @@ async function run() {
   const [command, targetPath, planPath] = process.argv.slice(2)
   requireMatch(['inventory', 'check', 'apply'].includes(command) && planPath)
   const target: Target = JSON.parse(readFileSync(targetPath, 'utf8'))
-  const site = await connect(target, command !== 'inventory')
-  const rows = await site.scan()
+  const backend = await connect(target, command !== 'inventory')
+  const rows = await backend.scan()
   if (command === 'inventory') {
-    const start = inventory(site.identity, rows)
+    const start = inventory(backend.identity, rows)
     stage = 'private inventory file'
-    writeFileSync(planPath, JSON.stringify({ start, ids: site.ids } satisfies Plan), { flag: 'wx', mode: 0o600 })
-    console.log(migrate(start, site.identity, rows).report)
+    writeFileSync(planPath, JSON.stringify({ start, ids: backend.ids } satisfies Plan), { flag: 'wx', mode: 0o600 })
+    console.log(migrate(start, backend.identity, rows).report)
     return
   }
   stage = 'inventory and resource continuity'
   const plan: Plan = JSON.parse(readFileSync(planPath, 'utf8'))
-  requireMatch(hash(plan.ids) === hash(site.ids))
-  const result = migrate(plan.start, site.identity, rows)
+  requireMatch(hash(plan.ids) === hash(backend.ids))
+  const result = migrate(plan.start, backend.identity, rows)
   console.log(result.report)
-  if (command === 'apply') await apply(site, plan, result)
+  if (command === 'apply') await apply(backend, plan, result)
 }
 
 run().catch(() => {

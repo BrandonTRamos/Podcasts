@@ -68,7 +68,7 @@ public class DownloadsPlugin: CAPPlugin, CAPBridgedPlugin {
             case .success(let state):
                 call.resolve(state)
             case .failure(let error):
-                call.reject("Not done", Failure(error).isOutOfSpace ? "NO_SPACE" : "UNAVAILABLE")
+                call.reject("Not done", DownloadAccess.refusal(error))
             }
         }
     }

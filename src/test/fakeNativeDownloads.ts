@@ -11,7 +11,7 @@ export class FakeNativeDownloads {
   legacy: NativeDownload[] = []
   #downloads: NativeDownload[] = []
   #owner?: string
-  #binding = ''
+  #binding?: string
   #version = 0
   #inBackground = false
   #settled = true
@@ -47,14 +47,14 @@ export class FakeNativeDownloads {
           this.legacy = []
         }
         if (owner) this.#owner = owner
-        this.#binding = owner ? String(++this.#version) : ''
-        return { binding: this.#binding }
+        this.#binding = owner ? String(++this.#version) : undefined
+        return { binding: this.#binding ?? '' }
       },
       clear: async ({ owner }) => {
         if (this.refuseClear) throw Object.assign(new Error('Not cleared'), { code: 'UNAVAILABLE' })
         if (!page.open) return gone()
         if (this.#owner !== owner) return
-        this.#binding = ''
+        this.#binding = undefined
         this.#owner = undefined
         this.#downloads = []
       },
@@ -235,7 +235,7 @@ export class FakeNativeDownloads {
   }
 
   #state(): NativeDownloadsState {
-    return { binding: this.#binding, version: this.#version, settled: this.#settled, downloads: [...this.#downloads] }
+    return { binding: this.#binding ?? '', version: this.#version, settled: this.#settled, downloads: [...this.#downloads] }
   }
 }
 
