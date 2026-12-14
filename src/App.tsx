@@ -64,7 +64,7 @@ export function App({ services }: { services: Services }) {
   // the same listener's renewal before starting any queued writes.
   useLayoutEffect(() => {
     if (session.status !== 'unconfirmed' && session.status !== 'signedIn') return
-    const owner = services.accountOwner()
+    const owner = services.listenerId()
     let cancelled = false
     let checking = false
     const check = () => {
@@ -73,19 +73,27 @@ export function App({ services }: { services: Services }) {
       auth
         .storedSession()
         .catch((): StoredSession => ({ status: 'unconfirmed' }))
-        .then((stored) => {
+        .then(async (stored) => {
           checking = false
           if (cancelled) return
-          if ((stored.status === 'signedIn' && owner && stored.user.id !== owner) || (!owner && stored.status === 'signedOut')) {
+          if (stored.status === 'signedOut' && !owner) {
             setSession({ status: 'loading', result: stored })
-          } else if (stored.status === 'signedIn' && session.status === 'unconfirmed') {
-            void services.prepareAccount().then(
-              ({ adopted }) => {
-                // Only a newly adopted library needs to re-read its restored screen and pending edits.
-                if (!cancelled) setSession(adopted ? { status: 'loading', result: stored } : { status: 'signedIn' })
-              },
-              () => { if (!cancelled) setSession({ status: 'clearFailed' }) },
-            )
+          } else if (stored.status === 'signedIn') {
+            // A late keychain read can reveal a pending handover even when
+            // this page initially had no listener to compare with.
+            if (owner ? stored.user.id !== owner : !services.canSync()) {
+              setSession({ status: 'loading', result: stored })
+              return
+            }
+            const ready = await services.upgradeReady()
+            if (cancelled || !services.canSync() || services.listenerId() !== stored.user.id) return
+            if (ready) setSession({ status: 'loading', result: stored })
+            else if (session.status === 'unconfirmed') {
+              // A late keychain read may be the first chance to attach native
+              // services. Preserve the screen already open in this case.
+              if (!owner) await services.prepareAccount()
+              if (!cancelled) setSession({ status: 'signedIn' })
+            }
           } else if (stored.status === 'unconfirmed' && session.status === 'signedIn') {
             setSession({ status: 'unconfirmed' })
           } else if (stored.status === 'signedOut') {
@@ -93,6 +101,7 @@ export function App({ services }: { services: Services }) {
             setSession({ status: 'clearingBooks' })
           }
         })
+        .catch(() => { if (!cancelled) setSession({ status: 'clearFailed' }) })
     }
     const stop = device.watchConnectivity(check)
     document.addEventListener('visibilitychange', check)
@@ -141,7 +150,7 @@ function Library({ services, session, setSession }: {
 
   return (
     <SignedInApp
-      books={!services.accountOwner() || session.status === 'expired' || session.status === 'clearingBooks' ? undefined : books}
+      books={!services.listenerId() || session.status === 'expired' || session.status === 'clearingBooks' ? undefined : books}
       data={data}
       player={player}
       device={device}

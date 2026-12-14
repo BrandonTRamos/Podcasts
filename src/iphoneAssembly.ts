@@ -6,7 +6,7 @@ import { createIphonePlayer } from './iphonePlayer'
 import { createIphoneSession } from './iphoneSession'
 import type { NativeBridge } from './native/bridge'
 import type { TextStore } from './playbackLog'
-import type { Device, PlaybackLog, Services } from './services'
+import type { Device, DeviceStorage, PlaybackLog, Services } from './services'
 
 /**
  * Puts the iPhone app's services together, on a native bridge that is either
@@ -18,12 +18,14 @@ import type { Device, PlaybackLog, Services } from './services'
 export function assembleIphoneServices({
   bridge: { tokens, ...bridge },
   device: anyDevice,
+  legacySettings,
   logText,
   backend,
 }: {
   bridge: NativeBridge
   /** The playback log is made here. */
   device: Omit<Device, 'playbackLog'>
+  legacySettings: Pick<DeviceStorage, 'get' | 'remove'>
   /** Where the playback log is stored. */
   logText: TextStore
   /** Makes what asks for the tokens. Nothing may ask before this: the session's `storage` has to be in use first. */
@@ -42,35 +44,45 @@ export function assembleIphoneServices({
   }, session.owner)
   const downloads = createIphoneDownloads(bridge.downloads, device)
   const player = createIphonePlayer(bridge, playbackLog, downloads.copiesKnown, bookSync, device)
+  // Reconnect may verify while the listener is still using the app. Only
+  // adopt after the old library has unmounted and stopped writing its cache.
+  let verifiedListener: string | undefined
+  async function upgradeReady() {
+    const owner = session.owner()
+    if (!owner || !session.confirmed() || !device.isOnline() || !auth.originalListener ||
+        anyDevice.storage.get('legacyAdopted')) return false
+    if (verifiedListener === owner) return true
+    const original = await auth.originalListener().catch(() => undefined)
+    if (original !== owner || session.owner() !== owner || !session.confirmed()) return false
+    verifiedListener = owner
+    return true
+  }
+
   return {
+    upgradeReady,
     canSync: session.confirmed,
-    accountOwner: session.owner,
+    listenerId: session.owner,
     async prepareAccount() {
       const previous = await session.pendingCleanup()
       const owner = session.owner()
       if (previous) {
+        verifiedListener = undefined
         await player.bindAccount(undefined)
         await downloads.clear(previous)
-        await bridge.changes.forget({ owner: previous, includeBooks: !owner })
+        await bridge.changes.forget({ owner: previous, includeBooks: true })
         const records = accountStorage(anyDevice.storage, previous)
         for (const key of records.keys()) records.remove(key)
         await playbackLog.clear()
         await bridge.books.bindAccount({ clearing: previous })
         await session.cleaned()
       }
-      let adoptLegacy = false
-      if (owner && session.confirmed() && device.isOnline() && auth.originalListener &&
-          !anyDevice.storage.get('legacyAdopted')) {
-        const original = await auth.originalListener().catch(() => undefined)
-        if (session.owner() !== owner || !session.confirmed()) throw new Error('Session changed')
-        if (original === owner) {
-          adoptDeviceRecords(anyDevice.storage, owner)
-          await bridge.changes.adoptLegacy({ owner })
-          adoptLegacy = true
-        }
+      const adoptLegacy = await upgradeReady()
+      if (owner && adoptLegacy) {
+        adoptDeviceRecords(anyDevice.storage, legacySettings, owner)
+        await bridge.changes.adoptLegacy({ owner })
       }
-      // Before the first private session even the diagnostic log may contain
-      // unassigned episode IDs. Retain only this page's startup diagnostics.
+      // Before the first private session even the playback log may contain
+      // unassigned episode IDs. Retain only this page’s startup lines.
       if (auth.originalListener && !anyDevice.storage.get('privateLog')) {
         if (!adoptLegacy) await playbackLog.clear(true)
         anyDevice.storage.set('privateLog', 'true')
@@ -79,7 +91,7 @@ export function assembleIphoneServices({
       await downloads.bindAccount(owner, adoptLegacy)
       if (adoptLegacy) anyDevice.storage.set('legacyAdopted', 'true')
       await player.bindAccount(owner)
-      return { known: !!owner, adopted: adoptLegacy }
+      return { known: !!owner }
     },
     books: bridge.books,
     auth: session.withTokens(auth, () => player.bindAccount(undefined)),

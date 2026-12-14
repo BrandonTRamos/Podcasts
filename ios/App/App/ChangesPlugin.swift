@@ -37,7 +37,7 @@ public class ChangesPlugin: CAPPlugin, CAPBridgedPlugin {
               let values = call.getArray("states", JSObject.self),
               let data = try? JSONSerialization.data(withJSONObject: values),
               let states = try? JSONDecoder().decode([StoredChanges.BookState].self, from: data) else {
-            return call.reject("Missing book states or owner", "INVALID")
+            return call.reject("Missing book states or listener", "INVALID")
         }
         let id = call.getString("answering")
         perform(call) { changes in
@@ -60,7 +60,7 @@ public class ChangesPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func forget(_ call: CAPPluginCall) {
         guard let owner = call.getString("owner"), !owner.isEmpty else {
-            return call.reject("Missing owner", "INVALID")
+            return call.reject("Missing listener", "INVALID")
         }
         let podcastId = call.getString("podcastId")
         let includeBooks = call.getBool("includeBooks") ?? false

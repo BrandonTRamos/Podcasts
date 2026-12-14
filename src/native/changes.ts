@@ -9,13 +9,13 @@ import type { BookState } from '../books'
  */
 export interface NativeChanges {
   adoptLegacy(options: { owner: string }): Promise<void>
-  /** Only this owner's changes, oldest first. Rejects when storage is unavailable. */
+  /** Only this listener's changes, oldest first. Rejects when storage is unavailable. */
   read(options: { owner?: string }): Promise<StoredChanges>
   /** Cache remote places atomically, leaving every pending change except the one answered intact. */
   reconcile(options: { owner: string; states: BookState[]; answering?: string }): Promise<void>
   /** Removes these changes, by their IDs, and no others. Any already gone are passed over. */
   remove(options: { ids: string[] }): Promise<void>
-  /** Removes only this listener's changes. Books are included at explicit sign-out. */
+  /** Removes only this listener's changes. Books are included at sign-out and on a switch after expiry. */
   forget(options: { owner: string; podcastId?: string; includeBooks?: boolean }): Promise<void>
 }
 

@@ -29,7 +29,7 @@ interface Kept {
  * Every line is stored as it is recorded, as JavaScript can be stopped at any
  * moment.
  */
-export function createIphoneLog(native: NativeLog, store: TextStore): PlaybackLog & { clear(keepPageDiagnostics?: boolean): Promise<void> } {
+export function createIphoneLog(native: NativeLog, store: TextStore): PlaybackLog & { clear(keepPageLines?: boolean): Promise<void> } {
   let episodeId: string | null = null
   const kept = read(store)
   const previous = new Set(kept.lines)
@@ -70,14 +70,14 @@ export function createIphoneLog(native: NativeLog, store: TextStore): PlaybackLo
   takeNative()
 
   return {
-    async clear(keepPageDiagnostics = false) {
+    async clear(keepPageLines = false) {
       // Consume the native backlog as well, including lines from stopping the player.
       const { log, lines } = await native.read()
       generation++
       const last = lines.at(-1)
       if (last) kept.taken = { log, number: last.number }
       episodeId = null
-      kept.lines = keepPageDiagnostics ? kept.lines.filter((line) => !line.native && !previous.has(line)) : []
+      kept.lines = keepPageLines ? kept.lines.filter((line) => !line.native && !previous.has(line)) : []
       previous.clear()
       if (!save() && store.read()) throw new Error('Playback log not cleared')
       if (last) await native.stored({ log, through: last.number })

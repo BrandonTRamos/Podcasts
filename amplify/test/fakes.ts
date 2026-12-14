@@ -25,7 +25,7 @@ export function fakeFeedStore() {
   let nextId = 1
 
   const store: FeedStore = {
-    async episodeSubscription(id) {
+    async getEpisodeParent(id) {
       return episodes.get(id) ?? null
     },
     async getEpisodeState(id) {

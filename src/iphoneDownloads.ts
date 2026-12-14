@@ -69,7 +69,7 @@ function libraryDownloads(
   native: NativeDownloads,
   device: Pick<Device, 'storage' | 'playbackLog' | 'isOnline' | 'watchConnectivity'>,
 ) {
-  let binding = ''
+  let binding: string | undefined
   let owner: string | undefined
   let copiesKnown = Promise.resolve()
   let stop = () => {}
@@ -280,7 +280,7 @@ function libraryDownloads(
       copiesKnown = refresh()
     },
     close() {
-      binding = ''
+      binding = undefined
       stop()
       reported.clear()
       starting.clear()

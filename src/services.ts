@@ -730,9 +730,11 @@ export interface Device {
 export interface Services {
   /** Whether the current library can use the authenticated API. */
   canSync(): boolean
-  accountOwner(): string | undefined
+  listenerId(): string | undefined
+  /** Verify the current listener's upgrade receipt without changing the mounted library. */
+  upgradeReady(): Promise<boolean>
   /** Finish any interrupted handover, then attach native playback. Whether a listener is known. */
-  prepareAccount(): Promise<{ known: boolean; adopted: boolean }>
+  prepareAccount(): Promise<{ known: boolean }>
   books: BookService
   auth: AuthService
   data: DataApi

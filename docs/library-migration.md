@@ -32,6 +32,6 @@ npx tsx amplify/migration/run.ts check "$P/target.json" "$P/inventory.json"
 
 ## Verify
 
-Open the upgraded app online with the original login. A completed owner-readable receipt enables one-time adoption. Compare the library, private feeds, older episodes, queue, book places, preferences, last playback, pending edits and downloads with the starting state. Check offline playback after relaunch. If verification was unavailable, relaunch online. Report gaps without titles, addresses or account details. Explicit sign-out now clears private device data.
+Open the upgraded app online with the original login. A completed owner-readable receipt enables one-time adoption. Compare the library, private feeds, older episodes, queue, book places, preferences, last playback, pending edits and downloads with the starting state. Check offline playback after relaunch. If the first launch was offline, reconnect or return to the app online to retry verification. Report gaps without titles, addresses or account details. Explicit sign-out now clears private device data.
 
 Rehearse separately on a new isolated sandbox using only synthetic accounts and records. Keep fixture feeds reachable across deployment. Sign in as the second listener first after the private backend deploys. Both should see no shared data before assignment. After migration verify the graph and request outcome through the original login, deny known-ID reads and direct model writes, save newer positions and repeat `apply`. Compare both libraries again. Complete ticket 09 before any invitation.

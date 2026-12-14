@@ -26,8 +26,7 @@ final class Downloader: NSObject, @unchecked Sendable {
         in: URL.applicationSupportDirectory.appending(path: "ListenerDownloads"), protect: Downloader.protect
     )
     private var page: UUID?
-    private var binding = ""
-    private enum Access: Error { case replaced }
+    private var binding: String?
     private let legacy = DownloadStore(
         in: URL.applicationSupportDirectory.appending(path: "Downloads"), protect: Downloader.protect
     )
@@ -102,7 +101,7 @@ final class Downloader: NSObject, @unchecked Sendable {
     func bindAccount(_ owner: String?, adoptLegacy: Bool, page: UUID, _ answer: @escaping Answer) {
         queue.async {
             answer(Result {
-                guard page == self.page else { throw Access.replaced }
+                guard page == self.page else { throw DownloadAccess.replaced }
                 self.detach()
                 try self.libraries.bind(owner)
                 if adoptLegacy { try self.libraries.adoptLegacy(self.legacy) }
@@ -110,19 +109,19 @@ final class Downloader: NSObject, @unchecked Sendable {
                     self.binding = UUID().uuidString
                     self.check(store)
                 }
-                return ["binding": self.binding]
+                return ["binding": self.binding ?? ""]
             })
         }
     }
 
     func clear(_ owner: String, page: UUID, _ answer: @escaping Answer) {
         queue.async {
-            guard page == self.page else { return answer(.failure(Access.replaced)) }
+            guard page == self.page else { return answer(.failure(DownloadAccess.replaced)) }
             self.detach()
             self.session.getAllTasks { tasks in
                 self.queue.async {
                     answer(Result {
-                        guard page == self.page else { throw Access.replaced }
+                        guard page == self.page else { throw DownloadAccess.replaced }
                         try self.libraries.clear(owner) { library in
                             for task in tasks where self.libraries.transfer(task.taskDescription)?.library == library {
                                 task.cancel()
@@ -136,7 +135,7 @@ final class Downloader: NSObject, @unchecked Sendable {
     }
 
     private func detach() {
-        binding = ""
+        binding = nil
         for task in fetching.values { task.cancel() }
         fetching.removeAll()
         reports = ReportWait()
@@ -144,8 +143,8 @@ final class Downloader: NSObject, @unchecked Sendable {
         checkHasFailed = false
     }
 
-    private func current(_ id: String) throws -> DownloadStore {
-        guard !id.isEmpty, id == binding, let store = libraries.active else { throw Access.replaced }
+    private func current(_ id: String?) throws -> DownloadStore {
+        guard let id, id == binding, let store = libraries.active else { throw DownloadAccess.replaced }
         return store
     }
 
@@ -166,7 +165,7 @@ final class Downloader: NSObject, @unchecked Sendable {
 
     func remove(_ episode: String, binding id: String, _ answer: @escaping Answer) {
         queue.async {
-            guard let store = try? self.current(id) else { return answer(.failure(Access.replaced)) }
+            guard let store = try? self.current(id) else { return answer(.failure(DownloadAccess.replaced)) }
             self.check(store)
             do {
                 if let removal = try store.remove(episode) { self.tell(of: removal, for: episode) }
@@ -202,7 +201,7 @@ final class Downloader: NSObject, @unchecked Sendable {
     // MARK: - Everything from here on is only called on `queue`, but `protect`
 
     private func startTask(for wanted: Download.Wanted, in store: DownloadStore) throws {
-        guard let library = libraries.library else { throw Access.replaced }
+        guard let library = libraries.library else { throw DownloadAccess.replaced }
         guard let (name, resumeData) = try store.start(wanted) else { return }
         let task: URLSessionDownloadTask
         if let resumeData {
@@ -368,7 +367,7 @@ final class Downloader: NSObject, @unchecked Sendable {
     }
 
     private func tellJavaScript() {
-        guard !isInBackground, let onChange, let state = try? state(binding) else { return }
+        guard !isInBackground, let onChange, let binding, let state = try? state(binding) else { return }
         DispatchQueue.main.async {
             if !self.isAway { onChange(state) }
         }
@@ -481,7 +480,7 @@ extension Downloader: URLSessionDownloadDelegate {
         guard store === libraries.active else { return }
         tell(of: outcome, for: name, ["status": .whole(response.statusCode)])
         // Another try at it may have been started meanwhile. This cancels that.
-        if case .stored = outcome { matchTasks(binding) {} }
+        if case .stored = outcome, let binding { matchTasks(binding) {} }
     }
 
     /// With no error, the file has been dealt with above, whatever the host answered with.

@@ -1,6 +1,6 @@
 import { cognitoUserPoolsTokenProvider } from 'aws-amplify/auth/cognito'
 import { amplifyServices } from './amplifyServices'
-import { browserDevice } from './device'
+import { browserDevice, legacyPlayerSettings } from './device'
 import { assembleIphoneServices } from './iphoneAssembly'
 import { recordLatestFailures, recordLatestLoads } from './latestLog'
 import type { NativeBridge } from './native/bridge'
@@ -18,6 +18,7 @@ export function iphoneServices(bridge: NativeBridge = capacitorBridge()): Servic
   return assembleIphoneServices({
     bridge,
     device: browserDevice(),
+    legacySettings: legacyPlayerSettings(),
     logText: localStorageText('tincan.playbackLog'),
     backend(session, log) {
       cognitoUserPoolsTokenProvider.setKeyValueStorage(session.storage)
