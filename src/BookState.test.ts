@@ -6,7 +6,6 @@ const api = vi.hoisted(() => ({
   graphql: vi.fn(),
   models: {
     BookState: { create: vi.fn(), get: vi.fn(), list: vi.fn() },
-    EpisodeState: { create: vi.fn(), get: vi.fn() },
   },
 }))
 vi.mock('aws-amplify/data', () => ({ generateClient: () => api }))
@@ -72,19 +71,5 @@ it('does not retry a missing record under a session that replaced the original o
   })
   api.models.BookState.create.mockResolvedValueOnce({ data: record })
   await expect(amplifyServices().data.saveBookState(change, () => active)).rejects.toThrow()
-  expect(api.models.BookState.create).not.toHaveBeenCalled()
-})
-
-it('keeps podcast creation defaults and reads the whole winning episode after a competing first save', async () => {
-  api.graphql.mockRejectedValue(conflict)
-  api.models.EpisodeState.create.mockResolvedValueOnce(conflict)
-  api.models.EpisodeState.get.mockResolvedValueOnce({
-    data: { id: 'a', podcastId: 'show', positionSeconds: 15, played: false, queueOrder: 2, updatedAt: record.changedAt },
-  })
-  const saved = await amplifyServices().data.saveEpisodeState('a', 'show', { queueOrder: null }, record.changedAt)
-  expect(saved).toMatchObject({ episodeId: 'a', podcastId: 'show', positionSeconds: 15, played: false, queueOrder: 2 })
-  expect(api.models.EpisodeState.create).toHaveBeenCalledWith({
-    id: 'a', podcastId: 'show', positionSeconds: 0, played: false, changedAt: record.changedAt,
-  })
   expect(api.models.BookState.create).not.toHaveBeenCalled()
 })

@@ -1,15 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { vi } from 'vitest'
 import { hasListener } from '../data/listener'
-import type { CategoryRecord, EpisodeRecord, FeedStore, PodcastRecord, SubscribeRequestRecord } from '../feeds/feedStore'
+import type { CategoryRecord, EpisodeRecord, EpisodeStateRecord, FeedStore, PodcastRecord, SubscribeRequestRecord } from '../feeds/feedStore'
 import type { SubscribeRequestStreamEvent } from '../feeds/ingestFeed'
-
-/** Listening state as the fake holds it: what the backend handlers see of it, and its queue place. */
-interface FakeEpisodeState {
-  id: string
-  podcastId: string
-  queueOrder?: number
-}
 
 /**
  * In-memory stand-in for the data API, with the same create-fails-on-existing-ID
@@ -23,7 +16,7 @@ export function fakeFeedStore() {
   const podcasts = new Map<string, PodcastRecord>()
   const episodes = new Map<string, EpisodeRecord>()
   const requests = new Map<string, SubscribeRequestRecord>()
-  const states = new Map<string, FakeEpisodeState>()
+  const states = new Map<string, EpisodeStateRecord>()
   const failingDeletes = new Set<string>()
   /** Run as the record with that ID is deleted, standing in for a write made meanwhile by something else. */
   const afterDeletes = new Map<string, () => void>()
@@ -32,6 +25,26 @@ export function fakeFeedStore() {
   let nextId = 1
 
   const store: FeedStore = {
+    async episodeSubscription(id) {
+      return episodes.get(id) ?? null
+    },
+    async getEpisodeState(id) {
+      return states.get(id) ?? null
+    },
+    async updateEpisodeState(listenerId, podcastId, change) {
+      const state = states.get(change.id)
+      if (state?.listenerId !== listenerId || state.podcastId !== podcastId ||
+        (state.changedAt && state.changedAt > change.changedAt)) return null
+      const updated = { ...state, ...change, updatedAt: new Date().toISOString() }
+      states.set(change.id, updated)
+      return updated
+    },
+    async createEpisodeState(state) {
+      if (states.has(state.id)) return null
+      const created = { ...state, updatedAt: new Date().toISOString() }
+      states.set(state.id, created)
+      return created
+    },
     async createCategory(name, listenerId) {
       const category = { id: `category-${nextId++}`, name, listenerId }
       categories.set(category.id, category)
@@ -104,17 +117,20 @@ export function fakeFeedStore() {
       failIfAsked(id)
       podcasts.delete(id)
     },
-    async listEpisodeIds(podcastId) {
-      return [...episodes.values()].filter((e) => e.podcastId === podcastId).map((e) => e.id)
+    async listEpisodeIds(podcastId, listenerId) {
+      return [...episodes.values()].filter((e) => e.podcastId === podcastId && e.listenerId === listenerId).map((e) => e.id)
     },
     async deleteEpisode(id) {
       failIfAsked(id)
       episodes.delete(id)
     },
-    async listEpisodeStateIds(podcastId) {
-      return [...states.values()].filter((state) => state.podcastId === podcastId).map((state) => state.id)
+    async listEpisodeStateIds(podcastId, listenerId) {
+      return [...states.values()].filter((state) => state.podcastId === podcastId && state.listenerId === listenerId).map((state) => state.id)
     },
-    async deleteEpisodeState(id) {
+    async deleteEpisodeState(id, listenerId, podcastId, updatedAt) {
+      const state = states.get(id)
+      if (state?.listenerId !== listenerId || state.podcastId !== podcastId ||
+        (updatedAt !== undefined && state.updatedAt !== updatedAt)) return
       failIfAsked(id)
       states.delete(id)
     },
@@ -133,8 +149,8 @@ export function fakeFeedStore() {
     episodesOf: (podcastId: string) => [...episodes.values()].filter((e) => e.podcastId === podcastId),
     request: (id: string) => requests.get(id),
     /** Listening state saved by the client, as the data API would hold it. */
-    seedEpisodeState(state: FakeEpisodeState) {
-      states.set(state.id, state)
+    seedEpisodeState(state: Pick<EpisodeStateRecord, 'id' | 'podcastId'> & Partial<EpisodeStateRecord>) {
+      states.set(state.id, { positionSeconds: 0, played: false, updatedAt: new Date().toISOString(), ...state })
     },
     episodeStates: () => [...states.values()],
     /** Runs `meanwhile` as the record with this ID is deleted, as a write from elsewhere landing then would. */

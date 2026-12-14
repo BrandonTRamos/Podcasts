@@ -6,6 +6,7 @@ import { organizeLibraryFunction } from '../functions/organize-library/resource'
 import { previewPodcastFunction } from '../functions/preview-podcast/resource'
 import { publishedChaptersFunction } from '../functions/published-chapters/resource'
 import { refreshFeedsFunction } from '../functions/refresh-feeds/resource'
+import { saveEpisodeStateFunction } from '../functions/save-episode-state/resource'
 import { searchEpisodesFunction } from '../functions/search-episodes/resource'
 import { searchPodcastsFunction } from '../functions/search-podcasts/resource'
 import { subscribeFunction } from '../functions/subscribe/resource'
@@ -119,6 +120,7 @@ const schema = a
     // even when an older one, made offline, arrives after it. `updatedAt`
     // (kept by the data API) orders the saves the backend kept.
     EpisodeState: a.model({
+      listenerId: a.string(),
       // The episode's ID.
       id: a.id().required(),
       podcastId: a.id().required(),
@@ -133,7 +135,32 @@ const schema = a
       // When the change last kept was made, by the device's clock (ISO 8601).
       // Absent on states saved before it was recorded: any change then wins.
       changedAt: a.datetime(),
+    }).authorization((allow) => [allow.ownerDefinedIn('listenerId').identityClaim('sub').to(['read'])]),
+
+    SavedEpisodeState: a.customType({
+      id: a.id().required(),
+      podcastId: a.id().required(),
+      positionSeconds: a.float().required(),
+      played: a.boolean().required(),
+      queueOrder: a.float(),
+      addedAt: a.datetime(),
+      updatedAt: a.datetime().required(),
     }),
+
+    saveEpisodeState: a
+      .mutation()
+      .arguments({
+        episodeId: a.id().required(),
+        podcastId: a.id().required(),
+        positionSeconds: a.float(),
+        played: a.boolean(),
+        queueOrder: a.float(),
+        addedAt: a.datetime(),
+        changedAt: a.datetime().required(),
+      })
+      .returns(a.ref('SavedEpisodeState').required())
+      .authorization((allow) => [allow.authenticated()])
+      .handler(a.handler.function(saveEpisodeStateFunction)),
 
     // One per opaque recording ID. The catalog and playback addresses stay on the phone.
     BookState: a.model({
@@ -385,6 +412,7 @@ const schema = a
     allow.resource(ingestFeedFunction),
     allow.resource(refreshFeedsFunction),
     allow.resource(searchPodcastsFunction),
+    allow.resource(saveEpisodeStateFunction),
     allow.resource(searchEpisodesFunction),
     allow.resource(keepEpisodeFunction),
     allow.resource(publishedChaptersFunction),

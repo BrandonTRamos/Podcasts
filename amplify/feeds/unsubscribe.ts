@@ -1,7 +1,8 @@
+import { listenerIdOf, type ListenerEvent } from '../data/listener'
 import type { FeedStore } from './feedStore'
 import { redactUrls, withUrlsRedactedFromErrors } from './feedUrl'
 
-export interface UnsubscribeEvent {
+export interface UnsubscribeEvent extends ListenerEvent {
   arguments: { podcastId: string }
 }
 
@@ -20,21 +21,25 @@ const CONCURRENCY = 10
  * podcast has left the library, so there is nothing left to try again from.
  */
 export function createUnsubscribeHandler({ store }: { store: FeedStore }) {
-  async function removeEpisodesAndStates(podcastId: string) {
-    await deleteEach(await store.listEpisodeStateIds(podcastId), (id) => store.deleteEpisodeState(id))
-    await deleteEach(await store.listEpisodeIds(podcastId), (id) => store.deleteEpisode(id))
+  async function removeEpisodesAndStates(podcastId: string, listenerId: string) {
+    await deleteEach(await store.listEpisodeStateIds(podcastId, listenerId), (id) => store.deleteEpisodeState(id, listenerId, podcastId))
+    await deleteEach(await store.listEpisodeIds(podcastId, listenerId), (id) => store.deleteEpisode(id))
   }
 
-  return withUrlsRedactedFromErrors('unsubscribe', async ({ arguments: { podcastId } }: UnsubscribeEvent) => {
+  return withUrlsRedactedFromErrors('unsubscribe', async (event: UnsubscribeEvent) => {
+    const listenerId = listenerIdOf(event)
+    const { podcastId } = event.arguments
     // Without an ID the data API drops the `podcastId` filter, and every episode and state would be listed and deleted.
     if (typeof podcastId !== 'string' || podcastId.trim() === '') throw new Error('unsubscribe needs a podcast ID')
-    await removeEpisodesAndStates(podcastId)
+    // Do not reveal whether an unavailable ID belongs to another listener.
+    if ((await store.getPodcast(podcastId))?.listenerId !== listenerId) return true
+    await removeEpisodesAndStates(podcastId, listenerId)
     await store.deletePodcast(podcastId)
     try {
-      await removeEpisodesAndStates(podcastId)
+      await removeEpisodesAndStates(podcastId, listenerId)
     } catch (error) {
       // The podcast is gone, so the listener can no longer ask again: report success, and log what was left.
-      console.error(`Unsubscribe from podcast ${podcastId} left records behind: ${redactUrls(String(error))}`)
+      console.error(`Unsubscribe left records behind: ${redactUrls(String(error))}`)
     }
     return true
   })

@@ -74,7 +74,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
     query, field, input, create, winner, stillSignedIn,
   }: {
     query: string
-    field: 'updateEpisodeState' | 'updateBookState'
+    field: 'updateBookState'
     input: { id: string; changedAt: string }
     create: () => Promise<{ data: T | null; errors?: GraphQLErrors }>
     winner: () => Promise<{ data: T | null; errors?: GraphQLErrors }>
@@ -440,25 +440,11 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
       },
 
       async saveEpisodeState(episodeId, podcastId, change, changedAt, stillSignedIn): Promise<SavedEpisodeState> {
-        const { queueOrder, addedAt, ...rest } = change
-        const saved = await saveListeningChange<StateRecord>({
-          query: UPDATE_EPISODE_STATE,
-          stillSignedIn,
-          field: 'updateEpisodeState',
-          input: { id: episodeId, ...change, changedAt },
-          create: () => client.models.EpisodeState.create({
-            id: episodeId,
-            podcastId,
-            positionSeconds: 0,
-            played: false,
-            ...rest,
-            // Omit absent index keys on creation. Updates can explicitly remove them.
-            ...(queueOrder != null && { queueOrder }),
-            ...(addedAt != null && { addedAt }),
-            changedAt,
-          }),
-          winner: () => client.models.EpisodeState.get({ id: episodeId }, { selectionSet: [...stateFields] }),
-        })
+        if (stillSignedIn && !stillSignedIn()) throw new Error('Listening session ended')
+        const { positionSeconds, played, queueOrder, addedAt } = change
+        const saved = required(await client.mutations.saveEpisodeState({
+          episodeId, podcastId, changedAt, positionSeconds, played, queueOrder, addedAt,
+        }))
         return toSavedEpisodeState(saved)
       },
 
@@ -602,22 +588,6 @@ type BookRecord = Pick<Schema['BookState']['type'], 'id' | 'position' | 'finishe
 function toBookState({ id, position, finished, changedAt }: BookRecord): BookState {
   return { bookId: id, position, finished, at: changedAt ? Date.parse(changedAt) : 0 }
 }
-
-const UPDATE_EPISODE_STATE = /* GraphQL */ `
-  mutation UpdateEpisodeState($input: UpdateEpisodeStateInput!, $condition: ModelEpisodeStateConditionInput) {
-    updateEpisodeState(input: $input, condition: $condition) {
-      id
-      podcastId
-      positionSeconds
-      played
-      queueOrder
-      addedAt
-      changedAt
-      createdAt
-      updatedAt
-    }
-  }
-`
 
 type StateRecord = Pick<Schema['EpisodeState']['type'], (typeof stateFields)[number]>
 
