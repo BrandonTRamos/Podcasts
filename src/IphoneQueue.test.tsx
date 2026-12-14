@@ -120,7 +120,7 @@ describe('the queue native code holds', () => {
     const phone = await setUp()
     await saveElsewhere(phone, phone.firstId, { positionSeconds: 100, queueOrder: 1 }, Date.now() - 60_000)
     const { firstId: episodeId, podcastId } = phone
-    phone.native.changes.store({ kind: 'position', at: Date.now(), episodeId, podcastId, position: 900 })
+    phone.native.changes.store({ owner: 'fake-' + owner.email, kind: 'position', at: Date.now(), episodeId, podcastId, position: 900 })
     phone.native.changes.refuseReading = true
 
     await launch(phone)
@@ -401,7 +401,7 @@ describe('a page that iOS loads again beside the queue native code holds', () =>
     await waitFor(() => expect(queued(phone)).toEqual([second.title, third.title]))
     phone.native.endPage()
     app.unmount()
-    phone.device.storage.remove('copy:queue')
+    phone.device.library(owner).remove('copy:queue')
     return phone
   }
 

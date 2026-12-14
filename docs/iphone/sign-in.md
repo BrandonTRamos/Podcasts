@@ -9,7 +9,7 @@ Versions: `aws-amplify` 6.22.2, `@aws-amplify/auth` 6.21.2, `@aws-amplify/core` 
 - Read: by default, Cognito's refresh token [expires 30 days after sign-in](https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-using-the-refresh-token.html), and using the app doesn't extend that. Rotating the token doesn't either. It can be set from 60 minutes to 10 years.
 - `amplify/` sets no length. The app client's template, made offline with the installed `auth-construct` from this repo's `defineAuth` settings, has no `RefreshTokenValidity`, `TokenValidityUnits` or `RefreshTokenRotation`. The user pool has no `DeviceConfiguration`, so there should be no device keys. `backend.ts` changes none of these.
 - So 30 days is **expected**. **The deployed value hasn't been looked at**, and could have been changed by hand.
-- Once Cognito refuses to renew a session, Amplify deletes its tokens, and the next launch asks to sign in. **That is so offline too, where nobody can sign in, so downloads can't be reached.** A session that ran out but hasn't been refused opens the app offline. Both were tried in a test that wasn't kept, on the web app, which used the same code.
+- Once Cognito refuses renewal, Amplify deletes its tokens. The phone retains the known listener’s local library and pending changes. They can keep listening offline across launches. The app offers sign-in when online and resumes sync only for that listener. Covered by the app tests for private libraries, pending a phone check.
 - A longer session needs a backend change, which the spec rules out, so it is the owner's decision.
 
 ## Amplify, and where it keeps tokens
@@ -22,7 +22,7 @@ Versions: `aws-amplify` 6.22.2, `@aws-amplify/auth` 6.21.2, `@aws-amplify/core` 
 ## What is kept
 - One generic-password item, with the service `com.brandontramos.tincan.sign-in` and the account `tokens`. **Changing either signs the owner out.** It gives no access group, so it is in the app's own, which needs no entitlement or new profile. It isn't sent to iCloud.
 - It is `AfterFirstUnlockThisDeviceOnly`: read and written, locked or not, once the phone has been unlocked since it was turned on. It isn't moved to a new phone, so the owner signs in there. Read: Apple's default is `WhenUnlocked`, which would stop a renewal being saved just after the phone locks.
-- Its text is JSON: `{"version":1,"tokens":{…}}`, with every key that Amplify uses. An optional `owner` field holds the Cognito subject for offline book changes. Only the keychain counts, **even with no tokens, as after signing out**. Build 8.1 marked the copy it made from web storage `copied: true`. That is now read like any other item, and is gone at the next write. A build that doesn't know the version leaves it alone.
+- Its text is JSON: `{"version":1,"tokens":{…}}`, with every key that Amplify uses. The optional `owner` field holds the Cognito subject for the offline library. During handover, `clearing` names the outgoing subject whose local records still need clearing. Only the keychain counts, **even with no tokens, as after signing out**. Build 8.1 marked the copy it made from web storage `copied: true`. That is now read like any other item, and is gone at the next write. A build that doesn't know the version leaves it alone.
 - One write replaces everything. It updates the item, or adds it, and never deletes it first. Amplify stores its tokens one after another without waiting, so they are saved together (tested).
 
 ## Missing and failed stay different
@@ -30,7 +30,7 @@ Versions: `aws-amplify` 6.22.2, `@aws-amplify/auth` 6.21.2, `@aws-amplify/core` 
 | --- | --- |
 | Holds an item | Asks Amplify |
 | Says that there is none | Asks Amplify, which finds no session |
-| Can't be read, doesn't answer in 3 s, or gives an answer or item that isn't understood | `unconfirmed`: the app opens on its saved library. **Nothing is written or deleted** |
+| Can't be read, doesn't answer in 3 s, or gives an answer or item that isn't understood | `unconfirmed`: the shell opens without access to account records until the keychain can identify the listener. The keychain is left alone |
 
 - Swift throws for any status but "found" and "not found". It also doesn't believe "not found" while iOS says that protected data isn't available. That is only to be safe: nothing found shows that the keychain gives that answer wrongly.
 - The answer says `found: false` outright, so that an empty one can't be taken for it.
@@ -46,13 +46,21 @@ Builds before 8.1 kept the tokens in web storage. Build 8.1 moved them once on t
 A failed copy left web storage as it was. The app went on from memory, and tried again at the next change, return or launch. Each step was tested with the app ending there.
 
 ## Signing out
-1. The keychain is given an item with no tokens, in one write, then read back. **This comes before telling Cognito, which can be slow.** If the app ends after this, it is signed out.
-2. Amplify tells Cognito, using the tokens still in memory. Then they go too.
+1. The keychain is given an item with no tokens and a cleanup marker for the outgoing account, in one write, then read back. **This comes before telling Cognito, which can be slow.** If the app ends after this, it is signed out.
+2. The app hides the library and stops playback. Amplify tells Cognito using the tokens still in memory. Then they go too.
+3. Before another login, `prepareAccount` in `src/iphoneAssembly.ts` waits for native playback and the queue to clear, forgets the outgoing journal entries, removes the account’s device records and clears the playback log. The cleanup marker survives interruption. A failure blocks access and offers Retry.
 
 - If step 1 can't be confirmed, the app says so, stays signed in, and deletes nothing else. Nothing more is saved until the next sign-in, as that could put back what was removed. **If the app ended before step 1's write, it is as if it hadn't been asked.**
 - If the keychain can't be written to, but says that it has nothing, that is enough.
 - After that, Amplify can't store anything until the next sign-in. A renewal that began before signing out, and ends after signing in again, is undone by its refresh token (tested). **Known and left:** if Cognito instead *refuses* such a late renewal, Amplify would delete the new tokens.
 - **Research: keychain items usually outlast deleting the app, but Apple doesn't promise it.** So to remove access, **sign out before deleting the app**. Never clear the keychain on a "first launch": cleared storage looks the same.
+
+## Account changes and integration points
+
+- The authenticated Cognito subject selects a local library. `accountStorage` in `src/deviceAccount.ts` scopes the library copy, pending podcast edits, last episode, restored screen, theme and player settings. A mounted library can renew, but it cannot follow a replacement login. Each listening retry checks that the original session is still current.
+- Switching after expiry writes the incoming subject and outgoing cleanup marker together. The new library waits until cleanup succeeds. Losing connectivity or renewing the same login alone does not clear the library.
+- **Downloads (05) and shelf (06).** Await account-specific removal in `prepareAccount` before `session.cleaned()`. Repeat safely on restart. Bind incoming resources before returning, and keep them inaccessible while identity is unknown. Existing shelf disconnect on definitive session loss and owner-specific book journals remain in effect. The download store still needs ticket 05.
+- **Verified adoption (08).** Existing unprefixed device records, original standalone player settings (`tincan.playbackSpeed`, `tincan.bookSpeed`, `tincan.skipSeconds`, `tincan.voiceBoost`, `tincan.smartSpeed`) and ownerless native journal entries are outside account cleanup. Adopt these only after verifying the original listener, before opening that library. A successful login alone does not authorize adoption.
 
 ## Audiobookshelf access
 

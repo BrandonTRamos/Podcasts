@@ -446,10 +446,11 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
         return toBookState(saved)
       },
 
-      async saveEpisodeState(episodeId, podcastId, change, changedAt): Promise<SavedEpisodeState> {
+      async saveEpisodeState(episodeId, podcastId, change, changedAt, stillSignedIn): Promise<SavedEpisodeState> {
         const { queueOrder, addedAt, ...rest } = change
         const saved = await saveListeningChange<StateRecord>({
           query: UPDATE_EPISODE_STATE,
+          stillSignedIn,
           field: 'updateEpisodeState',
           input: { id: episodeId, ...change, changedAt },
           create: () => client.models.EpisodeState.create({

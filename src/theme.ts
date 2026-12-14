@@ -6,7 +6,7 @@ export type Theme = 'system' | 'light' | 'dark'
 
 export const THEMES: readonly Theme[] = ['system', 'light', 'dark']
 
-/** Where this device keeps the theme chosen on it. It outlasts signing out, being the device's and not the library's. */
+/** Where this device keeps the theme chosen on it. */
 export const THEME_KEY = 'theme'
 
 /** The theme chosen on this device, or following the device if none is, or what is kept is not one. */
@@ -25,7 +25,10 @@ export function applyTheme(theme: Theme) {
 /** The theme chosen on this device, and a way to choose another, which the page takes at once and the device keeps. */
 export function useTheme(storage: DeviceStorage): [Theme, (theme: Theme) => void] {
   const [theme, setTheme] = useState(() => storedTheme(storage))
-  useLayoutEffect(() => applyTheme(theme), [theme])
+  useLayoutEffect(() => {
+    applyTheme(theme)
+    return () => applyTheme('system')
+  }, [theme])
   const choose = useCallback(
     (next: Theme) => {
       try {

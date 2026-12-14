@@ -14,6 +14,7 @@ import {
 } from './playerSettings'
 import {
   type Chapter,
+  type DeviceStorage,
   type LoadedState,
   NO_CHAPTERS,
   type PlayableEpisode,
@@ -86,9 +87,11 @@ export function createIphonePlayer(
   log: PlaybackLog,
   copiesKnown: Promise<void>,
   books: ReturnType<typeof createBookSync>,
-): Player {
-  let podcast = storedSettings()
-  let bookSpeed = storedSpeed('bookSpeed')
+  device: { storage: DeviceStorage },
+): Player & { bindAccount(owner?: string): Promise<void> } {
+  let storage = device.storage
+  let podcast = storedSettings(storage)
+  let bookSpeed = storedSpeed(storage, 'bookSpeed')
   let state: PlayerState = { episode: null, ...podcast }
   const listeners = new Set<() => void>()
   let app: PlayerApp | null = null
@@ -255,7 +258,7 @@ export function createIphonePlayer(
     const to = app
     const outdated = readingsOutdated
     const askedAt = Date.now()
-    if (!to) return
+    if (!to || !books.owner()) return
     let stored: StoredChanges
     try {
       stored = await changes.read({ owner: books.owner() })
@@ -273,7 +276,7 @@ export function createIphonePlayer(
     // would lose to it. Native code never stores one as made before another that it has stored for that episode.
     const ordered = [...stored.changes].sort((a, b) => a.at - b.at)
     for (const change of ordered) {
-      if (!given.has(change.id)) give(change, to)
+      if (change.owner === books.owner() && !given.has(change.id)) give(change, to)
     }
     books.sendPending(ordered)
     adopt()
@@ -364,6 +367,7 @@ export function createIphonePlayer(
   }
 
   function whenJoined(act: () => void) {
+    if (!app) return
     if (waiting) waiting.push(act)
     else act()
   }
@@ -429,7 +433,9 @@ export function createIphonePlayer(
   /** Forgets what is stored on the phone: a podcast's changes, or every one. What is being read may have some of it. */
   function forgetStored(which: { podcastId?: string }) {
     readingsOutdated++
-    changes.forget(which).catch((error: unknown) => log.record(`stored changes not forgotten: ${refusal(error)}`))
+    const owner = books.owner()
+    if (!owner) return
+    changes.forget({ ...which, owner }).catch((error: unknown) => log.record(`stored changes not forgotten: ${refusal(error)}`))
   }
 
   function sendSpeed() {
@@ -488,8 +494,9 @@ export function createIphonePlayer(
       const acts: (() => void)[] = []
       waiting = acts
       // They may have been chosen since the player was last connected.
-      podcast = storedSettings()
-      bookSpeed = storedSpeed('bookSpeed')
+      storage = device.storage
+      podcast = storedSettings(storage)
+      bookSpeed = storedSpeed(storage, 'bookSpeed')
       set({ ...state, ...podcast })
       // Before asking for the state, so that no change after that is missed.
       const stopListening = audio.onState(heard)
@@ -591,7 +598,10 @@ export function createIphonePlayer(
         const episodeId = state.episode?.id
         if (episodeId === undefined) return
         // Once native code has the latest queue, if that can be given.
-        void takeChanges().then(() => send('next', (command) => audio.next({ ...command, episodeId })))
+        const from = app
+        void takeChanges().then(() => {
+          if (app === from) void send('next', (command) => audio.next({ ...command, episodeId }))
+        })
       }),
     setUpcoming(next) {
       upcoming = next
@@ -604,7 +614,7 @@ export function createIphonePlayer(
       const speed = toSpeedStep(requested)
       if (state.book) bookSpeed = speed
       else podcast.speed = speed
-      storeSetting(state.book ? 'bookSpeed' : 'speed', speed)
+      storeSetting(storage, state.book ? 'bookSpeed' : 'speed', speed)
       set({ ...state, speed })
       whenJoined(sendSpeed)
     },
@@ -612,31 +622,40 @@ export function createIphonePlayer(
       if (!isSkipSeconds(seconds)) return
       podcast.skip = { ...state.skip, [direction]: seconds }
       set({ ...state, skip: podcast.skip })
-      storeSetting('skip', state.skip)
+      storeSetting(storage, 'skip', state.skip)
       whenJoined(sendSkip)
     },
     setVoiceBoost(enabled) {
       if (state.book) return
       podcast.voiceBoost = enabled
       set({ ...state, voiceBoost: enabled })
-      storeSetting('voiceBoost', enabled)
+      storeSetting(storage, 'voiceBoost', enabled)
       whenJoined(sendAudioEffects)
     },
     setSmartSpeed(enabled) {
       if (state.book) return
       podcast.smartSpeed = enabled
       set({ ...state, smartSpeed: enabled })
-      storeSetting('smartSpeed', enabled)
+      storeSetting(storage, 'smartSpeed', enabled)
       whenJoined(sendAudioEffects)
     },
 
     adoptSavedPosition: () => whenJoined(() => void takeChanges()),
     stop: () => whenJoined(stop),
     forgetPodcast: (podcastId) => forgetStored({ podcastId }),
-    forgetAll() {
-      // First, as it stores where the episode got to.
-      stopWhateverIsLoaded()
-      forgetStored({})
+    async bindAccount(owner) {
+      storage = device.storage
+      if (!owner) {
+        app = null
+        waiting = null
+        upcoming = []
+        queueIsNew = false
+        readingsOutdated++
+        forget()
+      }
+      const command = `${PAGE}-${++commandsGiven}`
+      lastCommand = command
+      await audio.bindAccount({ command, owner })
     },
   }
 }

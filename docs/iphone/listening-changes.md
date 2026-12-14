@@ -27,12 +27,14 @@ The original sections cover episode changes and the queue. The Swift file store,
 
 **A change's time** is when the player was last seen to get to the place (`Place.takeChange`), and not when the app hears that it stopped. iOS could stop the audio and suspend the app before the app hears of it, so it might hear only hours later. If the player still said that it was playing then, and at a slightly different place, the time would be wrong. Only a phone could show whether it does. JavaScript is given whole milliseconds and writes the time with `toISOString()`, the one form used. If the backend compares them as text, `…:00Z` would come after `…:00.500Z`.
 
-**Signing out** stops native audio, then forgets every stored change (`forgetAll`). **Unsubscribing** forgets the podcast's (`forgetPodcast`). `stop` stores the place, so **call `forgetPodcast` after it**. An answer already on its way from before either is thrown away and read again. If the app ends before the removal succeeds, episode changes may still be there at the next sign-in. A refused session keeps pending changes but clears Audiobookshelf access. Book changes are filtered by owner. If unsubscribing fails, up to 60 s of the place in that podcast is lost.
+**Signing out** stops native audio and empties its queue before removing that listener’s stored changes. A failure blocks sign-in until the removal succeeds, even on relaunch. **Unsubscribing** forgets the podcast’s changes for the active account only. Call `forgetPodcast` after stopping playback, since stopping stores the place. Session expiry keeps pending changes and withdraws Audiobookshelf access. See [sign-in](sign-in.md) for the handover sequence.
+
+**Binding audio.** `AudioPlugin.bindAccount` checkpoints the previous item on the main queue before changing `StoredChanges.episodeOwner`. A new page can join a surviving player only for the same subject. Replacing the lock-screen handlers invalidates presses already dispatched for the previous listener. The journal filters reads, position replacement, time ordering and queue removals by owner. The plugin never serves unassigned changes to the app. Swift can still read them with a nil owner for verified migration.
 
 ## The file
 `Application Support/listening-changes.jsonl`, with `.completeUntilFirstUserAuthentication`, kept out of backups. One change a line, oldest first:
 
-    {"id":"<UUID>","at":<ms since 1970>,"kind":"position","episodeId":"…","podcastId":"…","position":<seconds>}
+    {"id":"<UUID>","at":<ms since 1970>,"kind":"position","episodeId":"…","podcastId":"…","owner":"…","position":<seconds>}
 
 | `kind` | Means | Goes to the app as |
 |---|---|---|
@@ -44,7 +46,7 @@ The original sections cover episode changes and the queue. The Swift file store,
 Keys come in any order. Blank lines are normal: each write starts a new line, which ends one that was cut short.
 
 **Lines already on a phone must stay readable. Add to the format, and don't change it.**
-- **A new kind has the first five fields**, then its own. `podcastId` is needed because `update` needs it, and the library may not have loaded. Store no titles or addresses.
+- **A new kind has the first five fields**, then `owner` and its own fields. Earlier records without `owner` must stay readable. `podcastId` is needed because `update` needs it, and the library may not have loaded. Store no titles or addresses.
 - A line without those five fields is taken as cut short. It is left out the next time that the file is written afresh.
 - A kind or field that this version doesn't know is kept as it is, and JavaScript leaves it there. So an older build from TestFlight can't lose what a newer one stored.
 - **Only a position directly after another for the same episode replaces it.** Pending book changes remain separate until acknowledged. Any other kind between two positions keeps both.

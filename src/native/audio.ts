@@ -21,6 +21,8 @@ import type { PlayableEpisode, SkipSeconds } from '../services'
  * one hears of changes, and a command from any other is refused.
  */
 export interface NativeAudio {
+  /** A surviving player can be joined only by the same listener. No owner stops and empties it. */
+  bindAccount(options: Command & { owner?: string }): Promise<NativeAudioState>
   /** The native shelf resolves the opaque ID. Reopening a loaded book keeps its playback intent. */
   loadBook(options: Command & { book: Book; owner: string; speed: number }): Promise<NativeAudioState>
   /**

@@ -8,14 +8,14 @@ import type { BookState } from '../books'
  * place stays available for offline playback without being sent again.
  */
 export interface NativeChanges {
-  /** Episode changes and this owner's book changes, oldest first. Rejects when storage is unavailable. */
+  /** Only this owner's changes, oldest first. Rejects when storage is unavailable. */
   read(options: { owner?: string }): Promise<StoredChanges>
   /** Cache remote places atomically, leaving every pending change except the one answered intact. */
   reconcile(options: { owner: string; states: BookState[]; answering?: string }): Promise<void>
   /** Removes these changes, by their IDs, and no others. Any already gone are passed over. */
   remove(options: { ids: string[] }): Promise<void>
-  /** Removes every change, or only those to this podcast's episodes. */
-  forget(options: { podcastId?: string }): Promise<void>
+  /** Removes only this listener's changes. Books are included at explicit sign-out. */
+  forget(options: { owner: string; podcastId?: string; includeBooks?: boolean }): Promise<void>
 }
 
 export interface StoredChanges {
@@ -38,6 +38,8 @@ export interface StoredBook extends AnyStoredChange, BookState {
 }
 
 interface AnyStoredChange {
+  /** Absent only on unassigned records from earlier builds. */
+  owner?: string
   /** Unlike any other change's, whichever run of the app stored it. */
   id: string
   /** When it happened, in whole milliseconds since 1970, by the phone's clock. */

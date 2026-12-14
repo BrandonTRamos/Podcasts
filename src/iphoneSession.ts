@@ -15,6 +15,8 @@ interface Item {
   tokens: Tokens
   /** Cognito subject, available for offline listening even while token renewal has to wait. */
   owner?: string
+  /** Committed in the same write as removal or replacement of the credentials. */
+  clearing?: string
 }
 
 /** All that this says in the playback log. Each is written out, so that none can ever hold a token or a key. */
@@ -48,6 +50,10 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
   /** What Amplify has stored. Null until the keychain has been read. */
   let tokens: Tokens | null = null
   let owner: string | undefined
+  let confirmed = false
+  let signingIn = false
+  let generation = 0
+  let clearing: string | undefined
   /** The keychain doesn't have the latest of them. */
   let unsaved = false
   let saving: ReturnType<typeof setTimeout> | undefined
@@ -93,6 +99,7 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
       if (tokens) return true
       tokens = item?.tokens ?? {}
       owner = item?.owner
+      clearing = item?.clearing
       accepted = { ...tokens }
     } catch (error) {
       say(error instanceof NotUnderstood ? 'sign-in item not understood' : 'sign-in not read from the keychain')
@@ -120,9 +127,9 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
   const save = () =>
     inTurn(async () => {
       try {
-        if (signedOut !== 'no' || !unsaved || !tokens) return
+        if (signingIn || signedOut !== 'no' || !unsaved || !tokens) return
         unsaved = false
-        await inTime(native.write({ item: toItem(tokens, owner) }))
+        await inTime(native.write({ item: toItem(tokens, owner, clearing) }))
       } catch {
         say('sign-in not saved to the keychain')
         unsaved = true
@@ -154,7 +161,7 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
    * with no tokens. Whether none is left, as far as reading it shows.
    */
   async function empty(): Promise<boolean> {
-    const item = toItem({})
+    const item = toItem({}, undefined, owner)
     try {
       // Whether this worked is for the keychain to say. It could be that nothing can be written, and nothing is there.
       await inTime(native.write({ item })).catch(() => {})
@@ -165,9 +172,11 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
     }
   }
 
-  async function signOut(auth: AuthService): Promise<SignOutResult> {
+  async function signOut(auth: AuthService, stop: () => Promise<void>, removed?: () => void): Promise<SignOutResult> {
     // Amplify needs them to end the session at Cognito. If they can't be read, they are only removed.
     await open()
+    generation++
+    confirmed = false
     signedOut = 'asked'
     if (!(await inTurn(empty))) {
       say('sign-in not removed')
@@ -176,11 +185,17 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
     // From here on, the phone no longer has them, whatever happens.
     tokens ??= {}
     unsaved = false
+    refreshTokens(tokens).forEach((token) => ended.add(token))
+    clearing = owner
+    owner = undefined
+    removed?.()
     try {
-      return await auth.signOut()
+      // Do not leave the lock screen playing while Cognito is unreachable.
+      await stop().catch(() => {}) // The cleanup gate retries before another login.
+      await auth.signOut().catch(() => {})
+      return { ok: true }
     } finally {
       signedOut = 'done'
-      owner = undefined
       refreshTokens(tokens).forEach((token) => ended.add(token))
       tokens = {}
       accepted = {}
@@ -189,10 +204,16 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
 
   async function signIn(auth: AuthService, email: string, password: string): Promise<SignInResult> {
     if (!(await open())) return { ok: false, message: 'Sign-in failed. TinCan can’t use this phone’s keychain. Try again.' }
+    generation++
     const before = signedOut
     signedOut = 'no'
-    const result = await auth.signIn(email, password)
+    // Amplify writes individual keys before it returns the authenticated
+    // subject. Never persist a replacement token set with the old subject.
+    signingIn = true
+    const result = await auth.signIn(email, password).finally(() => { signingIn = false })
     if (result.ok) {
+      confirmed = true
+      if (owner && owner !== result.user.id) clearing = owner
       owner = result.user.id
       await accept()
     } else {
@@ -237,20 +258,44 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
 
   return {
     storage,
-    bookOwner: () => owner,
+    owner: () => owner,
+    confirmed: () => confirmed && !clearing,
+    async pendingCleanup() {
+      // With a replacement login, a restart must resume the handover rather
+      // than reopen the outgoing account. Retry a failed keychain write first.
+      if (clearing && owner && unsaved) {
+        await save()
+        if (unsaved) throw new Error('Account switch not saved')
+      }
+      return clearing
+    },
+    async cleaned() {
+      clearing = undefined
+      if (signedOut === 'done') {
+        // A failed write here simply repeats the idempotent cleanup on the next launch.
+        await inTurn(() => inTime(native.write({ item: toItem({}) }))).catch(() => {})
+      } else {
+        unsaved = true
+        await save()
+      }
+    },
 
     /** Amplify's sign-in, which is asked nothing until the keychain has been read. */
-    withTokens: (auth: AuthService): AuthService => ({
+    withTokens: (auth: AuthService, stop: () => Promise<void>): AuthService => ({
       signIn: (email, password) => signIn(auth, email, password),
       // One at a time, as asking twice has nothing more to do.
-      signOut: () => (signingOut ??= signOut(auth).finally(() => (signingOut = null))),
+      signOut: (removed) => (signingOut ??= signOut(auth, stop, removed).finally(() => (signingOut = null))),
       async storedSession() {
-        if (!(await open())) return { status: 'unconfirmed' }
+        const checking = generation
+        confirmed = false
+        if (!(await open()) || checking !== generation) return { status: 'unconfirmed' }
         const session = await auth.storedSession()
-        // Stop outstanding book writes immediately. Journal entries still name
-        // their original owner and can be sent after that owner signs in again.
-        if (session.status === 'signedOut') owner = undefined
+        if (checking !== generation) return { status: 'unconfirmed' }
+        const renewed = owner && session.status === 'signedIn' && session.user.id === owner
+        confirmed = session.status === 'signedIn' && signedOut === 'no'
+        if (renewed && confirmed) waiting.forEach((tell) => queueMicrotask(tell))
         if (session.status === 'signedIn' && owner !== session.user.id && signedOut === 'no') {
+          if (owner) clearing = owner
           owner = session.user.id
           unsaved = true
           await save()
@@ -278,7 +323,8 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
   }
 }
 
-const toItem = (tokens: Tokens, owner?: string) => JSON.stringify({ version: 1, tokens, owner } satisfies Item)
+const toItem = (tokens: Tokens, owner?: string, clearing?: string) =>
+  JSON.stringify({ version: 1, tokens, owner, clearing } satisfies Item)
 
 const refreshTokens = (tokens: Tokens) =>
   Object.entries(tokens).flatMap(([key, token]) => (key.endsWith('.refreshToken') ? [token] : []))
@@ -314,10 +360,11 @@ function fromItem(text: string): Item {
 
 /** Whether this version of the app knows what it holds. A later one may have written it. */
 function isItem(item: unknown): item is Item {
-  const { version, tokens, owner } = (item ?? {}) as Partial<Item>
+  const { version, tokens, owner, clearing } = (item ?? {}) as Partial<Item>
   return (
     version === 1 &&
-    (owner === undefined || typeof owner === 'string') &&
+    (owner === undefined || (typeof owner === 'string' && !!owner)) &&
+    (clearing === undefined || (typeof clearing === 'string' && !!clearing)) &&
     typeof tokens === 'object' &&
     tokens !== null &&
     !Array.isArray(tokens) &&
