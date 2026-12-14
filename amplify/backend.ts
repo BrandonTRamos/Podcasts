@@ -2,6 +2,8 @@ import { defineBackend } from '@aws-amplify/backend'
 import { Stack } from 'aws-cdk-lib'
 import { Policy, PolicyStatement } from 'aws-cdk-lib/aws-iam'
 import { EventSourceMapping, FilterCriteria, FilterRule, StartingPosition } from 'aws-cdk-lib/aws-lambda'
+import { Schedule, ScheduleExpression, ScheduleTargetInput } from 'aws-cdk-lib/aws-scheduler'
+import { LambdaInvoke } from 'aws-cdk-lib/aws-scheduler-targets'
 import { backendFunctions, defineAlerts, deploymentType, readAlertsConfig } from './alerts/alerts'
 import { auth } from './auth/resource'
 import { data } from './data/resource'
@@ -11,6 +13,7 @@ import { organizeLibraryFunction } from './functions/organize-library/resource'
 import { previewPodcastFunction } from './functions/preview-podcast/resource'
 import { publishedChaptersFunction } from './functions/published-chapters/resource'
 import { refreshFeedsFunction } from './functions/refresh-feeds/resource'
+import { saveBookStateFunction } from './functions/save-book-state/resource'
 import { saveEpisodeStateFunction } from './functions/save-episode-state/resource'
 import { searchEpisodesFunction } from './functions/search-episodes/resource'
 import { searchPodcastsFunction } from './functions/search-podcasts/resource'
@@ -29,6 +32,7 @@ const backend = defineBackend({
   organizeLibraryFunction,
   refreshFeedsFunction,
   searchPodcastsFunction,
+  saveBookStateFunction,
   saveEpisodeStateFunction,
   searchEpisodesFunction,
   keepEpisodeFunction,
@@ -78,9 +82,17 @@ const streamMapping = new EventSourceMapping(Stack.of(requestTable), 'IngestFeed
 })
 streamMapping.node.addDependency(streamPolicy)
 
+// Keep Amplify's hourly schedule path and timing. Only the scheduler sends this
+// payload. AppSync places a listener's input under arguments, never at the root.
+const refreshLambda = backend.refreshFeedsFunction.resources.lambda
+new Schedule(refreshLambda, 'schedule-0', {
+  schedule: ScheduleExpression.cron({ minute: '0', hour: '*/1' }),
+  target: new LambdaInvoke(refreshLambda, { input: ScheduleTargetInput.fromObject({ source: 'tincan.hourly' }) }),
+})
+
 // A failed run is not retried: the next hourly run is the retry. Lambda's
 // default of two retries would fetch every feed again for one failing podcast.
-backend.refreshFeedsFunction.resources.lambda.configureAsyncInvoke({ retryAttempts: 0 })
+refreshLambda.configureAsyncInvoke({ retryAttempts: 0 })
 
 // Cost and failure alerts, emailed to the owner (amplify/alerts/alerts.ts).
 // Every backend function is covered, including ones added later.

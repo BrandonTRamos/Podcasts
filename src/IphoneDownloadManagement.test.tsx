@@ -467,26 +467,27 @@ describe('opening TinCan after it was closed with a download under way', () => {
     expect(app.downloads.started).toHaveLength(1)
   })
 
-  it('resumes it only once the listener is signed in', async () => {
+  it('blocks access across relaunch until sign-out can finish removing a partial download', async () => {
     const app = await setUp()
     await startDownload(app, first.title)
     const sections = within(screen.getByRole('navigation', { name: 'Sections' }))
     await app.user.click(sections.getByRole('button', { name: 'Library' }))
+    act(() => app.downloads.arrive(first.title, 350, 1000))
+    app.downloads.refuseClear = true
     await chooseLibraryAction(app.user, 'Sign out')
-    await screen.findByLabelText('Password')
+    await screen.findByRole('alert')
     const { native, data, device } = app
     const phone = native.endApp()
     app.unmount()
-    phone.downloads.interrupt(first.title, 350)
     render(<App services={fakeIphoneServices({ auth: fakeAuth(owner, { device }), data, native: phone, device })} />)
+    await screen.findByRole('alert')
+    expect(screen.queryByLabelText('Password')).toBeNull()
+    expect(screen.queryByRole('navigation')).toBeNull()
+    phone.downloads.refuseClear = false
+    await app.user.click(screen.getByRole('button', { name: 'Retry' }))
     await screen.findByLabelText('Password')
+    expect(phone.downloads.of(first.title)).toBeUndefined()
     expect(phone.downloads.started).toHaveLength(1)
-
-    await app.user.type(screen.getByLabelText('Email'), owner.email)
-    await app.user.type(screen.getByLabelText('Password'), owner.password)
-    await app.user.click(screen.getByRole('button', { name: 'Sign in' }))
-
-    await waitFor(() => expect(phone.downloads.started).toHaveLength(2))
   })
 })
 

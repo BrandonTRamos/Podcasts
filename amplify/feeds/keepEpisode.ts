@@ -1,9 +1,10 @@
+import { listenerIdOf, type ListenerEvent } from '../data/listener'
 import type { FeedStore } from './feedStore'
 import { withUrlsRedactedFromErrors } from './feedUrl'
 import { fetchFeed } from './fetchFeed'
 import { episodeId, storeEpisode } from './storeEpisodes'
 
-export interface KeepEpisodeEvent {
+export interface KeepEpisodeEvent extends ListenerEvent {
   arguments: { podcastId: string; episodeId: string }
 }
 
@@ -28,9 +29,11 @@ export interface KeepEpisodeResult {
 export function createKeepEpisodeHandler({ store }: { store: FeedStore }) {
   return withUrlsRedactedFromErrors(
     'keepEpisode',
-    async ({ arguments: { podcastId, episodeId: wanted } }: KeepEpisodeEvent): Promise<KeepEpisodeResult> => {
+    async (event: KeepEpisodeEvent): Promise<KeepEpisodeResult> => {
+      const listenerId = listenerIdOf(event)
+      const { podcastId, episodeId: wanted } = event.arguments
       const podcast = await store.getPodcast(podcastId)
-      if (!podcast) return { outcome: 'notFound' }
+      if (podcast?.listenerId !== listenerId || !wanted.startsWith(`${podcastId}:`)) return { outcome: 'notFound' }
 
       const fetched = await fetchFeed(podcast.feedUrl)
       if (!fetched.ok) return { outcome: 'feedUnavailable' }

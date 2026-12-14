@@ -98,6 +98,7 @@ export class FakeNativeAudio {
         }),
       loadBook: ({ command: id, book, owner, speed }) =>
         command('loadBook', id, () => {
+          if (owner !== this.#changes.episodeOwner) return
           this.#storePlace()
           this.localCopy = null
           this.speed = speed

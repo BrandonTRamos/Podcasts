@@ -23,7 +23,7 @@ final class RecordingServer {
 
     func connect(interruptAfterPrefix: Bool = false) async throws -> (Audiobookshelf, String) {
         RecordingProtocol.install(host) { [weak self] in self?.respond($0) }
-        let app = Audiobookshelf(folder: folder, read: { nil }, write: { _ in }, transport: {
+        let app = Audiobookshelf(owner: "first", folder: { _ in self.folder }, read: { _ in nil }, write: { _, _ in }, transport: {
             BookTransport(send: { request in
                 let body: String
                 switch request.url?.path {
@@ -58,7 +58,7 @@ final class BookStreamTests: XCTestCase {
     func testOnlySelectedUnprotectedSingleFileResolvesToADirectTrack() async throws {
         let server = RecordingServer()
         let (app, id) = try await server.connect()
-        let track = try await app.stream(id: id)
+        let track = try await app.stream(id: id, owner: "first")
         XCTAssertEqual(track.length, 1_000_000)
         XCTAssertEqual(track.format, "M4B")
 
@@ -72,7 +72,7 @@ final class BookStreamTests: XCTestCase {
             }
             let (books, key) = try await invalid.connect()
             do {
-                _ = try await books.stream(id: key)
+                _ = try await books.stream(id: key, owner: "first")
                 XCTFail("Opened \(problem)")
             } catch { XCTAssertEqual(error as? BookStreamError, .unsupported) }
         }
@@ -131,7 +131,7 @@ extension BookStreamTests {
             call.reply(206, ["Content-Range": "bytes 999997-999999/1000000", "Content-Length": "3"], Data([1, 2, 3]))
         }
         let (app, id) = try await server.connect()
-        let stream = try await app.stream(id: id)
+        let stream = try await app.stream(id: id, owner: "first")
         let bytes = try await stream.read(999997..<1000000)
         XCTAssertEqual(bytes, Data([1, 2, 3]))
     }
@@ -153,7 +153,7 @@ extension BookStreamTests {
                            Data(repeating: 9, count: count))
             }
             let (app, id) = try await server.connect()
-            let stream = try await app.stream(id: id)
+            let stream = try await app.stream(id: id, owner: "first")
             do {
                 _ = try await stream.read(5..<8)
                 XCTFail("Accepted inconsistent response")
@@ -188,7 +188,7 @@ extension BookStreamTests {
                              "Content-Length": "3"], Data(repeating: first ? 5 : 90, count: 3))
         }
         let (app, id) = try await server.connect()
-        let stream = try await app.stream(id: id)
+        let stream = try await app.stream(id: id, owner: "first")
         async let first = stream.read(5..<8)
         async let second = stream.read(90..<93)
         await fulfillment(of: [renewal, rejected], timeout: 2)
@@ -216,7 +216,7 @@ extension BookStreamTests {
                 call.reply(401, [:], Data("PRIVATE".utf8))
             }
             let (app, id) = try await server.connect()
-            let stream = try await app.stream(id: id)
+            let stream = try await app.stream(id: id, owner: "first")
             do {
                 _ = try await stream.read(5..<8)
                 XCTFail("Delivered unauthorized audio")
@@ -263,7 +263,7 @@ extension BookStreamTests {
             }
         }
         let (app, id) = try await server.connect()
-        let stream = try await app.stream(id: id)
+        let stream = try await app.stream(id: id, owner: "first")
         let bytes = try await stream.read(5..<8)
         XCTAssertEqual(bytes, Data([5, 6, 7]))
     }
@@ -289,7 +289,7 @@ extension BookStreamTests {
                 }
             }
             let (app, id) = try await server.connect(interruptAfterPrefix: true)
-            let stream = try await app.stream(id: id)
+            let stream = try await app.stream(id: id, owner: "first")
             do {
                 let bytes = try await stream.read(5..<8)
                 XCTAssertFalse(interruptedAgain)
@@ -314,7 +314,7 @@ extension BookStreamTests {
                 started.fulfill()
             }
             let (app, id) = try await server.connect()
-            let stream = try await app.stream(id: id)
+            let stream = try await app.stream(id: id, owner: "first")
             let pending = Task { try await stream.read(100..<200) }
             await fulfillment(of: [started], timeout: 2)
             if disconnect { try await app.disconnect() } else { pending.cancel() }
@@ -332,7 +332,7 @@ extension BookStreamTests {
     func testNativeBookSourceKeepsServerPrivateAndAlwaysUsesStandardPlayer() async throws {
         let server = RecordingServer()
         let (app, id) = try await server.connect()
-        let source = PlaybackEngineSource(book: try await app.stream(id: id))
+        let source = PlaybackEngineSource(book: try await app.stream(id: id, owner: "first"))
         XCTAssertFalse(source.url.absoluteString.contains(server.host))
         XCTAssertFalse(source.url.absoluteString.contains("PRIVATE"))
         XCTAssertNil(source.url.query)
@@ -363,7 +363,7 @@ extension BookStreamTests {
             }
         }
         let (app, id) = try await server.connect()
-        let stream = try await app.stream(id: id)
+        let stream = try await app.stream(id: id, owner: "first")
         let second = Task { try await stream.read(10..<20) }
         await fulfillment(of: [pending], timeout: 2)
         do {
@@ -377,5 +377,22 @@ extension BookStreamTests {
             XCTFail("Late read succeeded")
         } catch { XCTAssertEqual(error as? BookStreamError, .reconnect) }
         await fulfillment(of: [renewal], timeout: 2)
+    }
+}
+
+extension BookStreamTests {
+    func testSwitchInvalidatesTheOpenStreamAndRefusesAnotherListenersRecording() async throws {
+        let server = RecordingServer()
+        let (app, id) = try await server.connect()
+        let old = try await app.stream(id: id, owner: "first")
+        do {
+            _ = try await app.stream(id: id, owner: "second")
+            XCTFail("Opened another listener's stream")
+        } catch { XCTAssertEqual(error as? BookStreamError, .reconnect) }
+        await app.bindAccount("second")
+        do {
+            _ = try await old.read(0..<10)
+            XCTFail("The old stream survived handover")
+        } catch { XCTAssertTrue(error is CancellationError) }
     }
 }

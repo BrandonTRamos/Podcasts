@@ -2,7 +2,6 @@ import { getAmplifyDataClientConfig } from '@aws-amplify/backend/function/runtim
 import { Amplify } from 'aws-amplify'
 import { generateClient } from 'aws-amplify/data'
 import { hasListener } from '../data/listener'
-import { LATEST_LISTING } from '../data/latestEpisodes'
 import { type GraphQLErrors, listAll } from '../data/pages'
 import type { Schema } from '../data/resource'
 import type { EpisodeRecord, EpisodeStateRecord, FeedStore, PodcastRecord, SubscribeRequestRecord } from './feedStore'
@@ -111,13 +110,7 @@ export async function amplifyFeedStore(): Promise<FeedStore> {
 
     async getEpisode(id) {
       const data = checked(await Episode.get({ id }))
-      if (!hasListener(data)) return null
-      if (data.listing !== LATEST_LISTING) {
-        // Stored before the latest-episodes index existed: put it in the index.
-        // A one-off for each such episode, the first time a refresh looks at it.
-        checked(await Episode.update({ id, listing: LATEST_LISTING, publishedAt: data.publishedAt ?? null }))
-      }
-      return toEpisode(data)
+      return hasListener(data) ? toEpisode(data) : null
     },
 
     async createEpisode({ publishedAt, ...episode }) {
@@ -125,14 +118,14 @@ export async function amplifyFeedStore(): Promise<FeedStore> {
       const { errors } = await Episode.create({
         ...episode,
         ...(publishedAt !== null && { publishedAt }),
-        listing: LATEST_LISTING,
+        listing: episode.listenerId,
       })
       throwIfErrors(errors)
     },
 
     async updateEpisode(episode) {
       // An update removes a field set to null, so an episode that loses its date leaves the index.
-      checked(await Episode.update({ ...episode, listing: LATEST_LISTING }))
+      checked(await Episode.update({ ...episode, listing: episode.listenerId }))
     },
 
     async createSubscribeRequest(feedUrl, listenerId) {

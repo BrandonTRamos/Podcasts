@@ -7,8 +7,7 @@ import { download, startDownload } from './test/nativePlayback'
 import { chooseLibraryAction, openLibrary } from './test/ui'
 import { owner, first, second } from './test/shows'
 
-// Signing out and back in, with the app open throughout: the downloads and the
-// player start again from what this device keeps, as they do at launch.
+// Signing out clears downloads and playback even when the page stays open.
 
 const show = { title: 'The Example Show' }
 type User = ReturnType<typeof userEvent.setup>
@@ -99,7 +98,7 @@ describe('a download, after signing out and back in', () => {
     await expectNotDownloaded(user)
   })
 
-  it('has its files deleted if unsubscribing from its podcast only finishes once signed out', async () => {
+  it('clears immediately and a late unsubscribe cannot delete a fresh download', async () => {
     let finish!: () => void
     const finished = new Promise<void>((resolve) => (finish = resolve))
     const { native, user } = await setUpIphone({ beforeUnsubscribing: () => finished })
@@ -110,10 +109,11 @@ describe('a download, after signing out and back in', () => {
     await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Unsubscribe' }))
 
     await signOut(user)
-    expect(native.downloads.of(first.title)).toBeDefined()
-    finish()
-
-    await waitFor(() => expect(native.downloads.of(first.title)).toBeUndefined())
+    expect(native.downloads.of(first.title)).toBeUndefined()
+    await signInToShow(user)
+    await download({ native, user }, first.title, row(), 2000)
+    await act(async () => finish())
+    expect(native.downloads.of(first.title)).toMatchObject({ status: 'downloaded', bytes: 2000 })
   })
 })
 

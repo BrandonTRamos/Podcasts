@@ -1,3 +1,4 @@
+import { listenerIdOf, type ListenerEvent } from '../data/listener'
 import type { FeedHandlerOptions, PodcastRecord } from './feedStore'
 import { redactUrls, withUrlsRedactedFromErrors } from './feedUrl'
 import { fetchFeed } from './fetchFeed'
@@ -7,9 +8,11 @@ import { storeEpisodes } from './storeEpisodes'
 /**
  * What the refresher is invoked with: the `refreshPodcast` mutation's event,
  * with its arguments (AppSync invokes it asynchronously), to refresh one
- * podcast; or the hourly schedule's event, with none, to refresh every podcast.
+ * podcast; or the hourly schedule's event, with a fixed top-level marker
+ * outside the arguments a listener can supply, to refresh every podcast.
  */
-export interface RefreshFeedsEvent {
+export interface RefreshFeedsEvent extends ListenerEvent {
+  source?: string
   arguments?: { podcastId?: string | null }
 }
 
@@ -88,11 +91,15 @@ export function createRefreshFeedsHandler({
 
   return withUrlsRedactedFromErrors('refreshFeeds', async (event: RefreshFeedsEvent | null): Promise<void> => {
     const podcastId = event?.arguments?.podcastId
-    if (podcastId) {
+    if (event?.arguments) {
+      const listenerId = listenerIdOf(event)
+      if (!podcastId) return
       const podcast = await store.getPodcast(podcastId)
-      if (podcast) await refreshEach([podcast])
+      if (podcast?.listenerId === listenerId) await refreshEach([podcast])
       return
     }
-    await refreshEach(await store.listPodcasts())
+    if (event?.source === 'tincan.hourly' && !('identity' in event) && !('arguments' in event)) {
+      await refreshEach(await store.listPodcasts())
+    }
   })
 }

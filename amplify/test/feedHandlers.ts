@@ -67,20 +67,23 @@ export function feedHandlers({ episodeLimit = 100 } = {}) {
       await ingest(data.takeStreamEvent())
       return data.request(requestId!)!
     },
-    /** The hourly run, as EventBridge Scheduler invokes it (with an empty event). */
-    refreshAll: () => refresh({}),
+    /** The hourly run, as EventBridge Scheduler invokes it. */
+    refreshAll: () => refresh({ source: 'tincan.hourly' }),
     /** The `refreshPodcast` mutation, as AppSync invokes its handler asynchronously. */
-    refreshPodcast: (podcastId: string) => refresh({ arguments: { podcastId } }),
+    refreshPodcast: (podcastId: string, sub = firstListener) => refresh({ identity: identityOf(sub), arguments: { podcastId } }),
     /** The `unsubscribe` mutation. */
     unsubscribe: (podcastId: string, sub = firstListener) => unsubscribeHandler({ identity: identityOf(sub), arguments: { podcastId } }),
     /** The `searchEpisodes` query: one podcast's whole feed, searched. */
-    searchEpisodes: (podcastId: string, term: string) => searchEpisodesHandler({ arguments: { podcastId, term } }),
+    searchEpisodes: (podcastId: string, term: string, sub = firstListener) =>
+      searchEpisodesHandler({ identity: identityOf(sub), arguments: { podcastId, term } }),
     /** The `keepEpisode` mutation. */
-    keepEpisode: (podcastId: string, episodeId: string) => keepEpisodeHandler({ arguments: { podcastId, episodeId } }),
+    keepEpisode: (podcastId: string, episodeId: string, sub = firstListener) =>
+      keepEpisodeHandler({ identity: identityOf(sub), arguments: { podcastId, episodeId } }),
     /** The `publishedChapters` query: the chapters in the file an episode's feed points to. */
-    publishedChapters: (episodeId: string) => publishedChaptersHandler({ arguments: { episodeId } }),
+    publishedChapters: (episodeId: string, sub = firstListener) =>
+      publishedChaptersHandler({ identity: identityOf(sub), arguments: { episodeId } }),
     /** The `transcript` query: the cues in the transcript an episode's feed points to. */
-    transcript: (episodeId: string) => transcriptHandler({ arguments: { episodeId } }),
+    transcript: (episodeId: string, sub = firstListener) => transcriptHandler({ identity: identityOf(sub), arguments: { episodeId } }),
     /** The `searchPodcasts` query. */
     search: (term: string, sub = firstListener) => searchHandler({ identity: identityOf(sub), arguments: { term } }),
     /** The `topPodcasts` query: one genre's chart, or with none the chart of all podcasts. */

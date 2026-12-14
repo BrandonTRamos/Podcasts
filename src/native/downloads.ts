@@ -10,17 +10,21 @@ import type { DownloadFailure, Episode } from '../services'
  * that is why. What is kept is then as it was.
  */
 export interface NativeDownloads {
+  /** Each page or account change invalidates earlier commands and reports. */
+  bindAccount(options: { owner?: string }): Promise<{ binding: string }>
+  /** Cancel transfers and erase the outgoing listener’s files, including partial copies. */
+  clear(options: { owner: string }): Promise<void>
   /** The downloads as they are now, asking iOS how far each has got. */
-  read(): Promise<NativeDownloadsState>
+  read(options: { binding: string }): Promise<NativeDownloadsState>
   /**
    * Downloads the episode from this address, on from what iOS kept of an
    * earlier try if it can. Does nothing if it is downloading or downloaded.
    * Call it only while the app is open: iOS puts off what is started in the
    * background. The artwork, if there is any, is kept too, for the lock screen.
    */
-  start(options: { episode: Episode; address: string; artworkUrl: string | null }): Promise<NativeDownloadsState>
+  start(options: { binding: string; episode: Episode; address: string; artworkUrl: string | null }): Promise<NativeDownloadsState>
   /** Cancels the download if it is running, deletes what is stored of it, and forgets it. */
-  remove(options: { episodeId: string }): Promise<NativeDownloadsState>
+  remove(options: { binding: string; episodeId: string }): Promise<NativeDownloadsState>
   /**
    * Calls the listener when a download changes, and a few times a second as
    * one arrives, but never while the app is in the background: JavaScript is
@@ -31,6 +35,7 @@ export interface NativeDownloads {
 }
 
 export interface NativeDownloadsState {
+  binding: string
   /** Never lower than in an earlier state, so one that arrives late is known to be out of date. */
   version: number
   /**
