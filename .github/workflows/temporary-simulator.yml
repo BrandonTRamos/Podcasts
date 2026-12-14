@@ -1,0 +1,62 @@
+# Throwaway ticket 09 draft only. No secrets, environments or release workflows.
+name: Temporary handover
+on:
+  pull_request:
+    branches: [ticket/01-09-tincan-private-libraries]
+permissions:
+  contents: read
+concurrency:
+  group: handover-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  web:
+    if: github.head_ref == 'ticket/09-handover-simulator-9f5d6b72' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - name: Verify integration tree and temporary-only changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          test "$BASE" = 1d0ca2f7994d995a5e5e6d49c2d0a3d6e9ae1056
+          git merge-base --is-ancestor "$BASE" HEAD
+          git diff --exit-code "$BASE" HEAD -- . ':!.github/temporary-simulator/' ':!.github/workflows/temporary-simulator.yml'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+      - run: npm ci
+      - run: bash .github/temporary-simulator/web.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: handover-web
+          path: |
+            ios/App/App/public
+            ios/App/App/capacitor.config.json
+            ios/App/App/config.xml
+          if-no-files-found: error
+          retention-days: 1
+
+  simulator:
+    name: iOS 27 handover
+    needs: web
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: handover-web
+          path: ios/App/App
+      - name: Run on one booted iPhone
+        env:
+          REVISION: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: bash .github/temporary-simulator/run.sh
