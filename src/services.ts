@@ -42,7 +42,8 @@ export interface AuthService {
   /** The session stored on this device. Needs no network unless it has expired. */
   storedSession(): Promise<StoredSession>
   signIn(email: string, password: string): Promise<SignInResult>
-  signOut(): Promise<SignOutResult>
+  /** Called on local removal, before waiting for network revocation. */
+  signOut(removed?: () => void): Promise<SignOutResult>
 }
 
 export interface Podcast {
@@ -387,6 +388,7 @@ export interface DataApi {
     podcastId: string,
     change: EpisodeStateChange,
     changedAt: string,
+    stillSignedIn?: () => boolean,
   ): Promise<SavedEpisodeState>
   /**
    * Every queued episode, whatever its podcast, with its details and listening
@@ -599,11 +601,6 @@ export interface Player {
    * it has one of them loaded, or it can make more.
    */
   forgetPodcast(podcastId: string): void
-  /**
-   * Forgets every listening change that the player still holds, as the
-   * listener signs out. It first stops, so as to make no more.
-   */
-  forgetAll(): void
 }
 
 /**
@@ -729,6 +726,11 @@ export interface Device {
 }
 
 export interface Services {
+  /** Whether the current library can use the authenticated API. */
+  canSync(): boolean
+  accountOwner(): string | undefined
+  /** Finish any interrupted handover, then attach native playback. Whether a listener is known. */
+  prepareAccount(): Promise<boolean>
   books: BookService
   auth: AuthService
   data: DataApi

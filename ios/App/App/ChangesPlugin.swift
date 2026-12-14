@@ -15,7 +15,9 @@ public class ChangesPlugin: CAPPlugin, CAPBridgedPlugin {
     ]
 
     @objc func read(_ call: CAPPluginCall) {
-        let owner = call.getString("owner")
+        guard let owner = call.getString("owner"), !owner.isEmpty else {
+            return call.resolve(["changes": []])
+        }
         perform(call) { ["changes": try $0.read(owner: owner)] }
     }
 
@@ -46,9 +48,13 @@ public class ChangesPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func forget(_ call: CAPPluginCall) {
+        guard let owner = call.getString("owner"), !owner.isEmpty else {
+            return call.reject("Missing owner", "INVALID")
+        }
         let podcastId = call.getString("podcastId")
+        let includeBooks = call.getBool("includeBooks") ?? false
         perform(call) { changes in
-            try changes.forget(podcastId: podcastId)
+            try changes.forget(podcastId: podcastId, owner: owner, includeBooks: includeBooks)
             return [:]
         }
     }

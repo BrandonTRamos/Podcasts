@@ -225,7 +225,7 @@ describe('episodes that finished while the phone was locked', () => {
 describe('an episode that finished', () => {
   /** Native code stores a change to the first episode, made at this time. */
   function store({ native, podcastId, idOf }: Awaited<ReturnType<typeof setUp>>, time: string, kind: 'position' | 'finished', position: number) {
-    native.changes.store({ kind, at: at(time), episodeId: idOf('One'), podcastId, position })
+    native.changes.store({ owner: 'fake-' + owner.email, kind, at: at(time), episodeId: idOf('One'), podcastId, position })
   }
 
   it.each([
@@ -242,7 +242,7 @@ describe('an episode that finished', () => {
     for (const change of order) {
       changes[change as keyof typeof changes]()
       // Or it would replace the place before it.
-      phone.native.changes.store({ kind: 'position', at: at('10:00'), episodeId: phone.idOf('Two'), podcastId: phone.podcastId, position: 1 })
+      phone.native.changes.store({ owner: 'fake-' + owner.email, kind: 'position', at: at('10:00'), episodeId: phone.idOf('Two'), podcastId: phone.podcastId, position: 1 })
     }
     setTime('11:00')
 
@@ -362,10 +362,13 @@ describe('an episode that finished', () => {
     const next = await launch(phone)
     expect(phone.native.changes.stored.map(({ kind }) => kind)).toEqual(kinds)
 
-    // The backend gets them, but the app ends before it hears so.
-    const last = endApp(phone, next)
+    // Let all serial saves reach the backend, then end the app before the
+    // acknowledgements are durable. An ended page cannot send another save.
+    phone.native.changes.refuseRemoving = true
     await act(async () => phone.data.releaseSaves())
     await waitFor(() => expect(phone.saved('One')).toMatchObject({ played: true }))
+    const last = endApp(phone, next)
+    last.native.changes.refuseRemoving = false
     expect(last.native.changes.stored.map(({ kind }) => kind)).toEqual(kinds)
     await phone.saveElsewhere('10:30', 'One', { played: false })
     await phone.saveElsewhere('10:30', 'Two', { queueOrder: 1 })
@@ -440,7 +443,7 @@ describe('what finished or was taken from the queue', () => {
     const phone = endApp(before, await finishTwoLocked(before))
     const other = phone.data.seedPodcast('https://feeds.example.com/other.xml', { title: 'Another Show' })
     const [otherId] = phone.data.ingest(other, [episode('Elsewhere', 1)])
-    phone.native.changes.store({ kind: 'finished', at: at('11:30'), episodeId: otherId, podcastId: other, position: 3600 })
+    phone.native.changes.store({ owner: 'fake-' + owner.email, kind: 'finished', at: at('11:30'), episodeId: otherId, podcastId: other, position: 3600 })
     phone.data.holdSaves()
     const app = await launch(phone)
 

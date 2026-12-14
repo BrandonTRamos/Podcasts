@@ -29,9 +29,10 @@ interface Kept {
  * Every line is stored as it is recorded, as JavaScript can be stopped at any
  * moment.
  */
-export function createIphoneLog(native: NativeLog, store: TextStore): PlaybackLog {
+export function createIphoneLog(native: NativeLog, store: TextStore): PlaybackLog & { clear(): Promise<void> } {
   let episodeId: string | null = null
   const kept = read(store)
+  let generation = 0
 
   function add(more: Line[]) {
     kept.lines = inOrder([...kept.lines, ...more]).slice(-LOG_LINES)
@@ -56,7 +57,11 @@ export function createIphoneLog(native: NativeLog, store: TextStore): PlaybackLo
     if (save()) await native.stored({ log, through: last.number })
   }
 
-  const takeNative = onceMoreIfAsked(async () => take(await native.read()))
+  const takeNative = onceMoreIfAsked(async () => {
+    const before = generation
+    const pending = await native.read()
+    if (generation === before) await take(pending)
+  })
   native.onLines(takeNative)
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') takeNative()
@@ -64,6 +69,17 @@ export function createIphoneLog(native: NativeLog, store: TextStore): PlaybackLo
   takeNative()
 
   return {
+    async clear() {
+      // Consume the native backlog as well, including lines from stopping the player.
+      const { log, lines } = await native.read()
+      generation++
+      const last = lines.at(-1)
+      if (last) kept.taken = { log, number: last.number }
+      episodeId = null
+      kept.lines = []
+      if (!save() && store.read()) throw new Error('Playback log not cleared')
+      if (last) await native.stored({ log, through: last.number })
+    },
     record(line) {
       add([{ at: Date.now(), text: `${line} ${about(episodeId)}` }])
       save()

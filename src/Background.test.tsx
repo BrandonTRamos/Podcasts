@@ -137,7 +137,7 @@ describe('an app iOS closed while it was in the background', () => {
 
   it('opens on Latest if what was kept of the screen makes no sense', async () => {
     const { data, device } = await setUp()
-    device.storage.set('view', JSON.stringify({ screen: { name: 'podcast' }, nowPlayingOpen: true }))
+    device.library(owner).set('view', JSON.stringify({ screen: { name: 'podcast' }, nowPlayingOpen: true }))
 
     const app = await launchOnIphone(data, device)
 

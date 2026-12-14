@@ -92,3 +92,28 @@ describe('access', () => {
     expect(await screen.findByRole('heading', { name: 'Sign in to TinCan' })).toBeInTheDocument()
   })
 })
+
+it('keeps the previous unassigned screen, theme and pending changes private for a verified upgrade', async () => {
+  const device = new FakeDevice()
+  const data = fakeDataApi()
+  const auth = fakeAuth(owner)
+  device.storage.set('theme', 'dark')
+  device.storage.set('view', JSON.stringify({ screen: { name: 'search' }, nowPlayingOpen: false }))
+  device.storage.set('unsynced', JSON.stringify({
+    episodes: [],
+    changes: [{ podcastId: 'show', episodeId: 'one', changedAt: new Date().toISOString(), change: { played: true } }],
+  }))
+  await auth.signIn(owner.email, owner.password)
+  render(<App services={fakeIphoneServices({ auth, data, device })} />)
+
+  await screen.findByRole('navigation')
+  expect(screen.getByRole('button', { name: 'Latest' })).toHaveAttribute('aria-current', 'page')
+  expect(document.documentElement.dataset.theme).toBeUndefined()
+  expect(data.stateWrites()).toEqual([])
+  await openLibrary(userEvent.setup())
+  await chooseLibraryAction(userEvent.setup(), 'Sign out')
+  await screen.findByLabelText('Password')
+  expect(device.storage.get('theme')).toBe('dark')
+  expect(device.storage.get('unsynced')).toContain('one')
+  expect(device.storage.get('view')).toContain('search')
+})

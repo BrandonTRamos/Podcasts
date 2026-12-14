@@ -10,7 +10,7 @@ import Foundation
 @MainActor
 final class StoredChanges {
     private enum Recording: Hashable {
-        case episode(String)
+        case episode(owner: String?, id: String)
         case book(owner: String, id: String)
     }
 
@@ -32,7 +32,7 @@ final class StoredChanges {
 
         var recording: Recording {
             if kind == Self.book, let owner, let bookId { return .book(owner: owner, id: bookId) }
-            return .episode(episodeId)
+            return .episode(owner: owner, id: episodeId)
         }
 
         static let book = "book"
@@ -42,7 +42,7 @@ final class StoredChanges {
 
         /// This is all that is left to know once it has followed the other directly.
         func replaces(_ other: Change) -> Bool {
-            kind == Self.position && other.kind == Self.position && episodeId == other.episodeId
+            kind == Self.position && other.kind == Self.position && recording == other.recording
         }
     }
 
@@ -56,6 +56,8 @@ final class StoredChanges {
     /// How long the file may get, in bytes, before it is written afresh without the places since replaced.
     static let longest = 64 * 1024
 
+    /// Set on the main queue only after stopping the previous listener’s player.
+    var episodeOwner: String?
     private let file: URL
     /// Every change, oldest first, once the file has been read. Until then, those made since, to go after them.
     private var entries: [Entry] = []
@@ -84,24 +86,24 @@ final class StoredChanges {
 
     /// The listener's place in the episode got here at this time.
     func addPosition(_ position: Double, episodeId: String, podcastId: String, at: Date) {
-        add(Change.position, position, episodeId: episodeId, podcastId: podcastId, at: at)
+        add(Change.position, position, episodeId: episodeId, podcastId: podcastId, at: at, owner: episodeOwner)
     }
 
     /// The episode played to its end, which was here, at this time.
     func addFinished(_ position: Double, episodeId: String, podcastId: String, at: Date) {
-        add(Change.finished, position, episodeId: episodeId, podcastId: podcastId, at: at)
+        add(Change.finished, position, episodeId: episodeId, podcastId: podcastId, at: at, owner: episodeOwner)
     }
 
     /// The episode was taken from the queue, to play it or to pass it over, at this time.
     func addTaken(episodeId: String, podcastId: String, at: Date) {
-        add(Change.taken, nil, episodeId: episodeId, podcastId: podcastId, at: at)
+        add(Change.taken, nil, episodeId: episodeId, podcastId: podcastId, at: at, owner: episodeOwner)
     }
 
     /// The episodes that were taken from the queue, by any change still stored but these, by their IDs. An earlier
     /// run of the app can have stored some. If they can't be read, only those taken in this run are known.
     func taken(except known: Set<String>) -> Set<String> {
         try? orReport("listening changes not read") { try readFile() }
-        return Set(entries.map(\.change).filter { $0.kind == Change.taken && !known.contains($0.id) }.map(\.episodeId))
+        return Set(entries.map(\.change).filter { $0.owner == episodeOwner && $0.kind == Change.taken && !known.contains($0.id) }.map(\.episodeId))
     }
 
     /// Read at load time, even if the page has not heard about the outgoing item's last save yet.
@@ -161,12 +163,12 @@ final class StoredChanges {
         return applied
     }
 
-    /// Episode changes and only this owner's book changes, oldest first.
+    /// Only this listener's changes. A nil owner reads legacy records for migration.
     func read(owner: String? = nil) throws -> [[String: Any]] {
         try orReport("listening changes not read") { try readFile() }
         write()
         return entries.compactMap { entry in
-            if entry.change.kind == Change.book, owner == nil || entry.change.owner != owner { return nil }
+            if entry.change.owner != owner { return nil }
             return (try? JSONSerialization.jsonObject(with: entry.line)) as? [String: Any]
         }
     }
@@ -179,19 +181,13 @@ final class StoredChanges {
         }
     }
 
-    /// Removes the changes to this podcast's episodes, or every change.
-    func forget(podcastId: String?) throws {
+    /// Never discard unreadable or unassigned changes while clearing one account.
+    func forget(podcastId: String?, owner: String? = nil, includeBooks: Bool = true) throws {
         try orReport("listening changes not forgotten") {
-            if let podcastId {
-                try readFile()
-                try keep { $0.podcastId != podcastId }
-            } else {
-                // Even if they can't be read.
-                isRead = true
-                entries = []
-                latest = [:]
-                hasRemoved = true
-                try writeAfresh()
+            try readFile()
+            try keep { change in
+                if change.owner != owner || (!includeBooks && change.kind == Change.book) { return true }
+                return podcastId != nil && change.podcastId != podcastId
             }
         }
     }
@@ -242,7 +238,7 @@ final class StoredChanges {
 
     private func keep(_ isKept: (Change) -> Bool) throws {
         let kept = entries.filter { isKept($0.change) }
-        guard kept.count < entries.count else { return }
+        guard kept.count < entries.count || hasRemoved else { return }
         entries = kept
         hasRemoved = true
         try writeAfresh()

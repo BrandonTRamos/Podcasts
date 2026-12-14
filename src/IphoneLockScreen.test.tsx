@@ -23,10 +23,11 @@ async function renderShow({ artworkUrl = show.artworkUrl }: { artworkUrl?: strin
 
 /** Launches the app, or loads its page again, and opens the show from the library. */
 async function launch(data: FakeDataApi, native = new FakeNativeBridge(), device = new FakeDevice()) {
-  const { unmount } = render(<App services={fakeIphoneServices({ auth: fakeAuth(owner), data, native, device })} />)
+  const services = fakeIphoneServices({ auth: fakeAuth(owner), data, native, device })
+  const { unmount } = render(<App services={services} />)
   const user = userEvent.setup()
   await openExampleShow(user)
-  return { data, native, audio: native.audio, device, user, unmount }
+  return { data, native, player: services.player, audio: native.audio, device, user, unmount }
 }
 
 /** Plays the episode from the show's list, on to this position, and opens now playing. */
@@ -49,13 +50,13 @@ describe('the skip intervals', () => {
   it('reach native code as the app starts, as they were last chosen', async () => {
     const app = await renderShow()
     await waitFor(() => expect(app.audio.skip).toEqual({ back: 15, forward: 30 }))
-    localStorage.setItem('tincan.skipSeconds', JSON.stringify({ back: 10, forward: 45 }))
+    await act(async () => app.player.setSkip('forward', 45))
     app.unmount()
 
     // The phone has been restarted, so native code starts again from nothing.
-    const next = await launch(app.data)
+    const next = await launch(app.data, app.native.endApp(), app.device)
 
-    await waitFor(() => expect(next.audio.skip).toEqual({ back: 10, forward: 45 }))
+    await waitFor(() => expect(next.audio.skip).toEqual({ back: 15, forward: 45 }))
   })
   it('reach native code at once when one is changed, without disturbing what plays', async () => {
     const app = await renderShow()

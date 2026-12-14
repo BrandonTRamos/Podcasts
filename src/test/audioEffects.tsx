@@ -116,16 +116,7 @@ export function audioEffectChecks(name: 'Voice Boost' | 'Smart Speed') {
     const device = new FakeDevice()
     await fakeAuth(owner, { device }).signIn(owner.email, owner.password)
 
-    const realGet = Storage.prototype.getItem
-    const realSet = Storage.prototype.setItem
-    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (this: Storage, key: string) {
-      if (key.startsWith('tincan.')) throw new DOMException('Blocked', 'SecurityError')
-      return realGet.call(this, key)
-    })
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
-      if (key.startsWith('tincan.')) throw new DOMException('Blocked', 'QuotaExceededError')
-      return realSet.call(this, key, value)
-    })
+    device.storage.full = true
 
     const native = new FakeNativeBridge()
     const services = fakeIphoneServices({ auth: fakeAuth(owner, { device }), data, native, device })

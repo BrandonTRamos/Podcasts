@@ -1,14 +1,15 @@
-import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
-import { forgetLibrary, withLocalCopy } from './localCopy'
+import { useEffect, useLayoutEffect, useState } from 'react'
+import { openLibrary } from './deviceAccount'
 import type { Services, StoredSession } from './services'
 import { SignedInApp } from './SignedInApp'
 import { SignInScreen } from './SignInScreen'
 import { dismissSplash } from './splash'
-import { THEME_KEY, useTheme } from './theme'
+import { useTheme } from './theme'
 
 type Session =
-  | { status: 'loading' }
-  | { status: 'clearingBooks'; keepPodcasts?: boolean }
+  | { status: 'loading'; result?: StoredSession }
+  | { status: 'ending' }
+  | { status: 'clearingBooks' }
   | { status: 'clearFailed' }
   | { status: 'signedOut' }
   | { status: 'signedIn' }
@@ -23,21 +24,25 @@ type Session =
 export function App({ services }: { services: Services }) {
   const { auth, device, player, books } = services
   const [session, setSession] = useState<Session>({ status: 'loading' })
-  const [theme, chooseTheme] = useTheme(device.storage)
-  const data = useMemo(() => withLocalCopy(services.data, device), [services.data, device])
-
   useEffect(() => {
+    if (session.status !== 'loading') return
     let cancelled = false
-    auth
+    const storedSession = session.result ? Promise.resolve(session.result) : auth
       .storedSession()
       .catch((): StoredSession => ({ status: 'unconfirmed' }))
-      .then((stored) => {
-        if (!cancelled) setSession({ status: stored.status === 'signedOut' ? 'clearingBooks' : stored.status })
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [auth])
+    void storedSession.then(async (stored) => {
+      if (cancelled) return
+      const known = await services.prepareAccount()
+      if (cancelled) return
+      if (stored.status === 'signedOut') {
+        await books.disconnect()
+        if (!cancelled) setSession({ status: known ? 'expired' : 'signedOut' })
+      } else setSession({ status: stored.status })
+    }).catch(() => {
+      if (!cancelled) setSession({ status: 'clearFailed' })
+    })
+    return () => { cancelled = true }
+  }, [auth, books, services, session])
 
   // The native player and shelf can survive this page. A new sign-in must
   // wait for both to be cleared, even after a restart halfway through logout.
@@ -46,7 +51,7 @@ export function App({ services }: { services: Services }) {
     let cancelled = false
     if (player.getState().book) player.stop()
     void books.disconnect().then(
-      () => { if (!cancelled) setSession({ status: session.keepPodcasts ? 'expired' : 'signedOut' }) },
+      () => { if (!cancelled) setSession({ status: 'expired' }) },
       () => { if (!cancelled) setSession({ status: 'clearFailed' }) },
     )
     return () => { cancelled = true }
@@ -55,8 +60,11 @@ export function App({ services }: { services: Services }) {
   // Once the network is back, renew the session, or find it can't be. Also
   // on returning to the foreground, as the browser can think it online when
   // nothing is reachable (a captive network), and so never say it came back.
-  useEffect(() => {
-    if (session.status !== 'unconfirmed') return
+  // Register before the library's connectivity listeners. They must wait for
+  // the same listener's renewal before starting any queued writes.
+  useLayoutEffect(() => {
+    if (session.status !== 'unconfirmed' && session.status !== 'signedIn') return
+    const owner = services.accountOwner()
     let cancelled = false
     let checking = false
     const check = () => {
@@ -68,10 +76,18 @@ export function App({ services }: { services: Services }) {
         .then((stored) => {
           checking = false
           if (cancelled) return
-          if (stored.status === 'signedIn') setSession({ status: 'signedIn' })
-          else if (stored.status === 'signedOut') {
+          if ((stored.status === 'signedIn' && owner && stored.user.id !== owner) || (!owner && stored.status === 'signedOut')) {
+            setSession({ status: 'loading', result: stored })
+          } else if (stored.status === 'signedIn' && session.status === 'unconfirmed') {
+            void services.prepareAccount().then(
+              () => { if (!cancelled) setSession({ status: 'signedIn' }) },
+              () => { if (!cancelled) setSession({ status: 'clearFailed' }) },
+            )
+          } else if (stored.status === 'unconfirmed' && session.status === 'signedIn') {
+            setSession({ status: 'unconfirmed' })
+          } else if (stored.status === 'signedOut') {
             cancelled = true
-            setSession({ status: 'clearingBooks', keepPodcasts: true })
+            setSession({ status: 'clearingBooks' })
           }
         })
     }
@@ -82,12 +98,12 @@ export function App({ services }: { services: Services }) {
       stop()
       document.removeEventListener('visibilitychange', check)
     }
-  }, [session.status, auth, device])
+  }, [session.status, auth, device, services])
 
   // The page's loading screen stays up until it is known which screen to open on.
   // A layout effect, so the loading screen starts to go in the same step that
   // draws the screen under it, not some time after.
-  const loading = session.status === 'loading' || (session.status === 'clearingBooks' && !session.keepPodcasts)
+  const loading = session.status === 'loading' || session.status === 'ending'
   useLayoutEffect(() => {
     if (!loading) dismissSplash()
   }, [loading])
@@ -97,15 +113,28 @@ export function App({ services }: { services: Services }) {
   if (session.status === 'clearFailed') {
     return (
       <main className="sign-in">
-        <p role="alert">Couldn’t clear book access. Try again before signing in.</p>
-        <button type="button" onClick={() => setSession({ status: 'clearingBooks' })}>Retry</button>
+        <p role="alert">Couldn’t prepare this device. Try again before signing in.</p>
+        <button type="button" onClick={() => setSession({ status: 'loading' })}>Retry</button>
       </main>
     )
   }
 
   if (session.status === 'signedOut') {
-    return <SignInScreen signIn={auth.signIn} onSignedIn={() => setSession({ status: 'signedIn' })} />
+    return <SignInScreen signIn={auth.signIn} onSignedIn={(user) => setSession({ status: 'loading', result: { status: 'signedIn', user } })} />
   }
+
+  return <Library services={services} session={session} setSession={setSession} />
+}
+
+function Library({ services, session, setSession }: {
+  services: Services
+  session: Session
+  setSession(session: Session): void
+}) {
+  const { auth, books, player } = services
+  const [{ device, data, connect }] = useState(() => openLibrary(services))
+  useLayoutEffect(connect, [connect])
+  const [theme, chooseTheme] = useTheme(device.storage)
 
   return (
     <SignedInApp
@@ -119,21 +148,9 @@ export function App({ services }: { services: Services }) {
       theme={theme}
       onChooseTheme={chooseTheme}
       onSignOut={async () => {
-        let signedOut = true
-        try {
-          signedOut = (await auth.signOut()).ok
-        } finally {
-          // Signing out removes access from this device: what it keeps of the
-          // library goes too, with changes not yet synced. Downloads stay, as
-          // native code keeps them, and so does the theme, which is the
-          // device's own.
-          if (signedOut) {
-            player.forgetAll()
-            forgetLibrary(device.storage, (key) => key === THEME_KEY)
-            setSession({ status: 'signedOut' })
-          }
-        }
-        return signedOut
+        if (!(await auth.signOut(() => setSession({ status: 'ending' }))).ok) return false
+        setSession({ status: 'loading', result: { status: 'signedOut' } })
+        return true
       }}
     />
   )

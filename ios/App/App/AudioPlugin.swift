@@ -15,6 +15,7 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "AudioPlugin"
     public let jsName = "Audio"
     public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "bindAccount", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "loadBook", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "load", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "play", returnType: CAPPluginReturnPromise),
@@ -65,6 +66,20 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @MainActor static func adoptBook(_ state: StoredChanges.BookState, owner: String) {
         player.adoptBook(state, owner: owner)
+    }
+
+    /// Stop and checkpoint under the outgoing identity before accepting any other queue.
+    @objc func bindAccount(_ call: CAPPluginCall) {
+        let owner = call.getString("owner")
+        perform("bindAccount", call) { player in
+            let changes = StoredChanges.shared
+            if owner == nil || changes.episodeOwner != owner {
+                player.stop()
+                player.setQueue([], known: [])
+                player.lockScreen.resetControls()
+                changes.episodeOwner = owner
+            }
+        }
     }
 
     @objc func loadBook(_ call: CAPPluginCall) {
