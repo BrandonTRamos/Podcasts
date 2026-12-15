@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { App } from './App'
 import { fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { download, startDownload } from './test/nativePlayback'
-import { chooseLibraryAction, openLibrary } from './test/ui'
+import { openLibrary, signOutFromSettings } from './test/ui'
 import { owner, first, second } from './test/shows'
 
 // Signing out clears downloads and playback even when the page stays open.
@@ -40,8 +40,7 @@ async function openShow(user: User) {
 }
 
 async function signOut(user: User) {
-  await openLibrary(user)
-  await chooseLibraryAction(user, 'Sign out')
+  await signOutFromSettings(user)
   await screen.findByRole('heading', { name: 'Sign in to TinCan' })
 }
 

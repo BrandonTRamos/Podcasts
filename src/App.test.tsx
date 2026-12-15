@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from './App'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
-import { chooseLibraryAction, openLibrary } from './test/ui'
+import { openLibrary, signOutFromSettings } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 
@@ -86,8 +86,7 @@ describe('access', () => {
     const { user } = renderApp()
     await signIn(user, owner.email, owner.password)
 
-    await openLibrary(user)
-    await chooseLibraryAction(user, 'Sign out')
+    await signOutFromSettings(user)
 
     expect(await screen.findByRole('heading', { name: 'Sign in to TinCan' })).toBeInTheDocument()
   })
@@ -111,7 +110,7 @@ it('keeps the previous unassigned screen, theme and pending changes private for 
   expect(document.documentElement.dataset.theme).toBeUndefined()
   expect(data.stateWrites()).toEqual([])
   await openLibrary(userEvent.setup())
-  await chooseLibraryAction(userEvent.setup(), 'Sign out')
+  await signOutFromSettings(userEvent.setup())
   await screen.findByLabelText('Password')
   expect(device.storage.get('theme')).toBe('dark')
   expect(device.storage.get('unsynced')).toContain('one')
@@ -145,8 +144,7 @@ it('restores legacy playback, screen, preferences and pending edits only for the
   const other = await launch(second)
   expect(screen.queryByText('Old favorite')).toBeNull()
   expect(data.stateWrites()).toEqual([])
-  await openLibrary(user)
-  await chooseLibraryAction(user, 'Sign out')
+  await signOutFromSettings(user)
   await screen.findByLabelText('Password')
   other.unmount()
   await launch(owner)
@@ -175,8 +173,7 @@ it('keeps unassigned transfers and native saves through another login, then adop
   await user.click(await screen.findByRole('button', { name: 'Downloads' }))
   expect(screen.queryByText('Saved copy')).toBeNull()
   expect(data.stateWrites()).toEqual([])
-  await openLibrary(user)
-  await chooseLibraryAction(user, 'Sign out')
+  await signOutFromSettings(user)
   await screen.findByLabelText('Password')
   other.unmount()
   await auth.signIn(owner.email, owner.password)
@@ -184,8 +181,7 @@ it('keeps unassigned transfers and native saves through another login, then adop
   await user.click(await screen.findByRole('button', { name: 'Downloads' }))
   await screen.findByText('Saved copy')
   expect(data.stateWrites()).toHaveLength(1)
-  await openLibrary(user)
-  await chooseLibraryAction(user, 'Sign out')
+  await signOutFromSettings(user)
   await screen.findByLabelText('Password')
   first.unmount()
   await auth.signIn(owner.email, owner.password)

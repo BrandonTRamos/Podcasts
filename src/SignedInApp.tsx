@@ -722,6 +722,7 @@ export function SignedInApp({
         onChooseTheme={onChooseTheme}
         playbackLog={device.playbackLog}
         account={account}
+        onSignOut={async () => (await shelf.disconnect()) && onSignOut()}
       />
     )
   } else if (screen.name === 'search') {
@@ -801,7 +802,6 @@ export function SignedInApp({
         data={data}
         episodeActions={episodeActions}
         onOpenPodcast={openPodcast}
-        onSignOut={async () => (await shelf.disconnect()) && onSignOut()}
         opmlImport={opmlImport.state}
         onImportOpml={(file) => void opmlImport.importFile(file)}
       />

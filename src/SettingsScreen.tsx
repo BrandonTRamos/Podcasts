@@ -43,12 +43,16 @@ export function SettingsScreen({
   onChooseTheme,
   playbackLog,
   account,
+  onSignOut,
 }: {
   shelf: Books
   theme: Theme
   onChooseTheme: (theme: Theme) => void
   playbackLog: PlaybackLog
+  /** Absent while the session can't be used, as once it has expired. */
   account?: AccountSettings
+  /** Whether it has been done. */
+  onSignOut: () => Promise<boolean>
 }) {
   const segmented = useSlidingPill<HTMLFieldSetElement>('label:has(:checked)', theme)
   return (
@@ -76,7 +80,7 @@ export function SettingsScreen({
         </fieldset>
         <p className="settings-hint">System follows this device’s light or dark appearance.</p>
       </section>
-      {account && <Account {...account} />}
+      <Account account={account} onSignOut={onSignOut} />
       <BookConnection shelf={shelf} />
       <CopyPlaybackLog log={playbackLog} />
     </main>
@@ -125,7 +129,28 @@ const passwordErrors = {
   uncertain: 'TinCan couldn’t confirm the change. Try signing in with your new password next time or use password recovery.',
 }
 
-function Account({ username, changePassword, onExpired }: AccountSettings) {
+/** The TinCan sign-in: its password, while the session can be used, and signing out, always. */
+function Account({ account, onSignOut }: { account?: AccountSettings; onSignOut: () => Promise<boolean> }) {
+  const [signOut, setSignOut] = useState<'idle' | 'ending' | 'failed'>('idle')
+
+  async function handleSignOut() {
+    setSignOut('ending')
+    setSignOut((await onSignOut()) ? 'idle' : 'failed')
+  }
+
+  return (
+    <section className="tray" aria-labelledby="settings-account">
+      <h2 id="settings-account">TinCan account</h2>
+      {account && <ChangePassword {...account} />}
+      <button type="button" disabled={signOut === 'ending'} onClick={() => void handleSignOut()}>
+        Sign out
+      </button>
+      {signOut === 'failed' && <p role="alert">Couldn’t sign out. Your sign-in may still be on this device. Try again.</p>}
+    </section>
+  )
+}
+
+function ChangePassword({ username, changePassword, onExpired }: AccountSettings) {
   const [state, setState] = useState<'closed' | 'editing' | 'saving' | 'changed'>('closed')
   const [error, setError] = useState<string>()
   const saving = state === 'saving'
@@ -150,8 +175,7 @@ function Account({ username, changePassword, onExpired }: AccountSettings) {
   }
 
   return (
-    <section className="tray" aria-labelledby="settings-account">
-      <h2 id="settings-account">TinCan account</h2>
+    <>
       {state === 'editing' || saving ? (
         <form onSubmit={submit}>
           {username && <input type="hidden" name="username" autoComplete="username" value={username} />}
@@ -177,6 +201,6 @@ function Account({ username, changePassword, onExpired }: AccountSettings) {
         {saving && 'Changing password…'}
         {state === 'changed' && 'Password changed. Use your new password next time you sign in.'}
       </p>
-    </section>
+    </>
   )
 }

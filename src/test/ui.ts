@@ -38,10 +38,16 @@ export async function openShowNotes(user: User, row: HTMLElement) {
   await user.click(within(row).getByRole('button', { name: /^Show notes for / }))
 }
 
-/** Chooses one of the library's own actions (Import OPML file, Sign out) from its "More actions". */
+/** Chooses one of the library's own actions (New category, Import OPML file) from its "More actions". */
 export async function chooseLibraryAction(user: User, name: string) {
   await user.click(await screen.findByRole('button', { name: 'More actions' }))
   await user.click(screen.getByRole('button', { name }))
+}
+
+/** Signs out from Settings, opened from wherever its button shows: every screen but now playing. */
+export async function signOutFromSettings(user: User) {
+  await user.click(await screen.findByRole('button', { name: 'Settings' }))
+  await user.click(await screen.findByRole('button', { name: 'Sign out' }))
 }
 
 /**

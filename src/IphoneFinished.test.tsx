@@ -12,7 +12,7 @@ import {
   FakeNativeBridge,
 } from './test/fakes'
 import type { FakeNativeAudio } from './test/fakeNativeAudio'
-import { chooseAction, chooseLibraryAction, openExampleShow, openLibrary, setIphoneVisibility } from './test/ui'
+import { chooseAction, openExampleShow, openLibrary, setIphoneVisibility, signOutFromSettings } from './test/ui'
 
 // Episodes that end, or are taken from the queue, while the iPhone's
 // JavaScript is stopped. Native code stores each as it happens, so it outlasts
@@ -428,7 +428,7 @@ describe('what finished or was taken from the queue', () => {
     const { phone, app, newWrites } = await launchOffline()
     await openLibrary(app.user)
 
-    await chooseLibraryAction(app.user, 'Sign out')
+    await signOutFromSettings(app.user)
     await screen.findByRole('heading', { name: 'Sign in to TinCan' })
     phone.data.goOnline()
     await act(async () => phone.device.goOnline())

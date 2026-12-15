@@ -5,7 +5,7 @@ import { App } from './App'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { storedAt } from './test/fakeNativeDownloads'
 import { download as downloadWhole, startDownload as startDownloadOf } from './test/nativePlayback'
-import { chooseAction, chooseLibraryAction, openActions, setIphoneVisibility } from './test/ui'
+import { chooseAction, openActions, setIphoneVisibility, signOutFromSettings } from './test/ui'
 import { owner, first, second, elsewhere } from './test/shows'
 
 // Managing downloads in the iPhone app, over a fake of its native code and of
@@ -474,7 +474,7 @@ describe('opening TinCan after it was closed with a download under way', () => {
     await app.user.click(sections.getByRole('button', { name: 'Library' }))
     act(() => app.downloads.arrive(first.title, 350, 1000))
     app.downloads.refuseClear = true
-    await chooseLibraryAction(app.user, 'Sign out')
+    await signOutFromSettings(app.user)
     await screen.findByRole('alert')
     const { native, data, device } = app
     const phone = native.endApp()
