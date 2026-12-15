@@ -42,9 +42,17 @@ struct UpcomingQueue<Item: QueueItem> {
 
     /// Nil follows the manual queue. An empty sequence stops, even with episodes queued.
     private var following: ArraySlice<Item>?
-    var playingInOrder: Bool { following != nil }
+    private(set) var stopsAfterCurrent = false
+    var playingInOrder: Bool { following != nil && !stopsAfterCurrent }
+
+    /// Keep an empty order until an explicit load restores ordinary queue advancement.
+    mutating func stopAfterCurrent() {
+        follow([])
+        stopsAfterCurrent = true
+    }
 
     mutating func follow(_ episodes: [Item]?) {
+        stopsAfterCurrent = false
         following = episodes.map { $0[...] }
         failedId = nil
     }
@@ -58,7 +66,7 @@ struct UpcomingQueue<Item: QueueItem> {
     /// Takes the next one, and passes over the one loaded if it is queued before it, as that has just been played.
     /// Returns every one that was taken, too.
     mutating func take(after loaded: String?) -> (next: Entry?, taken: [Item]) {
-        if playingInOrder {
+        if following != nil {
             failedId = nil
             return (following?.popFirst().map { Entry(item: $0, position: 0) }, [])
         }

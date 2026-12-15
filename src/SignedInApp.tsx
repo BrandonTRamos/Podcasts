@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useDownloads } from './downloads'
 import { DownloadsScreen } from './DownloadsScreen'
 import type { EpisodeActions } from './EpisodeRow'
-import { copiedSequence, forgetEpisodeOrder, loadEpisodeOrder, type OrderedEpisode, watchNewReleases } from './episodeOrder'
+import { formatClock } from './format'
+import { SequenceConfirmation } from './SequenceConfirmation'
+import { cachedEpisodeOrder, copiedSequence, forgetEpisodeOrder, loadEpisodeOrder, type OrderedEpisode, watchNewReleases } from './episodeOrder'
 import { EpisodeScreen } from './EpisodeScreen'
 import { LatestScreen } from './LatestScreen'
 import { useBooks } from './useBooks'
@@ -243,6 +245,7 @@ export function SignedInApp({
     },
     [podcastById, previews],
   )
+  const [replacement, setReplacement] = useState<{ episode: Episode; detail: string } | null>(null)
   const [startFrom, setStartFrom] = useState<Episode | null>(null)
   const [orderFailed, setOrderFailed] = useState(false)
   useEffect(() => {
@@ -474,7 +477,7 @@ export function SignedInApp({
     if (current.episode && current.episode.id === episode.id) {
       player.seekTo(seconds)
       if (current.failed) player.resume()
-      if (current.sequenceNext !== undefined) return
+      if (current.sequenceNext !== undefined || current.stopsAfterCurrent) return
     } else player.play(toPlayable(episode), seconds)
     if (!isPreviewPodcast(episode.podcastId)) listening.dequeue(episode.id)
   }, [listening, player, toPlayable])
@@ -494,6 +497,20 @@ export function SignedInApp({
     online,
     onPlay: playEpisode,
     onPlayFromHere(episode) {
+      // An advance can reach the player before the journal read reaches the card.
+      const current = player.getState()
+      const live = current.episode && current.episode.podcastId === episode.podcastId && current.sequenceNext !== undefined
+        ? { episodeId: current.episode.id, title: current.episode.title, position: current.position } : undefined
+      const saved = live ?? player.sequencePlace(episode.podcastId)
+      if (saved && saved.episodeId !== episode.id) {
+        const title = live?.title ?? cachedEpisodeOrder(device.storage, episode.podcastId)?.find(e => e.id === saved.episodeId)?.title
+        const where = title ? ` in ${title}` : ''
+        setReplacement({
+          episode,
+          detail: `This replaces your saved place${where} at ${formatClock(saved.position)}. ${episode.title} will start at 0:00.`,
+        })
+        return
+      }
       setOrderFailed(false)
       setStartFrom(episode)
     },
@@ -501,7 +518,7 @@ export function SignedInApp({
     onOpen: openEpisode,
     setAdded: ({ id, podcastId }, added) =>
       listening.update(id, podcastId, { addedAt: added ? new Date().toISOString() : null }),
-  }), [listening, podcastById, downloads, playingId, online, playEpisode, player, openEpisode])
+  }), [listening, podcastById, downloads, playingId, online, playEpisode, player, openEpisode, device])
 
   /** Opens a preview episode's show notes over the preview screen or now playing. */
   function openPreviewEpisode(episode: PreviewEpisode, context: PreviewEpisodeContext, fromNowPlaying = false) {
@@ -665,6 +682,12 @@ export function SignedInApp({
         onSettings={() => setScreen({ name: 'settings' })}
         onUnsubscribe={() => unsubscribe(screen.podcastId)}
         sequence={sequence}
+        sequenceActive={playerState.episode !== null && playerState.episode.podcastId === screen.podcastId &&
+          playerState.sequenceNext !== undefined && !playerState.caughtUp}
+        onClear={() => {
+          if (startFrom?.podcastId === screen.podcastId) setStartFrom(null)
+          player.clearSequence(screen.podcastId)
+        }}
         onContinue={() => {
           if (!sequence) return
           setStartFrom(null)
@@ -712,6 +735,18 @@ export function SignedInApp({
             : 'app-shell with-tab-bar'
       }
     >
+      {replacement && (
+        <SequenceConfirmation
+          title={`Start from ${replacement.episode.title}?`}
+          detail={replacement.detail}
+          onCancel={() => setReplacement(null)}
+          onConfirm={() => {
+            setReplacement(null)
+            setOrderFailed(false)
+            setStartFrom(replacement.episode)
+          }}
+        />
+      )}
       <PullToRefresh enabled={!showingNowPlaying && PULL_TO_REFRESH.has(screen.name)} onRefresh={refreshAll}>
         {startFrom && <p role="status">Finding episodes…</p>}
         {orderFailed && <p role="alert">Couldn’t load the episodes. Try Play from here again.</p>}

@@ -35,7 +35,7 @@ export type StoredChange = StoredPosition | EpisodeFinished | EpisodeTaken | Sto
 /** Latest complete place for one show. Only a sequence save can acknowledge it. */
 export interface StoredSequence extends AnyStoredChange {
   kind: 'sequence'
-  sequenceState?: 'caughtUp' | 'cleared'
+  sequenceState?: 'cleared' | 'caughtUp'
   owner: string
   position: number
 }

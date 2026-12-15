@@ -133,6 +133,7 @@ export class FakeNativeAudio {
           if (episode.id !== this.loaded?.episode?.id) this.#load({ episode, position, localCopy }, play)
           else if (play) {
             delete this.loaded.sequenceNext
+            delete this.loaded.stopsAfterCurrent
             delete this.loaded.caughtUp
             this.#play(localCopy)
           }
@@ -189,6 +190,24 @@ export class FakeNativeAudio {
           this.queuesGiven.push(queue)
           const unknown = this.#changes.stored.filter((change) => change.owner === this.#changes.episodeOwner && change.kind === 'taken' && !known.includes(change.id))
           this.queue = queue.filter(({ episode }) => !unknown.some(({ episodeId }) => episodeId === episode.id))
+        }),
+      clearSequence: ({ command: id, owner, podcastId }) =>
+        command('clearSequence', id, () => {
+          if (this.#changes.episodeOwner !== owner) return
+          const saved = this.#changes.stored.find(c => c.kind === 'sequence' && c.owner === owner && c.podcastId === podcastId)
+          if (saved?.kind === 'sequence') {
+            this.#changes.store({
+              kind: 'sequence', owner, podcastId, episodeId: saved.episodeId, position: saved.position,
+              sequenceState: 'cleared', at: Date.now(),
+            })
+          }
+          if (this.loaded?.episode?.podcastId === podcastId && this.loaded.sequenceNext !== undefined) {
+            this.#selectSequence()
+            this.#following = []
+            this.loaded.stopsAfterCurrent = true
+            delete this.loaded.caughtUp
+            delete this.loaded.sequenceNext
+          }
         }),
       next: ({ command: id, episodeId }) => command('next', id, () => this.#moveOn(), episodeId),
       getState: async () => {
@@ -304,7 +323,7 @@ export class FakeNativeAudio {
     this.#storedPlace = position
     this.#change({ status: 'paused', position })
     this.#store({ kind: 'finished', at: Date.now(), episodeId, podcastId, position })
-    if (!this.#moveOn() && this.#following) {
+    if (!this.#moveOn() && this.loaded.sequenceNext !== undefined) {
       this.#change({ caughtUp: true })
       this.#checkpoint()
     }

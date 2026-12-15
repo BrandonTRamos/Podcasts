@@ -855,3 +855,105 @@ extension QueuePlayerTests {
         XCTAssertTrue(try journal("finished").isEmpty)
     }
 }
+
+extension QueuePlayerTests {
+    func testClearingWhilePlayingFinishesOnlyTheCurrentEpisodeWithoutThePage() async throws {
+        changes.episodeOwner = "A"
+        player.setQueue([.init(item: episode("43"), position: 80), .init(item: episode("other"), position: 9)], known: [])
+        player.load(episode("42"), at: 0, play: true, following: [episode("43")])
+        let generation = try play(standard, to: 30)
+        XCTAssertNotNil(standard.prefetchedToken)
+        player.clearSequence("show")
+        XCTAssertNil(standard.prefetchedToken)
+        XCTAssertFalse(player.lockScreen.hasNext)
+        XCTAssertEqual(standard.transportStatus, .playing)
+        XCTAssertNil((player.state["loaded"] as? [String: Any])?["sequenceNext"])
+        let clear = try XCTUnwrap(try journal("sequence").last)
+        XCTAssertEqual(clear["sequenceState"] as? String, "cleared")
+        XCTAssertEqual(clear["episodeId"] as? String, "42")
+        XCTAssertEqual(clear["position"] as? Double, 30)
+        XCTAssertEqual(try journal("selection").last?["podcastId"] as? String, "")
+
+        player.enterBackground()
+        player.lockScreen.use(.next)
+        standard.currentTime = 120
+        standard.callbacks.onPeriodicPosition?(generation, 120)
+        standard.callbacks.onEnded?(generation, Date())
+        XCTAssertEqual(player.lockScreen.now?.title, "42")
+        XCTAssertEqual(player.lockScreen.now?.rate, 0)
+        XCTAssertEqual(player.state["queued"] as? Int, 2)
+        XCTAssertTrue(try journal("taken").isEmpty)
+        XCTAssertEqual(try journal("finished").compactMap { $0["episodeId"] as? String }, ["42"])
+        XCTAssertEqual(try journal("sequence").last?["id"] as? String, clear["id"] as? String)
+    }
+
+    func testClearingCaughtUpReplacesTheBoundaryAndIgnoresADuplicateEnd() async throws {
+        changes.episodeOwner = "A"
+        player.setQueue([.init(item: episode("other"), position: 9)], known: [])
+        player.load(episode("50"), at: 0, play: true, following: [])
+        let generation = try play(standard, to: 120)
+        let end = Date()
+        standard.callbacks.onEnded?(generation, end)
+        XCTAssertEqual(try journal("sequence").last?["sequenceState"] as? String, "caughtUp")
+
+        player.clearSequence("show")
+        standard.callbacks.onEnded?(generation, end)
+        player.enterBackground()
+        let saved = try XCTUnwrap(try journal("sequence").last)
+        XCTAssertEqual(saved["sequenceState"] as? String, "cleared")
+        XCTAssertEqual(saved["episodeId"] as? String, "50")
+        XCTAssertEqual(saved["position"] as? Double, 120)
+        XCTAssertEqual(try journal("selection").last?["podcastId"] as? String, "")
+        XCTAssertNil((player.state["loaded"] as? [String: Any])?["caughtUp"])
+        XCTAssertFalse(player.lockScreen.hasNext)
+        XCTAssertEqual(player.state["queued"] as? Int, 1)
+        XCTAssertTrue(try journal("taken").isEmpty)
+    }
+
+    func testClearingAnotherShowLeavesTheSelectedSequenceAndItsPlaybackIntact() async throws {
+        changes.episodeOwner = "A"
+        let other = QueuePlayer.Item(id: "B1", podcastId: "B", url: episode("B1").url,
+                                     title: "B1", episode: ["id": "B1", "title": "B1"])
+        player.load(other, at: 0, play: true, following: [])
+        _ = try play(standard, to: 18)
+        player.load(episode("42"), at: 0, play: true, following: [episode("43")])
+        let generation = try play(standard, to: 30)
+        player.clearSequence("B")
+        let clear = try journal("sequence").first { $0["podcastId"] as? String == "B" }
+        XCTAssertEqual(clear?["sequenceState"] as? String, "cleared")
+        XCTAssertEqual(clear?["position"] as? Double, 18)
+        XCTAssertEqual(try journal("selection").last?["podcastId"] as? String, "show")
+        XCTAssertTrue(player.lockScreen.hasNext)
+        XCTAssertEqual(standard.transportStatus, .playing)
+        standard.currentTime = 120
+        standard.callbacks.onPeriodicPosition?(generation, 120)
+        standard.callbacks.onEnded?(generation, Date())
+        XCTAssertEqual(player.loadedId, "43")
+        XCTAssertEqual(try journal("sequence").last?["episodeId"] as? String, "43")
+    }
+
+    func testClearCancelsAPendingRetryAndLateEventsCannotOverwriteTheReplacement() async throws {
+        changes.episodeOwner = "A"
+        player.load(episode("42"), at: 0, play: true, following: [episode("43")])
+        let generation = try play(standard, to: 30)
+        player.networkChanged(isOnline: false)
+        standard.callbacks.onFailed?(generation, URLError(.networkConnectionLost), Date())
+        XCTAssertEqual((player.state["loaded"] as? [String: Any])?["status"] as? String, "waiting")
+        player.clearSequence("show")
+        let attempts = standard.loadedGenerations
+        player.networkChanged(isOnline: true)
+        XCTAssertEqual(standard.loadedGenerations, attempts)
+        XCTAssertEqual((player.state["loaded"] as? [String: Any])?["status"] as? String, "paused")
+        XCTAssertEqual(try journal("sequence").last?["sequenceState"] as? String, "cleared")
+
+        player.load(episode("44"), at: 0, play: true, following: [])
+        standard.callbacks.onPeriodicPosition?(generation, 120)
+        standard.callbacks.onEnded?(generation, Date())
+        standard.callbacks.onFailed?(generation, URLError(.networkConnectionLost), Date())
+        XCTAssertEqual(player.loadedId, "44")
+        let current = try XCTUnwrap(try journal("sequence").last)
+        XCTAssertEqual(current["episodeId"] as? String, "44")
+        XCTAssertEqual(current["position"] as? Double, 0)
+        XCTAssertNil(current["sequenceState"])
+    }
+}

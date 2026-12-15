@@ -75,6 +75,8 @@ export interface NativeAudio {
    * (`NativeChanges.read`), or where an episode starts could be out of date.
    */
   setQueue(options: Command & { queue: NativeUpcomingEpisode[]; known: string[] }): Promise<NativeAudioState>
+  /** Clears the bound listener's place for this show, even if it is not loaded. */
+  clearSequence(options: Command & { owner: string; podcastId: string }): Promise<NativeAudioState>
   /** Advances once in the active sequence or manual queue. Does nothing if there is no successor. */
   next(options: ForEpisode): Promise<NativeAudioState>
   getState(): Promise<NativeAudioState>
@@ -163,6 +165,8 @@ export type NativeLoaded = (
   bookFinished?: boolean
   /** Absent during ordinary playback, null on the last episode in a sequence. */
   sequenceNext?: string | null
+  /** After a clear, only an explicit new selection can resume queue advancement. */
+  stopsAfterCurrent?: boolean
   caughtUp?: boolean
   bookProblem?: BookPlaybackProblem
   /** The latest failure's domain and code, which hold no address. Missing if there was none. */
