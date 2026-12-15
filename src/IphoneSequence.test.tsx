@@ -502,6 +502,231 @@ it('retries a broken stream at 15:30, then stops on each failure without falling
   expect(audio.queue.map(({ episode }) => episode.id)).toEqual([id44, id43])
 })
 
+it.each(['dark', 'light'])('keeps the saved place until a different start is confirmed in %s mode', async (theme) => {
+  const phone = await launch(theme)
+  const { user, audio, id42, id43, id44 } = phone
+  await chooseAction(user, episodeRow(start.title), 'Play from here')
+  await act(async () => audio.playTo(930))
+  for (const action of ['Cancel', 'dismiss', 'Play from here']) {
+    await chooseAction(user, episodeRow(next.title), 'Play from here')
+    const dialog = screen.getByRole('alertdialog', { name: 'Start from ' + next.title + '?' })
+    expect(dialog).toHaveAccessibleDescription('This replaces your saved place in ' + start.title + ' at 15:30. ' + next.title + ' will start at 0:00.')
+    expect(audio.loaded).toMatchObject({ episode: { id: id42 }, position: 930, status: 'playing', sequenceNext: next.title })
+    if (action === 'dismiss') await user.click(dialog)
+    else await user.click(within(dialog).getByRole('button', { name: action }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    if (action !== 'Play from here') {
+      await setIphoneVisibility(phone, 'hidden')
+      await setIphoneVisibility(phone, 'visible')
+      expect(screen.getByRole('button', { name: /Continue listening.*42.*15:30/ })).toBeVisible()
+    }
+  }
+  expect(audio.loaded).toMatchObject({ episode: { id: id43 }, position: 0, status: 'waiting', sequenceNext: last.title })
+  expect(audio.queue.map(({ episode }) => episode.id)).toEqual([id44, id43])
+  const fresh = reopen(phone)
+  await openExampleShow(user)
+  expect(fresh.loaded).toMatchObject({ episode: { id: id43 }, position: 0, status: 'paused' })
+  expect(screen.getByRole('button', { name: /Continue listening.*43.*0:00/ })).toBeVisible()
+})
+
+async function askToClear(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('button', { name: 'Sequence options' }))
+  await user.click(screen.getByRole('button', { name: 'Clear sequential playback' }))
+  return screen.getByRole('alertdialog', { name: 'Clear sequential playback?' })
+}
+
+it.each(['dark', 'light'])('only clears after confirmation and finishes without advancing in %s mode', async (theme) => {
+  const phone = await launch(theme)
+  const { user, audio, data, id42, id43, id44 } = phone
+  await download(phone, start.title, episodeRow(start.title))
+  await chooseAction(user, episodeRow(start.title), 'Play from here')
+  await act(async () => {
+    audio.playTo(930, 2700)
+    audio.pauseByItself()
+  })
+  await user.click(within(miniPlayer()).getByRole('button', { name: 'Play' }))
+  await act(async () => audio.playTo(930))
+  for (const action of ['Cancel', 'dismiss', 'Clear sequential playback']) {
+    expect(screen.getByRole('button', { name: /Continue listening.*42.*15:30/ })).toBeVisible()
+    const dialog = await askToClear(user)
+    expect(dialog).toHaveAccessibleDescription('This removes your saved place in The Example Show. The current episode will finish, then playback will stop.')
+    expect(audio.loaded).toMatchObject({ episode: { id: id42 }, position: 930, status: 'playing', sequenceNext: next.title })
+    if (action === 'dismiss') await user.click(dialog)
+    else await user.click(within(dialog).getByRole('button', { name: action }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+  }
+  expect(screen.queryByRole('button', { name: /Continue listening/ })).toBeNull()
+  expect(miniPlayer()).not.toHaveTextContent('Playing in order')
+  expect(audio.loaded).toMatchObject({ episode: { id: id42 }, position: 930, status: 'playing' })
+  await setIphoneVisibility(phone, 'hidden')
+  audio.playTo(2699)
+  audio.playToEnd()
+  await setIphoneVisibility(phone, 'visible')
+  expect(audio.loaded).toMatchObject({ episode: { id: id42 }, status: 'paused' })
+  expect(audio.loaded?.caughtUp).toBeUndefined()
+  await waitFor(() => expect(data.savedState(id42)).toMatchObject({ played: true, positionSeconds: 2700 }))
+  expect(audio.queue.map(({ episode }) => episode.id)).toEqual([id44, id43])
+  expect(screen.queryByRole('button', { name: /Continue listening/ })).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Downloads' }))
+  expect(await screen.findByRole('button', { name: 'Delete download' })).toBeVisible()
+})
+
+it('clears the blocked 43 offline without promising playback or reviving its place after restart', async () => {
+  const phone = await blockedOffline('dark')
+  const { user, audio, id43, id44 } = phone
+  const dialog = await askToClear(user)
+  expect(dialog).toHaveAccessibleDescription('This removes your saved place in The Example Show. Your listening history and queue will stay the same.')
+  await user.click(within(dialog).getByRole('button', { name: 'Clear sequential playback' }))
+  expect(screen.queryByRole('button', { name: /Continue listening/ })).toBeNull()
+  expect(miniPlayer()).not.toHaveTextContent('Playing in order')
+  expect(audio.queue.map(({ episode }) => episode.id)).toEqual([id44, id43])
+  const fresh = reopen(phone)
+  await openExampleShow(user)
+  expect(screen.queryByRole('button', { name: /Continue listening/ })).toBeNull()
+  expect(fresh.loaded?.sequenceNext).toBeUndefined()
+  expect(fresh.queue.map(({ episode }) => episode.id)).toEqual([id44, id43])
+})
+
+it('cancels a pending Retry on clear and ignores its late report', async () => {
+  const phone = await launch()
+  const { user, audio, id42, id43, id44 } = phone
+  await chooseAction(user, episodeRow(start.title), 'Play from here')
+  await user.click(within(miniPlayer()).getByText(start.title))
+  await act(async () => {
+    audio.playTo(930)
+    audio.fail()
+  })
+  await user.click(screen.getByRole('button', { name: 'Retry' }))
+  await user.click(screen.getByRole('button', { name: 'Close now playing' }))
+  const dialog = await askToClear(user)
+  expect(dialog).toHaveAccessibleDescription('This removes your saved place in The Example Show. Your listening history and queue will stay the same.')
+  await user.click(within(dialog).getByRole('button', { name: 'Clear sequential playback' }))
+  await act(async () => audio.reportLate({ status: 'playing', sequenceNext: next.title }))
+  expect(audio.loaded).toMatchObject({ episode: { id: id42 }, position: 930, status: 'paused' })
+  expect(miniPlayer()).not.toHaveTextContent('Playing in order')
+  expect(screen.queryByRole('button', { name: /Continue listening/ })).toBeNull()
+  expect(audio.queue.map(({ episode }) => episode.id)).toEqual([id44, id43])
+})
+
+it('keeps a confirmed replacement when an earlier Retry reports a late failure', async () => {
+  const phone = await launch()
+  const { user, audio, id43, id44 } = phone
+  await chooseAction(user, episodeRow(start.title), 'Play from here')
+  await user.click(within(miniPlayer()).getByText(start.title))
+  await act(async () => {
+    audio.playTo(930)
+    audio.fail()
+  })
+  await user.click(screen.getByRole('button', { name: 'Retry' }))
+  await user.click(screen.getByRole('button', { name: 'Close now playing' }))
+  audio.holdReports()
+  audio.fail()
+  await chooseAction(user, episodeRow(next.title), 'Play from here')
+  await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Play from here' }))
+  await act(async () => audio.releaseReports())
+  expect(audio.loaded).toMatchObject({ episode: { id: id43 }, position: 0, status: 'waiting', sequenceNext: last.title })
+  expect(miniPlayer()).toHaveTextContent(next.title)
+  expect(screen.getByRole('button', { name: /Continue listening.*43.*0:00/ })).toBeVisible()
+  const fresh = reopen(phone)
+  await openExampleShow(user)
+  expect(fresh.loaded).toMatchObject({ episode: { id: id43 }, position: 0, status: 'paused', sequenceNext: last.title })
+  expect(fresh.queue.map(({ episode }) => episode.id)).toEqual([id44, id43])
+})
+
+it('clears an inactive show offline despite an outstanding checkpoint and restores the other show', async () => {
+  const data = fakeDataApi()
+  const other = data.seedPodcast('https://feeds.example.com/other.xml', { ...show, title: 'Northern Lights' })
+  const [otherId] = data.ingest(other, [{ ...first, title: 'First Light' }])
+  const phone = await launch('dark', data)
+  const { user, audio, device, native, id43, id44 } = phone
+  await chooseAction(user, episodeRow(start.title), 'Play from here')
+  await act(async () => audio.playTo(930))
+  await openLibrary(user)
+  await user.click(await screen.findByRole('button', { name: /Northern Lights/ }))
+  await screen.findByRole('list', { name: 'Episodes' })
+  await chooseAction(user, episodeRow('First Light'), 'Play from here')
+  await act(async () => {
+    audio.playTo(180)
+    device.goOffline()
+    data.goOffline()
+  })
+  await openExampleShow(user)
+  expect(screen.getByRole('button', { name: /Continue listening.*42.*15:30/ })).toBeVisible()
+  const dialog = await askToClear(user)
+  expect(dialog).toHaveAccessibleDescription('This removes your saved place in The Example Show. Your listening history and queue will stay the same.')
+  native.changes.holdReads()
+  await act(async () => audio.scrubTo(192))
+  await user.click(within(dialog).getByRole('button', { name: 'Clear sequential playback' }))
+  expect(screen.queryByRole('button', { name: /Continue listening/ })).toBeNull()
+  expect(audio.loaded).toMatchObject({ episode: { id: otherId }, position: 192, status: 'playing', sequenceNext: null })
+  await act(async () => native.changes.releaseReads())
+  expect(screen.queryByRole('button', { name: /Continue listening/ })).toBeNull()
+  const fresh = reopen(phone)
+  await openExampleShow(user)
+  expect(screen.queryByRole('button', { name: /Continue listening/ })).toBeNull()
+  expect(fresh.loaded).toMatchObject({ episode: { id: otherId }, status: 'paused', position: 192, sequenceNext: null })
+  expect(fresh.queue.map(({ episode }) => episode.id)).toEqual([id44, id43])
+})
+
+it('a delayed order for a replacement cannot restart a cleared sequence', async () => {
+  const data = fakeDataApi()
+  const archive = data.episodeArchive
+  let release = () => {}
+  let delay = false
+  data.episodeArchive = async id => {
+    if (delay) await new Promise<void>(resolve => { release = resolve })
+    return archive(id)
+  }
+  const phone = await launch('dark', data)
+  const { user, audio, id42 } = phone
+  await chooseAction(user, episodeRow(start.title), 'Play from here')
+  await act(async () => audio.playTo(930))
+  delay = true
+  await chooseAction(user, episodeRow(next.title), 'Play from here')
+  await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Play from here' }))
+  expect(screen.getByText('Finding episodes…')).toBeVisible()
+  await user.click(within(await askToClear(user)).getByRole('button', { name: 'Clear sequential playback' }))
+  await act(async () => release())
+  expect(audio.loaded).toMatchObject({ episode: { id: id42 }, position: 930, status: 'playing' })
+  expect(miniPlayer()).not.toHaveTextContent('Playing in order')
+  const fresh = reopen(phone)
+  await openExampleShow(user)
+  expect(screen.queryByRole('button', { name: /Continue listening/ })).toBeNull()
+  expect(fresh.loaded?.sequenceNext).toBeUndefined()
+})
+
+it('plain Play on the same paused episode returns to the manual queue after clear', async () => {
+  const { user, audio, id44 } = await launch()
+  await chooseAction(user, episodeRow(start.title), 'Play from here')
+  await act(async () => audio.pauseByItself(930))
+  await user.click(within(await askToClear(user)).getByRole('button', { name: 'Clear sequential playback' }))
+  await user.click(within(episodeRow(start.title)).getByRole('button', { name: start.title }))
+  expect(audio.loaded).toMatchObject({ position: 930, status: 'waiting' })
+  await act(async () => {
+    audio.playTo(2699, 2700)
+    audio.playToEnd()
+  })
+  expect(audio.loaded?.episode?.id).toBe(id44)
+  expect(screen.queryByRole('button', { name: /Continue listening/ })).toBeNull()
+})
+
+it('asks about the episode actually playing while its new checkpoint is still on the way', async () => {
+  const { user, native, audio, id42 } = await launch()
+  await chooseAction(user, episodeRow(start.title), 'Play from here')
+  native.changes.holdReads()
+  await act(async () => {
+    audio.useControl('next')
+    audio.playTo(45)
+  })
+  await chooseAction(user, episodeRow(start.title), 'Play from here')
+  const dialog = screen.getByRole('alertdialog', { name: 'Start from ' + start.title + '?' })
+  expect(dialog).toHaveAccessibleDescription('This replaces your saved place in ' + next.title + ' at 0:45. ' + start.title + ' will start at 0:00.')
+  await user.click(within(dialog).getByRole('button', { name: 'Play from here' }))
+  await act(async () => native.changes.releaseReads())
+  expect(audio.loaded).toMatchObject({ episode: { id: id42 }, position: 0, status: 'waiting' })
+  expect(screen.getByRole('button', { name: /Continue listening.*42.*0:00/ })).toBeVisible()
+})
+
 it.each(['dark', 'light'])('shows caught up only after a locked natural end in %s mode', async theme => {
   const phone = await launch(theme)
   const { user, audio, data, podcast, id44 } = phone
@@ -643,4 +868,26 @@ it('uses the live releases even when storage cannot replace the earlier order', 
   const [id51] = await act(async () => data.ingest(podcast, [release(51), release(52)]))
   await user.click(await screen.findByRole('button', { name: /Continue listening.*51.*New episode/ }))
   expect(audio.loaded).toMatchObject({ episode: { id: id51 }, position: 0, sequenceNext: release(52).title })
+})
+
+it('clears a new release offer without reviving the finished sequence on refresh or restart', async () => {
+  const phone = await finish50()
+  const { user, data, podcast, audio, id50, id44, id43 } = phone
+  await act(async () => data.ingest(podcast, [release(51)]))
+  expect(await screen.findByRole('button', { name: /Continue listening.*51.*New episode/ })).toBeVisible()
+  const dialog = await askToClear(user)
+  expect(dialog).toHaveAccessibleDescription('This removes your saved place in The Example Show. Your listening history and queue will stay the same.')
+  await user.click(within(dialog).getByRole('button', { name: 'Clear sequential playback' }))
+  expect(audio.loaded).toMatchObject({ episode: { id: id50 }, status: 'paused', position: 2280 })
+  expect(audio.loaded?.caughtUp).toBeUndefined()
+  expect(miniPlayer()).not.toHaveTextContent(/Caught up|Playing in order/)
+  await act(async () => data.ingest(podcast, [release(52)]))
+  expect(screen.queryByRole('button', { name: /Continue listening/ })).toBeNull()
+  const fresh = reopen(phone)
+  await openExampleShow(user)
+  expect(screen.queryByRole('button', { name: /Continue listening/ })).toBeNull()
+  expect(fresh.loaded?.sequenceNext).toBeUndefined()
+  expect(fresh.loaded?.caughtUp).toBeUndefined()
+  expect(data.savedState(id50)).toMatchObject({ played: true, positionSeconds: 2280 })
+  expect(fresh.queue.map(({ episode }) => episode.id)).toEqual([id44, id43])
 })

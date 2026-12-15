@@ -22,6 +22,7 @@ export function capacitorAudio(): NativeAudio {
     setAudioEffects: (options) => plugin.setAudioEffects(options),
     stop: (options) => plugin.stop(options),
     setQueue: (options) => plugin.setQueue(options),
+    clearSequence: (options) => plugin.clearSequence(options),
     next: (options) => plugin.next(options),
     getState: () => plugin.getState(),
     onState: (listener) => stopping(plugin.addListener('state', listener)),

@@ -155,11 +155,15 @@ it('keeps undated and tied releases in stable ID order when overlapping archive 
     ]
     return reverse ? rows.reverse() : rows
   }
-  const { start, audio, id21 } = await launch('dark', data)
+  const { start, audio, id21, user } = await launch('dark', data)
   const keep = vi.spyOn(data, 'keepEpisode')
   for (const reversed of [false, true]) {
     reverse = reversed
     await start()
+    if (reversed) {
+      const dialog = screen.getByRole('alertdialog', { name: 'Start from The beginning?' })
+      await user.click(within(dialog).getByRole('button', { name: 'Play from here' }))
+    }
     for (const n of [21, 22, 23, 24]) {
       expect(audio.loaded?.sequenceNext).toBe(release(n).title)
       await act(async () => audio.useControl('next'))

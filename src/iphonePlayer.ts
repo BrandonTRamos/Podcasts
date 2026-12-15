@@ -219,6 +219,7 @@ export function createIphonePlayer(
       bookProblem: loaded.bookProblem,
       bookFinished: loaded.bookFinished,
       sequenceNext: loaded.sequenceNext,
+      stopsAfterCurrent: loaded.stopsAfterCurrent,
       caughtUp: loaded.caughtUp,
       ...(loaded.book ? bookPreferences() : podcast),
       embeddedChapters: embeddedChapters(chapters, previousChapters),
@@ -301,7 +302,9 @@ export function createIphonePlayer(
       for (const change of stored.changes) {
         if (change.kind !== 'sequence' || change.owner !== owner) continue
         if (places.get(change.podcastId)?.id === change.id) continue
-        places.set(change.podcastId, change)
+        if (change.sequenceState === 'cleared') {
+          if (!places.delete(change.podcastId)) continue
+        } else places.set(change.podcastId, change)
         listeners.forEach((listener) => listener())
       }
     }
@@ -401,7 +404,7 @@ export function createIphonePlayer(
    * it is first given what was read before it was stopped.
    */
   function adopt() {
-    if (!app || waiting || !state.episode || state.sequenceNext !== undefined || state.playing || state.failed) return
+    if (!app || waiting || !state.episode || state.sequenceNext !== undefined || state.stopsAfterCurrent || state.playing || state.failed) return
     if (document.visibilityState === 'hidden') return
     const position = app.resumeFrom(state.episode.id)
     if (position === null || position === knownPlace) return
@@ -646,7 +649,7 @@ export function createIphonePlayer(
     },
     play(episode, startAt = 0) {
       whenJoined(() => {
-        if (state.episode && state.episode.id === episode.id && state.sequenceNext === undefined) {
+        if (state.episode && state.episode.id === episode.id && state.sequenceNext === undefined && !state.stopsAfterCurrent) {
           playOn()
           return
         }
@@ -654,6 +657,20 @@ export function createIphonePlayer(
       })
     },
     sequencePlace: (podcastId) => places.get(podcastId),
+    clearSequence: podcastId => whenJoined(() => {
+      const owner = books.owner()
+      if (!owner) return
+      const to = app
+      void send('clearSequence', command => audio.clearSequence({ ...command, owner, podcastId })).then(done => {
+        if (!done || app !== to || books.owner() !== owner) return
+        // The command has committed. Don't let an older read redisplay the card
+        // while waiting for the next journal snapshot.
+        placesRead = readNumber
+        if (selectedShow === podcastId) selectedShow = undefined
+        if (places.delete(podcastId)) listeners.forEach(listener => listener())
+        void takeChanges()
+      })
+    }),
     continueInOrder: (episode, following) => whenJoined(() => {
       const place = places.get(episode.podcastId)
       if (place?.episodeId !== episode.id) return

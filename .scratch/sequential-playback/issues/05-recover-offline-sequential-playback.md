@@ -47,3 +47,11 @@ The native player checks for a copy at each turn, including when a stream was fe
 - The app test now follows a failed final episode through Retry at zero, playback and natural completion. Only the natural end shows **Caught up**. Both manual queue entries stay in order. The fake native player picks up the current download on each advance and records a feed-only episode once when reached.
 - The native test reproduced two issues after completing the retry. Restoring offline without a copy showed a failure, and replay after reconnect started at the old end. The finished player now stays paused on restore and explicit Replay starts at zero. A missing unfinished episode still waits for listener action.
 - Node 24.24.0 passed `npm run check` with four Vitest workers, 1,170 tests across 87 files, and `npm run build`. All four merged Swift files passed syntax parsing. The Linux Swift 6.2 harness described above passed 112 tests. Xcode, real iOS audio and live cloud sync remain unverified here.
+
+### 2026-12-14 · Integration with ticket 03
+
+Merged the integration branch at `61ca791`. Ticket 03's retry test had assumed automatic recovery. With ticket 05, losing the stream leaves playback blocked until an explicit Retry. The revised test reproduced a pending Retry starting after the listener cleared the show. Clearing now pauses a waiting load. Audio already playing can still finish.
+
+- Full-app tests found that the clear dialog promised to finish a blocked episode. It now makes that promise only during playback. The tests clear unavailable 43 offline, clear a loading Retry, and deliver an earlier retry failure after confirming a replacement. They verify the saved place on restart and both manual queue entries in order.
+- The Linux Swift 6.2 harness described above passed 117 tests. Fresh journal reads verified a clear after reconnect and late events, and a replacement after a delayed retry. Neither case recorded a completion or took a queue entry. All five Swift files touched across the branches passed syntax parsing.
+- Node 24.24.0 with four Vitest workers passed `npm run check` (lint, both type checks and 1,182 tests across 87 files) and `npm run build`. Xcode, physical iPhone playback and live cloud sync were not exercised here.

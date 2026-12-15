@@ -27,6 +27,7 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "setAudioEffects", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "stop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setQueue", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "clearSequence", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "next", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getState", returnType: CAPPluginReturnPromise)
     ]
@@ -152,6 +153,17 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         perform("setQueue", call) { $0.setQueue(entries, known: Set(known)) }
+    }
+
+    @objc func clearSequence(_ call: CAPPluginCall) {
+        guard let owner = call.getString("owner"), !owner.isEmpty,
+              let podcastId = call.getString("podcastId"), !podcastId.isEmpty else {
+            return call.reject("Missing owner or podcast", "INVALID")
+        }
+        perform("clearSequence", call) { player in
+            guard StoredChanges.shared.episodeOwner == owner else { return }
+            player.clearSequence(podcastId)
+        }
     }
 
     @objc func next(_ call: CAPPluginCall) {
