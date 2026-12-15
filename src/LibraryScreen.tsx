@@ -52,7 +52,6 @@ export function LibraryScreen({
   data,
   episodeActions,
   onOpenPodcast,
-  onSignOut,
   opmlImport,
   onImportOpml,
 }: {
@@ -71,11 +70,8 @@ export function LibraryScreen({
   opmlImport: ImportState
   onImportOpml: (file: File) => void
   onOpenPodcast: (podcastId: string) => void
-  /** Whether it has been done. */
-  onSignOut: () => Promise<boolean>
 }) {
   const [adding, setAdding] = useState(false)
-  const [signOutFailed, setSignOutFailed] = useState(false)
   const [editing, setEditing] = useState<{ action: 'create' } | { action: 'rename'; category: Category } | null>(null)
   const [deleting, setDeleting] = useState<Category | null>(null)
   const addPresence = useRetainedPresence(adding ? true : null, 220)
@@ -147,18 +143,12 @@ export function LibraryScreen({
                 <button type="button" onClick={() => opmlFile.current?.click()} disabled={importing}>
                   Import OPML file
                 </button>
-                <button type="button" onClick={() => void onSignOut().then((done) => setSignOutFailed(!done))}>
-                  Sign out
-                </button>
               </MoreActions>
             </>
           )}
         </header>
         <ViewTabs label="Library view" views={views} value={view} onSelect={onSelectView} />
       </div>
-      {signOutFailed && (
-        <p role="alert">Couldn’t sign out. Your sign-in may still be on this device. Try again.</p>
-      )}
       {addPresence && (
         <AnimatedOverlay phase={addPresence.phase} className="modal-overlay">
           <AddPodcastDialog

@@ -10,7 +10,7 @@ import {
   fakeIphoneServices,
   FakeNativeBridge,
 } from './test/fakes'
-import { chooseLibraryAction, openLibrary, setIphoneVisibility } from './test/ui'
+import { openLibrary, setIphoneVisibility, signOutFromSettings } from './test/ui'
 import { owner, first, show } from './test/shows'
 
 // The listening changes that the iPhone's native code stores on the phone, so
@@ -216,7 +216,7 @@ describe('a stored change', () => {
     act(() => app.audio.playTo(160))
     await openLibrary(app.user)
 
-    await chooseLibraryAction(app.user, 'Sign out')
+    await signOutFromSettings(app.user)
     await screen.findByRole('heading', { name: 'Sign in to TinCan' })
     await act(async () => {})
 

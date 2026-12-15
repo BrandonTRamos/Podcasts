@@ -10,9 +10,9 @@ import {
   episodeRow,
   miniPlayer,
   openExampleShow,
-  chooseLibraryAction,
   openLibrary,
   setIphoneVisibility,
+  signOutFromSettings,
 } from './test/ui'
 
 afterEach(() => {
@@ -177,8 +177,7 @@ it('TinCan sign-out clears both the downloaded episode and the connected shelf a
   await user.click(screen.getByRole('tab', { name: 'Podcasts' }))
   await openExampleShow(user)
   expect(within(episodeRow(first.title)).getByText('Downloaded')).toBeVisible()
-  await openLibrary(user)
-  await chooseLibraryAction(user, 'Sign out')
+  await signOutFromSettings(user)
   await user.type(await screen.findByLabelText('Email'), owner.email)
   await user.type(screen.getByLabelText('Password'), owner.password)
   await user.click(await button('Sign in'))
@@ -446,7 +445,7 @@ it('disconnect and sign-out clear a playing book and its details', async () => {
   await user.click(await button('Play'))
   await user.click(await button('Close now playing'))
   await user.click(screen.getByRole('tab', { name: 'Podcasts' }))
-  await chooseLibraryAction(user, 'Sign out')
+  await signOutFromSettings(user)
   expect(await screen.findByLabelText('Email')).toBeInTheDocument()
   expect(native.audio.loaded).toBeNull()
 })

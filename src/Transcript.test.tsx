@@ -7,7 +7,7 @@ import { withSessionMemory } from './sessionMemory'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { storedAt } from './test/fakeNativeDownloads'
 import { download, playback } from './test/nativePlayback'
-import { chooseLibraryAction, openLibrary, openShowNotes } from './test/ui'
+import { openLibrary, openShowNotes, signOutFromSettings } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 const show = { title: 'The Example Show', author: 'Example Media' }
@@ -308,8 +308,7 @@ describe('a transcript is asked for once a session', () => {
     await within(transcriptCard()).findByText('Welcome to the show.')
 
     await user.click(screen.getByRole('button', { name: `Back to ${show.title}` }))
-    await openLibrary(user)
-    await chooseLibraryAction(user, 'Sign out')
+    await signOutFromSettings(user)
     await user.type(await screen.findByLabelText('Email'), owner.email)
     await user.type(screen.getByLabelText('Password'), owner.password)
     await user.click(screen.getByRole('button', { name: 'Sign in' }))

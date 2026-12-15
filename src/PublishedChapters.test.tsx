@@ -6,7 +6,7 @@ import type { Chapter } from './services'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { loadLength, playback } from './test/nativePlayback'
 import { withSessionMemory } from './sessionMemory'
-import { chooseLibraryAction, openLibrary } from './test/ui'
+import { openLibrary, signOutFromSettings } from './test/ui'
 import { owner, episode } from './test/shows'
 
 const show = { title: 'The Example Show', author: 'Example Media' }
@@ -194,8 +194,7 @@ describe('published chapters are asked for once a session', () => {
     await screen.findByRole('button', { name: /^Chapter 1 of 3: Cold open/ })
 
     await user.click(screen.getByRole('button', { name: 'Close now playing' }))
-    await openLibrary(user)
-    await chooseLibraryAction(user, 'Sign out')
+    await signOutFromSettings(user)
     await user.type(await screen.findByLabelText('Email'), owner.email)
     await user.type(screen.getByLabelText('Password'), owner.password)
     await user.click(screen.getByRole('button', { name: 'Sign in' }))

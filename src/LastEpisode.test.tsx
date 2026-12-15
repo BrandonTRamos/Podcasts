@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { App } from './App'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { failFile, loadLength, playback, playTo } from './test/nativePlayback'
-import { chooseLibraryAction, openLibrary } from './test/ui'
+import { openLibrary, signOutFromSettings } from './test/ui'
 import { owner, first, show } from './test/shows'
 
 type User = ReturnType<typeof userEvent.setup>
@@ -143,7 +143,7 @@ describe('the episode last played', () => {
     const { data, device } = await setUp()
     await playThenCloseOnIphone(data, device)
     const relaunched = await launchOnIphone(data, device)
-    await chooseLibraryAction(relaunched.user, 'Sign out')
+    await signOutFromSettings(relaunched.user)
     relaunched.unmount()
     await fakeAuth(owner).signIn(owner.email, owner.password)
 

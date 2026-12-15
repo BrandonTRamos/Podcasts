@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import type { EpisodeStateChange } from './services'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
-import { chooseAction, chooseLibraryAction, openExampleShow, openLibrary, setIphoneVisibility } from './test/ui'
+import { chooseAction, openExampleShow, openLibrary, setIphoneVisibility, signOutFromSettings } from './test/ui'
 import { owner, first, show, third } from './test/shows'
 
 // The iPhone app's queue. Native code holds it, and moves on through it
@@ -676,7 +676,7 @@ describe('signing out', () => {
     await act(async () => app.audio.playToEnd())
     await openLibrary(app.user)
 
-    await chooseLibraryAction(app.user, 'Sign out')
+    await signOutFromSettings(app.user)
     await screen.findByRole('heading', { name: 'Sign in to TinCan' })
     await act(async () => {})
 

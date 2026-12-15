@@ -1,9 +1,8 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
-import { chooseLibraryAction } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 
@@ -94,9 +93,8 @@ describe('the theme', () => {
     const { user } = await launch()
     await openSettings(user)
     await user.click(screen.getByRole('radio', { name: 'Light' }))
-    await user.click(screen.getByRole('button', { name: 'Library' }))
 
-    await chooseLibraryAction(user, 'Sign out')
+    await user.click(within(screen.getByRole('region', { name: 'TinCan account' })).getByRole('button', { name: 'Sign out' }))
 
     expect(await screen.findByRole('heading', { name: 'Sign in to TinCan' })).toBeInTheDocument()
     expect(pageTheme()).toBe('system')

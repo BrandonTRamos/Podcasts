@@ -13,7 +13,7 @@ import {
   FakeNativeBridge,
 } from './test/fakes'
 import { failFile, playTo as playOnTo } from './test/nativePlayback'
-import { chooseAction, chooseLibraryAction, openExampleShow, openLibrary, setIphoneVisibility } from './test/ui'
+import { chooseAction, openExampleShow, setIphoneVisibility, signOutFromSettings } from './test/ui'
 import { owner, first, show, second } from './test/shows'
 
 // The iPhone app, over a fake of its native code.
@@ -272,8 +272,7 @@ afterEach(() => void Reflect.deleteProperty(document, 'visibilityState'))
 const lastSave = (data: FakeDataApi) => data.stateWrites().at(-1)
 
 async function signOut(user: User) {
-  await openLibrary(user)
-  await chooseLibraryAction(user, 'Sign out')
+  await signOutFromSettings(user)
   await screen.findByRole('heading', { name: 'Sign in to TinCan' })
 }
 

@@ -9,7 +9,7 @@ import { FakeCognito, fakeOutputs } from './test/fakeCognito'
 import { type FakeDataApi, fakeDataApi, FakeNativeBridge } from './test/fakes'
 import { download, playback, playTo } from './test/nativePlayback'
 import { first, second } from './test/shows'
-import { chooseAction, chooseLibraryAction, episodeRow, openExampleShow, openLibrary } from './test/ui'
+import { chooseAction, episodeRow, openExampleShow, openLibrary, signOutFromSettings } from './test/ui'
 
 // Staying signed in on the iPhone. The services are the iPhone app's own, with
 // Amplify's own sign-in, as it is Amplify that reads, renews and clears the
@@ -121,8 +121,7 @@ const inKeychain = (native: FakeNativeBridge) =>
   native.tokens.item === null ? null : (JSON.parse(native.tokens.item) as { tokens: object }).tokens
 
 async function signOut(user: User) {
-  await openLibrary(user)
-  await chooseLibraryAction(user, 'Sign out')
+  await signOutFromSettings(user)
 }
 
 /** There is no token in the keychain or in web storage, and the next launch asks to sign in. */
@@ -406,7 +405,7 @@ describe('signing out', () => {
       expect(logged(app, 'sign-in not removed')).toBe(1)
 
       Object.assign(native.tokens, { unwritable: false, unreadable: false })
-      await chooseLibraryAction(app.user, 'Sign out')
+      await signOutFromSettings(app.user)
       expect(await screen.findByLabelText('Password')).toBeInTheDocument()
       await expectSignedOutForGood(native, app)
     })
@@ -434,8 +433,7 @@ describe('signing out', () => {
     const item = native.tokens.item!
     native.tokens.unreadable = true
     const app = launch(native)
-    await openLibrary(app.user)
-    await app.user.click(await screen.findByRole('button', { name: 'More actions' }))
+    await app.user.click(await screen.findByRole('button', { name: 'Settings' }))
     native.tokens.unreadable = false
     let answer!: () => void
     // Signing out reads it first, and can't. Coming back meanwhile reads it again, and the answer is slow.

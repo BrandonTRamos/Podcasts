@@ -6,7 +6,7 @@ import type { DataApi } from './services'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { download, startDownload } from './test/nativePlayback'
 import { owner, first, show, second } from './test/shows'
-import { chooseAction, chooseLibraryAction, episodeRow, openExampleShow, openLibrary } from './test/ui'
+import { chooseAction, episodeRow, openExampleShow, openLibrary, signOutFromSettings } from './test/ui'
 
 const other = { email: 'other@example.com', password: 'different password' }
 
@@ -68,8 +68,7 @@ async function phone(beforeUnsubscribing?: Promise<void>) {
       await screen.findByRole('heading', { name: 'Latest episodes' })
     },
     async signOut() {
-      await openLibrary(user)
-      await chooseLibraryAction(user, 'Sign out')
+      await signOutFromSettings(user)
     },
   }
 }

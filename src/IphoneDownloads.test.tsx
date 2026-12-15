@@ -5,7 +5,7 @@ import { App } from './App'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { storedAt } from './test/fakeNativeDownloads'
 import { download, startDownload } from './test/nativePlayback'
-import { chooseAction, chooseLibraryAction, openExampleShow, openLibrary, setIphoneVisibility } from './test/ui'
+import { chooseAction, openExampleShow, setIphoneVisibility, signOutFromSettings } from './test/ui'
 import { owner, first, show, second } from './test/shows'
 
 // The iPhone app's downloads, which native code and iOS do, over a fake of both.
@@ -346,8 +346,7 @@ describe('a download still running', () => {
     const app = await renderShow()
     await download(app, second.title, row(second.title))
     await startDownload(app, row(first.title))
-    await openLibrary(app.user)
-    await chooseLibraryAction(app.user, 'Sign out')
+    await signOutFromSettings(app.user)
     await screen.findByLabelText('Password')
     expect(app.downloads.running()).toEqual([])
     expect(app.downloads.of(second.title)).toBeUndefined()
