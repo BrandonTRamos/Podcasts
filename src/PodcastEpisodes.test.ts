@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { amplifyServices } from './amplifyServices'
+import { watchNewReleases } from './episodeOrder'
 import { withLocalCopy } from './localCopy'
 import type { Episode, Observer } from './services'
 import { FakeDevice } from './test/fakes'
@@ -47,7 +48,7 @@ function library() {
     return { seen, stop, error }
   }
   const saved = () => JSON.parse(device.storage.get(`copy:episodes:${podcastId}`) ?? 'null') as Episode[] | null
-  return { open, saved, create: stream(onCreate), update: stream(onUpdate), remove: stream(onDelete) }
+  return { data, device, open, saved, create: stream(onCreate), update: stream(onUpdate), remove: stream(onDelete) }
 }
 
 it('queries only this podcast’s metadata and delivers the first visit after the last token', async () => {
@@ -152,4 +153,49 @@ it('stops archive paging as soon as the original listener leaves', async () => {
   }).mockResolvedValueOnce({ data: { episodes: [two], token: null } })
   await expect(amplifyServices().data.episodeArchive(podcastId, () => connected)).rejects.toThrow()
   expect(api.queries.episodeArchive).toHaveBeenCalledTimes(1)
+})
+
+it('offers 51 after 50 only once the feed pages behind a live release of 53 are complete', async () => {
+  const { create, data, device } = library()
+  api.session.mockResolvedValue({ tokens: { accessToken: { payload: { sub: 'a' }, toString: () => 'token-a' } } })
+  const [end, firstNew, middle, newest] = [50, 51, 52, 53].map(n => ({
+    ...one, id: podcastId + ':' + n, title: 'Release ' + n, publishedAt: new Date(Date.UTC(2026, 0, n)).toISOString(),
+  }))
+  api.graphql.mockResolvedValueOnce(page([end]))
+  api.queries.episodeArchive.mockResolvedValueOnce({ data: { episodes: [end], token: null } })
+  const seen: string[][] = []
+  const stop = watchNewReleases(data, device.storage, podcastId, end.id, following => {
+    seen.push(following.map(e => e.title))
+  })
+  await vi.waitFor(() => expect(seen).toEqual([[]]))
+  let complete!: () => void
+  api.queries.episodeArchive.mockResolvedValueOnce({ data: { episodes: [newest, middle], token: 'older' } })
+    .mockImplementationOnce(() => new Promise(resolve => {
+      complete = () => resolve({ data: { episodes: [middle, firstNew, end], token: null } })
+    }))
+  create.send(newest)
+  await vi.waitFor(() => expect(complete).toBeDefined())
+  expect(seen).toEqual([[]])
+  complete()
+  await vi.waitFor(() => expect(seen.at(-1)).toEqual(['Release 51', 'Release 52', 'Release 53']))
+  stop()
+})
+
+it('does not combine a newer saved release with a feed snapshot taken before it arrived', async () => {
+  const { data, device, create } = library()
+  api.session.mockResolvedValue({ tokens: { accessToken: { payload: { sub: 'a' }, toString: () => 'token-a' } } })
+  api.graphql.mockResolvedValueOnce(page([one]))
+  let complete!: () => void
+  api.queries.episodeArchive.mockImplementationOnce(() => new Promise(resolve => {
+    complete = () => resolve({ data: { episodes: [one], token: null } })
+  })).mockResolvedValueOnce({ data: { episodes: [three, two, one], token: null } })
+  const seen: string[] = []
+  const stop = watchNewReleases(data, device.storage, podcastId, one.id, following => {
+    if (following.length) seen.push(following[0].title)
+  })
+  await vi.waitFor(() => expect(complete).toBeDefined())
+  create.send(three)
+  complete()
+  await vi.waitFor(() => expect(seen).toEqual([two.title]))
+  stop()
 })

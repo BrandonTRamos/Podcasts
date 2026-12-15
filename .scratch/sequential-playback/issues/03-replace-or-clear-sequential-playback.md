@@ -44,3 +44,12 @@ The replacement prompt uses the live sequence when a native advance has beaten i
 - Headless Chromium measured the full-app test markup and app CSS for the menu and both dialogs at 320 × 700 with 16 and 20 px root text in each theme. The long-title prompt scrolls vertically as needed. There was no horizontal overflow.
 - A second full run timed out in a backend runtime test. With Node 24.24.0 and `VITEST_MAX_WORKERS=4`, `npm run check` passed lint, both type checks and 1,163 tests in 87 files with unchanged timeouts. `npm run build` passed.
 - Xcode compilation and macOS tests remain for CI. Real iOS suspension, Dynamic Type, hardware controls and TestFlight verification remain for ticket 08.
+
+### 2026-12-14 · Combined checks with ticket 06
+
+Merged the integration branch at `7a4de94`. Both the caught-up boundary and the explicit clear use the existing optional `sequenceState`. A clear replaces the boundary and removes the active selection. Clearing the new-release offer leaves the finished episode paused. The dialog explains that history and the queue are preserved, since the episode has already finished.
+
+- The first app runs found an incorrect promise to finish an already finished episode and a fake bridge that reported **Caught up** after a clear. The corrected tests cover clearing while playing, clearing the offer for 51 after finishing 50, receiving 52, restarting, and preserving the played state and the whole queue.
+- A fresh Swift journal reader verified that clearing a caught-up show survives a duplicate end and backgrounding without taking a queue entry. The Linux Swift 6.2 harness described above passed 112 tests. Syntax parsing passed for all Swift files changed by ticket 03.
+- Headless Chromium measured the rendered long-title new-release card with its menu open at 320 × 700 in both themes, with 16 and 20 px root text. The card, title, time and controls had no horizontal overflow.
+- Node 24.24.0 with four Vitest workers passed `npm run check` (lint, both type checks and 1,174 tests across 87 files) and `npm run build`. Xcode and physical iPhone checks remain outstanding.

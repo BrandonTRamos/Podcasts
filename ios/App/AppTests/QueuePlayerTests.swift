@@ -635,6 +635,17 @@ extension QueuePlayerTests {
         XCTAssertEqual(remote.now?.position, 9)
     }
 
+    func testStartingAtANewFeedOnlyReleaseKeepsItBeforeItsFirstTick() async throws {
+        changes.episodeOwner = "A"
+        let first = QueuePlayer.Item(id: "51", podcastId: "show", url: episode("51").url,
+                                     title: "51", episode: ["id": "51", "needsKeep": true])
+        player.load(first, at: 0, play: true, following: [episode("52")])
+        XCTAssertEqual(try journal("reached").compactMap { $0["episodeId"] as? String }, ["51"])
+        XCTAssertNil(try journal("sequence").last?["sequenceState"])
+        XCTAssertEqual(player.lockScreen.now?.title, "51")
+        XCTAssertTrue(player.lockScreen.hasNext)
+    }
+
     func testLockedArchiveRecordsOnlyReachedEpisodesEvenWithoutProgress() async throws {
         changes.episodeOwner = "first"
         func missing(_ id: String) -> QueuePlayer.Item {
@@ -662,6 +673,7 @@ extension QueuePlayerTests {
     }
 
     func testSequenceFinishesInBackgroundWithoutTakingTheQueue() async throws {
+        changes.episodeOwner = "A"
         player.load(episode("42"), at: 90, play: true)
         player.setQueue([.init(item: episode("other"), position: 3), .init(item: episode("43"), position: 70)], known: [])
         player.load(episode("42"), at: 0, play: true, following: [episode("43"), episode("44")])
@@ -682,7 +694,12 @@ extension QueuePlayerTests {
         XCTAssertEqual(remote.now?.rate, 0)
         XCTAssertFalse(remote.hasNext)
         XCTAssertEqual(player.state["queued"] as? Int, 2)
-        let saved = try changes.read()
+        let boundary = try XCTUnwrap(try journal("sequence").last)
+        XCTAssertEqual(boundary["episodeId"] as? String, "44")
+        XCTAssertEqual(boundary["sequenceState"] as? String, "caughtUp")
+        XCTAssertEqual(boundary["position"] as? Double, 120)
+        XCTAssertEqual((player.state["loaded"] as? [String: Any])?["caughtUp"] as? Bool, true)
+        let saved = try changes.read(owner: "A")
         XCTAssertEqual(saved.filter { $0["kind"] as? String == "finished" }.compactMap { $0["episodeId"] as? String },
                        ["42", "43", "44"])
         XCTAssertFalse(saved.contains { $0["kind"] as? String == "taken" })
@@ -738,6 +755,26 @@ extension QueuePlayerTests {
         standard.finishSeek(success: true)
         XCTAssertEqual(try journal("sequence").last?["position"] as? Double, 30)
         XCTAssertEqual(try journal("position").last?["position"] as? Double, 30)
+    }
+
+    func testRestoringCaughtUpKeepsTheBoundaryEvenWhenTheFileReportsALongerDuration() async throws {
+        changes.episodeOwner = "A"
+        changes.addSequence(120, episodeId: "50", podcastId: "show", at: Date(), sequenceState: "caughtUp")
+        let boundary = try journal("sequence").last?["id"] as? String
+        player.load(episode("50"), at: 120, play: false, following: [], caughtUp: true)
+        let generation = try XCTUnwrap(standard.loadedGenerations.last)
+        standard.isReady = true
+        standard.duration = 130
+        standard.callbacks.onReady?(generation, PlaybackEngineReadyInfo(duration: 130), Date())
+        player.enterBackground()
+        XCTAssertEqual(player.lockScreen.now?.rate, 0)
+        XCTAssertEqual(player.lockScreen.now?.position, 120)
+        XCTAssertFalse(player.lockScreen.hasNext)
+        XCTAssertEqual((player.state["loaded"] as? [String: Any])?["caughtUp"] as? Bool, true)
+        XCTAssertEqual(try journal("sequence").last?["id"] as? String, boundary)
+        player.lockScreen.use(.play)
+        XCTAssertEqual(player.lockScreen.now?.position, 0)
+        XCTAssertNil(try journal("sequence").last?["sequenceState"])
     }
 
     func testLockedAdvanceCheckpointsTheSuccessorEvenBeforeItsFirstTick() async throws {
@@ -848,6 +885,29 @@ extension QueuePlayerTests {
         XCTAssertTrue(try journal("taken").isEmpty)
         XCTAssertEqual(try journal("finished").compactMap { $0["episodeId"] as? String }, ["42"])
         XCTAssertEqual(try journal("sequence").last?["id"] as? String, clear["id"] as? String)
+    }
+
+    func testClearingCaughtUpReplacesTheBoundaryAndIgnoresADuplicateEnd() async throws {
+        changes.episodeOwner = "A"
+        player.setQueue([.init(item: episode("other"), position: 9)], known: [])
+        player.load(episode("50"), at: 0, play: true, following: [])
+        let generation = try play(standard, to: 120)
+        let end = Date()
+        standard.callbacks.onEnded?(generation, end)
+        XCTAssertEqual(try journal("sequence").last?["sequenceState"] as? String, "caughtUp")
+
+        player.clearSequence("show")
+        standard.callbacks.onEnded?(generation, end)
+        player.enterBackground()
+        let saved = try XCTUnwrap(try journal("sequence").last)
+        XCTAssertEqual(saved["sequenceState"] as? String, "cleared")
+        XCTAssertEqual(saved["episodeId"] as? String, "50")
+        XCTAssertEqual(saved["position"] as? Double, 120)
+        XCTAssertEqual(try journal("selection").last?["podcastId"] as? String, "")
+        XCTAssertNil((player.state["loaded"] as? [String: Any])?["caughtUp"])
+        XCTAssertFalse(player.lockScreen.hasNext)
+        XCTAssertEqual(player.state["queued"] as? Int, 1)
+        XCTAssertTrue(try journal("taken").isEmpty)
     }
 
     func testClearingAnotherShowLeavesTheSelectedSequenceAndItsPlaybackIntact() async throws {

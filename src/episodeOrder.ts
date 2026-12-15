@@ -61,18 +61,7 @@ export function loadEpisodeOrder(
   let archive: Episode[] | undefined
   function assemble() {
     if (!pending || !saved || !archive) return
-    const byId = new Map<string, OrderedEpisode>(saved.map(episode => [episode.id, episode]))
-    byId.set(start.id, start)
-    for (const episode of archive) {
-      const local = byId.get(episode.id)
-      byId.set(episode.id, local && !local.needsKeep
-        ? { ...episode, hasTranscript: local.hasTranscript }
-        : { ...episode, needsKeep: true })
-    }
-    const order = [...byId.values()].sort((a, b) =>
-      timestamp(a.publishedAt) - timestamp(b.publishedAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
-    )
-    deliver(order)
+    deliver(availableOrder(saved, archive, start))
   }
   const stop = data.observeEpisodes(podcastId, {
     next(episodes) { saved = episodes; assemble() },
@@ -84,6 +73,58 @@ export function loadEpisodeOrder(
   }, fail)
   return () => {
     pending = false
+    stop()
+  }
+}
+
+function availableOrder(saved: Episode[], archive: Episode[], start?: Episode) {
+  const byId = new Map<string, OrderedEpisode>(saved.map(episode => [episode.id, episode]))
+  if (start) byId.set(start.id, start)
+  for (const episode of archive) {
+    const local = byId.get(episode.id)
+    byId.set(episode.id, local && !local.needsKeep
+      ? { ...episode, hasTranscript: local.hasTranscript }
+      : { ...episode, needsKeep: true })
+  }
+  return [...byId.values()].sort((a, b) =>
+    timestamp(a.publishedAt) - timestamp(b.publishedAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  )
+}
+
+/** The saved list can announce 53 before 51. Only publish an offer after every feed page arrives. */
+export function watchNewReleases(
+  data: DataApi, storage: DeviceStorage, podcastId: string, boundary: string,
+  offer: (following: OrderedEpisode[]) => void,
+) {
+  let saved: Episode[] = []
+  let known = new Set<string>()
+  let closed = false
+  let reading = false
+  async function refresh() {
+    reading = true
+    const before = saved
+    // Leave the last complete offer intact on failure. Coalesce arrivals while reading.
+    const archive = await data.episodeArchive(podcastId).catch(() => undefined)
+    reading = false
+    if (closed) return
+    if (before !== saved) return void refresh()
+    if (!archive) return
+    const order = availableOrder(saved, archive)
+    const index = order.findIndex(e => e.id === boundary)
+    if (index < 0) return
+    known = new Set(order.map(e => e.id))
+    writeJson(storage, key(podcastId), order)
+    offer(order.slice(index + 1))
+  }
+  const stop = data.observeEpisodes(podcastId, {
+    next(episodes) {
+      saved = episodes
+      if (!reading && (!known.size || episodes.some(e => !known.has(e.id)))) void refresh()
+    },
+    error() { closed = true },
+  }, { waitForLive: true })
+  return () => {
+    closed = true
     stop()
   }
 }

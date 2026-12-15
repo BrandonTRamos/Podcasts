@@ -67,7 +67,7 @@ export function PodcastScreen({
   onSettings: () => void
   /** Removes the podcast from the library. Rejects if that failed. */
   onUnsubscribe: () => Promise<void>
-  sequence?: { episode: Pick<Episode, 'title' | 'durationSeconds'>; position: number }
+  sequence?: { episode: Pick<Episode, 'title' | 'durationSeconds'>; position: number; newRelease?: boolean }
   onContinue: () => void
   onClear: () => void
   sequenceActive: boolean
@@ -119,7 +119,7 @@ export function PodcastScreen({
               <strong>Continue listening</strong>{' '}
               <small>{sequence.episode.title}</small>{' '}
               <span className="sequence-time">
-                {formatClock(sequence.position)}{sequence.episode.durationSeconds ? ` of ${formatClock(sequence.episode.durationSeconds)}` : ''}
+                {sequence.newRelease && 'New episode · '}{formatClock(sequence.position)}{sequence.episode.durationSeconds ? ` of ${formatClock(sequence.episode.durationSeconds)}` : ''}
               </span>
             </span>
           </button>

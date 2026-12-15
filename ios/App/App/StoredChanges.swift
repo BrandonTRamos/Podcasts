@@ -105,9 +105,10 @@ final class StoredChanges {
     }
 
     /// A complete replacement for the show's previous checkpoint, independent of episode history.
-    func addSequence(_ position: Double, episodeId: String, podcastId: String, at: Date) {
+    func addSequence(_ position: Double, episodeId: String, podcastId: String, at: Date, sequenceState: String? = nil) {
         guard let episodeOwner else { return }
-        add(Change.sequence, position, episodeId: episodeId, podcastId: podcastId, at: at, owner: episodeOwner)
+        add(Change.sequence, position, episodeId: episodeId, podcastId: podcastId, at: at, owner: episodeOwner,
+            sequenceState: sequenceState)
     }
 
     /// Keep the last confirmed identity and time for sync, even if the page was behind.

@@ -220,6 +220,7 @@ export function createIphonePlayer(
       bookFinished: loaded.bookFinished,
       sequenceNext: loaded.sequenceNext,
       stopsAfterCurrent: loaded.stopsAfterCurrent,
+      caughtUp: loaded.caughtUp,
       ...(loaded.book ? bookPreferences() : podcast),
       embeddedChapters: embeddedChapters(chapters, previousChapters),
     })
@@ -432,7 +433,7 @@ export function createIphonePlayer(
     return app?.localCopyOf(episodeId) ?? null
   }
 
-  function load(episode: PlayableEpisode, startAt: number, play: boolean, following?: PlayableEpisode[]) {
+  function load(episode: PlayableEpisode, startAt: number, play: boolean, following?: PlayableEpisode[], caughtUp = false) {
     const localCopy = localCopyOf(episode.id)
     const position = Math.max(startAt, 0)
     silent(false)
@@ -443,6 +444,7 @@ export function createIphonePlayer(
     set({
       episode,
       playing: play,
+      caughtUp,
       sequenceNext: following && (following[0]?.title ?? null),
       position,
       duration: episode.durationSeconds,
@@ -456,6 +458,7 @@ export function createIphonePlayer(
       audio.load({
         ...command, episode: forNative(episode), position, play, localCopy,
         ...(following && { following: following.map(forNative) }),
+        ...(caughtUp && { caughtUp }),
       }),
     ).then(takeChanges)
   }
@@ -581,7 +584,10 @@ export function createIphonePlayer(
         if (report && !report.loaded && selectedShow) {
           const place = places.get(selectedShow)
           const order = place && copiedSequence(storage, selectedShow, place.episodeId)
-          if (order) load(order.episode, place.position, false, order.following)
+          if (order) {
+            const caughtUp = place.sequenceState === 'caughtUp'
+            load(order.episode, place.position, false, caughtUp ? [] : order.following, caughtUp)
+          }
         }
         acts.forEach((act) => act())
       }

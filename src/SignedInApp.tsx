@@ -4,7 +4,7 @@ import { DownloadsScreen } from './DownloadsScreen'
 import type { EpisodeActions } from './EpisodeRow'
 import { formatClock } from './format'
 import { SequenceConfirmation } from './SequenceConfirmation'
-import { cachedEpisodeOrder, copiedSequence, forgetEpisodeOrder, loadEpisodeOrder } from './episodeOrder'
+import { cachedEpisodeOrder, copiedSequence, forgetEpisodeOrder, loadEpisodeOrder, type OrderedEpisode, watchNewReleases } from './episodeOrder'
 import { EpisodeScreen } from './EpisodeScreen'
 import { LatestScreen } from './LatestScreen'
 import { useBooks } from './useBooks'
@@ -228,7 +228,7 @@ export function SignedInApp({
   // In-memory metadata for preview episodes played or opened during this session (cleared on sign-out).
   const [previews] = useState(() => new Map<string, PreviewEpisodeEntry>())
   const toPlayable = useCallback(
-    ({ id, podcastId, title, enclosureUrl, durationSeconds, hasTranscript }: Episode): PlayableEpisode => {
+    ({ id, podcastId, title, enclosureUrl, durationSeconds, hasTranscript, needsKeep }: OrderedEpisode): PlayableEpisode => {
       const episode = { id, podcastId, title, enclosureUrl, durationSeconds }
       if (isPreviewPodcast(podcastId)) {
         const entry = previews.get(id)
@@ -240,6 +240,7 @@ export function SignedInApp({
         podcastTitle: podcast?.title ?? null,
         artworkUrl: podcast?.artworkUrl ?? null,
         ...(hasTranscript ? { hasTranscript: true } : {}),
+        ...(needsKeep && { needsKeep }),
       }
     },
     [podcastById, previews],
@@ -252,10 +253,7 @@ export function SignedInApp({
     return loadEpisodeOrder(data, device.storage, startFrom, online, {
       next(following) {
         setStartFrom(null)
-        player.playInOrder(toPlayable(startFrom), following.map(episode => ({
-          ...toPlayable(episode),
-          ...(episode.needsKeep && { needsKeep: true as const }),
-        })))
+        player.playInOrder(toPlayable(startFrom), following.map(toPlayable))
       },
       error() {
         setStartFrom(null)
@@ -285,11 +283,27 @@ export function SignedInApp({
   })
   const showId = screen.name === 'podcast' ? screen.podcastId : undefined
   const place = useSyncExternalStore(player.subscribe, () => showId ? player.sequencePlace(showId) : undefined)
+  const lastFetchedAt = showId && podcastById(showId)?.lastFetchedAt
+  const [releases, setReleases] = useState<{ after: typeof place; episodes: OrderedEpisode[] }>()
+  useEffect(() => {
+    if (!online || !showId || place?.sequenceState !== 'caughtUp' || startFrom) return
+    // Only a complete lookup may replace the cached offer. Refresh never selects audio.
+    return watchNewReleases(data, device.storage, showId, place.episodeId, episodes => {
+      setReleases({ after: place, episodes })
+    })
+  }, [data, device, online, showId, place, lastFetchedAt, startFrom])
   const sequence = useMemo(() => {
-    if (!showId || !place) return
+    if (!showId || !place || place.sequenceState === 'cleared') return
+    if (place.sequenceState === 'caughtUp') {
+      const available = releases?.after === place
+        ? releases.episodes.map(toPlayable)
+        : copiedSequence(device.storage, showId, place.episodeId)?.following
+      if (!available?.length) return
+      return { episode: available[0], following: available.slice(1), position: 0, newRelease: true }
+    }
     const order = copiedSequence(device.storage, showId, place.episodeId)
     return order && { ...order, position: place.position }
-  }, [device, showId, place])
+  }, [device, showId, place, releases, toPlayable])
   const loaded = playerState.episode
   // After `usePlayer`, which connects the player: disconnecting it empties what it was told.
   useEffect(() => tellUpcoming(player, listening, downloads, toPlayable), [player, listening, downloads, toPlayable])
@@ -668,7 +682,8 @@ export function SignedInApp({
         onSettings={() => setScreen({ name: 'settings' })}
         onUnsubscribe={() => unsubscribe(screen.podcastId)}
         sequence={sequence}
-        sequenceActive={playerState.episode !== null && playerState.episode.podcastId === screen.podcastId && playerState.sequenceNext !== undefined}
+        sequenceActive={playerState.episode !== null && playerState.episode.podcastId === screen.podcastId &&
+          playerState.sequenceNext !== undefined && !playerState.caughtUp}
         onClear={() => {
           if (startFrom?.podcastId === screen.podcastId) setStartFrom(null)
           player.clearSequence(screen.podcastId)
@@ -677,7 +692,8 @@ export function SignedInApp({
           if (!sequence) return
           setStartFrom(null)
           setOrderFailed(false)
-          player.continueInOrder(sequence.episode, sequence.following)
+          if (sequence.newRelease) player.playInOrder(sequence.episode, sequence.following)
+          else player.continueInOrder(sequence.episode, sequence.following)
           setNowPlayingOpen(true)
         }}
         actions={episodeActions}

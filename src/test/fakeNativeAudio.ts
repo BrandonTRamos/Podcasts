@@ -119,17 +119,22 @@ export class FakeNativeAudio {
             bookFinished: saved?.kind === 'book' && saved.finished,
           }
         }),
-      load: ({ command: id, episode, position, play, localCopy, following }) =>
+      load: ({ command: id, episode, position, play, localCopy, following, caughtUp }) =>
         command('load', id, () => {
           this.#storePlace()
           if (play) this.#selectSequence(following && episode.podcastId)
           this.#following = following?.map((episode) => ({ episode, position: 0, localCopy: null }))
-          if (following) return this.#load({ episode, position, localCopy }, play)
+          if (following) {
+            this.#load({ episode, position, localCopy }, play)
+            if (caughtUp) this.#change({ caughtUp })
+            return
+          }
           if (play) this.queue = this.queue.filter((queued) => queued.episode.id !== episode.id)
           if (episode.id !== this.loaded?.episode?.id) this.#load({ episode, position, localCopy }, play)
           else if (play) {
             delete this.loaded.sequenceNext
             delete this.loaded.stopsAfterCurrent
+            delete this.loaded.caughtUp
             this.#play(localCopy)
           }
         }),
@@ -200,6 +205,7 @@ export class FakeNativeAudio {
             this.#selectSequence()
             this.#following = []
             this.loaded.stopsAfterCurrent = true
+            delete this.loaded.caughtUp
             delete this.loaded.sequenceNext
           }
         }),
@@ -289,7 +295,7 @@ export class FakeNativeAudio {
 
   #seek(position: number) {
     if (!this.loaded?.book) {
-      this.#change({ position })
+      this.#change({ position, caughtUp: undefined })
       if (this.loaded?.sequenceNext !== undefined) {
         this.#storePlace()
         this.#sequenceSeeks++
@@ -317,7 +323,10 @@ export class FakeNativeAudio {
     this.#storedPlace = position
     this.#change({ status: 'paused', position })
     this.#store({ kind: 'finished', at: Date.now(), episodeId, podcastId, position })
-    if (!this.#moveOn()) this.#checkpoint()
+    if (!this.#moveOn() && this.loaded.sequenceNext !== undefined) {
+      this.#change({ caughtUp: true })
+      this.#checkpoint()
+    }
     this.#report({})
   }
 
@@ -412,7 +421,10 @@ export class FakeNativeAudio {
     this.loaded = { episode, status: play ? 'waiting' : 'paused', position }
     if (this.#following) {
       this.loaded.sequenceNext = this.#following[0]?.episode.title ?? null
-      if (play) this.#checkpoint()
+      if (play) {
+        if (episode.needsKeep) this.#store({ kind: 'reached', at: Date.now(), episodeId: episode.id, podcastId: episode.podcastId })
+        this.#checkpoint()
+      }
     }
   }
 
@@ -423,6 +435,7 @@ export class FakeNativeAudio {
       this.#refuseAudio = false
       return this.#change({ status: 'paused' })
     }
+    if (this.loaded.caughtUp) this.#seek(0)
     if (this.loaded.bookFinished) {
       this.#change({ position: 0, bookFinished: false })
       this.#storePlace(true)
@@ -436,8 +449,6 @@ export class FakeNativeAudio {
     if (this.#following) {
       const next = this.#following.shift()
       if (!next) return false
-      const { id: episodeId, podcastId, needsKeep } = next.episode
-      if (needsKeep) this.#store({ kind: 'reached', at: Date.now(), episodeId, podcastId })
       this.#load(next, true)
       return true
     }
@@ -492,7 +503,10 @@ export class FakeNativeAudio {
     const owner = this.#changes.episodeOwner
     if (!owner || !this.loaded?.episode || this.loaded.sequenceNext === undefined) return
     const { episode, position } = this.loaded
-    this.#changes.store({ kind: 'sequence', owner, episodeId: episode.id, podcastId: episode.podcastId, position, at: Date.now() })
+    this.#changes.store({
+      kind: 'sequence', owner, episodeId: episode.id, podcastId: episode.podcastId, position, at: Date.now(),
+      ...(this.loaded.caughtUp && { sequenceState: 'caughtUp' }),
+    })
   }
 
   #change(change: Partial<Omit<NativeLoaded, 'book' | 'episode'>>) {
