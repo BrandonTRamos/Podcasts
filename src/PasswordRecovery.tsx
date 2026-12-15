@@ -3,12 +3,15 @@ import { NewPasswordFields } from './NewPasswordFields'
 import { readNewPassword } from './newPassword'
 import type { AuthService } from './services'
 
+// Amplify may only report the rejected retry after a successful reset.
+const checkReset = 'If the connection dropped, the reset may have worked. Try signing in with your new password.'
+
 const resetErrors = {
-  expired: 'The code expired. Request a new code.',
+  expired: `The code expired. Request a new code. ${checkReset}`,
   limited: 'Too many attempts. Wait a while before trying again.',
   unavailable: 'TinCan couldn’t confirm the request. Check your inbox and connection before trying again.',
   offline: 'Connect to the internet to reset your password.',
-  incorrect: 'Check the code and try again.',
+  incorrect: `Check the code and try again. ${checkReset}`,
   rejected: 'Choose a different new password that meets the requirements.',
   uncertain: 'TinCan couldn’t confirm the reset. Try signing in with your new password or request another code.',
 }

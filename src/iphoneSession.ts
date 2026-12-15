@@ -297,11 +297,12 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
     },
 
     /** Amplify's sign-in, which is asked nothing until the keychain has been read. */
-    withTokens: (auth: AuthService, stop: () => Promise<void>): AuthService => ({
+    withTokens: (auth: AuthService, stop: () => Promise<void>, isOnline: () => boolean): AuthService => ({
       // Neither step needs a session or changes the owner of this phone's library.
       confirmReset: auth.confirmReset,
       requestResetCode: auth.requestResetCode,
-      async changePassword(current, next, canSubmit) {
+      async changePassword(current, next, stillOpen) {
+        const canSubmit = () => stillOpen() && isOnline()
         if (!confirmed || !owner || clearing || !canSubmit()) return 'unavailable'
         const started = generation
         // Renew before handing over either password. A failed renewal means
@@ -315,7 +316,16 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
         if (session.status !== 'signedIn' || session.user.id !== owner) return 'unavailable'
         const result = await auth.changePassword(current, next, canSubmit)
         if (started !== generation) return 'unavailable'
-        if (result === 'expired' && canSubmit()) confirmed = false
+        if (result === 'expired' && stillOpen()) {
+          // Cognito can refuse an otherwise unexpired access token. Amplify
+          // would trust it again on launch. Retire only the credentials,
+          // keeping the owner and pending changes for the next sign-in.
+          generation++
+          confirmed = false
+          if (tokens) refreshTokens(tokens).forEach((token) => ended.add(token))
+          tokens = {}
+          await accept()
+        }
         return result
       },
       signIn: (email, password) => signIn(auth, email, password),

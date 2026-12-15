@@ -10,6 +10,7 @@ Versions: `aws-amplify` 6.22.2, `@aws-amplify/auth` 6.21.2, `@aws-amplify/core` 
 - `amplify/` sets no length. The app client's template, made offline with the installed `auth-construct` from this repo's `defineAuth` settings, has no `RefreshTokenValidity`, `TokenValidityUnits` or `RefreshTokenRotation`. The user pool has no `DeviceConfiguration`, so there should be no device keys. `backend.ts` changes none of these.
 - So 30 days is **expected**. **The deployed value hasn't been looked at**, and could have been changed by hand.
 - Once Cognito refuses renewal, Amplify deletes its tokens. The phone retains the known listener’s local library and pending changes. They can keep listening offline across launches. The app offers sign-in when online and resumes sync only for that listener. Covered by the app tests for private libraries, pending a phone check.
+- If Cognito rejects the access token during a password change, TinCan discards the cached credentials and saves the owner alone. Sync waits for a fresh sign-in even after relaunch. The same listener keeps their downloads and pending changes.
 - A longer session needs a backend change, which the spec rules out, so it is the owner's decision.
 
 ## Amplify, and where it keeps tokens
@@ -91,5 +92,5 @@ The [invitation procedure](onboarding.md#once-all-checks-pass) requires a compat
 
 Two details to recheck on Amplify upgrades (tested with the versions above in the rendered session tests):
 
-- The active challenge is shared even across Amplify contexts. Its `CognitoSignInState.*` session storage copy is removed after each step. The app offers confirmation only to the current form. A late response that replaces the SDK’s active challenge forces a restart before another password can be sent.
+- The active challenge is shared even across Amplify contexts. TinCan runs only one sign-in or confirmation at a time. Cancelling closes the form immediately. While the previous call is finishing, the next listener must wait and submit again. No password is queued. TinCan removes the `CognitoSignInState.*` copy after each step when session storage is accessible. Blocked storage cannot override the result or interrupt account handover.
 - Amplify writes tokens before returning the result. Setup uses an isolated, in-memory token provider through `createAmplifyContext`. The iPhone session adopts that set only for the current attempt while the form is still open. Cancellation cannot prevent Cognito from changing the password if the request already reached it. In that case, try signing in with the new password.
