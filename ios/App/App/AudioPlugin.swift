@@ -65,6 +65,10 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
         if player.bookId != nil { player.stop() }
     }
 
+    @MainActor static func detachSequence(_ podcastId: String) {
+        player.detachSequence(podcastId)
+    }
+
     @MainActor static func adoptBook(_ state: StoredChanges.BookState, owner: String) {
         player.adoptBook(state, owner: owner)
     }

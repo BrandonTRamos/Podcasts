@@ -49,6 +49,9 @@ export class FakeNativeAudio {
   constructor(changes: FakeNativeChanges, copyOf: (id: string) => string | null) {
     this.#copyOf = copyOf
     this.#changes = changes
+    changes.detachSequence = podcastId => {
+      if (this.#detachSequence(podcastId)) this.#report({})
+    }
     changes.adopted = (owner, state) => {
       if (owner !== this.#owner || this.loaded?.book?.id !== state.bookId || this.loaded.status !== 'paused') return
       this.#storedPlace = state.position
@@ -197,21 +200,14 @@ export class FakeNativeAudio {
       clearSequence: ({ command: id, owner, podcastId }) =>
         command('clearSequence', id, () => {
           if (this.#changes.episodeOwner !== owner) return
-          const saved = this.#changes.stored.find(c => c.kind === 'sequence' && c.owner === owner && c.podcastId === podcastId)
+          const saved = this.#changes.stored.findLast(c => c.kind === 'sequence' && c.owner === owner && c.podcastId === podcastId)
           if (saved?.kind === 'sequence') {
             this.#changes.store({
               kind: 'sequence', owner, podcastId, episodeId: saved.episodeId, position: saved.position,
               sequenceState: 'cleared', at: Date.now(),
             })
           }
-          if (this.loaded?.episode?.podcastId === podcastId && this.loaded.sequenceNext !== undefined) {
-            this.#selectSequence()
-            this.#following = []
-            this.loaded.stopsAfterCurrent = true
-            if (this.loaded.status === 'waiting') this.loaded.status = 'paused'
-            delete this.loaded.caughtUp
-            delete this.loaded.sequenceNext
-          }
+          this.#detachSequence(podcastId)
         }),
       next: ({ command: id, episodeId }) => command('next', id, () => this.#moveOn(), episodeId),
       getState: async () => {
@@ -493,6 +489,17 @@ export class FakeNativeAudio {
       position,
     })
     this.#checkpoint()
+  }
+
+  #detachSequence(podcastId: string) {
+    if (this.loaded?.episode?.podcastId !== podcastId || this.loaded.sequenceNext === undefined) return false
+    this.#selectSequence()
+    this.#following = []
+    this.loaded.stopsAfterCurrent = true
+    if (this.loaded.status === 'waiting') this.loaded.status = 'paused'
+    delete this.loaded.caughtUp
+    delete this.loaded.sequenceNext
+    return true
   }
 
   #selectSequence(podcastId = '') {

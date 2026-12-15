@@ -663,12 +663,36 @@ extension QueuePlayerTests {
         XCTAssertEqual(player.lockScreen.now?.title, "22")
         let reopened = StoredChanges(file: file) { _, _ in XCTFail("Could not reopen") }
         let records = try reopened.read(owner: "first")
-        let checkpoint = records.filter { $0["kind"] as? String == "sequence" }
-        XCTAssertEqual(checkpoint.compactMap { $0["episodeId"] as? String }, ["22"])
-        XCTAssertEqual(checkpoint.last?["position"] as? Double, 0)
-        XCTAssertEqual(records.first { $0["kind"] as? String == "finished" }?["episodeId"] as? String, "20")
+        let checkpoints = records.filter { $0["kind"] as? String == "sequence" }
+        XCTAssertEqual(checkpoints.compactMap { $0["episodeId"] as? String }, ["20", "21", "22"])
+        XCTAssertFalse(checkpoints.contains { $0["synced"] as? Bool == true })
+        let active = try XCTUnwrap(checkpoints.last)
+        XCTAssertEqual(active["episodeId"] as? String, "22")
+        XCTAssertEqual(active["position"] as? Double, 0)
+        XCTAssertNil(active["sequenceState"])
+        let finished = records.filter { $0["kind"] as? String == "finished" }
+        XCTAssertEqual(finished.compactMap { $0["episodeId"] as? String }, ["20"])
         let reached = records.filter { $0["kind"] as? String == "reached" }
         XCTAssertEqual(reached.compactMap { $0["episodeId"] as? String }, ["21", "22"])
+
+        // Answering the oldest checkpoint must leave the later decisions and both archive keeps pending.
+        reopened.episodeOwner = "first"
+        let oldest = try XCTUnwrap(checkpoints.first)
+        let answer = StoredChanges.SequenceState(podcastId: "show", episodeId: "20",
+                                                 position: try XCTUnwrap(oldest["position"] as? Double),
+                                                 at: try XCTUnwrap(oldest["at"] as? Int))
+        let id = try XCTUnwrap(oldest["id"] as? String)
+        XCTAssertFalse(try reopened.reconcileSequence(owner: "first", state: answer, answering: id))
+        XCTAssertEqual(try journal("sequence", owner: "first").compactMap { $0["episodeId"] as? String }, ["21", "22"])
+        XCTAssertEqual(try journal("reached", owner: "first").compactMap { $0["episodeId"] as? String }, ["21", "22"])
+
+        // Keeping the skipped episode acknowledges its reach only.
+        try reopened.remove([XCTUnwrap(reached.first?["id"] as? String)])
+        XCTAssertEqual(try journal("reached", owner: "first").compactMap { $0["episodeId"] as? String }, ["22"])
+        let pending = try journal("sequence", owner: "first")
+        XCTAssertEqual(pending.compactMap { $0["id"] as? String },
+                       checkpoints.dropFirst().compactMap { $0["id"] as? String })
+        XCTAssertFalse(pending.contains { $0["synced"] as? Bool == true })
         XCTAssertTrue(try reopened.read(owner: "second").isEmpty)
     }
 
@@ -1037,7 +1061,7 @@ extension QueuePlayerTests {
         player.load(episode("42"), at: 0, play: true, following: [episode("43")])
         let generation = try play(standard, to: 30)
         player.clearSequence("B")
-        let clear = try journal("sequence").first { $0["podcastId"] as? String == "B" }
+        let clear = try journal("sequence").last { $0["podcastId"] as? String == "B" }
         XCTAssertEqual(clear?["sequenceState"] as? String, "cleared")
         XCTAssertEqual(clear?["position"] as? Double, 18)
         XCTAssertEqual(try journal("selection").last?["podcastId"] as? String, "show")

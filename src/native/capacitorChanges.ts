@@ -7,6 +7,7 @@ export function capacitorChanges(): NativeChanges {
   return {
     adoptLegacy: (options) => plugin.adoptLegacy(options),
     read: (options) => plugin.read(options),
+    reconcileSequence: (options) => plugin.reconcileSequence(options),
     reconcile: (options) => plugin.reconcile(options),
     remove: (options) => plugin.remove(options),
     forget: (options) => plugin.forget(options),

@@ -494,6 +494,15 @@ export function fakeDataApi() {
         books.set(bookId, saved)
         return saved
       },
+      async saveSequence(change) {
+        reach(connection)
+        const show = podcasts.find(p => p.id === change.podcastId)
+        if (!show || !episodes.some(e => e.id === change.episodeId && e.podcastId === show.id)) throw new Error('Episode unavailable')
+        if (show.sequence && show.sequence.changedAt >= change.changedAt) return show.sequence
+        show.sequence = change
+        queueMicrotask(notifyPodcasts)
+        return change
+      },
       async saveEpisodeState(episodeId, podcastId, change, changedAt) {
         reach(connection)
         if (heldSaves) await new Promise<void>((resolve) => heldSaves!.push(resolve))
@@ -694,7 +703,7 @@ export function fakeDataApi() {
       }
     },
     /** A podcast already in the library. Returns its ID. */
-    seedPodcast(feedUrl: string, podcast: Pick<Podcast, 'title'> & Partial<Omit<Podcast, 'id' | 'title'>>) {
+    seedPodcast(feedUrl: string, podcast: Pick<Podcast, 'title'> & Partial<Podcast>) {
       return addPodcast(feedUrl, {
         author: null,
         artworkUrl: null,
