@@ -21,7 +21,8 @@ const USERNAME = 'example.user.1'
 export class FakeCognito {
   /** The subject with pending access. */
   temporary?: string
-  extraStep = false
+  extraStep: 'SOFTWARE_TOKEN_MFA' | 'MFA_SETUP' | undefined
+  readonly mfaResponses: string[] = []
   temporaryExpired = false
   loseSetupResponse = false
   setupError?: string
@@ -42,6 +43,7 @@ export class FakeCognito {
   changeError?: string
   changeMessage?: string
   loseChangeResponse = false
+  dropNextReply?: 'ChangePassword' | 'ConfirmForgotPassword'
   readonly resetRequests: string[] = []
   requestError?: string
   resetError?: string
@@ -56,7 +58,7 @@ export class FakeCognito {
   }
 
   /** From now on, this kind of call is answered only by the function returned. */
-  hold(operation: 'GetTokensFromRefreshToken' | 'RevokeToken' | 'ChangePassword' | 'RespondToAuthChallenge' | 'ForgotPassword' | 'ConfirmForgotPassword') {
+  hold(operation: 'AssociateSoftwareToken' | 'GetTokensFromRefreshToken' | 'RevokeToken' | 'ChangePassword' | 'RespondToAuthChallenge' | 'ForgotPassword' | 'ConfirmForgotPassword') {
     const held: (() => void)[] = (this.#held[operation] = [])
     return {
       waiting: () => held.length,
@@ -87,7 +89,13 @@ export class FakeCognito {
     const held = this.#held[operation]
     if (held && request.ChallengeName !== 'PASSWORD_VERIFIER') await new Promise<void>((resolve) => held.push(resolve))
 
+    if (operation === this.dropNextReply) {
+      this.dropNextReply = undefined
+      throw new TypeError('Failed to fetch')
+    }
     switch (operation) {
+      case 'AssociateSoftwareToken':
+        return answer({ Session: 'fake-mfa-next', SecretCode: 'fake-mfa-secret' })
       case 'InitiateAuth':
         return answer({
           ChallengeName: 'PASSWORD_VERIFIER',
@@ -107,12 +115,16 @@ export class FakeCognito {
           const { NEW_PASSWORD } = request.ChallengeResponses
           this.setups.push(NEW_PASSWORD)
           if (request.Session !== 'fake-setup-' + subject) return refusal('NotAuthorizedException')
-          if (extraStep) return answer({ ChallengeName: 'SOFTWARE_TOKEN_MFA', ChallengeParameters: {}, Session: 'fake-mfa' })
+          if (extraStep) return answer({
+            ChallengeName: extraStep,
+            ChallengeParameters: { MFAS_CAN_SETUP: '["SOFTWARE_TOKEN_MFA"]' },
+            Session: 'fake-mfa',
+          })
           if (this.loseSetupResponse) throw new TypeError('Failed to fetch')
           if (this.setupError) return refusal(this.setupError, NEW_PASSWORD)
           if (this.temporary === subject) this.temporary = undefined
-        } else if (request.ChallengeName === 'SOFTWARE_TOKEN_MFA') {
-          this.setups.push(request.ChallengeResponses.SOFTWARE_TOKEN_MFA_CODE)
+        } else if (request.ChallengeName === 'MFA_SETUP' || request.ChallengeName === 'SOFTWARE_TOKEN_MFA') {
+          this.mfaResponses.push(request.ChallengeResponses.EMAIL ?? request.ChallengeResponses.SOFTWARE_TOKEN_MFA_CODE)
           return refusal('NotAuthorizedException')
         } else if (this.temporary === subject) {
           return answer({

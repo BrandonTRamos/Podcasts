@@ -94,7 +94,7 @@ export function assembleIphoneServices({
       return { known: !!owner }
     },
     books: bridge.books,
-    auth: session.withTokens(auth, () => player.bindAccount(undefined)),
+    auth: session.withTokens(auth, () => player.bindAccount(undefined), device.isOnline),
     data,
     player,
     device,

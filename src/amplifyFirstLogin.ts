@@ -3,11 +3,15 @@ import { createUserPoolsTokenProvider } from 'aws-amplify/adapter-core'
 import { confirmSignIn, getCurrentUser } from 'aws-amplify/auth'
 import type { PasswordSetup } from './services'
 
-// Amplify has one active challenge across all contexts. A late reply can
-// replace it with another step, even when the tokens themselves are isolated.
+// Amplify shares a challenge across all contexts and can change it mid-call.
+// Even a cancelled confirmation owns it until the SDK settles. Reject a new
+// submission immediately so we never queue a password for later.
+let busy = false
 let revision = 0
 
 export function beginSignIn() {
+  if (busy) return
+  busy = true
   return ++revision
 }
 
@@ -18,7 +22,8 @@ export function newPasswordChallenge(email: string, tokens: Record<string, strin
     step: 'newPassword',
     message: 'Choose your own TinCan password',
     async confirm(password) {
-      if (attempt !== revision) return interrupted
+      if (busy || attempt !== revision) return interrupted
+      busy = true
       try {
         const context = challengeContext(tokens)
         const completed = await confirmSignIn(context, { challengeResponse: password })
@@ -39,7 +44,7 @@ export function newPasswordChallenge(email: string, tokens: Record<string, strin
         if (['NotAuthorizedException', 'SignInException'].includes(name)) return interrupted
         return { ok: false, message: 'Couldn’t confirm the change. Try to sign in with your new password, then your temporary password.' }
       } finally {
-        discardStoredChallenge()
+        finishSignInStep()
       }
     },
   }
@@ -61,8 +66,14 @@ function challengeContext(tokens: Record<string, string>) {
 
 // Amplify keeps the active challenge in memory and mirrors it to sessionStorage.
 // TinCan never resumes setup on a new page. Leave unrelated storage alone.
-export function discardStoredChallenge() {
-  for (const key of Object.keys(sessionStorage)) {
-    if (key.startsWith('CognitoSignInState.')) sessionStorage.removeItem(key)
+export function finishSignInStep() {
+  busy = false
+  try {
+    for (const key of Object.keys(sessionStorage)) {
+      if (key.startsWith('CognitoSignInState.')) sessionStorage.removeItem(key)
+    }
+  } catch {
+    // Storage can be blocked even when Amplify succeeds in memory.
+    // Never lose the authenticated subject after tokens have been written.
   }
 }

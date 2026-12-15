@@ -118,7 +118,7 @@ function CopyPlaybackLog({ log }: { log: PlaybackLog }) {
 
 const passwordErrors = {
   unavailable: 'Connect to the internet and wait for TinCan to confirm your session, then try again.',
-  incorrect: 'Check your current password and try again.',
+  incorrect: 'Check your current password and try again. If the connection dropped, the change may have worked. Try signing in with your new password next time or use password recovery.',
   rejected: 'Choose a different new password that meets the requirements.',
   invalid: 'Check both passwords and try again.',
   limited: 'Too many attempts. Wait a while before trying again.',

@@ -157,9 +157,7 @@ function Library({ services, session, setSession }: {
       downloads={services.downloads}
       account={session.status === 'expired' || session.status === 'clearingBooks' ? undefined : {
         username: session.status === 'signedIn' ? session.user.email : undefined,
-        changePassword(current, next, stillOpen) {
-          return auth.changePassword(current, next, () => device.isOnline() && stillOpen())
-        },
+        changePassword: auth.changePassword,
         onExpired: () => setSession({ status: 'clearingBooks' }),
       }}
       sessionExpired={session.status === 'expired'}

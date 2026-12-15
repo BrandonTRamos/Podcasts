@@ -2,7 +2,7 @@ import { generateClient } from 'aws-amplify/data'
 import { confirmResetPassword, fetchAuthSession, getCurrentUser, resetPassword, signIn, signOut, updatePassword } from 'aws-amplify/auth'
 import { newestFirst } from '../amplify/data/latestEpisodes'
 import { listAll, type GraphQLErrors, type Page } from '../amplify/data/pages'
-import { beginSignIn, discardStoredChallenge, newPasswordChallenge } from './amplifyFirstLogin'
+import { beginSignIn, finishSignInStep, newPasswordChallenge } from './amplifyFirstLogin'
 import { isInProgress } from './episodes'
 import type { Schema } from '../amplify/data/resource'
 import {
@@ -99,6 +99,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
 
       async signIn(email, password, setupTokens): Promise<SignInResult> {
         const attempt = beginSignIn()
+        if (!attempt) return { ok: false, message: 'A previous sign-in is still finishing. Wait a moment and try again.' }
         try {
           const result = await signInClearingStaleSession(email, password)
           if (result.isSignedIn) return { ok: true, user: { id: (await getCurrentUser()).userId, email } }
@@ -120,7 +121,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
           }
           return { ok: false, message: 'Sign-in failed. Check your connection and try again.' }
         } finally {
-          discardStoredChallenge()
+          finishSignInStep()
         }
       },
 
@@ -131,7 +132,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
           return result.nextStep.resetPasswordStep === 'CONFIRM_RESET_PASSWORD_WITH_CODE' ? 'code' : 'unavailable'
         } catch (error) {
           const name = error instanceof Error ? error.name : ''
-          if (name === 'LimitExceededException' || name === 'TooManyRequestsException') return 'limited'
+          if (isThrottled(name)) return 'limited'
           // Missing accounts, pending invitations and undeliverable mail must
           // lead to the same prompt as a successful request.
           if (['UserNotFoundException', 'InvalidParameterException', 'NotAuthorizedException',
@@ -146,7 +147,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
           return 'reset'
         } catch (error) {
           const name = error instanceof Error ? error.name : ''
-          if (name === 'LimitExceededException' || name === 'TooManyRequestsException') return 'limited'
+          if (isThrottled(name)) return 'limited'
           if (name === 'ExpiredCodeException') return 'expired'
           if (name === 'InvalidPasswordException' || name === 'PasswordHistoryPolicyViolationException') return 'rejected'
           if (['CodeMismatchException', 'UserNotFoundException', 'NotAuthorizedException',
@@ -170,7 +171,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
           if (name === 'UserUnAuthenticatedException' || SESSION_ENDED.includes(name)) return 'expired'
           if (name === 'InvalidPasswordException' || name === 'PasswordHistoryPolicyViolationException') return 'rejected'
           if (name === 'InvalidParameterException') return 'invalid'
-          if (name === 'LimitExceededException' || name === 'TooManyRequestsException') return 'limited'
+          if (isThrottled(name)) return 'limited'
           return 'uncertain'
         }
       },
@@ -585,6 +586,10 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
       subscriptions.forEach((subscription) => subscription.unsubscribe())
     }
   }
+}
+
+function isThrottled(name: string) {
+  return name === 'LimitExceededException' || name === 'TooManyRequestsException'
 }
 
 /** Errors renewing a session that mean it is over: Amplify clears its tokens on these. */
