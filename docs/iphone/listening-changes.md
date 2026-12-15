@@ -9,6 +9,19 @@ The original sections cover episode changes and the queue. The Swift file store,
 - A book never takes a podcast from the queue. A surviving native player can restore book Now Playing. After full eviction the app falls back to the underlying screen. The screen snapshot keeps only a flag for the book, and loading one removes the previous episode from `lastEpisode`.
 - See [native audio](native-audio.md) for retries and [sign-in](sign-in.md) for clearing access.
 
+## Sequential playback
+
+- A `sequence` checkpoint stores the listener, podcast, episode, confirmed seconds and device change time. Successive ticks in the same episode replace one another. Distinct episodes, boundaries and clears remain pending in order. Episode history acknowledgments never remove them.
+- The private Podcast row holds the sequence separately from episode history. The authenticated save verifies both references, then updates just the four sequence fields under owner, subscription request ID and time conditions. Re-following can reuse podcast and episode IDs. The optional journal field `subscription` records the request ID, or an empty string for a subscription that predates request IDs. Older journal entries without that field remain readable. A strictly later device timestamp wins. The first write wins a tie, so a retry reads back the same winner. Native changes for one show advance by at least one millisecond on this device.
+- `iphoneSequenceSync.ts` sends one pending change per show at a time. If a keep is blocked, a later owned episode can sync while the original keep and history remain retryable. A clear can use the last synced episode as its verified reference. The original device time still orders each write. A response acknowledges only its original journal ID. The last response caches the winning checkpoint in the same file rewrite. A list or live event cannot acknowledge an unsent change. An accepted remote replacement detaches the old sequence without interrupting its episode, so the old player cannot advance or write over the replacement. Returning to the foreground refreshes the podcast list to catch missed events.
+- A natural end with no successor writes `sequenceState: "caughtUp"` on the same checkpoint. Earlier checkpoints without that field still mean playback is in progress. A cold launch restores the finished episode paused with an empty successor list, even when the cached order already contains newer releases.
+- The show page compares complete saved and feed lists with the caught-up episode ID. Only tapping the offer selects the first later episode and writes a new checkpoint at zero. If that episode is only in the feed, native playback journals its reach just like any other successor.
+- A separate device-only `selection` identifies which show to restore. Starting ordinary audio or a book deselects the sequence. Switching shows preserves both places. A page joining live audio takes its state directly. On a cold launch the player uses the journal and the account's complete cached episode order to cue the sequence paused. If the complete order is missing, the app suppresses the ordinary last-episode cue and tries to rebuild the order. A failed lookup leaves the checkpoint available for retry.
+- A pending start carries the native player's `selection` number. Native code checks it when applying the load on the main actor. Next, completion, replacement, stopping or detaching the sequence invalidates that number even while notifications to the page are suspended.
+- The player checkpoints the start and each successor even before its first tick. It saves movement alongside history, including on pause, interruption, switch and backgrounding. A seek target may be shown before it lands. Only the confirmed move triggers a checkpoint and increments `sequenceSeeks` so the page rereads it. A canceled move, late end or replaced engine cannot advance the saved place.
+- Clearing writes a replacement `sequence` record with `sequenceState: "cleared"` and a new device change time. The retained episode and confirmed seconds describe what was cleared. A missing `sequenceState` means in progress. The clear stays in the journal after sync to reject stale reads. It cannot supply a card or a cold-launch checkpoint.
+- The clear command names the listener and show. For the active sequence, native audio drops its prefetch, cancels any pending retry and reports `stopsAfterCurrent`. The current episode can finish and write history, but neither a queue refresh nor an end can start another episode. An explicit load, including ordinary Play on the same episode, selects the next playback mode.
+
 ## How an episode change gets to the backend
 1. `QueuePlayer.storePlace` stores the place (`StoredChanges`), if it has moved since it was last stored, or since the episode was loaded or moved by `adopt`. `hasFinished` and `wasTaken` store each end, and each episode taken from the queue, as it happens.
 2. `takeChanges` in `iphonePlayer.ts` reads what is stored and gives the app each change it hasn't had, with its own time: at launch (before anything else), as the app is hidden or shown, every 60 s, and after a pause, another episode, a stop or a move that JavaScript didn't ask for. It also does so at once whenever `finishedOrTaken` in native code's state changes: something has finished or been taken from the queue. It sends no more often while playing, as each save is a write to the backend.
@@ -31,6 +44,12 @@ The original sections cover episode changes and the queue. The Swift file store,
 
 **Binding audio.** `AudioPlugin.bindAccount` checkpoints the previous item on the main queue before changing `StoredChanges.episodeOwner`. A new page can join a surviving player only for the same subject. Replacing the lock-screen handlers invalidates presses already dispatched for the previous listener. The journal filters reads, position replacement, time ordering and queue removals by owner. The plugin never serves unassigned changes to the app. Swift can still read them with a nil owner for verified migration.
 
+## Reaching an episode outside the library
+
+The signed-in app caches the complete episode order separately under the listener’s device storage, keyed by subscription. Only a completed lookup replaces that cache. The app sends the native player the successors with `needsKeep` on feed-only entries. Native advancement writes a `reached` record before loading one of these entries, including a skip straight to the next one at zero. Prefetching writes nothing. Both the Continue listening card and a cold launch use the cached order, including the current episode’s metadata and each successor’s `needsKeep` flag. A pending keep delays history delivery without hiding the local checkpoint.
+
+On each journal read, the app groups pending reaches by episode and asks the backend to keep each missing episode from the authenticated feed. Until that succeeds, its history stays in the journal. Success acknowledges only those reach IDs and prompts a fresh read for history. The usual `whenSaved` rule still applies to the history itself. A repeated keep can use an already stored episode even if the publisher has since removed it.
+
 ## The file
 `Application Support/listening-changes.jsonl`, with `.completeUntilFirstUserAuthentication`, kept out of backups. One change a line, oldest first:
 
@@ -40,7 +59,10 @@ The original sections cover episode changes and the queue. The Swift file store,
 |---|---|---|
 | `position` | The place moved here | the position, and never "unplayed" |
 | `finished` | It played to its end, which is `position` | the position and "played", in one change |
+| `reached` (no `position`) | A sequence reached an unsaved episode | keep this episode before sending its history |
 | `taken` (no `position`) | It left the queue, as it started or was passed over | out of the queue (`takenFromQueue`) |
+| `sequence` | Confirmed `position` in this episode, ordered by listener and podcast | The show's latest pending place |
+| `selection` | Empty episode ID and the active sequence's podcast ID, or an empty podcast ID for ordinary playback | Local restoration only |
 | `book` | Absolute `position`, `finished`, opaque `bookId` and `owner`, with empty episode and podcast IDs | The owner’s place. A cached winner has `synced: true` and needs no further write |
 
 Keys come in any order. Blank lines are normal: each write starts a new line, which ends one that was cut short.
@@ -49,7 +71,7 @@ Keys come in any order. Blank lines are normal: each write starts a new line, wh
 - **A new kind has the first five fields**, then `owner` and its own fields. Earlier records without `owner` must stay readable. `podcastId` is needed because `update` needs it, and the library may not have loaded. Store no titles or addresses.
 - A line without those five fields is taken as cut short. It is left out the next time that the file is written afresh.
 - A kind or field that this version doesn't know is kept as it is, and JavaScript leaves it there. So an older build from TestFlight can't lose what a newer one stored.
-- **Only a position directly after another for the same episode replaces it.** Pending book changes remain separate until acknowledged. Any other kind between two positions keeps both.
+- **A position replaces the preceding position for the same episode when only independent sequence or selection records intervene.** Pending book changes remain separate until acknowledged. Other kinds between two positions keep both.
 - **Within an episode, `at` never goes down.** A change that would be earlier than one already stored gets that one's time (`StoredChanges.add`). This covers everything read or stored in this run, even what has been removed since. An equal time is accepted by the backend.
 - IDs are random, and not a count, so a removal can't take out a change made after the file was written afresh.
 

@@ -1,3 +1,4 @@
+import { sequenceOf } from './sequence'
 import { getAmplifyDataClientConfig } from '@aws-amplify/backend/function/runtime'
 import { Amplify } from 'aws-amplify'
 import { generateClient } from 'aws-amplify/data'
@@ -52,6 +53,29 @@ export async function amplifyFeedStore(): Promise<FeedStore> {
       const data = checked(result)
       if (!data) throw new Error('Creating the podcast returned no record')
       return toPodcast(data)
+    },
+
+    async saveSequence(listenerId, change, sourceRequestId) {
+      const { podcastId: id, episodeId, position, state, changedAt } = change
+      // First writer wins ties. A replay reads the winner without emitting another update.
+      try {
+        const result = await client.graphql({
+          query: UPDATE_SEQUENCE,
+          variables: {
+            input: { id, sequenceEpisodeId: episodeId, sequencePosition: position, sequenceState: state, sequenceChangedAt: changedAt },
+            condition: {
+              listenerId: { eq: listenerId },
+              sourceRequestId: sourceRequestId == null ? { attributeExists: false } : { eq: sourceRequestId },
+              or: [{ sequenceChangedAt: { attributeExists: false } }, { sequenceChangedAt: { lt: changedAt } }],
+            },
+          },
+        }) as { data: { updatePodcast: Schema['Podcast']['type'] } }
+        return toPodcast(result.data.updatePodcast).sequence ?? null
+      } catch (error) {
+        const errors = (error as { errors?: GraphQLErrors } | null)?.errors
+        if (errors?.some(conditionFailed)) return null
+        throw error
+      }
     },
 
     async updatePodcast(id, changes) {
@@ -211,6 +235,7 @@ function throwIfErrors(errors: GraphQLErrors | undefined) {
 function toPodcast(podcast: Schema['Podcast']['type']): PodcastRecord {
   return {
     id: podcast.id,
+    sequence: sequenceOf(podcast),
     listenerId: podcast.listenerId ?? '',
     sourceRequestId: podcast.sourceRequestId,
     categoryId: podcast.categoryId,
@@ -270,6 +295,17 @@ const DELETE_EPISODE_STATE = /* GraphQL */ `
   mutation DeleteEpisodeState($input: DeleteEpisodeStateInput!, $condition: ModelEpisodeStateConditionInput) {
     deleteEpisodeState(input: $input, condition: $condition) {
       id listenerId podcastId positionSeconds played queueOrder addedAt changedAt createdAt updatedAt
+    }
+  }
+`
+
+// Include the owner and complete scalar selection for existing Podcast subscribers.
+const UPDATE_SEQUENCE = /* GraphQL */ `
+  mutation UpdateSequence($input: UpdatePodcastInput!, $condition: ModelPodcastConditionInput!) {
+    updatePodcast(input: $input, condition: $condition) {
+      id listenerId sourceRequestId feedUrl title author artworkUrl description etag lastModified lastFetchedAt
+      lastFetchError feedReaderVersion categoryId libraryOrder favoriteOrder createdAt updatedAt
+      sequenceEpisodeId sequencePosition sequenceState sequenceChangedAt
     }
   }
 `

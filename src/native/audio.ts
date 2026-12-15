@@ -29,9 +29,18 @@ export interface NativeAudio {
    * Loads the episode in place of whatever is loaded, at `position` seconds,
    * and plays it if `play`. If it is what is loaded, JavaScript hadn't heard
    * so, and `position` is older than where it is: it stays there, and plays on
-   * if `play`.
+   * if `play`. Supplying `following` explicitly restarts even that episode and
+   * selects a sequence in place of queue advancement, including for an empty list.
    */
-  load(options: Command & Copy & { episode: PlayableEpisode; position: number; play: boolean }): Promise<NativeAudioState>
+  load(options: Command & Copy & {
+    episode: PlayableEpisode
+    position: number
+    play: boolean
+    following?: PlayableEpisode[]
+    expectedSelection?: number
+    /** Restore a finished sequence paused, without arming any new releases. */
+    caughtUp?: boolean
+  }): Promise<NativeAudioState>
   /**
    * Plays what is loaded on: from the start if it is at its end, and loaded
    * afresh, where it was, if it failed. If there is a stored copy that isn't
@@ -67,7 +76,9 @@ export interface NativeAudio {
    * (`NativeChanges.read`), or where an episode starts could be out of date.
    */
   setQueue(options: Command & { queue: NativeUpcomingEpisode[]; known: string[] }): Promise<NativeAudioState>
-  /** Plays the next queued episode, other than the one loaded, in its place. Does nothing if there is none. */
+  /** Clears the bound listener's place for this show, even if it is not loaded. */
+  clearSequence(options: Command & { owner: string; podcastId: string }): Promise<NativeAudioState>
+  /** Advances once in the active sequence or manual queue. Does nothing if there is no successor. */
   next(options: ForEpisode): Promise<NativeAudioState>
   getState(): Promise<NativeAudioState>
   /**
@@ -121,6 +132,8 @@ export interface Copy {
 }
 
 export interface NativeAudioState {
+  /** Changes on a selection, advance or detachment, even with the page suspended. */
+  selection: number
   /** The last command taken up. Missing before the first. */
   command?: string
   /** Missing when nothing is loaded. */
@@ -133,6 +146,8 @@ export interface NativeAudioState {
   finishedOrTaken: number
   /** New book saves since launch, including a seek while paused. */
   bookChanges: number
+  /** A requested position can be reported before a seek lands. Reread only on confirmation. */
+  sequenceSeeks: number
   /** How many episodes are in the queue that native code holds, whichever page gave it. */
   queued: number
 }
@@ -151,6 +166,11 @@ export type NativeLoaded = (
   /** The file's own length in seconds. Missing until it is known. */
   duration?: number
   bookFinished?: boolean
+  /** Absent during ordinary playback, null on the last episode in a sequence. */
+  sequenceNext?: string | null
+  /** After a clear, only an explicit new selection can resume queue advancement. */
+  stopsAfterCurrent?: boolean
+  caughtUp?: boolean
   bookProblem?: BookPlaybackProblem
   /** The latest failure's domain and code, which hold no address. Missing if there was none. */
   error?: string

@@ -27,6 +27,7 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "setAudioEffects", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "stop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setQueue", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "clearSequence", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "next", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getState", returnType: CAPPluginReturnPromise)
     ]
@@ -62,6 +63,10 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
     /// The page may not yet know what is playing when it disconnects the shelf.
     @MainActor static func stopBook() {
         if player.bookId != nil { player.stop() }
+    }
+
+    @MainActor static func detachSequence(_ podcastId: String) {
+        player.detachSequence(podcastId)
     }
 
     @MainActor static func adoptBook(_ state: StoredChanges.BookState, owner: String) {
@@ -105,7 +110,24 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         let play = call.getBool("play") ?? false
-        perform("load", call) { $0.load(item, at: position, play: play) }
+        // Only an explicit list opts into sequential playback. Never drop a malformed
+        // successor and silently play the one after it.
+        var following: [QueuePlayer.Item]?
+        if call.options["following"] != nil {
+            guard let values = call.getArray("following", JSObject.self) else {
+                return call.reject("Invalid episode order", "INVALID")
+            }
+            let items = values.compactMap { Self.item($0) }
+            guard items.count == values.count, items.allSatisfy({ $0.podcastId == item.podcastId }) else {
+                return call.reject("Invalid episode in order", "INVALID")
+            }
+            following = items
+        }
+        let caughtUp = call.getBool("caughtUp") ?? false
+        let selection = call.getInt("expectedSelection")
+        perform("load", call) {
+            $0.load(item, at: position, play: play, following: following, caughtUp: caughtUp, expectedSelection: selection)
+        }
     }
 
     /// Nil if it lacks something. One whose address is not valid is loaded all the same, and fails as any file that
@@ -138,6 +160,17 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         perform("setQueue", call) { $0.setQueue(entries, known: Set(known)) }
+    }
+
+    @objc func clearSequence(_ call: CAPPluginCall) {
+        guard let owner = call.getString("owner"), !owner.isEmpty,
+              let podcastId = call.getString("podcastId"), !podcastId.isEmpty else {
+            return call.reject("Missing owner or podcast", "INVALID")
+        }
+        perform("clearSequence", call) { player in
+            guard StoredChanges.shared.episodeOwner == owner else { return }
+            player.clearSequence(podcastId)
+        }
     }
 
     @objc func next(_ call: CAPPluginCall) {
@@ -197,7 +230,10 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func stop(_ call: CAPPluginCall) {
-        perform("stop", call, for: call.getString("episodeId"), book: call.getString("bookId")) { $0.stop() }
+        let episodeId = call.getString("episodeId")
+        perform("stop", call, for: episodeId, book: call.getString("bookId")) {
+            $0.stop(deselect: episodeId != nil)
+        }
     }
 
     @objc func getState(_ call: CAPPluginCall) {

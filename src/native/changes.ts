@@ -13,6 +13,7 @@ export interface NativeChanges {
   read(options: { owner?: string }): Promise<StoredChanges>
   /** Cache remote places atomically, leaving every pending change except the one answered intact. */
   reconcile(options: { owner: string; states: BookState[]; answering?: string }): Promise<void>
+  reconcileSequence(options: { owner: string; state: SequenceState; answering?: string }): Promise<void>
   /** Removes these changes, by their IDs, and no others. Any already gone are passed over. */
   remove(options: { ids: string[] }): Promise<void>
   /** Removes only this listener's changes. Books are included at sign-out and on a switch after expiry. */
@@ -29,7 +30,26 @@ export interface StoredChanges {
  * `AnyStoredChange`, and whatever else it needs (`docs/iphone/listening-changes.md`).
  * A kind that JavaScript doesn't know is left stored.
  */
-export type StoredChange = StoredPosition | EpisodeFinished | EpisodeTaken | StoredBook
+export type StoredChange = StoredPosition | EpisodeFinished | EpisodeTaken | StoredBook | StoredSequence | StoredSelection
+  | (AnyStoredChange & { kind: 'reached' })
+
+/** Latest complete place for one show. Only a sequence save can acknowledge it. */
+export type SequenceState = Pick<StoredSequence, 'episodeId' | 'podcastId' | 'position' | 'at' | 'sequenceState' | 'subscription'>
+
+export interface StoredSequence extends AnyStoredChange {
+  subscription?: string
+  synced?: boolean
+  kind: 'sequence'
+  sequenceState?: 'cleared' | 'caughtUp'
+  owner: string
+  position: number
+}
+
+/** Local playback mode only. An empty podcast ID means ordinary playback. */
+export interface StoredSelection extends AnyStoredChange {
+  kind: 'selection'
+  owner: string
+}
 
 /** Empty episode fields keep this kind readable by earlier builds. Only the named owner receives it. */
 export interface StoredBook extends AnyStoredChange, BookState {

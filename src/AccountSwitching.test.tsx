@@ -279,3 +279,59 @@ it('finds a download that finished in the background while the same listener sig
   await user.click(within(episodeRow(first.title)).getByRole('button', { name: first.title }))
   expect(native.audio.localCopy).not.toBeNull()
 })
+
+it('discards delayed sequence checkpoints and playback reports across a change of account', async () => {
+  const app = await phone()
+  const { user, native } = app
+  app.two.ingest(app.two.seedPodcast('https://example.com/feed', show), [first, second])
+  await chooseAction(user, episodeRow(first.title), 'Play from here')
+  await act(async () => native.audio.pauseByItself(930))
+  expect(await screen.findByRole('button', { name: /Continue listening.*15:30/ })).toBeVisible()
+  native.changes.holdReads()
+  act(() => native.audio.scrubTo(870))
+  native.audio.holdReports()
+  act(() => native.audio.playTo(880))
+  await app.signOut()
+  await app.login(other)
+  await openExampleShow(user)
+  await act(async () => {
+    native.changes.releaseReads()
+    native.audio.releaseReports()
+  })
+  expect(screen.queryByRole('region', { name: 'Mini player' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /Continue listening/ })).toBeNull()
+  expect(native.changes.stored).toEqual([])
+  expect(app.two.stateWrites()).toEqual([])
+})
+
+it('rejects a previous login’s late sequence answer and restores each listener’s own place on the same feed', async () => {
+  const app = await phone()
+  const { one, two, user, native } = app
+  const title = 'A different listener’s copy'
+  const podcastId = two.seedPodcast('https://example.com/feed', show)
+  const [episodeId] = two.ingest(podcastId, [{ ...first, title }, second])
+  await two.saveSequence({ podcastId, episodeId, position: 75, state: 'playing', changedAt: new Date().toISOString() })
+  const save = one.saveSequence
+  let release = () => {}
+  const waiting = new Promise<void>(resolve => { release = resolve })
+  one.saveSequence = async change => {
+    const answer = await save(change)
+    if (change.position === 930) await waiting
+    return answer
+  }
+  await chooseAction(user, episodeRow(first.title), 'Play from here')
+  await act(async () => native.audio.pauseByItself(930))
+  await app.signOut()
+  await app.login(other)
+  await openExampleShow(user)
+  await act(async () => { release(); app.deliverLate() })
+  expect(await screen.findByRole('button', { name: /Continue listening.*different listener.*1:15/ })).toBeVisible()
+  expect(screen.queryByText(first.title)).toBeNull()
+  expect(screen.queryByText(/15:30/)).toBeNull()
+  expect(screen.queryByRole('region', { name: 'Mini player' })).toBeNull()
+  await app.signOut()
+  await app.login(owner)
+  await openExampleShow(user)
+  expect(await screen.findByRole('button', { name: /Continue listening.*Beginning.*15:30/ })).toBeVisible()
+  expect(screen.queryByText(title)).toBeNull()
+})

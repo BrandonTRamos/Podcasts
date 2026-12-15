@@ -7,12 +7,14 @@ import { type EpisodeActions, EpisodeRow } from './EpisodeRow'
 import { isStored, useDownloadUpdates } from './downloads'
 import { recentlyAdded } from './episodes'
 import { useNewEpisodeIds } from './newEpisodes'
-import { formatDateTime } from './format'
-import { ChevronRightIcon, CloseIcon, RefreshIcon, SearchIcon, SettingsIcon, StarIcon } from './Icons'
+import { formatClock, formatDateTime } from './format'
+import { ChevronRightIcon, CloseIcon, PlayIcon, RefreshIcon, SearchIcon, SettingsIcon, StarIcon } from './Icons'
 import { Artwork, BackButton, PodcastHeading } from './ScreenHeader'
 import { useEpisodeStates } from './listening'
 import { useFeedSearch } from './feedSearch'
 import { DirectionalView, ViewTabs } from './Motion'
+import { MoreActions } from './MoreActions'
+import { SequenceConfirmation } from './SequenceConfirmation'
 import { OlderEpisodes } from './OlderEpisodes'
 import { ShowDescription } from './ShowDescription'
 import type { Category, DataApi, Episode, FeedError, Podcast } from './services'
@@ -41,6 +43,10 @@ export function PodcastScreen({
   onBack,
   onSettings,
   onUnsubscribe,
+  sequence,
+  onContinue,
+  onClear,
+  sequenceActive,
   actions,
 }: {
   data: DataApi
@@ -61,10 +67,15 @@ export function PodcastScreen({
   onSettings: () => void
   /** Removes the podcast from the library. Rejects if that failed. */
   onUnsubscribe: () => Promise<void>
+  sequence?: { episode: Pick<Episode, 'title' | 'durationSeconds'>; position: number; newRelease?: boolean; retry?: () => void }
+  onContinue: () => void
+  onClear: () => void
+  sequenceActive: boolean
   actions: EpisodeActions
 }) {
   const observe = useMemo(() => data.observeEpisodes.bind(data, podcastId), [data, podcastId])
   const episodes = useList(data, observe)
+  const [clearing, setClearing] = useState(false)
   const [unplayedOnly, setUnplayedOnly] = useState(false)
   // Episodes added from the feed while this screen is open, listed at once rather than when the library next says so.
   const [kept, setKept] = useState<Episode[]>([])
@@ -99,6 +110,45 @@ export function PodcastScreen({
         </header>
       ) : (
         <p>Loading…</p>
+      )}
+      {podcast && sequence && (
+        <section className="sequence-resume">
+          <button type="button" onClick={sequence.retry ?? onContinue}>
+            <span className="sequence-play"><PlayIcon size={21} /></span>
+            <span>
+              <strong>Continue listening</strong>{' '}
+              <small>{sequence.episode.title}</small>{' '}
+              <span className="sequence-time">
+                {sequence.newRelease && 'New episode · '}{formatClock(sequence.position)}{sequence.episode.durationSeconds ? ` of ${formatClock(sequence.episode.durationSeconds)}` : ''}
+              </span>
+            </span>
+          </button>
+          <MoreActions label="Sequence options">
+            <button type="button" className="clear-sequence" onClick={() => setClearing(true)}>
+              Clear sequential playback
+            </button>
+          </MoreActions>
+          {sequence.retry && (
+            <div className="sequence-retry" role="alert">
+              Couldn’t load the episodes in order. Your place is saved.
+              <button type="button" onClick={sequence.retry}>Retry</button>
+            </div>
+          )}
+          {clearing && (
+            <SequenceConfirmation
+              clear
+              title="Clear sequential playback?"
+              detail={`This removes your saved place in ${podcast.title}. ` + (sequenceActive
+                ? 'The current episode will finish, then playback will stop.'
+                : 'Your listening history and queue will stay the same.')}
+              onCancel={() => setClearing(false)}
+              onConfirm={() => {
+                setClearing(false)
+                onClear()
+              }}
+            />
+          )}
+        </section>
       )}
       {/* Wait for the listening state too, so an episode tapped at once still resumes. */}
       {(episodes.status === 'loading' || statesStatus === 'loading') && podcast && <p>Loading episodes…</p>}

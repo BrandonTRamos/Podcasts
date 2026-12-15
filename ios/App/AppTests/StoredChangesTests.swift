@@ -20,6 +20,67 @@ final class StoredChangesTests: XCTestCase {
         }
     }
 
+    func testSequenceAcknowledgementIsOnlyForTheAnsweredCheckpointAndSurvivesRestart() throws {
+        let file = newFile()
+        let changes = store(file)
+        changes.episodeOwner = "A"
+        changes.addSequence(42, episodeId: "one", podcastId: "show", at: noon)
+        let first = try XCTUnwrap(try changes.read(owner: "A").first?["id"] as? String)
+        changes.addSequence(5, episodeId: "one", podcastId: "show", at: noon)
+        let rewind = try XCTUnwrap(try changes.read(owner: "A").last)
+        let id = try XCTUnwrap(rewind["id"] as? String)
+        let at = try XCTUnwrap(rewind["at"] as? Int)
+        XCTAssertGreaterThan(at, Int(noon.timeIntervalSince1970 * 1000))
+        let old = StoredChanges.SequenceState(podcastId: "show", episodeId: "one", position: 42, at: at - 1)
+        try changes.reconcileSequence(owner: "A", state: old, answering: first)
+        let winner = StoredChanges.SequenceState(podcastId: "show", episodeId: "two", position: 0,
+                                                at: at + 10, sequenceState: "cleared")
+        try changes.reconcileSequence(owner: "A", state: winner, answering: nil)
+        try changes.reconcileSequence(owner: "B", state: winner, answering: id)
+        XCTAssertTrue(try changes.read(owner: "B").isEmpty)
+        XCTAssertEqual(try changes.read(owner: "A").last?["id"] as? String, id)
+        try changes.reconcileSequence(owner: "A", state: winner, answering: id)
+        let reopened = store(file)
+        reopened.episodeOwner = "A"
+        try reopened.reconcileSequence(owner: "A", state: old, answering: nil)
+        let saved = try XCTUnwrap(try reopened.read(owner: "A").last)
+        XCTAssertEqual(saved["sequenceState"] as? String, "cleared")
+        XCTAssertEqual(saved["synced"] as? Bool, true)
+        XCTAssertEqual(saved["episodeId"] as? String, "two")
+    }
+
+    func testSequenceReplaysDistinctDecisionsInOrderButCoalescesConsecutiveTicks() throws {
+        let file = newFile()
+        let changes = store(file)
+        changes.episodeOwner = "A"
+        changes.addSequence(1, episodeId: "one", podcastId: "show", at: noon)
+        changes.addSequence(15, episodeId: "one", podcastId: "show", at: noon)
+        changes.clearSequence("show")
+        changes.addSequence(0, episodeId: "two", podcastId: "show", at: noon)
+        let reopened = store(file)
+        reopened.episodeOwner = "A"
+        let pending = try reopened.read(owner: "A")
+        XCTAssertEqual(pending.compactMap { $0["episodeId"] as? String }, ["one", "one", "two"])
+        let id = try XCTUnwrap(pending.first?["id"] as? String)
+        let at = try XCTUnwrap(pending.first?["at"] as? Int)
+        let answer = StoredChanges.SequenceState(podcastId: "show", episodeId: "one", position: 15, at: at)
+        try reopened.reconcileSequence(owner: "A", state: answer, answering: id)
+        let remaining = try store(file).read(owner: "A")
+        XCTAssertEqual(remaining.first?["sequenceState"] as? String, "cleared")
+        XCTAssertEqual(remaining.last?["episodeId"] as? String, "two")
+        XCTAssertNil(remaining.last?["synced"])
+    }
+
+    func testSequenceDoesNotRedateLocalPlaybackUsingAnotherDevicesClock() throws {
+        let changes = store(newFile())
+        changes.episodeOwner = "A"
+        let at = Int(noon.timeIntervalSince1970 * 1000)
+        let remote = StoredChanges.SequenceState(podcastId: "show", episodeId: "two", position: 10, at: at + 60000)
+        try changes.reconcileSequence(owner: "A", state: remote, answering: nil)
+        changes.addSequence(1, episodeId: "one", podcastId: "show", at: noon)
+        XCTAssertEqual(try changes.read(owner: "A").last?["at"] as? Int, at)
+    }
+
     /// Stores a place in the episode, this many seconds after noon.
     private func add(_ position: Double, in episode: String, to changes: StoredChanges, after seconds: Double = 0) {
         changes.addPosition(

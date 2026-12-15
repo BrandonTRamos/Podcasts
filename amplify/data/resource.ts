@@ -58,6 +58,12 @@ const schema = a
         // Where it is among the listener's favorites, lowest first; absent when
         // not a favorite. A favorite stays in its category too: Favorites shows a copy.
         favoriteOrder: a.float(),
+        // A subscription is already unique to one listener. A clear keeps the
+        // clock and episode so a delayed offline checkpoint cannot revive it.
+        sequenceEpisodeId: a.id(),
+        sequencePosition: a.float(),
+        sequenceState: a.ref('SequenceState'),
+        sequenceChangedAt: a.datetime(),
         episodes: a.hasMany('Episode', 'podcastId'),
       })
       .authorization((allow) => [allow.ownerDefinedIn('listenerId').identityClaim('sub').to(['read'])])
@@ -119,6 +125,30 @@ const schema = a
       // The latest episodes across all podcasts, by date. Undated episodes are not in it.
       .authorization((allow) => [allow.ownerDefinedIn('listenerId').identityClaim('sub').to(['read'])])
       .secondaryIndexes((index) => [index('listing').sortKeys(['publishedAt']).queryField('listEpisodesByDate')]),
+
+    SequenceState: a.enum(['playing', 'caughtUp', 'cleared']),
+
+    SavedSequence: a.customType({
+      podcastId: a.id().required(),
+      episodeId: a.id().required(),
+      position: a.float().required(),
+      state: a.ref('SequenceState').required(),
+      changedAt: a.datetime().required(),
+    }),
+
+    saveSequence: a
+      .mutation()
+      .arguments({
+        sourceRequestId: a.id(),
+        podcastId: a.id().required(),
+        episodeId: a.id().required(),
+        position: a.float().required(),
+        state: a.ref('SequenceState').required(),
+        changedAt: a.datetime().required(),
+      })
+      .returns(a.ref('SavedSequence').required())
+      .authorization((allow) => [allow.authenticated()])
+      .handler(a.handler.function(saveEpisodeStateFunction)),
 
     // The listener's place in an episode, whether they have heard it, and
     // where it is in the queue, synced across devices. One per episode, created
@@ -269,6 +299,18 @@ const schema = a
       more: a.boolean().required(),
     }),
 
+    EpisodeArchivePage: a.customType({
+      episodes: a.ref('FeedEpisode').required().array().required(),
+      token: a.string(),
+    }),
+
+    episodeArchive: a
+      .query()
+      .arguments({ podcastId: a.id().required(), token: a.string() })
+      .returns(a.ref('EpisodeArchivePage').required())
+      .authorization((allow) => [allow.authenticated()])
+      .handler(a.handler.function(searchEpisodesFunction)),
+
     // Finds episodes anywhere in a podcast's feed, however far back, by the
     // words of their titles and show notes. The feed is fetched and searched
     // by the function; nothing is stored. `keepEpisode` stores a match.
@@ -290,7 +332,7 @@ const schema = a
     // subscribing and refreshing store, don't reach. Returns once it is stored.
     keepEpisode: a
       .mutation()
-      .arguments({ podcastId: a.id().required(), episodeId: a.id().required() })
+      .arguments({ podcastId: a.id().required(), episodeId: a.id().required(), ifMissing: a.boolean() })
       .returns(a.ref('KeepEpisodeResult').required())
       .authorization((allow) => [allow.authenticated()])
       .handler(a.handler.function(keepEpisodeFunction)),

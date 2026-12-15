@@ -11,6 +11,8 @@ import Foundation
 final class StoredChanges {
     private enum Recording: Hashable {
         case episode(owner: String?, id: String)
+        case selection(owner: String)
+        case sequence(owner: String, podcastId: String)
         case book(owner: String, id: String)
     }
 
@@ -29,16 +31,24 @@ final class StoredChanges {
         var finished: Bool?
         /// An acknowledged place is still needed at load time, including offline.
         var synced: Bool?
+        /// Absent for in-progress checkpoints, including those written by older builds.
+        var sequenceState: String?
+        var subscription: String?
 
         var recording: Recording {
+            if kind == Self.selection, let owner { return .selection(owner: owner) }
+            if kind == Self.sequence, let owner { return .sequence(owner: owner, podcastId: podcastId) }
             if kind == Self.book, let owner, let bookId { return .book(owner: owner, id: bookId) }
             return .episode(owner: owner, id: episodeId)
         }
 
+        static let selection = "selection"
+        static let sequence = "sequence"
         static let book = "book"
         static let position = "position"
         static let finished = "finished"
         static let taken = "taken"
+        static let reached = "reached"
 
         /// This is all that is left to know once it has followed the other directly.
         func replaces(_ other: Change) -> Bool {
@@ -84,6 +94,35 @@ final class StoredChanges {
         add(Change.book, position, episodeId: "", podcastId: "", at: at, owner: owner, bookId: id, finished: finished)
     }
 
+    /// This phone's active sequence, independent of which show's place changed last.
+    /// An empty podcast ID hands playback back to ordinary episodes or books.
+    func selectSequence(_ podcastId: String?) {
+        guard let owner = episodeOwner else { return }
+        try? orReport("listening changes not read") { try readFile() }
+        let previous = entries.last { $0.change.recording == .selection(owner: owner) }
+        let selected = podcastId ?? ""
+        if isRead, (previous?.change.podcastId ?? "") == selected { return }
+        add(Change.selection, nil, episodeId: "", podcastId: selected, at: Date(), owner: owner)
+    }
+
+    /// A complete replacement for the show's previous checkpoint, independent of episode history.
+    func addSequence(_ position: Double, episodeId: String, podcastId: String, at: Date, sequenceState: String? = nil,
+                     subscription: String? = nil) {
+        guard let episodeOwner else { return }
+        add(Change.sequence, position, episodeId: episodeId, podcastId: podcastId, at: at, owner: episodeOwner,
+            sequenceState: sequenceState, subscription: subscription)
+    }
+
+    /// Keep the last confirmed identity and time for sync, even if the page was behind.
+    func clearSequence(_ podcastId: String) {
+        guard let owner = episodeOwner else { return }
+        try? orReport("listening changes not read") { try readFile() }
+        let key = Recording.sequence(owner: owner, podcastId: podcastId)
+        guard let saved = entries.last(where: { $0.change.recording == key })?.change else { return }
+        add(Change.sequence, saved.position, episodeId: saved.episodeId, podcastId: podcastId,
+            at: Date(), owner: owner, sequenceState: "cleared", subscription: saved.subscription)
+    }
+
     /// The listener's place in the episode got here at this time.
     func addPosition(_ position: Double, episodeId: String, podcastId: String, at: Date) {
         add(Change.position, position, episodeId: episodeId, podcastId: podcastId, at: at, owner: episodeOwner)
@@ -92,6 +131,11 @@ final class StoredChanges {
     /// The episode played to its end, which was here, at this time.
     func addFinished(_ position: Double, episodeId: String, podcastId: String, at: Date) {
         add(Change.finished, position, episodeId: episodeId, podcastId: podcastId, at: at, owner: episodeOwner)
+    }
+
+    /// Keep an archive episode even when it is skipped before its position moves.
+    func addReached(episodeId: String, podcastId: String, at: Date) {
+        add(Change.reached, nil, episodeId: episodeId, podcastId: podcastId, at: at, owner: episodeOwner)
     }
 
     /// The episode was taken from the queue, to play it or to pass it over, at this time.
@@ -112,6 +156,51 @@ final class StoredChanges {
         guard let change = entries.last(where: { $0.change.recording == .book(owner: owner, id: id) })?.change,
               let position = change.position, let finished = change.finished else { return nil }
         return (position, finished)
+    }
+
+    struct SequenceState: Decodable {
+        let podcastId: String
+        let episodeId: String
+        let position: Double
+        let at: Int
+        var sequenceState: String?
+        var subscription: String?
+    }
+
+    /// Never let a list or subscription acknowledge a pending change. Return true
+    /// only when another device has replaced this phone's active checkpoint.
+    @discardableResult
+    func reconcileSequence(owner: String, state: SequenceState, answering id: String?) throws -> Bool {
+        guard episodeOwner == owner else { return false }
+        var replaced = false
+        try orReport("sequence not saved") {
+            try readFile()
+            let key = Recording.sequence(owner: owner, podcastId: state.podcastId)
+            let previous = entries.last { $0.change.recording == key }?.change
+            if let id {
+                if previous?.id != id {
+                    // A later offline decision still needs its own answer.
+                    try keep { $0.recording != key || $0.id != id }
+                    return
+                }
+            } else if let previous {
+                guard previous.synced == true, previous.at < state.at else { return }
+            }
+            let change = Change(id: UUID().uuidString, at: state.at, kind: Change.sequence,
+                                episodeId: state.episodeId, podcastId: state.podcastId,
+                                position: state.position, owner: owner, synced: true, sequenceState: state.sequenceState,
+                                subscription: state.subscription)
+            let line = try JSONEncoder().encode(change)
+            let original = entries
+            insert(Entry(change: change, line: line, isWritten: false))
+            do { try writeAfresh() } catch {
+                entries = original
+                throw error
+            }
+            replaced = previous?.at != state.at || previous?.episodeId != state.episodeId ||
+                previous?.position != state.position || previous?.sequenceState != state.sequenceState
+        }
+        return replaced
     }
 
     struct BookState: Decodable {
@@ -223,15 +312,20 @@ final class StoredChanges {
     /// It is never made before one already made to the same episode. Sent to the backend after a later one, even one
     /// to another field, it would lose to it. An end can be heard of late, and the phone's clock can be put back.
     private func add(_ kind: String, _ position: Double?, episodeId: String, podcastId: String, at date: Date,
-                     owner: String? = nil, bookId: String? = nil, finished: Bool? = nil) {
+                     owner: String? = nil, bookId: String? = nil, finished: Bool? = nil,
+                     sequenceState: String? = nil, subscription: String? = nil) {
         // First, for the times in it. If it can't be read, the change waits here, as one that can't be written does.
         try? orReport("listening changes not read") { try readFile() }
         let at = Int((date.timeIntervalSince1970 * 1000).rounded())
         var change = Change(
             id: UUID().uuidString, at: at, kind: kind,
-            episodeId: episodeId, podcastId: podcastId, position: position, owner: owner, bookId: bookId, finished: finished
+            episodeId: episodeId, podcastId: podcastId, position: position, owner: owner, bookId: bookId,
+            finished: finished, sequenceState: sequenceState, subscription: subscription
         )
-        change.at = max(at, latest[change.recording] ?? at)
+        if let previous = latest[change.recording] {
+            // Order same-millisecond decisions without borrowing another device's clock.
+            change.at = max(at, kind == Change.sequence ? previous + 1 : previous)
+        }
         do {
             insert(Entry(change: change, line: try JSONEncoder().encode(change), isWritten: false))
         } catch {
@@ -256,7 +350,25 @@ final class StoredChanges {
 
     private func insert(_ entry: Entry) {
         let change = entry.change
-        if let last = entries.last, change.replaces(last.change) { entries.removeLast() }
+        // Independent sequence records must not split one stretch of offline
+        // episode progress into a history write for every five-second tick.
+        if change.kind == Change.position,
+           let prior = entries.lastIndex(where: { $0.change.kind != Change.sequence && $0.change.kind != Change.selection }),
+           change.replaces(entries[prior].change) {
+            entries.remove(at: prior)
+        }
+        // Consecutive ticks replace one another. Distinct pending decisions
+        // (another episode, a boundary or a clear) replay in journal order.
+        if change.kind == Change.selection {
+            entries.removeAll { $0.change.recording == change.recording }
+        } else if change.kind == Change.sequence,
+                  let index = entries.lastIndex(where: { $0.change.recording == change.recording }) {
+            let prior = entries[index].change
+            if prior.synced == true || change.synced == true ||
+                (prior.episodeId == change.episodeId && prior.sequenceState == change.sequenceState) {
+                entries.remove(at: index)
+            }
+        }
         entries.append(entry)
         // Only this device's own changes constrain the order of subsequent saves.
         if change.synced != true {

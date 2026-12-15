@@ -37,3 +37,20 @@ Follow the approved layout and copy for the new controls. Keep existing TinCan b
 | [06 · Confirm clearing](../mockups.html#confirm-clear) | <a href="../screens/confirm-clear-dark.png"><img src="../screens/confirm-clear-dark.png" width="156" alt="06 · Confirm clearing in dark mode"></a> | <a href="../screens/confirm-clear-light.png"><img src="../screens/confirm-clear-light.png" width="156" alt="06 · Confirm clearing in light mode"></a> |
 | [07 · Caught up](../mockups.html#caught-up) | <a href="../screens/caught-up-dark.png"><img src="../screens/caught-up-dark.png" width="156" alt="07 · Caught up in dark mode"></a> | <a href="../screens/caught-up-light.png"><img src="../screens/caught-up-light.png" width="156" alt="07 · Caught up in light mode"></a> |
 | [08 · New release](../mockups.html#new-release) | <a href="../screens/new-release-dark.png"><img src="../screens/new-release-dark.png" width="156" alt="08 · New release in dark mode"></a> | <a href="../screens/new-release-light.png"><img src="../screens/new-release-light.png" width="156" alt="08 · New release in light mode"></a> |
+
+## Comments
+
+### 2026-12-14 · Before deployment at `7e5d04d`
+
+- [Integration PR #205](https://github.com/BrandonTRamos/Podcasts/pull/205) passed all four checks. CI ran 1,196 app, backend and build tests and 437 Swift tests, synced the web bundle and compiled the unsigned iOS app. A clean Node 24.24.0 install left the lockfile unchanged. Local `npm run check` and `npm run build` passed. [Ticket 07](07-sync-private-sequential-positions.md#isolated-aws-verification) records separate sandbox authorization and sync evidence.
+- Compared all nine views in both themes using Linux WebKit 27.2, the app and fake iPhone services. Tested 390 × 844 at 16 px and 320 × 700 at 20 px with simulated 47/34 px top/bottom insets. Long titles wrapped and the smaller player scrolled. New action targets measured at least 44 × 44 CSS px. Named controls worked for ordinary Play at 15:30, sequential start at zero, Next, skips, effects toggles, resume, replacement, cancellation, clear, Retry, Skip episode and the first new release. Queue still showed 44 then 43.
+- **Needs retest.** On the final row, even at maximum scroll, the tabs intercepted Add to queue at both sizes. The mini player also covered Play next. Download was obscured at 320 px. Play from here remained reachable.
+
+### Prepared phone fixtures · No physical checks yet
+
+Two local RSS feeds and 494 synthetic MP3s remain outside Git and unpublished. All decoded with cues every five seconds. Local feed handlers with fake HTTP and storage verified ingestion, archive paging, search, keeping and refresh. Use an authorized HTTPS base with byte ranges for the audio.
+
+- Signal Lab (`signal.xml`) starts at 41–50. Pause 42 midway, mark 43 played and append 44 then 43 to the queue. At 1× with Smart Speed off, expect the spoken starts of 43 and 44 about 20 and 40 seconds after starting 42 from zero. Use 45 for longer controls. Download 46, 47 and 49 only. Test the stop at 48, restart, Skip and a second run for Retry. After 50 finishes, replace the same feed with `later/signal.xml` and refresh for 51–53.
+- Archive Lab (`archive.xml`) initially saves 401–500. Search the feed for Beacon and add only 20. Expect 21 then 22, each 15 seconds apart, with 23 still unsaved.
+
+Wait for the compatible backend on `main` and verify the matching commit and TestFlight build before involving the owner. Preserve the installation and pending data. Build, iOS version, actual locked duration, audible transitions, hardware controls, interruptions, device layout, offline recovery and account checks all remain unverified on a phone.

@@ -18,13 +18,15 @@ const TIMEOUT_MS = 15_000
 /**
  * Fetches and parses a feed. Given the version last fetched, it asks the server
  * (a conditional GET) whether the feed has changed since, and the server can
- * answer that it has not without sending it again. Never throws, and nothing it
- * returns contains the feed URL, so callers can't leak it into logs or error
- * messages by accident.
+ * answer that it has not without sending it again. Failures contain no URL.
+ * Archive pages can contain
+ * private continuation URLs. Only follow them on the server.
  */
-export function fetchFeed(feedUrl: string): Promise<Exclude<FetchFeedResult, { changed: false }>>
+export function fetchFeed(feedUrl: string, mode?: 'archive'): Promise<Exclude<FetchFeedResult, { changed: false }>>
 export function fetchFeed(feedUrl: string, since: FeedVersion): Promise<FetchFeedResult>
-export async function fetchFeed(feedUrl: string, since?: FeedVersion): Promise<FetchFeedResult> {
+export async function fetchFeed(feedUrl: string, versionOrArchive?: FeedVersion | 'archive'): Promise<FetchFeedResult> {
+  const archive = versionOrArchive === 'archive'
+  const since = archive ? undefined : versionOrArchive
   // Server-side fetches accept only http and https, whoever the caller is.
   if (normaliseFeedUrl(feedUrl) === null) return { ok: false, reason: 'invalidUrl' }
 
@@ -49,7 +51,7 @@ export async function fetchFeed(feedUrl: string, since?: FeedVersion): Promise<F
   } catch {
     return { ok: false, reason: 'unreachable' }
   }
-  const feed = parseFeed(body)
+  const feed = parseFeed(body, archive ? response.url || feedUrl : undefined)
   if (!feed) return { ok: false, reason: 'notAFeed' }
 
   const version = { etag: response.headers.get('ETag'), lastModified: response.headers.get('Last-Modified') }
