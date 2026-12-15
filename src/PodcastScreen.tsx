@@ -13,6 +13,8 @@ import { Artwork, BackButton, PodcastHeading } from './ScreenHeader'
 import { useEpisodeStates } from './listening'
 import { useFeedSearch } from './feedSearch'
 import { DirectionalView, ViewTabs } from './Motion'
+import { MoreActions } from './MoreActions'
+import { SequenceConfirmation } from './SequenceConfirmation'
 import { OlderEpisodes } from './OlderEpisodes'
 import { ShowDescription } from './ShowDescription'
 import type { Category, DataApi, Episode, FeedError, Podcast } from './services'
@@ -43,6 +45,8 @@ export function PodcastScreen({
   onUnsubscribe,
   sequence,
   onContinue,
+  onClear,
+  sequenceActive,
   actions,
 }: {
   data: DataApi
@@ -65,10 +69,13 @@ export function PodcastScreen({
   onUnsubscribe: () => Promise<void>
   sequence?: { episode: Pick<Episode, 'title' | 'durationSeconds'>; position: number }
   onContinue: () => void
+  onClear: () => void
+  sequenceActive: boolean
   actions: EpisodeActions
 }) {
   const observe = useMemo(() => data.observeEpisodes.bind(data, podcastId), [data, podcastId])
   const episodes = useList(data, observe)
+  const [clearing, setClearing] = useState(false)
   const [unplayedOnly, setUnplayedOnly] = useState(false)
   // Episodes added from the feed while this screen is open, listed at once rather than when the library next says so.
   const [kept, setKept] = useState<Episode[]>([])
@@ -116,6 +123,25 @@ export function PodcastScreen({
               </span>
             </span>
           </button>
+          <MoreActions label="Sequence options">
+            <button type="button" className="clear-sequence" onClick={() => setClearing(true)}>
+              Clear sequential playback
+            </button>
+          </MoreActions>
+          {clearing && (
+            <SequenceConfirmation
+              clear
+              title="Clear sequential playback?"
+              detail={`This removes your saved place in ${podcast.title}. ` + (sequenceActive
+                ? 'The current episode will finish, then playback will stop.'
+                : 'Your listening history and queue will stay the same.')}
+              onCancel={() => setClearing(false)}
+              onConfirm={() => {
+                setClearing(false)
+                onClear()
+              }}
+            />
+          )}
         </section>
       )}
       {/* Wait for the listening state too, so an episode tapped at once still resumes. */}

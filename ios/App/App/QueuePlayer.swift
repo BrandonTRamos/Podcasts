@@ -632,6 +632,7 @@ final class QueuePlayer {
         switch loaded.recording {
         case .episode(let item):
             state["episode"] = item.episode
+            if queue.stopsAfterCurrent { state["stopsAfterCurrent"] = true }
             if queue.playingInOrder {
                 state["sequenceNext"] = queue.next(after: item.id)?.item.title as Any? ?? NSNull()
             }
@@ -681,6 +682,18 @@ final class QueuePlayer {
         // Its copy has been removed, and may take up its space for as long as it is open.
         if let ahead, ahead.source.isCopy, storedCopy(of: ahead.item) == nil { removeFileAhead() }
         changed()
+    }
+
+    /// A clear belongs to a podcast, even if native playback has advanced since the menu opened.
+    func clearSequence(_ podcastId: String) {
+        let active = queue.playingInOrder && loaded?.recording.episode?.podcastId == podcastId
+        if active { storePlace() }
+        changes.clearSequence(podcastId)
+        guard active else { return }
+        changes.selectSequence(nil)
+        queue.stopAfterCurrent()
+        removeFileAhead()
+        if retry != nil { pause(by: "listener") } else { changed() }
     }
 
     /// Plays the next queued episode in place of the one loaded, if there is one, keeping the place in that one.

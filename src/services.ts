@@ -449,6 +449,8 @@ export type LoadedState = (
   bookFinished?: boolean
   /** Absent during ordinary playback, null on the last episode in a sequence. */
   sequenceNext?: string | null
+  /** After a clear, only an explicit new selection can resume queue advancement. */
+  stopsAfterCurrent?: boolean
   /** The recording failed to load, or stopped loading part way. */
   failed: boolean
   /** The playback rate: 1 is normal speed. */
@@ -561,6 +563,7 @@ export interface Player {
   play(episode: PlayableEpisode, startAt?: number): void
   /** A native sequence checkpoint, independent of ordinary episode history. */
   sequencePlace(podcastId: string): { episodeId: string; position: number } | undefined
+  clearSequence(podcastId: string): void
   continueInOrder(episode: PlayableEpisode, following: PlayableEpisode[]): void
   /** Start here at zero, with a separate list of successors. An empty list means stop after this episode. */
   playInOrder(episode: PlayableEpisode, following: PlayableEpisode[]): void
