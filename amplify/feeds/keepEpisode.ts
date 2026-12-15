@@ -1,11 +1,11 @@
 import { listenerIdOf, type ListenerEvent } from '../data/listener'
 import type { FeedStore } from './feedStore'
 import { withUrlsRedactedFromErrors } from './feedUrl'
-import { fetchFeed } from './fetchFeed'
+import { readArchive } from './archive'
 import { episodeId, storeEpisode } from './storeEpisodes'
 
 export interface KeepEpisodeEvent extends ListenerEvent {
-  arguments: { podcastId: string; episodeId: string }
+  arguments: { podcastId: string; episodeId: string; ifMissing?: boolean | null }
 }
 
 export interface KeepEpisodeResult {
@@ -35,12 +35,27 @@ export function createKeepEpisodeHandler({ store }: { store: FeedStore }) {
       const podcast = await store.getPodcast(podcastId)
       if (podcast?.listenerId !== listenerId || !wanted.startsWith(`${podcastId}:`)) return { outcome: 'notFound' }
 
-      const fetched = await fetchFeed(podcast.feedUrl)
-      if (!fetched.ok) return { outcome: 'feedUnavailable' }
+      // A previous reach may have succeeded without its reply getting back to the phone.
+      if (event.arguments.ifMissing) {
+        const saved = await store.getEpisode(wanted)
+        if (saved?.listenerId === listenerId && saved.podcastId === podcastId) return { outcome: 'kept' }
+      }
 
-      const episode = fetched.feed.episodes.find(({ guid }) => episodeId(podcastId, guid) === wanted)
+      const fetched = await readArchive(store, podcast)
+      if (!fetched) return { outcome: 'feedUnavailable' }
+
+      const episode = fetched.find(({ guid }) => episodeId(podcastId, guid) === wanted)
       if (!episode) return { outcome: 'notFound' }
       await storeEpisode(store, podcast, episode)
+      const current = await store.getPodcast(podcastId)
+      if (current?.listenerId !== listenerId || current.sourceRequestId !== podcast.sourceRequestId) {
+        // A late insert may have missed both unsubscribe sweeps. Never delete a replacement's episode.
+        if (!current) {
+          const saved = await store.getEpisode(wanted)
+          if (saved?.listenerId === listenerId && saved.podcastId === podcastId) await store.deleteEpisode(wanted)
+        }
+        return { outcome: 'notFound' }
+      }
       return { outcome: 'kept' }
     },
   )

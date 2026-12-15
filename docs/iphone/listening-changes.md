@@ -31,6 +31,12 @@ The original sections cover episode changes and the queue. The Swift file store,
 
 **Binding audio.** `AudioPlugin.bindAccount` checkpoints the previous item on the main queue before changing `StoredChanges.episodeOwner`. A new page can join a surviving player only for the same subject. Replacing the lock-screen handlers invalidates presses already dispatched for the previous listener. The journal filters reads, position replacement, time ordering and queue removals by owner. The plugin never serves unassigned changes to the app. Swift can still read them with a nil owner for verified migration.
 
+## Reaching an episode outside the library
+
+The signed-in app caches the complete episode order separately under the listener’s device storage, keyed by subscription. Only a completed lookup replaces that cache. The app sends the native player the successors with `needsKeep` on feed-only entries. Native advancement writes a `reached` record before loading one of these entries, including a skip straight to the next one at zero. Prefetching writes nothing.
+
+On each journal read, the app groups pending reaches by episode and asks the backend to keep each missing episode from the authenticated feed. Until that succeeds, its history stays in the journal. Success acknowledges only those reach IDs and prompts a fresh read for history. The usual `whenSaved` rule still applies to the history itself. A repeated keep can use an already stored episode even if the publisher has since removed it.
+
 ## The file
 `Application Support/listening-changes.jsonl`, with `.completeUntilFirstUserAuthentication`, kept out of backups. One change a line, oldest first:
 
@@ -40,6 +46,7 @@ The original sections cover episode changes and the queue. The Swift file store,
 |---|---|---|
 | `position` | The place moved here | the position, and never "unplayed" |
 | `finished` | It played to its end, which is `position` | the position and "played", in one change |
+| `reached` (no `position`) | A sequence reached an unsaved episode | keep this episode before sending its history |
 | `taken` (no `position`) | It left the queue, as it started or was passed over | out of the queue (`takenFromQueue`) |
 | `book` | Absolute `position`, `finished`, opaque `bookId` and `owner`, with empty episode and podcast IDs | The owner’s place. A cached winner has `synced: true` and needs no further write |
 

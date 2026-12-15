@@ -327,13 +327,18 @@ export interface DataApi {
    * nothing. Throws when the backend can't be reached.
    */
   searchEpisodes(podcastId: string, term: string): Promise<EpisodeSearch>
+  /** Every feed page, without notes or a library write. Reject an incomplete archive. */
+  episodeArchive(podcastId: string, stillSignedIn?: (subject: string) => boolean): Promise<Episode[]>
   /**
    * Adds an episode found by `searchEpisodes` to the library, where it stays:
    * it then plays, queues and downloads like any other. Resolves once it is
    * stored; it arrives through `observeEpisodes` too. Throws when the backend
    * can't be reached.
    */
-  keepEpisode(podcastId: string, episodeId: string): Promise<KeepEpisodeOutcome>
+  keepEpisode(podcastId: string, episodeId: string, options?: {
+    ifMissing?: boolean
+    stillSignedIn?: (subject: string) => boolean
+  }): Promise<KeepEpisodeOutcome>
   /**
    * The newest dated episodes across every podcast, newest first, up to
    * `LATEST_EPISODES_LIMIT` of them, kept current as new ones are found.
@@ -420,6 +425,8 @@ export type SkipDirection = keyof SkipSeconds
 export interface PlayableEpisode extends Omit<Episode, 'publishedAt'> {
   podcastTitle: string | null
   artworkUrl: string | null
+  /** Archive metadata alone. Native playback journals the first load for later keeping. */
+  needsKeep?: true
   /** True for an ephemeral preview episode from an unsubscribed podcast. */
   preview?: true
 }
@@ -494,6 +501,7 @@ export type LocalCopyOf = (episodeId: string) => string | null
 
 /** What the player asks of the app it serves, and tells it. */
 export interface PlayerApp {
+  keepReached(episode: EpisodeRef): Promise<boolean>
   bookChanged(change: BookState): void
   saveListeningState: SaveListeningState
   /**

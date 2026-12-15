@@ -378,6 +378,11 @@ export function fakeDataApi() {
         reach(connection)
         refreshRequests.push(podcastId)
       },
+      async episodeArchive(podcastId) {
+        reach(connection)
+        if (unreachableFeeds.has(podcastId)) throw new Error('Archive unavailable')
+        return [...episodesOf(podcastId), ...olderEpisodes.filter(e => e.podcastId === podcastId)]
+      },
       async searchEpisodes(podcastId, term): Promise<EpisodeSearch> {
         reach(connection)
         episodeSearches.push({ podcastId, term })

@@ -31,8 +31,15 @@ export async function storeEpisodes(
 export async function storeEpisode(store: FeedStore, podcast: PodcastRecord, parsed: ParsedEpisode) {
   const episode: EpisodeRecord = { id: episodeId(podcast.id, parsed.guid), podcastId: podcast.id, listenerId: podcast.listenerId, ...parsed }
   const existing = await store.getEpisode(episode.id)
-  if (!existing) await store.createEpisode(episode)
-  else if (existing.listenerId !== podcast.listenerId || existing.podcastId !== podcast.id) throw new Error('Episode ownership mismatch')
+  if (!existing) {
+    try {
+      await store.createEpisode(episode)
+    } catch (error) {
+      // Two phones may reach the same episode together, or retry a lost response.
+      const winner = await store.getEpisode(episode.id)
+      if (!winner || !sameEpisode(winner, episode)) throw error
+    }
+  } else if (existing.listenerId !== podcast.listenerId || existing.podcastId !== podcast.id) throw new Error('Episode ownership mismatch')
   else if (!sameEpisode(existing, episode)) await store.updateEpisode(episode)
 }
 

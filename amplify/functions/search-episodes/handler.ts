@@ -1,7 +1,16 @@
 import type { Schema } from '../../data/resource'
 import { amplifyFeedStore } from '../../feeds/amplifyFeedStore'
+import { createArchiveHandler } from '../../feeds/archive'
 import { createSearchEpisodesHandler } from '../../feeds/searchEpisodes'
 
-const search = createSearchEpisodesHandler({ store: await amplifyFeedStore() })
+const store = await amplifyFeedStore()
+const search = createSearchEpisodesHandler({ store })
+const archive = createArchiveHandler({ store })
 
-export const handler: Schema['searchEpisodes']['functionHandler'] = (event) => search(event)
+type Event = Parameters<Schema['searchEpisodes']['functionHandler'] | Schema['episodeArchive']['functionHandler']>[0]
+
+export function handler({ identity, arguments: args }: Event) {
+  return 'term' in args
+    ? search({ identity, arguments: args })
+    : archive({ identity, arguments: args })
+}

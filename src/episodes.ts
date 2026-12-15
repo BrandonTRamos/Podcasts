@@ -1,17 +1,6 @@
 import { newestFirst, timestamp } from '../amplify/data/latestEpisodes'
 import type { Episode, EpisodeState } from './services'
 
-/** Only the saved releases of this show, independent of the screen and listening history. */
-export function followingEpisodes(start: Episode, saved: Episode[]): Episode[] {
-  const show = saved.filter(({ podcastId }) => podcastId === start.podcastId)
-  const episodes = new Map(show.map((episode) => [episode.id, episode]))
-  episodes.set(start.id, start)
-  const ordered = [...episodes.values()].sort((a, b) =>
-    timestamp(a.publishedAt) - timestamp(b.publishedAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
-  )
-  return ordered.slice(ordered.indexOf(start) + 1)
-}
-
 /** How long after it is published a podcast's most recent episode, not yet started, still counts as new. */
 export const NEW_FOR_MS = 3 * 24 * 60 * 60 * 1000
 
