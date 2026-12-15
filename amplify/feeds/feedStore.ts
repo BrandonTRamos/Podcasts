@@ -1,3 +1,4 @@
+import type { Sequence } from './saveSequence'
 import type { ParsedEpisode, ParsedPodcast } from './parseFeed'
 
 /**
@@ -12,6 +13,7 @@ export type FeedError = 'invalidUrl' | 'unreachable' | 'notAFeed' | 'failed'
 export interface PodcastRecord extends ParsedPodcast {
   id: string
   listenerId: string
+  sequence?: Sequence
   sourceRequestId?: string | null
   categoryId?: string | null
   libraryOrder?: number | null
@@ -111,6 +113,7 @@ export interface EpisodeStateStore {
 }
 
 export interface FeedStore extends CategoryStore, EpisodeStateStore {
+  saveSequence(listener: string, sequence: Sequence): Promise<Sequence | null>
   findPodcastByFeedUrl(feedUrl: string, listenerId: string): Promise<PodcastRecord | null>
   /** Omit the listener only for the scheduled refresh across libraries. */
   listPodcasts(listenerId?: string): Promise<PodcastRecord[]>

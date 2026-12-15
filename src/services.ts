@@ -10,6 +10,7 @@
  */
 
 import type { Book, BookPlaybackProblem, BookService, BookState } from './books'
+import type { Sequence } from '../amplify/feeds/saveSequence'
 import type { DirectoryPodcast } from '../amplify/directory/directory'
 import type { DirectoryGenre } from '../amplify/directory/genres'
 import type { Cue } from '../amplify/episodeFiles/readTranscript'
@@ -49,6 +50,7 @@ export interface AuthService {
 }
 
 export interface Podcast {
+  sequence?: Sequence
   id: string
   title: string
   author: string | null
@@ -265,6 +267,8 @@ export interface DataApi {
   saveBookState(change: BookState, stillSignedIn?: (subject: string) => boolean): Promise<BookState>
   listBookStates(stillSignedIn?: (subject: string) => boolean): Promise<BookState[]>
 
+  /** The accepted sequence, or the newer decision already stored for this subscription. */
+  saveSequence(sequence: Sequence, stillSignedIn?: (subject: string) => boolean): Promise<Sequence>
   /** The library, kept current as podcasts are added. Returns a function that stops observing. */
   observePodcasts(observer: Observer<Podcast[]>): () => void
   /** The listener's categories, in no particular order, kept current as they change. */
@@ -504,6 +508,7 @@ export type LocalCopyOf = (episodeId: string) => string | null
 
 /** What the player asks of the app it serves, and tells it. */
 export interface PlayerApp {
+  saveSequence: DataApi['saveSequence']
   keepReached(episode: EpisodeRef): Promise<boolean>
   bookChanged(change: BookState): void
   saveListeningState: SaveListeningState
@@ -564,6 +569,7 @@ export interface Player {
   play(episode: PlayableEpisode, startAt?: number): void
   /** A native sequence checkpoint, independent of ordinary episode history. */
   sequencePlace(podcastId: string): { episodeId: string; position: number; sequenceState?: 'caughtUp' | 'cleared' } | undefined
+  syncSequences(podcasts: Podcast[]): void
   clearSequence(podcastId: string): void
   continueInOrder(episode: PlayableEpisode, following: PlayableEpisode[]): void
   /** Start here at zero, with a separate list of successors. An empty list means stop after this episode. */

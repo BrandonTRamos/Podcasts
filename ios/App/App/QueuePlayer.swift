@@ -695,7 +695,13 @@ final class QueuePlayer {
         let active = queue.playingInOrder && loaded?.recording.episode?.podcastId == podcastId
         if active { storePlace() }
         changes.clearSequence(podcastId)
-        guard active else { return }
+        detachSequence(podcastId)
+    }
+
+    /// A different device replaced or cleared this sequence. Leave the loaded
+    /// audio alone, but never checkpoint it over the winner or take a successor.
+    func detachSequence(_ podcastId: String) {
+        guard queue.playingInOrder, loaded?.recording.episode?.podcastId == podcastId else { return }
         changes.selectSequence(nil)
         queue.stopAfterCurrent()
         removeFileAhead()

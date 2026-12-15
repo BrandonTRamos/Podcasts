@@ -79,6 +79,12 @@ export function openLibrary(services: Services) {
       if (!current()) throw new Error('Listening session ended')
       return result
     },
+    async saveSequence(sequence) {
+      if (!current() || !device.isOnline()) throw new Error('Waiting for sign-in')
+      const result = await services.data.saveSequence(sequence, sub => current() && sub === owner)
+      if (!current()) throw new Error('Listening session ended')
+      return result
+    },
     async saveEpisodeState(episodeId, podcastId, change, at) {
       if (!current()) throw new Error('Waiting for sign-in')
       const result = await services.data.saveEpisodeState(episodeId, podcastId, change, at, current)

@@ -1,3 +1,4 @@
+import { createSequenceSync } from './iphoneSequenceSync'
 import { copiedSequence } from './episodeOrder'
 import type { createBookSync } from './iphoneBookSync'
 import type { Command, NativeAudioState, NativeChapter, NativeLoaded } from './native/audio'
@@ -125,6 +126,7 @@ export function createIphonePlayer(
   let finishedOrTaken = 0
   let bookChanges = 0
   let sequenceSeeks = 0
+  let sequences: ReturnType<typeof createSequenceSync> | undefined
   const places = new Map<string, StoredSequence>()
   let selectedShow: string | undefined
   let readNumber = 0
@@ -294,13 +296,17 @@ export function createIphonePlayer(
       if (change.kind === 'sequence' || change.kind === 'selection') continue
       if (change.owner === owner && !given.has(change.id) && !pending.has(change.episodeId)) give(change, to)
     }
-    // The journal holds one complete checkpoint per show. A delayed snapshot must
+    // Display only the newest decision per show. A delayed snapshot must
     // never undo a rewind, including two changes made in the same millisecond.
     if (reading > placesRead) {
       placesRead = reading
+      sequences?.sendPending(ordered, pending)
       selectedShow = stored.changes.find((c) => c.kind === 'selection' && c.owner === owner)?.podcastId
+      const latest = new Map<string, StoredSequence>()
       for (const change of stored.changes) {
-        if (change.kind !== 'sequence' || change.owner !== owner) continue
+        if (change.kind === 'sequence' && change.owner === owner) latest.set(change.podcastId, change)
+      }
+      for (const change of latest.values()) {
         if (places.get(change.podcastId)?.id === change.id) continue
         if (change.sequenceState === 'cleared') {
           if (!places.delete(change.podcastId)) continue
@@ -546,10 +552,12 @@ export function createIphonePlayer(
     refreshBookStates: books.refresh,
     connect(newApp) {
       app = newApp
-      const stopBookSync = books.connect(() => {
+      const reread = () => {
         readingsOutdated++
         void takeChanges()
-      })
+      }
+      sequences = createSequenceSync(changes, newApp, books.owner, reread)
+      const stopBookSync = books.connect(reread)
       places.clear()
       selectedShow = undefined
       keeping.clear()
@@ -602,6 +610,8 @@ export function createIphonePlayer(
         stopListening()
         stopWatchingPage()
         stopBookSync()
+        sequences?.disconnect()
+        sequences = undefined
         stopWhateverIsLoaded()
         // Without waiting for what is stored to be taken, as an empty one brings nothing back.
         void send('setQueue', (command) => audio.setQueue({ ...command, queue: [], known: [] }))
@@ -656,6 +666,7 @@ export function createIphonePlayer(
         load(episode, startAt, true)
       })
     },
+    syncSequences: podcasts => sequences?.receive(podcasts),
     sequencePlace: (podcastId) => places.get(podcastId),
     clearSequence: podcastId => whenJoined(() => {
       const owner = books.owner()
@@ -751,6 +762,7 @@ export function createIphonePlayer(
     adoptSavedPosition: () => whenJoined(() => void takeChanges()),
     stop: () => whenJoined(stop),
     forgetPodcast(podcastId) {
+      sequences?.forget(podcastId)
       for (const [id, attempt] of keeping) if (attempt.podcastId === podcastId) keeping.delete(id)
       forgetStored({ podcastId })
     },

@@ -41,7 +41,8 @@ const podcastEpisodes = `query PodcastEpisodes($id: ID!, $nextToken: String) {
 type PodcastPage = { items: EpisodeFields[]; nextToken: string | null }
 
 const stateFields = ['id', 'podcastId', 'positionSeconds', 'played', 'queueOrder', 'addedAt', 'updatedAt'] as const
-const podcastFields = ['id', 'title', 'author', 'artworkUrl', 'description', 'lastFetchedAt', 'lastFetchError', 'categoryId', 'libraryOrder', 'favoriteOrder'] as const
+const podcastFields = ['id', 'title', 'author', 'artworkUrl', 'description', 'lastFetchedAt', 'lastFetchError', 'categoryId', 'libraryOrder', 'favoriteOrder',
+  'sequenceEpisodeId', 'sequencePosition', 'sequenceState', 'sequenceChangedAt'] as const
 const categoryFields = ['id', 'name'] as const
 
 /** Told which of the four calls behind the latest episodes failed, and why. */
@@ -425,6 +426,11 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
         return toBookState(required(await client.mutations.saveBookState(input, { authToken })))
       },
 
+      async saveSequence(sequence, stillSignedIn) {
+        const { authToken } = await listenerCredentials(stillSignedIn)
+        return required(await client.mutations.saveSequence(sequence, { authToken }))
+      },
+
       async saveEpisodeState(episodeId, podcastId, change, changedAt, stillSignedIn): Promise<SavedEpisodeState> {
         if (stillSignedIn && !stillSignedIn()) throw new Error('Listening session ended')
         const { positionSeconds, played, queueOrder, addedAt } = change
@@ -600,6 +606,10 @@ function toPodcast(record: Pick<Schema['Podcast']['type'], (typeof podcastFields
     categoryId: record.categoryId ?? null,
     libraryOrder: record.libraryOrder ?? null,
     favoriteOrder: record.favoriteOrder ?? null,
+    sequence: record.sequenceEpisodeId && record.sequenceState && record.sequenceChangedAt && record.sequencePosition != null
+      ? { podcastId: record.id, episodeId: record.sequenceEpisodeId, position: record.sequencePosition,
+          state: record.sequenceState, changedAt: record.sequenceChangedAt }
+      : undefined,
   }
 }
 

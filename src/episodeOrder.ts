@@ -94,7 +94,7 @@ function availableOrder(saved: Episode[], archive: Episode[], start?: Episode) {
 /** The saved list can announce 53 before 51. Only publish an offer after every feed page arrives. */
 export function watchNewReleases(
   data: DataApi, storage: DeviceStorage, podcastId: string, boundary: string,
-  offer: (following: OrderedEpisode[]) => void,
+  offer: (following: OrderedEpisode[], current: OrderedEpisode) => void,
 ) {
   let saved: Episode[] = []
   let known = new Set<string>()
@@ -114,7 +114,7 @@ export function watchNewReleases(
     if (index < 0) return
     known = new Set(order.map(e => e.id))
     writeJson(storage, key(podcastId), order)
-    offer(order.slice(index + 1))
+    offer(order.slice(index + 1), order[index])
   }
   const stop = data.observeEpisodes(podcastId, {
     next(episodes) {

@@ -9,6 +9,7 @@ import { createEditCategoryHandler, createOrganizePodcastHandler, type EditCateg
 import { createPreviewPodcastHandler } from '../feeds/previewPodcast'
 import { createRefreshFeedsHandler } from '../feeds/refreshFeeds'
 import { createSaveEpisodeStateHandler, type SaveEpisodeStateEvent } from '../feeds/saveEpisodeState'
+import { createSaveSequenceHandler, type Sequence } from '../feeds/saveSequence'
 import { createSearchEpisodesHandler } from '../feeds/searchEpisodes'
 import { createSubscribeHandler } from '../feeds/subscribe'
 import { createUnsubscribeHandler } from '../feeds/unsubscribe'
@@ -36,6 +37,7 @@ export function feedHandlers({ episodeLimit = 100 } = {}) {
   const organizePodcast = createOrganizePodcastHandler(data.store)
   const editCategory = createEditCategoryHandler(data.store)
   const saveEpisodeState = createSaveEpisodeStateHandler(data.store)
+  const saveSequence = createSaveSequenceHandler(data.store)
   const subscribeHandler = createSubscribeHandler({ store: data.store })
   const ingest = createIngestFeedHandler({ store: data.store, episodeLimit, now })
   const refresh = createRefreshFeedsHandler({ store: data.store, episodeLimit, now })
@@ -52,6 +54,7 @@ export function feedHandlers({ episodeLimit = 100 } = {}) {
     data,
     clock,
     ingest,
+    saveSequence: (args: Sequence, sub = firstListener) => saveSequence({ identity: identityOf(sub), arguments: args }),
     saveEpisodeState: (args: SaveEpisodeStateEvent['arguments'], sub = firstListener) =>
       saveEpisodeState({ identity: identityOf(sub), arguments: args }),
     organizePodcast: (args: OrganizePodcastEvent['arguments'], sub = firstListener) =>

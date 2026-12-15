@@ -207,7 +207,10 @@ export function SignedInApp({
   const [nowPlayingOpen, setNowPlayingOpen] = useState<boolean | 'book'>(
     restored?.nowPlayingOpen && restored.bookLoaded ? 'book' : restored?.nowPlayingOpen ?? false,
   )
-  const podcasts = useList(data, data.observePodcasts)
+  // While suspended the live subscription may miss a replacement or clear.
+  const [foreground, setForeground] = useState(0)
+  const library = useMemo(() => ({ data, foreground }), [data, foreground])
+  const podcasts = useList(library, data.observePodcasts)
   const podcastById = useMemo(() => {
     const byId = new Map(podcasts.status === 'loaded' ? podcasts.items.map((p) => [p.id, p]) : [])
     return (id: string) => byId.get(id)
@@ -264,6 +267,7 @@ export function SignedInApp({
 
   const downloads = useDownloads(downloadsService)
   const { state: playerState, position } = usePlayer(player, {
+    saveSequence: backend.saveSequence,
     async keepReached({ podcastId, id }) {
       return device.isOnline() && await backend.keepEpisode(podcastId, id, { ifMissing: true }) === 'kept'
     },
@@ -281,15 +285,19 @@ export function SignedInApp({
     whenQueueKnown: listening.whenQueueKnown,
     resumeFrom: (episodeId) => resumePosition(listening.get(episodeId)),
   })
+  useEffect(() => {
+    if (podcasts.status === 'loaded') player.syncSequences(podcasts.items)
+  }, [player, podcasts])
   const showId = screen.name === 'podcast' ? screen.podcastId : undefined
   const place = useSyncExternalStore(player.subscribe, () => showId ? player.sequencePlace(showId) : undefined)
   const lastFetchedAt = showId && podcastById(showId)?.lastFetchedAt
-  const [releases, setReleases] = useState<{ after: typeof place; episodes: OrderedEpisode[] }>()
+  const [releases, setReleases] = useState<{ after: typeof place; checkpoint: OrderedEpisode; episodes: OrderedEpisode[] }>()
   useEffect(() => {
-    if (!online || !showId || place?.sequenceState !== 'caughtUp' || startFrom) return
+    if (!online || !showId || !place || startFrom) return
+    if (place.sequenceState !== 'caughtUp' && copiedSequence(device.storage, showId, place.episodeId)) return
     // Only a complete lookup may replace the cached offer. Refresh never selects audio.
-    return watchNewReleases(data, device.storage, showId, place.episodeId, episodes => {
-      setReleases({ after: place, episodes })
+    return watchNewReleases(data, device.storage, showId, place.episodeId, (episodes, current) => {
+      setReleases({ after: place, episodes, checkpoint: current })
     })
   }, [data, device, online, showId, place, lastFetchedAt, startFrom])
   const sequence = useMemo(() => {
@@ -300,6 +308,10 @@ export function SignedInApp({
         : copiedSequence(device.storage, showId, place.episodeId)?.following
       if (!available?.length) return
       return { episode: available[0], following: available.slice(1), position: 0, newRelease: true }
+    }
+    // A fresh phone may have no room for the complete order on disk.
+    if (releases?.after === place) {
+      return { episode: toPlayable(releases.checkpoint), following: releases.episodes.map(toPlayable), position: place.position }
     }
     const order = copiedSequence(device.storage, showId, place.episodeId)
     return order && { ...order, position: place.position }
@@ -350,7 +362,10 @@ export function SignedInApp({
   // suspends it), so catch up on what other devices saved when it comes back.
   useEffect(() => {
     const refreshIfVisible = () => {
-      if (document.visibilityState === 'visible') listening.refresh()
+      if (document.visibilityState === 'visible') {
+        listening.refresh()
+        setForeground(count => count + 1)
+      }
     }
     document.addEventListener('visibilitychange', refreshIfVisible)
     return () => document.removeEventListener('visibilitychange', refreshIfVisible)

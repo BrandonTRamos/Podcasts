@@ -10,6 +10,7 @@ public class ChangesPlugin: CAPPlugin, CAPBridgedPlugin {
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "adoptLegacy", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "read", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "reconcileSequence", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "reconcile", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "remove", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "forget", returnType: CAPPluginReturnPromise)
@@ -30,6 +31,22 @@ public class ChangesPlugin: CAPPlugin, CAPBridgedPlugin {
             return call.resolve(["changes": []])
         }
         perform(call) { ["changes": try $0.read(owner: owner)] }
+    }
+
+    @objc func reconcileSequence(_ call: CAPPluginCall) {
+        guard let owner = call.getString("owner"), !owner.isEmpty,
+              let value = call.getObject("state"),
+              let data = try? JSONSerialization.data(withJSONObject: value),
+              let state = try? JSONDecoder().decode(StoredChanges.SequenceState.self, from: data) else {
+            return call.reject("Missing sequence or listener", "INVALID")
+        }
+        let id = call.getString("answering")
+        perform(call) { changes in
+            if try changes.reconcileSequence(owner: owner, state: state, answering: id) {
+                AudioPlugin.detachSequence(state.podcastId)
+            }
+            return [:]
+        }
     }
 
     @objc func reconcile(_ call: CAPPluginCall) {

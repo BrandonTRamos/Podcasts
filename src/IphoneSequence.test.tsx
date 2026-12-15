@@ -689,3 +689,170 @@ it('clears a new release offer without reviving the finished sequence on refresh
   expect(data.savedState(id50)).toMatchObject({ played: true, positionSeconds: 2280 })
   expect(fresh.queue.map(({ episode }) => episode.id)).toEqual([id44, id43])
 })
+
+it.each(['dark', 'light'])('restores another phone’s saved place on a fresh %s installation without autoplay', async theme => {
+  const phone = await launch(theme)
+  const { user, audio, other, id42, id43, id44 } = phone
+  await chooseAction(user, episodeRow(start.title), 'Play from here')
+  await act(async () => audio.pauseByItself(930))
+  await user.click(within(episodeRow(start.title)).getByRole('button', { name: start.title }))
+  await act(async () => audio.pauseByItself(1110))
+  phone.native.endPage()
+  phone.unmount()
+
+  const native = new FakeNativeBridge()
+  const device = new FakeDevice()
+  device.library(owner).set('theme', theme)
+  render(<App services={fakeIphoneServices({ auth: fakeAuth(owner), data: other, device, native })} />)
+  await openExampleShow(user)
+  const card = await screen.findByRole('button', { name: /Continue listening.*42.*15:30 of 45:00/ })
+  expect(document.documentElement.dataset.theme).toBe(theme)
+  expect(native.audio.loaded).toBeNull()
+  expect(native.audio.queue.map(q => q.episode.id)).toEqual([id44, id43])
+  await user.click(card)
+  expect(native.audio.loaded).toMatchObject({ episode: { id: id42 }, position: 930, sequenceNext: next.title })
+})
+
+it('replays an offline restart against a later clear without letting the old player revive it', async () => {
+  const phone = await launch()
+  const { user, data, device, audio, other, podcast, id42, id43, id44 } = phone
+  await chooseAction(user, episodeRow(start.title), 'Play from here')
+  await act(async () => {
+    data.disconnect()
+    device.goOffline()
+    audio.pauseByItself(930)
+  })
+  const fresh = reopen(phone)
+  await openExampleShow(user)
+  expect(await screen.findByRole('button', { name: /Continue listening.*15:30/ })).toBeVisible()
+  const later = { podcastId: podcast, episodeId: id42, position: 25, state: 'cleared' as const, changedAt: new Date().toISOString() }
+  await other.saveSequence(later)
+  await act(async () => {
+    data.reconnect()
+    device.goOnline()
+  })
+  await waitFor(() => expect(screen.queryByRole('button', { name: /Continue listening/ })).toBeNull())
+  expect(fresh.loaded).toMatchObject({ episode: { id: id42 }, position: 930, status: 'paused', stopsAfterCurrent: true })
+  await act(async () => {
+    fresh.useControl('play')
+    fresh.playTo(2699, 2700)
+    fresh.playToEnd()
+  })
+  expect(fresh.loaded).toMatchObject({ episode: { id: id42 }, status: 'paused' })
+  expect(fresh.queue.map(q => q.episode.id)).toEqual([id44, id43])
+  await expect(other.saveSequence({ ...later, changedAt: '2020-01-01T00:00:00.000Z' })).resolves.toEqual(later)
+})
+
+it('sends offline decisions oldest first and retries a lost answer without losing the replacement', async () => {
+  const phone = await launch()
+  const { user, data, device, audio, id42, id43 } = phone
+  await chooseAction(user, episodeRow(start.title), 'Play from here')
+  await act(async () => {
+    data.disconnect()
+    device.goOffline()
+    audio.pauseByItself(930)
+    audio.useControl('next')
+    audio.pauseByItself(30)
+  })
+  const sent: string[] = []
+  const save = data.saveSequence
+  let lost = true
+  data.saveSequence = async change => {
+    sent.push(change.episodeId)
+    const answer = await save(change)
+    if (lost) throw new Error('Lost response')
+    return answer
+  }
+  const fresh = reopen(phone)
+  await openExampleShow(user)
+  await act(async () => {
+    data.reconnect()
+    device.goOnline()
+  })
+  expect(sent.length).toBeGreaterThan(0)
+  expect(new Set(sent)).toEqual(new Set([id42]))
+  expect(fresh.loaded).toMatchObject({ episode: { id: id43 }, position: 30, status: 'paused' })
+  lost = false
+  await act(async () => { device.goOffline(); device.goOnline() })
+  await waitFor(() => expect(sent.slice(-2)).toEqual([id42, id43]))
+  expect(await screen.findByRole('button', { name: /Continue listening.*43.*0:30/ })).toBeVisible()
+  const answered = sent.length
+  await act(async () => { device.goOffline(); device.goOnline() })
+  expect(sent).toHaveLength(answered)
+})
+
+it('refreshes a replacement missed while asleep, then follows a live rewind and ignores an older reading', async () => {
+  const phone = await launch()
+  const { user, audio, data, id43, podcast, other } = phone
+  await chooseAction(user, episodeRow(start.title), 'Play from here')
+  await act(async () => audio.pauseByItself(930))
+  data.sleep()
+  await setIphoneVisibility(phone, 'hidden')
+  const replacement = {
+    podcastId: podcast, episodeId: id43, position: 120, state: 'playing' as const, changedAt: new Date().toISOString(),
+  }
+  await other.saveSequence(replacement)
+  data.wake()
+  await setIphoneVisibility(phone, 'visible')
+  expect(await screen.findByRole('button', { name: /Continue listening.*43.*2:00/ })).toBeVisible()
+  const rewind = { ...replacement, position: 15, changedAt: new Date(Date.parse(replacement.changedAt) + 1).toISOString() }
+  await act(async () => { await other.saveSequence(rewind); await other.saveSequence(replacement) })
+  expect(audio.loaded?.status).toBe('paused')
+  await user.click(await screen.findByRole('button', { name: /Continue listening.*43.*0:15/ }))
+  expect(audio.loaded).toMatchObject({ episode: { id: id43 }, position: 15, sequenceNext: last.title })
+})
+
+it.each(['dark', 'light'])('restores a synced boundary on another %s phone and clears the first new release', async theme => {
+  const phone = await finish50(theme)
+  phone.native.endPage()
+  phone.unmount()
+  const { user, data, other, podcast } = phone
+  data.ingest(podcast, [release(53), release(51), release(52)])
+  const native = new FakeNativeBridge()
+  const device = new FakeDevice()
+  device.library(owner).set('theme', theme)
+  render(<App services={fakeIphoneServices({ auth: fakeAuth(owner), data: other, device, native })} />)
+  await openExampleShow(user)
+  expect(await screen.findByRole('button', { name: /Continue listening.*51.*New episode.*0:00/ })).toBeVisible()
+  expect(native.audio.loaded).toBeNull()
+  const dialog = await askToClear(user)
+  expect(dialog).toHaveAccessibleDescription('This removes your saved place in The Example Show. Your listening history and queue will stay the same.')
+  await user.click(within(dialog).getByRole('button', { name: 'Clear sequential playback' }))
+  expect(screen.queryByRole('button', { name: /Continue listening/ })).toBeNull()
+  await expect(data.saveSequence({
+    podcastId: podcast, episodeId: phone.id50, position: 0, state: 'playing', changedAt: '2020-01-01T00:00:00.000Z',
+  })).resolves.toMatchObject({ state: 'cleared', episodeId: phone.id50, position: 2280 })
+})
+
+it('can resume a remote checkpoint even when there is no space for another cached order', async () => {
+  const { device, other, id43, podcast, audio, user } = await launch()
+  device.storage.full = true
+  await act(async () => {
+    await other.saveSequence({
+      podcastId: podcast, episodeId: id43, position: 90, state: 'playing', changedAt: new Date().toISOString(),
+    })
+  })
+  await user.click(await screen.findByRole('button', { name: /Continue listening.*43.*1:30/ }))
+  expect(audio.loaded).toMatchObject({ episode: { id: id43 }, position: 90, sequenceNext: last.title })
+})
+
+it('starts a fresh sequence after following the same feed again under its stable ID', async () => {
+  const { user, data, audio, podcast, other } = await launch()
+  await chooseAction(user, episodeRow(start.title), 'Play from here')
+  await act(async () => audio.pauseByItself(930))
+  await user.click(screen.getByRole('button', { name: 'Show details' }))
+  await user.click(screen.getByRole('button', { name: 'Unsubscribe' }))
+  const dialog = screen.getByRole('alertdialog', { name: `Unsubscribe from ${show.title}?` })
+  await user.click(within(dialog).getByRole('button', { name: 'Unsubscribe' }))
+  const [episodeId] = await act(async () => {
+    data.seedPodcast('https://feeds.example.com/show.xml', { ...show, id: podcast })
+    return data.ingest(podcast, [start])
+  })
+  await openExampleShow(user)
+  expect(screen.queryByRole('button', { name: /Continue listening/ })).toBeNull()
+  await chooseAction(user, episodeRow(start.title), 'Play from here')
+  await act(async () => audio.pauseByItself(35))
+  await expect(other.saveSequence({
+    podcastId: podcast, episodeId, position: 0, state: 'playing', changedAt: '2020-01-01T00:00:00.000Z',
+  })).resolves.toMatchObject({ position: 35 })
+})

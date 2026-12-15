@@ -54,6 +54,28 @@ export async function amplifyFeedStore(): Promise<FeedStore> {
       return toPodcast(data)
     },
 
+    async saveSequence(listenerId, change) {
+      const { podcastId: id, episodeId, position, state, changedAt } = change
+      // First writer wins ties. A replay reads the winner without emitting another update.
+      try {
+        const result = await client.graphql({
+          query: UPDATE_SEQUENCE,
+          variables: {
+            input: { id, sequenceEpisodeId: episodeId, sequencePosition: position, sequenceState: state, sequenceChangedAt: changedAt },
+            condition: {
+              listenerId: { eq: listenerId },
+              or: [{ sequenceChangedAt: { attributeExists: false } }, { sequenceChangedAt: { lt: changedAt } }],
+            },
+          },
+        }) as { data: { updatePodcast: Schema['Podcast']['type'] } }
+        return toPodcast(result.data.updatePodcast).sequence ?? null
+      } catch (error) {
+        const errors = (error as { errors?: GraphQLErrors } | null)?.errors
+        if (errors?.some(conditionFailed)) return null
+        throw error
+      }
+    },
+
     async updatePodcast(id, changes) {
       // A null removes the field.
       checked(await Podcast.update({ id, ...changes }))
@@ -211,6 +233,10 @@ function throwIfErrors(errors: GraphQLErrors | undefined) {
 function toPodcast(podcast: Schema['Podcast']['type']): PodcastRecord {
   return {
     id: podcast.id,
+    sequence: podcast.sequenceEpisodeId && podcast.sequenceState && podcast.sequenceChangedAt && podcast.sequencePosition != null
+      ? { podcastId: podcast.id, episodeId: podcast.sequenceEpisodeId, position: podcast.sequencePosition,
+          state: podcast.sequenceState, changedAt: podcast.sequenceChangedAt }
+      : undefined,
     listenerId: podcast.listenerId ?? '',
     sourceRequestId: podcast.sourceRequestId,
     categoryId: podcast.categoryId,
@@ -270,6 +296,17 @@ const DELETE_EPISODE_STATE = /* GraphQL */ `
   mutation DeleteEpisodeState($input: DeleteEpisodeStateInput!, $condition: ModelEpisodeStateConditionInput) {
     deleteEpisodeState(input: $input, condition: $condition) {
       id listenerId podcastId positionSeconds played queueOrder addedAt changedAt createdAt updatedAt
+    }
+  }
+`
+
+// Include the owner and complete scalar selection for existing Podcast subscribers.
+const UPDATE_SEQUENCE = /* GraphQL */ `
+  mutation UpdateSequence($input: UpdatePodcastInput!, $condition: ModelPodcastConditionInput!) {
+    updatePodcast(input: $input, condition: $condition) {
+      id listenerId sourceRequestId feedUrl title author artworkUrl description etag lastModified lastFetchedAt
+      lastFetchError feedReaderVersion categoryId libraryOrder favoriteOrder createdAt updatedAt
+      sequenceEpisodeId sequencePosition sequenceState sequenceChangedAt
     }
   }
 `

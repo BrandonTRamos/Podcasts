@@ -46,6 +46,14 @@ export class FakeNativeAudio {
 
   constructor(changes: FakeNativeChanges) {
     this.#changes = changes
+    changes.detachSequence = podcastId => {
+      if (this.loaded?.episode?.podcastId !== podcastId || this.loaded.sequenceNext === undefined) return
+      this.#selectSequence()
+      this.#following = []
+      delete this.loaded.caughtUp
+      delete this.loaded.sequenceNext
+      this.#report({ stopsAfterCurrent: true })
+    }
     changes.adopted = (owner, state) => {
       if (owner !== this.#owner || this.loaded?.book?.id !== state.bookId || this.loaded.status !== 'paused') return
       this.#storedPlace = state.position
@@ -194,7 +202,7 @@ export class FakeNativeAudio {
       clearSequence: ({ command: id, owner, podcastId }) =>
         command('clearSequence', id, () => {
           if (this.#changes.episodeOwner !== owner) return
-          const saved = this.#changes.stored.find(c => c.kind === 'sequence' && c.owner === owner && c.podcastId === podcastId)
+          const saved = this.#changes.stored.findLast(c => c.kind === 'sequence' && c.owner === owner && c.podcastId === podcastId)
           if (saved?.kind === 'sequence') {
             this.#changes.store({
               kind: 'sequence', owner, podcastId, episodeId: saved.episodeId, position: saved.position,

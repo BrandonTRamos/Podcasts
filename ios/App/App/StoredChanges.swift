@@ -156,6 +156,49 @@ final class StoredChanges {
         return (position, finished)
     }
 
+    struct SequenceState: Decodable {
+        let podcastId: String
+        let episodeId: String
+        let position: Double
+        let at: Int
+        var sequenceState: String?
+    }
+
+    /// Never let a list or subscription acknowledge a pending change. Return true
+    /// only when another device has replaced this phone's active checkpoint.
+    @discardableResult
+    func reconcileSequence(owner: String, state: SequenceState, answering id: String?) throws -> Bool {
+        guard episodeOwner == owner else { return false }
+        var replaced = false
+        try orReport("sequence not saved") {
+            try readFile()
+            let key = Recording.sequence(owner: owner, podcastId: state.podcastId)
+            let previous = entries.last { $0.change.recording == key }?.change
+            if let id {
+                if previous?.id != id {
+                    // A later offline decision still needs its own answer.
+                    try keep { $0.recording != key || $0.id != id }
+                    return
+                }
+            } else if let previous {
+                guard previous.synced == true, previous.at < state.at else { return }
+            }
+            let change = Change(id: UUID().uuidString, at: state.at, kind: Change.sequence,
+                                episodeId: state.episodeId, podcastId: state.podcastId,
+                                position: state.position, owner: owner, synced: true, sequenceState: state.sequenceState)
+            let line = try JSONEncoder().encode(change)
+            let original = entries
+            insert(Entry(change: change, line: line, isWritten: false))
+            do { try writeAfresh() } catch {
+                entries = original
+                throw error
+            }
+            replaced = previous?.at != state.at || previous?.episodeId != state.episodeId ||
+                previous?.position != state.position || previous?.sequenceState != state.sequenceState
+        }
+        return replaced
+    }
+
     struct BookState: Decodable {
         let bookId: String
         let position: Double
@@ -275,7 +318,10 @@ final class StoredChanges {
             episodeId: episodeId, podcastId: podcastId, position: position, owner: owner, bookId: bookId,
             finished: finished, sequenceState: sequenceState
         )
-        change.at = max(at, latest[change.recording] ?? at)
+        if let previous = latest[change.recording] {
+            // Order same-millisecond decisions without borrowing another device's clock.
+            change.at = max(at, kind == Change.sequence ? previous + 1 : previous)
+        }
         do {
             insert(Entry(change: change, line: try JSONEncoder().encode(change), isWritten: false))
         } catch {
@@ -307,10 +353,17 @@ final class StoredChanges {
            change.replaces(entries[prior].change) {
             entries.remove(at: prior)
         }
-        // Only the newest place for a show needs replay. The previous line remains on disk
-        // until its successor has been appended or the whole file atomically rewritten.
-        if change.kind == Change.sequence || change.kind == Change.selection {
+        // Consecutive ticks replace one another. Distinct pending decisions
+        // (another episode, a boundary or a clear) replay in journal order.
+        if change.kind == Change.selection {
             entries.removeAll { $0.change.recording == change.recording }
+        } else if change.kind == Change.sequence,
+                  let index = entries.lastIndex(where: { $0.change.recording == change.recording }) {
+            let prior = entries[index].change
+            if prior.synced == true || change.synced == true ||
+                (prior.episodeId == change.episodeId && prior.sequenceState == change.sequenceState) {
+                entries.remove(at: index)
+            }
         }
         entries.append(entry)
         // Only this device's own changes constrain the order of subsequent saves.

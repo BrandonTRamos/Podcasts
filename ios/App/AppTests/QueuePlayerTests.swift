@@ -919,7 +919,7 @@ extension QueuePlayerTests {
         player.load(episode("42"), at: 0, play: true, following: [episode("43")])
         let generation = try play(standard, to: 30)
         player.clearSequence("B")
-        let clear = try journal("sequence").first { $0["podcastId"] as? String == "B" }
+        let clear = try journal("sequence").last { $0["podcastId"] as? String == "B" }
         XCTAssertEqual(clear?["sequenceState"] as? String, "cleared")
         XCTAssertEqual(clear?["position"] as? Double, 18)
         XCTAssertEqual(try journal("selection").last?["podcastId"] as? String, "show")

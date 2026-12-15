@@ -13,6 +13,7 @@ export interface NativeChanges {
   read(options: { owner?: string }): Promise<StoredChanges>
   /** Cache remote places atomically, leaving every pending change except the one answered intact. */
   reconcile(options: { owner: string; states: BookState[]; answering?: string }): Promise<void>
+  reconcileSequence(options: { owner: string; state: SequenceState; answering?: string }): Promise<void>
   /** Removes these changes, by their IDs, and no others. Any already gone are passed over. */
   remove(options: { ids: string[] }): Promise<void>
   /** Removes only this listener's changes. Books are included at sign-out and on a switch after expiry. */
@@ -33,7 +34,10 @@ export type StoredChange = StoredPosition | EpisodeFinished | EpisodeTaken | Sto
   | (AnyStoredChange & { kind: 'reached' })
 
 /** Latest complete place for one show. Only a sequence save can acknowledge it. */
+export type SequenceState = Pick<StoredSequence, 'episodeId' | 'podcastId' | 'position' | 'at' | 'sequenceState'>
+
 export interface StoredSequence extends AnyStoredChange {
+  synced?: boolean
   kind: 'sequence'
   sequenceState?: 'cleared' | 'caughtUp'
   owner: string

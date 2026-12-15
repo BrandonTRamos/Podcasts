@@ -8,6 +8,7 @@ export class FakeNativeChanges {
   /** What is stored, oldest first. */
   stored: StoredChange[] = []
   episodeOwner?: string
+  detachSequence?: (podcastId: string) => void
   adopted?: (owner: string, state: BookState) => void
   /** Removing changes fails, as with no room to write to. */
   refuseRemoving = false
@@ -30,9 +31,17 @@ export class FakeNativeChanges {
   /** Native code stores a change. */
   store(change: NewChange) {
     const owner = change.owner ?? this.episodeOwner
-    if (change.kind === 'sequence' || change.kind === 'selection') {
-      this.stored = this.stored.filter((old) => old.kind !== change.kind || old.owner !== owner ||
-        (change.kind === 'sequence' && old.podcastId !== change.podcastId))
+    if (change.kind === 'sequence') {
+      const previous = this.stored.findLast(c => c.kind === 'sequence' && c.owner === owner && c.podcastId === change.podcastId)
+      if (previous?.kind === 'sequence') {
+        if (!change.synced && !previous.synced) change.at = Math.max(change.at, previous.at + 1)
+        if (previous.synced || change.synced ||
+          (previous.episodeId === change.episodeId && previous.sequenceState === change.sequenceState)) {
+          this.stored = this.stored.filter(c => c !== previous)
+        }
+      }
+    } else if (change.kind === 'selection') {
+      this.stored = this.stored.filter(old => old.kind !== 'selection' || old.owner !== owner)
     }
     const prior = this.stored.findLastIndex((c) => c.kind !== 'selection' && c.kind !== 'sequence')
     const last = this.stored[prior]
@@ -59,6 +68,19 @@ export class FakeNativeChanges {
           if (this.#heldReads) await new Promise<void>((resolve) => this.#heldReads!.push(resolve))
           return read
         }),
+      reconcileSequence: ({ owner, state, answering }) => answer(() => {
+        if (this.refuseReading || this.refuseRemoving) throw new Error('Not saved')
+        if (this.episodeOwner !== owner) return
+        const previous = this.stored.findLast(c => c.kind === 'sequence' && c.owner === owner && c.podcastId === state.podcastId)
+        if (answering && previous?.id !== answering) {
+          this.stored = this.stored.filter(c => c.owner !== owner || c.podcastId !== state.podcastId || c.id !== answering)
+          return
+        }
+        if (!answering && previous?.kind === 'sequence' && (!previous.synced || previous.at >= state.at)) return
+        this.store({ kind: 'sequence', owner, ...state, synced: true })
+        if (previous?.kind !== 'sequence' || previous.at !== state.at || previous.episodeId !== state.episodeId ||
+          previous.position !== state.position || previous.sequenceState !== state.sequenceState) this.detachSequence?.(state.podcastId)
+      }),
       reconcile: ({ owner, states, answering }) =>
         answer(() => {
           if (this.refuseReading || this.refuseRemoving) throw new Error('Not saved')
