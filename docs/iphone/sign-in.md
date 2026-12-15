@@ -10,6 +10,7 @@ Versions: `aws-amplify` 6.22.2, `@aws-amplify/auth` 6.21.2, `@aws-amplify/core` 
 - `amplify/` sets no length. The app client's template, made offline with the installed `auth-construct` from this repo's `defineAuth` settings, has no `RefreshTokenValidity`, `TokenValidityUnits` or `RefreshTokenRotation`. The user pool has no `DeviceConfiguration`, so there should be no device keys. `backend.ts` changes none of these.
 - So 30 days is **expected**. **The deployed value hasn't been looked at**, and could have been changed by hand.
 - Once Cognito refuses renewal, Amplify deletes its tokens. The phone retains the known listener’s local library and pending changes. They can keep listening offline across launches. The app offers sign-in when online and resumes sync only for that listener. Covered by the app tests for private libraries, pending a phone check.
+- If Cognito rejects the access token during a password change, TinCan discards the cached credentials and saves the owner alone. Sync waits for a fresh sign-in even after relaunch. The same listener keeps their downloads and pending changes.
 - A longer session needs a backend change, which the spec rules out, so it is the owner's decision.
 
 ## Amplify, and where it keeps tokens
@@ -84,3 +85,12 @@ The listener’s refresh credential lives in a separate Keychain service. Each T
 
 ## In the log
 Every `sign-in` line means that something went wrong: `not saved`, `not read`, `not understood` and `not removed`, each once for each page. Build 8.1 also wrote `sign-in moved to the keychain` and `not moved`; no build does now. `sign-in read from the keychain after all` means that it then worked. `native keychain not read` and `native keychain not written` give iOS's own `status` number, only for the first failure in a row. For example, `-25308` is `errSecInteractionNotAllowed`, and `-34018` is `errSecMissingEntitlement`.
+
+## First sign-in with temporary access
+
+The [invitation procedure](onboarding.md#once-all-checks-pass) requires a compatible build. An ordinary sign-in can return Amplify’s [new password step](https://docs.amplify.aws/react/frontend/auth/sign-in/). Only a successful `confirmSignIn` and the authenticated subject from `getCurrentUser` let setup enter the same session save and account preparation as a regular login.
+
+Two details to recheck on Amplify upgrades (tested with the versions above in the rendered session tests):
+
+- The active challenge is shared even across Amplify contexts. TinCan runs only one sign-in or confirmation at a time. Cancelling closes the form immediately. While the previous call is finishing, the next listener must wait and submit again. No password is queued. TinCan removes the `CognitoSignInState.*` copy after each step when session storage is accessible. Blocked storage cannot override the result or interrupt account handover.
+- Amplify writes tokens before returning the result. Setup uses an isolated, in-memory token provider through `createAmplifyContext`. The iPhone session adopts that set only for the current attempt while the form is still open. Cancellation cannot prevent Cognito from changing the password if the request already reached it. In that case, try signing in with the new password.

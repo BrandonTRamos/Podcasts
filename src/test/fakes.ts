@@ -88,6 +88,15 @@ export function fakeAuth(account: { email: string; password: string }, { device 
       localStorage.setItem(SESSION_KEY, JSON.stringify({ user }))
       return { ok: true, user }
     },
+    async confirmReset() {
+      return 'uncertain' as const
+    },
+    async requestResetCode() {
+      return 'unavailable' as const
+    },
+    async changePassword() {
+      return 'unavailable' as const
+    },
     async signOut() {
       localStorage.removeItem(SESSION_KEY)
       return { ok: true }

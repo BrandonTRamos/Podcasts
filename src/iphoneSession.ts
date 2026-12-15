@@ -1,6 +1,6 @@
 import type { KeyValueStorageInterface } from 'aws-amplify/utils'
 import type { NativeTokens } from './native/tokens'
-import type { AuthService, Device, SignInResult, SignOutResult } from './services'
+import type { AuthService, Device, SignedIn, SignInResult, SignOutResult } from './services'
 
 /** By Amplify's own keys, whichever they are. */
 type Tokens = Record<string, string>
@@ -204,21 +204,37 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
 
   async function signIn(auth: AuthService, email: string, password: string): Promise<SignInResult> {
     if (!(await open())) return { ok: false, message: 'Sign-in failed. TinCan can’t use this phone’s keychain. Try again.' }
-    generation++
+    const started = ++generation
     const before = signedOut
     signedOut = 'no'
     // Amplify writes individual keys before it returns the authenticated
     // subject. Never persist a replacement token set with the old subject.
     signingIn = true
-    const result = await auth.signIn(email, password).finally(() => { signingIn = false })
-    if (result.ok) {
-      confirmed = true
-      if (owner && owner !== result.user.id) clearing = owner
-      owner = result.user.id
-      await accept()
-    } else {
-      signedOut = before
+    const staged: Tokens = {}
+    const result = await auth.signIn(email, password, staged).finally(() => { signingIn = false })
+    if (result.ok) return complete(result)
+    signedOut = before
+    if (result.step !== 'newPassword') return result
+    return {
+      ...result,
+      async confirm(password, claim) {
+        const interrupted = { ok: false, message: 'Password setup interrupted. Sign in again.' } as const
+        if (started !== generation) return interrupted
+        const answer = await result.confirm(password, claim)
+        if (!answer.ok) return answer
+        if (started !== generation || !claim()) return interrupted
+        tokens = staged
+        return complete(answer)
+      },
     }
+  }
+
+  async function complete(result: SignedIn) {
+    signedOut = 'no'
+    confirmed = true
+    if (owner && owner !== result.user.id) clearing = owner
+    owner = result.user.id
+    await accept()
     return result
   }
 
@@ -281,7 +297,37 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
     },
 
     /** Amplify's sign-in, which is asked nothing until the keychain has been read. */
-    withTokens: (auth: AuthService, stop: () => Promise<void>): AuthService => ({
+    withTokens: (auth: AuthService, stop: () => Promise<void>, isOnline: () => boolean): AuthService => ({
+      // Neither step needs a session or changes the owner of this phone's library.
+      confirmReset: auth.confirmReset,
+      requestResetCode: auth.requestResetCode,
+      async changePassword(current, next, stillOpen) {
+        const canSubmit = () => stillOpen() && isOnline()
+        if (!confirmed || !owner || clearing || !canSubmit()) return 'unavailable'
+        const started = generation
+        // Renew before handing over either password. A failed renewal means
+        // nothing was submitted, unlike losing the reply to a password change.
+        const session = await auth.storedSession()
+        if (started !== generation || !canSubmit()) return 'unavailable'
+        if (session.status === 'signedOut') {
+          confirmed = false
+          return 'expired'
+        }
+        if (session.status !== 'signedIn' || session.user.id !== owner) return 'unavailable'
+        const result = await auth.changePassword(current, next, canSubmit)
+        if (started !== generation) return 'unavailable'
+        if (result === 'expired' && stillOpen()) {
+          // Cognito can refuse an otherwise unexpired access token. Amplify
+          // would trust it again on launch. Retire only the credentials,
+          // keeping the owner and pending changes for the next sign-in.
+          generation++
+          confirmed = false
+          if (tokens) refreshTokens(tokens).forEach((token) => ended.add(token))
+          tokens = {}
+          await accept()
+        }
+        return result
+      },
       signIn: (email, password) => signIn(auth, email, password),
       // One at a time, as asking twice has nothing more to do.
       signOut: (removed) => (signingOut ??= signOut(auth, stop, removed).finally(() => (signingOut = null))),

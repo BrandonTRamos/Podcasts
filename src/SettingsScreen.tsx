@@ -1,9 +1,11 @@
-import { useState } from 'react'
+import { useState, type FormEvent } from 'react'
+import { NewPasswordFields } from './NewPasswordFields'
+import { readNewPassword } from './newPassword'
 import { SettingsIcon } from './Icons'
 import { BookConnection } from './Audiobooks'
 import type { Books } from './useBooks'
 import { useSlidingPill } from './motion'
-import type { PlaybackLog } from './services'
+import type { AuthService, PlaybackLog } from './services'
 import { type Theme, THEMES } from './theme'
 
 const themeLabels: Record<Theme, string> = { system: 'System', light: 'Light', dark: 'Dark' }
@@ -28,17 +30,25 @@ export function SettingsPill({
   )
 }
 
+export interface AccountSettings {
+  username?: string
+  changePassword: AuthService['changePassword']
+  onExpired(): void
+}
+
 /** How the app behaves on this device. Each setting is a section of its own. */
 export function SettingsScreen({
   shelf,
   theme,
   onChooseTheme,
   playbackLog,
+  account,
 }: {
   shelf: Books
   theme: Theme
   onChooseTheme: (theme: Theme) => void
   playbackLog: PlaybackLog
+  account?: AccountSettings
 }) {
   const segmented = useSlidingPill<HTMLFieldSetElement>('label:has(:checked)', theme)
   return (
@@ -66,6 +76,7 @@ export function SettingsScreen({
         </fieldset>
         <p className="settings-hint">System follows this device’s light or dark appearance.</p>
       </section>
+      {account && <Account {...account} />}
       <BookConnection shelf={shelf} />
       <CopyPlaybackLog log={playbackLog} />
     </main>
@@ -101,6 +112,71 @@ function CopyPlaybackLog({ log }: { log: PlaybackLog }) {
       {outcome && 'uncopied' in outcome && (
         <textarea className="playback-log" aria-label="Playback log" readOnly rows={8} value={outcome.uncopied} />
       )}
+    </section>
+  )
+}
+
+const passwordErrors = {
+  unavailable: 'Connect to the internet and wait for TinCan to confirm your session, then try again.',
+  incorrect: 'Check your current password and try again. If the connection dropped, the change may have worked. Try signing in with your new password next time or use password recovery.',
+  rejected: 'Choose a different new password that meets the requirements.',
+  invalid: 'Check both passwords and try again.',
+  limited: 'Too many attempts. Wait a while before trying again.',
+  uncertain: 'TinCan couldn’t confirm the change. Try signing in with your new password next time or use password recovery.',
+}
+
+function Account({ username, changePassword, onExpired }: AccountSettings) {
+  const [state, setState] = useState<'closed' | 'editing' | 'saving' | 'changed'>('closed')
+  const [error, setError] = useState<string>()
+  const saving = state === 'saving'
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (saving) return
+    const form = event.currentTarget
+    const fields = new FormData(form)
+    const next = readNewPassword(fields)
+    if (next.error) return setError(next.error)
+    setError(undefined)
+    setState('saving')
+    const result = await changePassword(String(fields.get('currentPassword')), next.password, () => form.isConnected)
+    if (!form.isConnected) return
+    if (result === 'expired') return onExpired()
+    if (result === 'changed') setState('changed')
+    else {
+      setState('editing')
+      setError(passwordErrors[result])
+    }
+  }
+
+  return (
+    <section className="tray" aria-labelledby="settings-account">
+      <h2 id="settings-account">TinCan account</h2>
+      {state === 'editing' || saving ? (
+        <form onSubmit={submit}>
+          {username && <input type="hidden" name="username" autoComplete="username" value={username} />}
+          <label>
+            Current password
+            <input type="password" name="currentPassword" autoComplete="current-password" required disabled={saving} />
+          </label>
+          <NewPasswordFields disabled={saving} />
+          {error && <p role="alert">{error}</p>}
+          <button type="submit" className="primary" disabled={saving}>
+            Save password
+          </button>
+          <button type="button" className="outline" disabled={saving} onClick={() => setState('closed')}>
+            Cancel
+          </button>
+        </form>
+      ) : (
+        <button type="button" className="outline" onClick={() => { setError(undefined); setState('editing') }}>
+          Change password
+        </button>
+      )}
+      <p className="settings-hint" role="status">
+        {saving && 'Changing password…'}
+        {state === 'changed' && 'Password changed. Use your new password next time you sign in.'}
+      </p>
     </section>
   )
 }

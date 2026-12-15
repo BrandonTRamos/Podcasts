@@ -1,8 +1,9 @@
 import { sequenceOf } from '../amplify/feeds/sequence'
 import { generateClient } from 'aws-amplify/data'
-import { fetchAuthSession, getCurrentUser, signIn, signOut } from 'aws-amplify/auth'
+import { confirmResetPassword, fetchAuthSession, getCurrentUser, resetPassword, signIn, signOut, updatePassword } from 'aws-amplify/auth'
 import { newestFirst } from '../amplify/data/latestEpisodes'
 import { listAll, type GraphQLErrors, type Page } from '../amplify/data/pages'
+import { beginSignIn, finishSignInStep, newPasswordChallenge } from './amplifyFirstLogin'
 import { isInProgress } from './episodes'
 import type { Schema } from '../amplify/data/resource'
 import {
@@ -98,20 +99,82 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
         }
       },
 
-      async signIn(email, password): Promise<SignInResult> {
+      async signIn(email, password, setupTokens): Promise<SignInResult> {
+        const attempt = beginSignIn()
+        if (!attempt) return { ok: false, message: 'A previous sign-in is still finishing. Wait a moment and try again.' }
         try {
           const result = await signInClearingStaleSession(email, password)
           if (result.isSignedIn) return { ok: true, user: { id: (await getCurrentUser()).userId, email } }
-          return {
-            ok: false,
-            message: `This account needs a step TinCan does not support (${result.nextStep.signInStep}). See the README.`,
+          if (result.nextStep.signInStep === 'RESET_PASSWORD') {
+            return { ok: false, step: 'resetPassword', message: 'Reset your password before signing in.' }
           }
+          if (setupTokens && result.nextStep.signInStep === 'CONFIRM_SIGN_IN_WITH_NEW_PASSWORD_REQUIRED' &&
+              !result.nextStep.missingAttributes?.length) {
+            return newPasswordChallenge(email, setupTokens, attempt)
+          }
+          return { ok: false, message: 'TinCan can’t complete this sign-in. Contact your administrator.' }
         } catch (error) {
           const name = error instanceof Error ? error.name : ''
           if (name === 'NotAuthorizedException' || name === 'UserNotFoundException') {
-            return { ok: false, message: 'Incorrect email or password.' }
+            return {
+              ok: false,
+              message: 'Incorrect email or password. If your temporary password expired, ask your administrator for a new temporary password.',
+            }
           }
           return { ok: false, message: 'Sign-in failed. Check your connection and try again.' }
+        } finally {
+          finishSignInStep()
+        }
+      },
+
+      async requestResetCode(username) {
+        try {
+          const result = await resetPassword({ username })
+          if (result.isPasswordReset && result.nextStep.resetPasswordStep === 'DONE') return 'reset'
+          return result.nextStep.resetPasswordStep === 'CONFIRM_RESET_PASSWORD_WITH_CODE' ? 'code' : 'unavailable'
+        } catch (error) {
+          const name = error instanceof Error ? error.name : ''
+          if (isThrottled(name)) return 'limited'
+          // Missing accounts, pending invitations and undeliverable mail must
+          // lead to the same prompt as a successful request.
+          if (['UserNotFoundException', 'InvalidParameterException', 'NotAuthorizedException',
+            'UserNotConfirmedException', 'CodeDeliveryFailureException'].includes(name)) return 'code'
+          return 'unavailable'
+        }
+      },
+
+      async confirmReset(username, confirmationCode, newPassword) {
+        try {
+          await confirmResetPassword({ username, confirmationCode, newPassword })
+          return 'reset'
+        } catch (error) {
+          const name = error instanceof Error ? error.name : ''
+          if (isThrottled(name)) return 'limited'
+          if (name === 'ExpiredCodeException') return 'expired'
+          if (name === 'InvalidPasswordException' || name === 'PasswordHistoryPolicyViolationException') return 'rejected'
+          if (['CodeMismatchException', 'UserNotFoundException', 'NotAuthorizedException',
+            'UserNotConfirmedException', 'InvalidParameterException'].includes(name)) return 'incorrect'
+          return 'uncertain'
+        }
+      },
+
+      async changePassword(oldPassword, newPassword, canSubmit) {
+        if (!canSubmit()) return 'unavailable'
+        try {
+          await updatePassword({ oldPassword, newPassword })
+          return 'changed'
+        } catch (error) {
+          const name = error instanceof Error ? error.name : ''
+          // Cognito uses the same exception for a wrong password and an
+          // invalid access token. Never pass provider text to the screen.
+          if (name === 'NotAuthorizedException') {
+            return error instanceof Error && /access token/i.test(error.message) ? 'expired' : 'incorrect'
+          }
+          if (name === 'UserUnAuthenticatedException' || SESSION_ENDED.includes(name)) return 'expired'
+          if (name === 'InvalidPasswordException' || name === 'PasswordHistoryPolicyViolationException') return 'rejected'
+          if (name === 'InvalidParameterException') return 'invalid'
+          if (isThrottled(name)) return 'limited'
+          return 'uncertain'
         }
       },
 
@@ -551,6 +614,10 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
       subscriptions.forEach((subscription) => subscription.unsubscribe())
     }
   }
+}
+
+function isThrottled(name: string) {
+  return name === 'LimitExceededException' || name === 'TooManyRequestsException'
 }
 
 /** Errors renewing a session that mean it is over: Amplify clears its tokens on these. */
