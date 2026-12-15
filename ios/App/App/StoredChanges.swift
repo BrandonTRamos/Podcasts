@@ -31,6 +31,7 @@ final class StoredChanges {
         var finished: Bool?
         /// An acknowledged place is still needed at load time, including offline.
         var synced: Bool?
+        var sequenceState: String?
 
         var recording: Recording {
             if kind == Self.selection, let owner { return .selection(owner: owner) }
@@ -103,9 +104,10 @@ final class StoredChanges {
     }
 
     /// A complete replacement for the show's previous checkpoint, independent of episode history.
-    func addSequence(_ position: Double, episodeId: String, podcastId: String, at: Date) {
+    func addSequence(_ position: Double, episodeId: String, podcastId: String, at: Date, sequenceState: String? = nil) {
         guard let episodeOwner else { return }
-        add(Change.sequence, position, episodeId: episodeId, podcastId: podcastId, at: at, owner: episodeOwner)
+        add(Change.sequence, position, episodeId: episodeId, podcastId: podcastId, at: at, owner: episodeOwner,
+            sequenceState: sequenceState)
     }
 
     /// The listener's place in the episode got here at this time.
@@ -252,13 +254,14 @@ final class StoredChanges {
     /// It is never made before one already made to the same episode. Sent to the backend after a later one, even one
     /// to another field, it would lose to it. An end can be heard of late, and the phone's clock can be put back.
     private func add(_ kind: String, _ position: Double?, episodeId: String, podcastId: String, at date: Date,
-                     owner: String? = nil, bookId: String? = nil, finished: Bool? = nil) {
+                     owner: String? = nil, bookId: String? = nil, finished: Bool? = nil, sequenceState: String? = nil) {
         // First, for the times in it. If it can't be read, the change waits here, as one that can't be written does.
         try? orReport("listening changes not read") { try readFile() }
         let at = Int((date.timeIntervalSince1970 * 1000).rounded())
         var change = Change(
             id: UUID().uuidString, at: at, kind: kind,
-            episodeId: episodeId, podcastId: podcastId, position: position, owner: owner, bookId: bookId, finished: finished
+            episodeId: episodeId, podcastId: podcastId, position: position, owner: owner, bookId: bookId, finished: finished,
+            sequenceState: sequenceState
         )
         change.at = max(at, latest[change.recording] ?? at)
         do {

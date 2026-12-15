@@ -329,7 +329,7 @@ final class QueuePlayer {
     ///
     /// An ordinary load of the current episode keeps its live position. Play from here
     /// explicitly restarts it, even if the listener chose the same episode again.
-    func load(_ item: Item, at position: Double, play: Bool, following: [Item]? = nil) {
+    func load(_ item: Item, at position: Double, play: Bool, following: [Item]? = nil, caughtUp: Bool = false) {
         if following == nil, item.id == loadedId {
             if queue.playingInOrder { storePlace() }
             queue.follow(nil)
@@ -347,8 +347,13 @@ final class QueuePlayer {
         // Only now, or the one being replaced would have the file of another fetched ahead as its place is stored.
         queue.follow(following)
         if following != nil {
+            loaded?.isAtEnd = caughtUp && !play && following?.isEmpty == true
             left = nil
-            if play { checkpoint(item, position: self.position, at: Date()) }
+            if play {
+                let now = Date()
+                keepIfNeeded(item, at: now)
+                checkpoint(item, position: self.position, at: now)
+            }
         } else if play {
             queue.played(item.id)
         }
@@ -633,6 +638,7 @@ final class QueuePlayer {
         case .episode(let item):
             state["episode"] = item.episode
             if queue.playingInOrder {
+                if loaded.isAtEnd { state["caughtUp"] = true }
                 state["sequenceNext"] = queue.next(after: item.id)?.item.title as Any? ?? NSNull()
             }
         case .book(let book):
@@ -705,11 +711,7 @@ final class QueuePlayer {
         let now = Date()
         for item in taken { wasTaken(item, at: now) }
         guard let next else { return false }
-        // Before any progress or completion, never at prefetch time.
-        if queue.playingInOrder, next.item.episode["needsKeep"] as? Bool == true {
-            changes.addReached(episodeId: next.item.id, podcastId: next.item.podcastId, at: now)
-            finishedOrTaken += 1
-        }
+        keepIfNeeded(next.item, at: now)
         let ahead = ahead
         replaceLoaded(with: .episode(next.item), at: next.position)
         checkpoint(next.item, position: next.position, at: now)
@@ -717,6 +719,13 @@ final class QueuePlayer {
         record("moved on", ["after": .word(what), "fetched-ahead": .flag(isFetched)])
         if !isFetched { loadNewFile() }
         return true
+    }
+
+    /// A new release can be the first item as well as a successor. Never keep on prefetch.
+    private func keepIfNeeded(_ item: Item, at now: Date) {
+        guard queue.playingInOrder, item.episode["needsKeep"] as? Bool == true else { return }
+        changes.addReached(episodeId: item.id, podcastId: item.podcastId, at: now)
+        finishedOrTaken += 1
     }
 
     /// The episode was taken from the queue, to play it or to pass it over. It is on the phone's storage before it
@@ -968,6 +977,8 @@ final class QueuePlayer {
     /// and moving it would be a listening change that nobody made.
     private func putInPlace(isPositionedAtStart: Bool = false) {
         guard let loaded, loaded.hasMedia, coordinator.isReady else { return }
+        // A restored end stays put until an explicit seek or replay, even if the file changed.
+        if queue.playingInOrder && loaded.isAtEnd { return }
         let place = position
         if loaded.recording.book?.seeking == true {
             move(to: Place.within(place, length: loaded.duration), fit: .known)
@@ -1680,7 +1691,8 @@ final class QueuePlayer {
 
     private func checkpoint(_ item: Item, position: Double, at: Date) {
         guard queue.playingInOrder else { return }
-        changes.addSequence(position, episodeId: item.id, podcastId: item.podcastId, at: at)
+        changes.addSequence(position, episodeId: item.id, podcastId: item.podcastId, at: at,
+                            sequenceState: loaded?.isAtEnd == true ? "caughtUp" : nil)
     }
 
     private func storeBook(position: Double, at: Date, finished: Bool = false) {
