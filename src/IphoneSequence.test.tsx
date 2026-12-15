@@ -1058,3 +1058,16 @@ it('starts a fresh sequence after following the same feed again under its stable
     podcastId: podcast, episodeId, position: 0, state: 'playing', changedAt: '2020-01-01T00:00:00.000Z',
   })).resolves.toMatchObject({ position: 35 })
 })
+
+it('cancels a waiting load when another phone clears the sequence', async () => {
+  const { user, audio, other, podcast, id42 } = await launch()
+  await chooseAction(user, episodeRow(start.title), 'Play from here')
+  expect(audio.loaded?.status).toBe('waiting')
+  await act(async () => {
+    await other.saveSequence({
+      podcastId: podcast, episodeId: id42, position: 0, state: 'cleared', changedAt: new Date(Date.now() + 1000).toISOString(),
+    })
+  })
+  expect(audio.loaded).toMatchObject({ status: 'paused', stopsAfterCurrent: true })
+  expect(screen.queryByRole('button', { name: /Continue listening/ })).toBeNull()
+})

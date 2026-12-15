@@ -50,12 +50,7 @@ export class FakeNativeAudio {
     this.#copyOf = copyOf
     this.#changes = changes
     changes.detachSequence = podcastId => {
-      if (this.loaded?.episode?.podcastId !== podcastId || this.loaded.sequenceNext === undefined) return
-      this.#selectSequence()
-      this.#following = []
-      delete this.loaded.caughtUp
-      delete this.loaded.sequenceNext
-      this.#report({ stopsAfterCurrent: true })
+      if (this.#detachSequence(podcastId)) this.#report({})
     }
     changes.adopted = (owner, state) => {
       if (owner !== this.#owner || this.loaded?.book?.id !== state.bookId || this.loaded.status !== 'paused') return
@@ -212,14 +207,7 @@ export class FakeNativeAudio {
               sequenceState: 'cleared', at: Date.now(),
             })
           }
-          if (this.loaded?.episode?.podcastId === podcastId && this.loaded.sequenceNext !== undefined) {
-            this.#selectSequence()
-            this.#following = []
-            this.loaded.stopsAfterCurrent = true
-            if (this.loaded.status === 'waiting') this.loaded.status = 'paused'
-            delete this.loaded.caughtUp
-            delete this.loaded.sequenceNext
-          }
+          this.#detachSequence(podcastId)
         }),
       next: ({ command: id, episodeId }) => command('next', id, () => this.#moveOn(), episodeId),
       getState: async () => {
@@ -501,6 +489,17 @@ export class FakeNativeAudio {
       position,
     })
     this.#checkpoint()
+  }
+
+  #detachSequence(podcastId: string) {
+    if (this.loaded?.episode?.podcastId !== podcastId || this.loaded.sequenceNext === undefined) return false
+    this.#selectSequence()
+    this.#following = []
+    this.loaded.stopsAfterCurrent = true
+    if (this.loaded.status === 'waiting') this.loaded.status = 'paused'
+    delete this.loaded.caughtUp
+    delete this.loaded.sequenceNext
+    return true
   }
 
   #selectSequence(podcastId = '') {
