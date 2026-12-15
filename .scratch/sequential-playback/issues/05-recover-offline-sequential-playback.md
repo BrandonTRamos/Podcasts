@@ -4,7 +4,7 @@
 
 **Blocked by:** 02, 04
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Spec stories:** 29–33, 38, 41
 
@@ -14,12 +14,12 @@
 
 ## Acceptance criteria
 
-- [ ] Use the last known episode order for the current listener and show. Play available local copies consecutively with no network, including while locked. Do not create new downloads or filter the order down to downloaded items.
-- [ ] When the next episode is unavailable, stop there even if a later episode is downloaded. Preserve its identity and 0:00 for a new start, or the last confirmed timestamp if playback failed partway through. Keep the blocked position on relaunch and on **Continue listening**.
-- [ ] Show the episode, a reason appropriate to the failure, confirmation that the place is saved, **Retry** and **Skip episode**. Keep messages and controls accessible in both themes with larger text. If the order is unknown, allow a retry without inventing a successor or claiming the listener is caught up.
-- [ ] Retry the same episode at the saved time. **Skip episode** advances once to the immediate known successor at zero without marking the failed episode played. Stop again on another failure. Do not consume the manual queue, silently skip ahead or mark a failed load finished.
-- [ ] Retain offline progress through connectivity changes and restart for the existing durable save flow. Ignore a late result from an abandoned retry after a skip, switch or new selection.
-- [ ] Test the full app and native player with 41, 42 and 44 downloaded and 43 unavailable. Verify 41 → 42 → stop at 43, restart offline and test both reconnect plus Retry and explicit Skip to 44. Include a midstream failure, two consecutive failures and an unavailable order.
+- [x] Use the last known episode order for the current listener and show. Play available local copies consecutively with no network, including while locked. Do not create new downloads or filter the order down to downloaded items.
+- [x] When the next episode is unavailable, stop there even if a later episode is downloaded. Preserve its identity and 0:00 for a new start, or the last confirmed timestamp if playback failed partway through. Keep the blocked position on relaunch and on **Continue listening**.
+- [x] Show the episode, a reason appropriate to the failure, confirmation that the place is saved, **Retry** and **Skip episode**. Keep messages and controls accessible in both themes with larger text. If the order is unknown, allow a retry without inventing a successor or claiming the listener is caught up.
+- [x] Retry the same episode at the saved time. **Skip episode** advances once to the immediate known successor at zero without marking the failed episode played. Stop again on another failure. Do not consume the manual queue, silently skip ahead or mark a failed load finished.
+- [x] Retain offline progress through connectivity changes and restart for the existing durable save flow. Ignore a late result from an abandoned retry after a skip, switch or new selection.
+- [x] Test the full app and native player with 41, 42 and 44 downloaded and 43 unavailable. Verify 41 → 42 → stop at 43, restart offline and test both reconnect plus Retry and explicit Skip to 44. Include a midstream failure, two consecutive failures and an unavailable order.
 
 ## Approved iPhone mockups
 
@@ -29,3 +29,15 @@ Follow the approved layout and copy for the new controls. Keep existing TinCan b
 | --- | --- | --- |
 | [04 · Offline](../mockups.html#offline) | <a href="../screens/offline-dark.png"><img src="../screens/offline-dark.png" width="156" alt="04 · Offline in dark mode"></a> | <a href="../screens/offline-light.png"><img src="../screens/offline-light.png" width="156" alt="04 · Offline in light mode"></a> |
 | [03 · Resume a show](../mockups.html#resume) | <a href="../screens/resume-dark.png"><img src="../screens/resume-dark.png" width="156" alt="03 · Resume a show in dark mode"></a> | <a href="../screens/resume-light.png"><img src="../screens/resume-light.png" width="156" alt="03 · Resume a show in light mode"></a> |
+
+## Comments
+
+### 2026-12-14 · Implementation and local evidence
+
+The native player checks for a copy at each turn, including when a stream was fetched ahead. It lets buffered audio continue offline. A missing copy, a stalled offline stream or a failed load leaves the same in-progress checkpoint in the journal. Reconnecting never skips or starts that episode. Retry and Skip episode use the native Play and Next commands. An incomplete order lookup offers only Retry and leaves the current player and last complete order intact.
+
+- The Swift tests first reproduced playback of missing 43, an indefinite wait after stream failure and a stalled stream leaving the checkpoint at zero. After the fixes, 109 tests passed in a temporary Swift 6.2 Linux harness covering sequential playback, queue, journal, place and interruptions. The harness used fake engines, omitted Apple-only imports, stubbed chapter reading, adapted synchronous actor-isolated tests and excluded the Apple backup-attribute test. Both edited Swift files passed syntax parsing.
+- Full-app tests drive the fake iPhone bridge and inject native failures. They cover downloaded 41 and 42 with the page hidden, stopping on 43, restarting offline, Continue listening, reconnect plus Retry and explicit Skip to downloaded 44. They check the download requests, the unchanged queue, history replay, a retry at 15:30, consecutive failures, and no Skip on the final episode. A delayed order retry initially undid a lock-screen skip. That result and a delayed audio failure are now ignored.
+- In both themes, headless Chromium measured the rendered recovery panel with the app CSS, a long title, a 320 × 700 viewport and 16 and 20 px root text. Removing the duplicate offline notice restored the full player viewport. Controls had no horizontal overflow. The 44 px buttons sit side by side at 16 px and stack at 55 px high with vertical scrolling at 20 px.
+- Node 24.24.0 passed `npm run check` with lint, both type checks and 1,160 tests across 87 files, and `npm run build`. The lockfile is unchanged.
+- Xcode and the full macOS tests remain for CI. Actual locked audio, iOS suspension, VoiceOver and Dynamic Type remain for the TestFlight check in ticket 08. These tests use fake services and do not verify live cloud synchronization.

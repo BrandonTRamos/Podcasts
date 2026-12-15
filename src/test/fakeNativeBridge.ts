@@ -33,7 +33,7 @@ export class FakeNativeBridge {
     this.log = log
     this.tokens = tokens
     this.books = books
-    this.audio = new FakeNativeAudio(changes)
+    this.audio = new FakeNativeAudio(changes, id => downloads.copyOf(id))
   }
 
   /**

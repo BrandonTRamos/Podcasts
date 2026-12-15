@@ -55,7 +55,7 @@ export function MiniPlayer({
         </span>
       </button>
       {state.failed ? (
-        book ? (
+        book || state.sequenceNext !== undefined ? (
           <button type="button" onClick={onOpen}>
             View error
           </button>
@@ -165,57 +165,61 @@ export function NowPlayingScreen({
           {author && <p className="podcast-author">{author}</p>}
         </div>
       </header>
-      {failed && (book ? <BookError state={state} player={player} shelf={shelf} /> : <FailedMessage />)}
+      {failed && state.sequenceNext === undefined && (book ? <BookError state={state} player={player} shelf={shelf} /> : <FailedMessage />)}
       <div className="now-playing-deck tray">
-        <div className="now-playing-card">
-          <Seek
-            player={player}
-            state={state}
-            position={position}
-            chapters={chapters}
-            listButton={chapterListButton}
-            onOpenList={() => setChapterListOpen(true)}
-          />
-          <div className="transport">
-            <button
-              type="button"
-              className="icon-button"
-              {...holdBack}
-              onClick={player.skipBack}
-              disabled={failed}
-              aria-label={`Skip back ${state.skip.back} seconds`}
-              aria-description="Hold to change how far it skips"
-            >
-              <SkipBackIcon size={32} seconds={state.skip.back} />
-            </button>
-            <PlayPauseButton state={state} player={player} iconSize={30} />
-            <button
-              type="button"
-              className="icon-button"
-              {...holdForward}
-              onClick={player.skipForward}
-              disabled={failed}
-              aria-label={`Skip forward ${state.skip.forward} seconds`}
-              aria-description="Hold to change how far it skips"
-            >
-              <SkipForwardIcon size={32} seconds={state.skip.forward} />
-            </button>
-          </div>
-          {state.sequenceNext !== undefined && (
-            <div className="playing-in-order">
-              <OrderIcon size={24} />
-              <div>
-                <strong>Playing in order</strong>
-                <span>{state.sequenceNext === null ? 'Last available episode' : 'Next · ' + state.sequenceNext}</span>
-              </div>
-              {state.sequenceNext !== null && (
-                <button type="button" className="icon-button" aria-label="Next episode" onClick={player.skipToNext}>
-                  <NextIcon />
-                </button>
-              )}
+        {failed && state.sequenceNext !== undefined ? (
+          <SequenceError next={state.sequenceNext} position={state.position} online={online} player={player} />
+        ) : (
+          <div className="now-playing-card">
+            <Seek
+              player={player}
+              state={state}
+              position={position}
+              chapters={chapters}
+              listButton={chapterListButton}
+              onOpenList={() => setChapterListOpen(true)}
+            />
+            <div className="transport">
+              <button
+                type="button"
+                className="icon-button"
+                {...holdBack}
+                onClick={player.skipBack}
+                disabled={failed}
+                aria-label={`Skip back ${state.skip.back} seconds`}
+                aria-description="Hold to change how far it skips"
+              >
+                <SkipBackIcon size={32} seconds={state.skip.back} />
+              </button>
+              <PlayPauseButton state={state} player={player} iconSize={30} />
+              <button
+                type="button"
+                className="icon-button"
+                {...holdForward}
+                onClick={player.skipForward}
+                disabled={failed}
+                aria-label={`Skip forward ${state.skip.forward} seconds`}
+                aria-description="Hold to change how far it skips"
+              >
+                <SkipForwardIcon size={32} seconds={state.skip.forward} />
+              </button>
             </div>
-          )}
-        </div>
+            {state.sequenceNext !== undefined && (
+              <div className="playing-in-order">
+                <OrderIcon size={24} />
+                <div>
+                  <strong>Playing in order</strong>
+                  <span>{state.sequenceNext === null ? 'Last available episode' : 'Next · ' + state.sequenceNext}</span>
+                </div>
+                {state.sequenceNext !== null && (
+                  <button type="button" className="icon-button" aria-label="Next episode" onClick={player.skipToNext}>
+                    <NextIcon />
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
         <div className="now-playing-extras">
           <div className="now-playing-extras-row">
             <button
@@ -551,6 +555,29 @@ function BookError({ state, player, shelf }: { state: LoadedState; player: Playe
         {expired ? 'Reconnect Audiobookshelf' : 'Retry'}
       </button>
     </div>
+  )
+}
+
+function SequenceError({ next, position, online, player }: {
+  next: string | null
+  position: number
+  online: boolean
+  player: Player
+}) {
+  return (
+    <section className="now-playing-card sequence-error">
+      <div role="alert">
+        <h2>{online ? 'Couldn’t play this episode' : 'Episode unavailable offline'}</h2>
+        <p>
+          Your place is saved{position > 0 && ' at ' + formatClock(position)}. {online ? 'Try again' : 'Try again when you’re online'}
+          {next !== null && ' or skip to ' + next}.
+        </p>
+      </div>
+      <div className="sequence-actions">
+        <button type="button" className="primary" onClick={player.resume}>Retry</button>
+        {next !== null && <button type="button" onClick={player.skipToNext}>Skip episode</button>}
+      </div>
+    </section>
   )
 }
 

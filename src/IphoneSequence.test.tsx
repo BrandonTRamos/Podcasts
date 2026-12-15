@@ -361,3 +361,132 @@ it('deleting the active download stops restoration without discarding the show�
   expect(fresh.loaded).toBeNull()
   expect(await screen.findByRole('button', { name: /Continue listening.*15:30/ })).toBeVisible()
 })
+
+async function blockedOffline(theme: string) {
+  const phone = await launch(theme)
+  const { user, audio, data, device, native, other, id43, podcast } = phone
+  const earlier = { ...start, title: '41 · Departure', publishedAt: '2026-11-01T08:00:00Z', enclosureUrl: 'https://media.example.com/41.mp3' }
+  await saveOn(other, id43, podcast, { played: false, positionSeconds: 0 })
+  await act(async () => { data.ingest(podcast, [earlier]) })
+  for (const { title } of [earlier, start, last]) await download(phone, title, episodeRow(title))
+  await chooseAction(user, episodeRow(earlier.title), 'Play from here')
+  await act(async () => {
+    device.goOffline()
+    data.goOffline()
+  })
+  await chooseAction(user, episodeRow(earlier.title), 'Play from here')
+  expect(audio.localCopy).toBe(native.downloads.of(earlier.title)?.url)
+  await setIphoneVisibility(phone, 'hidden')
+  audio.playTo(2699, 2700)
+  audio.playToEnd()
+  expect(audio.loaded).toMatchObject({ episode: { id: phone.id42 }, position: 0 })
+  expect(audio.localCopy).toBe(native.downloads.of(start.title)?.url)
+  audio.playTo(2699, 2700)
+  audio.playToEnd()
+  expect(audio.localCopy).toBeNull()
+  audio.fail('NSURLErrorDomain -1009')
+  expect(audio.loaded).toMatchObject({ episode: { id: id43 }, position: 0, status: 'failed' })
+  await setIphoneVisibility(phone, 'visible')
+  expect(native.downloads.started.map(d => d.title)).toEqual([earlier.title, start.title, last.title])
+  return phone
+}
+
+it.each(['dark', 'light'])('offers offline recovery at 43 and retries it after reconnect in %s', async theme => {
+  const phone = await blockedOffline(theme)
+  const { user, id43, id42, device, data } = phone
+  await user.click(within(miniPlayer()).getByText(next.title))
+  expect(screen.getByRole('heading', { name: next.title })).toBeVisible()
+  expect(screen.getByRole('heading', { name: 'Episode unavailable offline' })).toBeVisible()
+  expect(screen.queryByText(/You’re offline. Downloaded episodes/)).toBeNull()
+  expect(screen.getByText(/Your place is saved.*44/)).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Skip episode' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible()
+  expect(screen.queryByRole('slider', { name: 'Seek' })).toBeNull()
+  const fresh = reopen(phone)
+  await openExampleShow(user)
+  expect(fresh.loaded).toMatchObject({ episode: { id: id43 }, position: 0, status: 'paused' })
+  await user.click(await screen.findByRole('button', { name: /Continue listening.*43.*0:00/ }))
+  await act(async () => fresh.fail('NSURLErrorDomain -1009'))
+  await act(async () => {
+    data.goOnline()
+    device.goOnline()
+  })
+  expect(fresh.loaded?.status).toBe('failed')
+  await user.click(screen.getByRole('button', { name: 'Retry' }))
+  expect(fresh.loaded).toMatchObject({ episode: { id: id43 }, position: 0, status: 'waiting', sequenceNext: last.title })
+  await waitFor(() => expect(data.savedState(id42)).toMatchObject({ played: true }))
+  expect(data.savedState(id43)).toMatchObject({ played: false, queueOrder: 2 })
+})
+
+it('skips offline from the restored 43 to downloaded 44 without taking either queue entry', async () => {
+  const phone = await blockedOffline('light')
+  const { user, native, id43, id44, device, data } = phone
+  const fresh = reopen(phone)
+  await screen.findByRole('region', { name: 'Mini player' })
+  await act(async () => fresh.fail('NSURLErrorDomain -1009'))
+  await user.click(within(miniPlayer()).getByRole('button', { name: 'View error' }))
+  await user.click(screen.getByRole('button', { name: 'Skip episode' }))
+  expect(fresh.loaded).toMatchObject({ episode: { id: id44 }, position: 0, status: 'waiting' })
+  expect(fresh.localCopy).toBe(native.downloads.of(last.title)?.url)
+  await act(async () => {
+    fresh.playTo(12, 7200)
+    fresh.pauseByItself()
+    data.goOnline()
+    device.goOnline()
+  })
+  await waitFor(() => expect(data.savedState(id44)).toMatchObject({ positionSeconds: 12, queueOrder: 1 }))
+  expect(data.savedState(id43)).toMatchObject({ played: false, queueOrder: 2 })
+  expect(fresh.queue.map(({ episode }) => episode.id)).toEqual([id44, id43])
+})
+
+it('discards a late order retry if the listener has already skipped on the lock screen', async () => {
+  const data = fakeDataApi()
+  const archive = data.episodeArchive
+  let attempt = 0
+  let release = () => {}
+  data.episodeArchive = async (...args) => {
+    if (++attempt === 2) throw new Error('Missing page')
+    if (attempt === 3) await new Promise<void>(resolve => { release = resolve })
+    return archive(...args)
+  }
+  const { user, audio, id43 } = await launch('dark', data)
+  await chooseAction(user, episodeRow(start.title), 'Play from here')
+  await chooseAction(user, episodeRow(start.title), 'Play from here')
+  await user.click(await screen.findByRole('button', { name: 'Retry' }))
+  expect(screen.getByText('Finding episodes…')).toBeVisible()
+  await act(async () => audio.useControl('next'))
+  await act(async () => release())
+  expect(audio.loaded).toMatchObject({ episode: { id: id43 }, position: 0, sequenceNext: last.title })
+  expect(screen.queryByText('Finding episodes…')).toBeNull()
+})
+
+it('retries a broken stream at 15:30, then stops on each failure without falling through to the queue', async () => {
+  const { user, audio, data, id42, id43, id44 } = await launch()
+  await chooseAction(user, episodeRow(start.title), 'Play from here')
+  await user.click(within(miniPlayer()).getByText(start.title))
+  await act(async () => {
+    audio.playTo(930, 2700)
+    audio.fail()
+  })
+  expect(screen.getByRole('alert')).toHaveTextContent('Your place is saved at 15:30')
+  await user.click(screen.getByRole('button', { name: 'Retry' }))
+  expect(audio.loaded).toMatchObject({ episode: { id: id42 }, position: 930, status: 'waiting' })
+  audio.holdReports()
+  audio.fail()
+  await user.click(screen.getByRole('button', { name: 'Next episode' }))
+  await act(async () => audio.releaseReports())
+  expect(screen.getByRole('heading', { name: next.title })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+  await act(async () => audio.fail())
+  expect(screen.getByRole('heading', { name: 'Couldn’t play this episode' })).toBeVisible()
+  expect(audio.loaded).toMatchObject({ episode: { id: id43 }, position: 0, status: 'failed' })
+  await user.click(screen.getByRole('button', { name: 'Skip episode' }))
+  await act(async () => audio.fail())
+  expect(audio.loaded).toMatchObject({ episode: { id: id44 }, position: 0, status: 'failed' })
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Skip episode' })).toBeNull()
+  expect(screen.queryByText('Caught up')).toBeNull()
+  expect(data.savedState(id42)).toMatchObject({ played: false, positionSeconds: 930 })
+  expect(data.savedState(id43)).toMatchObject({ played: true, queueOrder: 2 })
+  expect(audio.queue.map(({ episode }) => episode.id)).toEqual([id44, id43])
+})

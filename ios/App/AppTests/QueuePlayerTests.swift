@@ -818,3 +818,88 @@ extension QueuePlayerTests {
         XCTAssertTrue(try journal("finished").isEmpty)
     }
 }
+
+extension QueuePlayerTests {
+    func testLockedDownloadsStopAtTheFirstMissingReleaseUntilExplicitSkip() async throws {
+        changes.episodeOwner = "A"
+        for id in ["41", "42", "44"] { downloads.copies[id] = URL(filePath: "/tmp/\(id).mp3") }
+        player.networkChanged(isOnline: false)
+        player.setAudioEffects(voiceBoost: true, smartSpeed: true)
+        player.setQueue([.init(item: episode("44"), position: 70)], known: [])
+        player.load(episode("41"), at: 0, play: true, following: ["42", "43", "44"].map(episode))
+        player.enterBackground()
+        for id in ["41", "42"] {
+            XCTAssertEqual(custom.loadedURL, downloads.copies[id])
+            let generation = try play(custom, to: 120)
+            custom.callbacks.onEnded?(generation, Date())
+        }
+        XCTAssertEqual(player.lockScreen.now?.title, "43")
+        XCTAssertEqual(player.lockScreen.now?.rate, 0)
+        XCTAssertEqual((player.state["loaded"] as? [String: Any])?["status"] as? String, "failed")
+        XCTAssertEqual(try journal("sequence").last?["episodeId"] as? String, "43")
+        XCTAssertEqual(try journal("sequence").last?["position"] as? Double, 0)
+        player.lockScreen.use(.next)
+        XCTAssertEqual(player.lockScreen.now?.title, "44")
+        XCTAssertEqual(player.lockScreen.now?.position, 0)
+        XCTAssertEqual(custom.loadedURL, downloads.copies["44"])
+        XCTAssertEqual(try journal("finished").compactMap { $0["episodeId"] as? String }, ["41", "42"])
+        XCTAssertTrue(try journal("taken").isEmpty)
+        XCTAssertEqual(player.state["queued"] as? Int, 1)
+    }
+
+    func testFailedStreamRestoresItsLastConfirmedTimeAndIgnoresLateRetryAfterSkip() async throws {
+        changes.episodeOwner = "A"
+        let copy = URL(filePath: "/tmp/44.mp3")
+        downloads.copies["44"] = copy
+        player.load(episode("43"), at: 0, play: true, following: [episode("44")])
+        let generation = try play(standard, to: 39)
+        standard.currentTime = 0 // The engine lost its playhead on failure.
+        standard.callbacks.onFailed?(generation, URLError(.networkConnectionLost), Date())
+        XCTAssertEqual((player.state["loaded"] as? [String: Any])?["status"] as? String, "failed")
+        XCTAssertEqual(player.lockScreen.now?.position, 39)
+        let saved = try XCTUnwrap(try journal("sequence").last)
+        XCTAssertEqual(saved["episodeId"] as? String, "43")
+        XCTAssertEqual(saved["position"] as? Double, 39)
+        player.stop()
+        player.networkChanged(isOnline: false)
+        player.load(episode("43"), at: 39, play: false, following: [episode("44")])
+        player.networkChanged(isOnline: true)
+        XCTAssertEqual((player.state["loaded"] as? [String: Any])?["status"] as? String, "failed")
+        player.play(by: "app")
+        XCTAssertEqual(standard.loadedURL, episode("43").url)
+        XCTAssertEqual(standard.loadedPositions.last, 39)
+        let retry = try XCTUnwrap(standard.loadedGenerations.last)
+        player.lockScreen.use(.next)
+        standard.callbacks.onFailed?(retry, URLError(.timedOut), Date())
+        standard.callbacks.onEnded?(retry, Date())
+        XCTAssertEqual(standard.loadedURL, copy)
+        XCTAssertEqual(player.lockScreen.now?.title, "44")
+        XCTAssertEqual(try journal("sequence").last?["position"] as? Double, 0)
+        XCTAssertTrue(try journal("finished").isEmpty)
+    }
+
+    func testOfflineStallAndSecondMissingEpisodeEachWaitForTheListener() async throws {
+        changes.episodeOwner = "A"
+        downloads.copies["44"] = URL(filePath: "/tmp/44.mp3")
+        player.load(episode("42"), at: 0, play: true, following: [episode("43"), episode("44")])
+        let generation = try play(standard, to: 110)
+        player.networkChanged(isOnline: false)
+        XCTAssertEqual(player.lockScreen.now?.rate, 1) // Already buffered audio can continue.
+        standard.transportStatus = .waiting
+        standard.callbacks.onStatusChanged?(generation, .waiting, true, false, Date())
+        XCTAssertEqual((player.state["loaded"] as? [String: Any])?["status"] as? String, "failed")
+        XCTAssertEqual(try journal("sequence").last?["position"] as? Double, 110)
+        player.lockScreen.use(.next)
+        XCTAssertEqual(player.lockScreen.now?.title, "43")
+        XCTAssertEqual((player.state["loaded"] as? [String: Any])?["status"] as? String, "failed")
+        XCTAssertEqual(try journal("sequence").last?["position"] as? Double, 0)
+        player.play(by: "app")
+        XCTAssertEqual((player.state["loaded"] as? [String: Any])?["status"] as? String, "failed")
+        player.networkChanged(isOnline: true)
+        XCTAssertEqual(player.lockScreen.now?.rate, 0)
+        player.play(by: "app")
+        XCTAssertEqual(standard.loadedURL, episode("43").url)
+        XCTAssertEqual(standard.loadedPositions.last, 0)
+        XCTAssertTrue(try journal("finished").isEmpty)
+    }
+}

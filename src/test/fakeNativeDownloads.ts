@@ -108,6 +108,10 @@ export class FakeNativeDownloads {
     return this.#downloads.find(({ episode }) => episode.title === title)
   }
 
+  copyOf(id: string) {
+    return this.#downloads.find(d => d.episode.id === id && d.status === 'downloaded')?.url ?? null
+  }
+
   /** The titles of those that iOS is fetching. */
   running(): string[] {
     return this.#downloads.filter(({ status }) => status === 'downloading').map(({ episode }) => episode.title)
