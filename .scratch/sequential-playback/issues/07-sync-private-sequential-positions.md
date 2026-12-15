@@ -54,3 +54,11 @@ The native journal coalesces consecutive ticks and replays distinct decisions on
 - A temporary Swift 6.2 Linux harness passed 25 journal tests, including restart, ordered replay, duplicate timestamps and foreign clocks. The harness adapted synchronous XCTest methods for Linux and skipped the Apple backup attribute check. The six changed Swift files passed syntax parsing.
 - After integrating ticket 05 at `97cbacf`, the remote-clear regression test caught the fake player leaving a waiting load active. Both local and remote clears now use the same behavior in the fake, matching Swift. Node 24.24.0 passed `npm run check` (lint, client and backend type checks, 1,196 tests in 87 files) and `npm run build`. The lockfile is unchanged.
 - Xcode, the full macOS Swift suite and unsigned compile remain for CI. The AWS checks exercised the API separately from the app tests. Physical iPhone, real audio, Dynamic Type and TestFlight checks remain with ticket 08.
+
+### 2026-12-14 · Locked archive replay
+
+The locked archive test from ticket 04 expected only the final checkpoint after restart. That assertion reproduced the macOS failure in the Linux harness. Ticket 07 keeps pending checkpoints for 20, 21 and 22 in order, with 22 active at 0:00. The test now verifies that only 20 finished, only 21 and 22 need keeping, and answering the first checkpoint and keeping 21 leave the remaining changes pending for the original listener.
+
+- The updated test failed when a temporary harness retained only the last checkpoint. With the repository implementation, all 120 Linux Swift tests passed, including 22 sequential player and 25 journal tests. The harness uses stand-ins for Apple APIs and excludes the backup attribute and audiobook tests.
+- All six Swift files changed by this ticket passed syntax parsing. The sequence and account switching app suites passed all 65 tests on Node 24.24.0.
+- The same macOS job also timed out in the AAC-in-M4A audiobook fixture. That test requires Apple audio support and remains for CI. No playback code changed in this fix.
