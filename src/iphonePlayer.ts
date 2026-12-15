@@ -1,4 +1,4 @@
-import { copiedSequence } from './localCopy'
+import { copiedSequence } from './episodeOrder'
 import type { createBookSync } from './iphoneBookSync'
 import type { Command, NativeAudioState, NativeChapter, NativeLoaded } from './native/audio'
 import type { NativeBridge } from './native/bridge'
@@ -118,6 +118,7 @@ export function createIphonePlayer(
   let knownPlace: number | null = null
   /** The stored changes that this app has been given, by their IDs. */
   let given = new Set<string>()
+  const keeping = new Map<string, { podcastId: string; ids: Set<string> }>()
   /** Those of them that say what was taken from the queue: the queue that the app then tells takes account of them. */
   let knownTaken = new Set<string>()
   /** What native code last said of how many finished or taken episodes it has stored. */
@@ -286,9 +287,10 @@ export function createIphonePlayer(
     // In the order they were made. Sent after a later one to the same episode, even one to another field, a change
     // would lose to it. Native code never stores one as made before another that it has stored for that episode.
     const ordered = [...stored.changes].sort((a, b) => a.at - b.at)
+    const pending = keepReached(ordered, to)
     for (const change of ordered) {
       if (change.kind === 'sequence' || change.kind === 'selection') continue
-      if (change.owner === owner && !given.has(change.id)) give(change, to)
+      if (change.owner === owner && !given.has(change.id) && !pending.has(change.episodeId)) give(change, to)
     }
     // The journal holds one complete checkpoint per show. A delayed snapshot must
     // never undo a rewind, including two changes made in the same millisecond.
@@ -305,6 +307,33 @@ export function createIphonePlayer(
     books.sendPending(ordered)
     adopt()
     giveQueue()
+  }
+
+  /** Leave this episode's history in the journal until the listener owns its parent.
+   * Other episodes and joining native playback never wait for a network round trip. */
+  function keepReached(ordered: StoredChange[], to: PlayerApp) {
+    const pending = new Set<string>()
+    for (const change of ordered) {
+      if (change.kind !== 'reached' || change.owner !== books.owner() || answered.has(change.id)) continue
+      const { id, episodeId, podcastId } = change
+      pending.add(episodeId)
+      const previous = keeping.get(episodeId)
+      if (previous) {
+        previous.ids.add(id)
+        continue
+      }
+      const attempt = { podcastId, ids: new Set([id]) }
+      keeping.set(episodeId, attempt)
+      void to.keepReached({ id: episodeId, podcastId }).catch(() => false).then(kept => {
+        if (app !== to || keeping.get(episodeId) !== attempt) return
+        keeping.delete(episodeId)
+        if (!kept || change.owner !== books.owner()) return
+        for (const reached of attempt.ids) answered.add(reached)
+        removeChanges([...attempt.ids])
+        void takeChanges()
+      })
+    }
+    return pending
   }
 
   /** Gives the app a stored change. A kind that only a later version of the app knows, since replaced by this one, stays stored. */
@@ -517,6 +546,7 @@ export function createIphonePlayer(
       })
       places.clear()
       selectedShow = undefined
+      keeping.clear()
       given = new Set()
       knownTaken = new Set()
       queueIsKnown = false
@@ -697,7 +727,10 @@ export function createIphonePlayer(
 
     adoptSavedPosition: () => whenJoined(() => void takeChanges()),
     stop: () => whenJoined(stop),
-    forgetPodcast: (podcastId) => forgetStored({ podcastId }),
+    forgetPodcast(podcastId) {
+      for (const [id, attempt] of keeping) if (attempt.podcastId === podcastId) keeping.delete(id)
+      forgetStored({ podcastId })
+    },
     async bindAccount(owner) {
       storage = device.storage
       if (!owner) {

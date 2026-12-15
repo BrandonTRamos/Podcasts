@@ -324,8 +324,29 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
         return { outcome: 'found', episodes: data.episodes.map(toEpisode), more: data.more }
       },
 
-      async keepEpisode(podcastId, episodeId) {
-        const { data, errors } = await client.mutations.keepEpisode({ podcastId, episodeId })
+      async episodeArchive(podcastId, stillSignedIn) {
+        const { authToken, subject } = await listenerCredentials(stillSignedIn)
+        const episodes: Episode[] = []
+        const seen = new Set<string>()
+        let token: string | null = null
+        do {
+          const page: Schema['EpisodeArchivePage']['type'] = required(await client.queries.episodeArchive({ podcastId, token }, { authToken }))
+          if (stillSignedIn && !stillSignedIn(subject)) throw new Error('Listening session ended')
+          if (!Array.isArray(page.episodes) || page.token === undefined || page.token === '' ||
+              (page.token && seen.has(page.token))) throw new Error('Incomplete archive')
+          for (const record of page.episodes) {
+            if (record.podcastId !== podcastId) throw new Error('Unexpected podcast')
+            episodes.push(toEpisode(record))
+          }
+          token = page.token
+          if (token) seen.add(token)
+        } while (token)
+        return episodes
+      },
+
+      async keepEpisode(podcastId, episodeId, { ifMissing, stillSignedIn } = {}) {
+        const { authToken } = await listenerCredentials(stillSignedIn)
+        const { data, errors } = await client.mutations.keepEpisode({ podcastId, episodeId, ifMissing }, { authToken })
         if (errors?.length || !data?.outcome) throw new Error(errors?.map((e) => e.message).join('; ') ?? 'No result')
         return data.outcome
       },
@@ -390,7 +411,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
       },
 
       async listBookStates(stillSignedIn) {
-        const authToken = await bookToken(stillSignedIn)
+        const { authToken } = await listenerCredentials(stillSignedIn)
         return listAll(
           (nextToken) => client.models.BookState.list({ limit: 1000, nextToken, authToken }),
           toBookState,
@@ -399,7 +420,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
       },
 
       async saveBookState({ bookId, position, finished, at }, stillSignedIn) {
-        const authToken = await bookToken(stillSignedIn)
+        const { authToken } = await listenerCredentials(stillSignedIn)
         const input = { bookId, position, finished, changedAt: new Date(at).toISOString() }
         return toBookState(required(await client.mutations.saveBookState(input, { authToken })))
       },
@@ -537,11 +558,11 @@ const SESSION_ENDED = [
 
 // Pin each save and every page of one read to the original credentials.
 // Amplify can otherwise fetch a replacement login while sending the request.
-async function bookToken(stillSignedIn?: (subject: string) => boolean) {
+async function listenerCredentials(stillSignedIn?: (subject: string) => boolean) {
   const token = (await fetchAuthSession()).tokens?.accessToken
   const subject = token?.payload?.sub
   if (!token || !subject || (stillSignedIn && !stillSignedIn(subject))) throw new Error('Listening session ended')
-  return token.toString()
+  return { authToken: token.toString(), subject }
 }
 
 type BookRecord = Pick<Schema['BookState']['type'], 'bookId' | 'position' | 'finished' | 'changedAt'>

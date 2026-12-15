@@ -30,6 +30,7 @@ export interface StoredChanges {
  * A kind that JavaScript doesn't know is left stored.
  */
 export type StoredChange = StoredPosition | EpisodeFinished | EpisodeTaken | StoredBook | StoredSequence | StoredSelection
+  | (AnyStoredChange & { kind: 'reached' })
 
 /** Latest complete place for one show. Only a sequence save can acknowledge it. */
 export interface StoredSequence extends AnyStoredChange {

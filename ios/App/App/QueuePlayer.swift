@@ -705,6 +705,11 @@ final class QueuePlayer {
         let now = Date()
         for item in taken { wasTaken(item, at: now) }
         guard let next else { return false }
+        // Before any progress or completion, never at prefetch time.
+        if queue.playingInOrder, next.item.episode["needsKeep"] as? Bool == true {
+            changes.addReached(episodeId: next.item.id, podcastId: next.item.podcastId, at: now)
+            finishedOrTaken += 1
+        }
         let ahead = ahead
         replaceLoaded(with: .episode(next.item), at: next.position)
         checkpoint(next.item, position: next.position, at: now)

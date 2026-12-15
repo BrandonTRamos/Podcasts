@@ -269,6 +269,18 @@ const schema = a
       more: a.boolean().required(),
     }),
 
+    EpisodeArchivePage: a.customType({
+      episodes: a.ref('FeedEpisode').required().array().required(),
+      token: a.string(),
+    }),
+
+    episodeArchive: a
+      .query()
+      .arguments({ podcastId: a.id().required(), token: a.string() })
+      .returns(a.ref('EpisodeArchivePage').required())
+      .authorization((allow) => [allow.authenticated()])
+      .handler(a.handler.function(searchEpisodesFunction)),
+
     // Finds episodes anywhere in a podcast's feed, however far back, by the
     // words of their titles and show notes. The feed is fetched and searched
     // by the function; nothing is stored. `keepEpisode` stores a match.
@@ -290,7 +302,7 @@ const schema = a
     // subscribing and refreshing store, don't reach. Returns once it is stored.
     keepEpisode: a
       .mutation()
-      .arguments({ podcastId: a.id().required(), episodeId: a.id().required() })
+      .arguments({ podcastId: a.id().required(), episodeId: a.id().required(), ifMissing: a.boolean() })
       .returns(a.ref('KeepEpisodeResult').required())
       .authorization((allow) => [allow.authenticated()])
       .handler(a.handler.function(keepEpisodeFunction)),

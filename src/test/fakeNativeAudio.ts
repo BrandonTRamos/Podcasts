@@ -418,6 +418,8 @@ export class FakeNativeAudio {
     if (this.#following) {
       const next = this.#following.shift()
       if (!next) return false
+      const { id: episodeId, podcastId, needsKeep } = next.episode
+      if (needsKeep) this.#store({ kind: 'reached', at: Date.now(), episodeId, podcastId })
       this.#load(next, true)
       return true
     }

@@ -42,3 +42,11 @@ Native audio saves a complete checkpoint for each listener and podcast, plus a d
 - Both themes passed accessible-name and interaction checks. Headless Chromium measured the rendered test markup and app CSS at 320 × 700 with 16 and 20 px root text. The enlarged mode label initially overflowed by 18 px. After adjustment, the card and mini player had no horizontal overflow with long or short titles. This is a layout check on captured markup, not a device test.
 - Node 24.24.0 passed `npm run check` (lint, both type checks and 1,137 tests across 85 files) and `npm run build`. The lockfile is unchanged.
 - Xcode compilation and macOS tests remain for CI. Real locked playback, iOS suspension, Dynamic Type and TestFlight checks remain for ticket 08.
+
+### 2026-12-14 · Integration with 04
+
+The initial merge restored the unsaved episode as ordinary playback at zero and hid its resume card. The card and cold launch now use the same complete cached order. A pending keep delays sending that episode’s history while the checkpoint remains available for local playback.
+
+- Full-app tests restore 21 paused at 0:14 after a failed keep and duplicate reaches. A second case restarts offline at 0:37 on 21, switches to ordinary playback on 401, resumes 21 while the feed is unavailable, then advances to 22 after repair. The library receives 22 and both episodes’ listening history. Episode 23 remains unsaved.
+- A fresh Swift journal reader sees the finish of 20, the reaches of 21 and 22, and the checkpoint on 22 at zero. All 106 tests passed in the Linux Swift harness described above. The changed Swift files also passed syntax parsing.
+- Node 24.24.0 passed `npm run check` with 1,155 tests across 87 files and `npm run build`. No live AppSync or physical iPhone checks were run.

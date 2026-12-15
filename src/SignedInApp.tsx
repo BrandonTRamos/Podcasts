@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useDownloads } from './downloads'
 import { DownloadsScreen } from './DownloadsScreen'
 import type { EpisodeActions } from './EpisodeRow'
-import { followingEpisodes } from './episodes'
+import { copiedSequence, forgetEpisodeOrder, loadEpisodeOrder } from './episodeOrder'
 import { EpisodeScreen } from './EpisodeScreen'
 import { LatestScreen } from './LatestScreen'
 import { useBooks } from './useBooks'
@@ -246,30 +246,26 @@ export function SignedInApp({
   const [orderFailed, setOrderFailed] = useState(false)
   useEffect(() => {
     if (!startFrom) return
-    // Take one complete snapshot. Later refreshes must never restart playback.
-    let pending = true
-    const stop = data.observeEpisodes(startFrom.podcastId, {
-      next(saved) {
-        if (!pending) return
-        pending = false
+    return loadEpisodeOrder(data, device.storage, startFrom, online, {
+      next(following) {
         setStartFrom(null)
-        player.playInOrder(toPlayable(startFrom), followingEpisodes(startFrom, saved).map(toPlayable))
+        player.playInOrder(toPlayable(startFrom), following.map(episode => ({
+          ...toPlayable(episode),
+          ...(episode.needsKeep && { needsKeep: true as const }),
+        })))
       },
       error() {
-        if (!pending) return
-        pending = false
         setStartFrom(null)
         setOrderFailed(true)
       },
-    }, { waitForLive: online })
-    return () => {
-      pending = false
-      stop()
-    }
-  }, [data, online, player, startFrom, toPlayable])
+    })
+  }, [data, device, online, player, startFrom, toPlayable])
 
   const downloads = useDownloads(downloadsService)
   const { state: playerState, position } = usePlayer(player, {
+    async keepReached({ podcastId, id }) {
+      return device.isOnline() && await backend.keepEpisode(podcastId, id, { ifMissing: true }) === 'kept'
+    },
     bookChanged: shelf.bookChanged,
     saveListeningState({ id, podcastId }, { positionSeconds, played }, changedAt) {
       if (isPreviewPodcast(podcastId)) return
@@ -284,9 +280,13 @@ export function SignedInApp({
     whenQueueKnown: listening.whenQueueKnown,
     resumeFrom: (episodeId) => resumePosition(listening.get(episodeId)),
   })
-  const sequence = useSyncExternalStore(player.subscribe, () =>
-    screen.name === 'podcast' ? player.sequencePlace(screen.podcastId) : undefined,
-  )
+  const showId = screen.name === 'podcast' ? screen.podcastId : undefined
+  const place = useSyncExternalStore(player.subscribe, () => showId ? player.sequencePlace(showId) : undefined)
+  const sequence = useMemo(() => {
+    if (!showId || !place) return
+    const order = copiedSequence(device.storage, showId, place.episodeId)
+    return order && { ...order, position: place.position }
+  }, [device, showId, place])
   const loaded = playerState.episode
   // After `usePlayer`, which connects the player: disconnecting it empties what it was told.
   useEffect(() => tellUpcoming(player, listening, downloads, toPlayable), [player, listening, downloads, toPlayable])
@@ -358,6 +358,7 @@ export function SignedInApp({
     if (startFrom?.podcastId === podcastId) setStartFrom(null)
     if (player.getState().episode?.podcastId === podcastId) stopPlayer()
     player.forgetPodcast(podcastId)
+    forgetEpisodeOrder(device.storage, podcastId)
     await data.unsubscribe(podcastId)
     listening.forgetPodcast(podcastId)
     void downloads.removePodcast(podcastId)
@@ -650,10 +651,11 @@ export function SignedInApp({
         onSettings={() => setScreen({ name: 'settings' })}
         onUnsubscribe={() => unsubscribe(screen.podcastId)}
         sequence={sequence}
-        onContinue={(episode, saved) => {
+        onContinue={() => {
+          if (!sequence) return
           setStartFrom(null)
           setOrderFailed(false)
-          player.continueInOrder(toPlayable(episode), followingEpisodes(episode, saved).map(toPlayable))
+          player.continueInOrder(sequence.episode, sequence.following)
           setNowPlayingOpen(true)
         }}
         actions={episodeActions}

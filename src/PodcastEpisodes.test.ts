@@ -8,9 +8,13 @@ import { first, second, third } from './test/shows'
 // Library reopens must never replace the saved list with a page or a live event alone.
 const api = vi.hoisted(() => ({
   graphql: vi.fn(),
+  session: vi.fn(),
+  queries: { episodeArchive: vi.fn() },
+  mutations: { keepEpisode: vi.fn() },
   models: { Episode: { onCreate: vi.fn(), onUpdate: vi.fn(), onDelete: vi.fn() } },
 }))
 vi.mock('aws-amplify/data', () => ({ generateClient: () => api }))
+vi.mock('aws-amplify/auth', () => ({ fetchAuthSession: api.session }))
 beforeEach(() => vi.resetAllMocks())
 
 const podcastId = 'example'
@@ -121,4 +125,31 @@ it('merges live changes over stale pages and continues observing just this show 
   expect(saved()?.map(row => row.title).sort()).toEqual(['Corrected', 'Revised'])
   visit.stop()
   for (const stream of [create, update, remove]) expect(stream.unsubscribe).toHaveBeenCalledOnce()
+})
+
+it('reads all archive pages with the original credentials and rejects stale or incomplete answers', async () => {
+  const { data } = amplifyServices()
+  api.session.mockResolvedValue({ tokens: { accessToken: { payload: { sub: 'a' }, toString: () => 'token-a' } } })
+  const read = () => data.episodeArchive(podcastId, sub => sub === 'a')
+  api.queries.episodeArchive.mockResolvedValueOnce({ data: { episodes: [one], token: 'continue' } })
+    .mockResolvedValueOnce({ data: { episodes: [two], token: null } })
+  expect((await read()).map(e => e.id)).toEqual([one.id, two.id])
+  expect(api.queries.episodeArchive).toHaveBeenLastCalledWith({ podcastId, token: 'continue' }, { authToken: 'token-a' })
+  api.queries.episodeArchive.mockResolvedValueOnce({ data: { episodes: [one] } })
+  await expect(read()).rejects.toThrow()
+  api.session.mockResolvedValue({ tokens: { accessToken: { payload: { sub: 'b' } } } })
+  await expect(read()).rejects.toThrow()
+  await expect(data.keepEpisode(podcastId, one.id, { stillSignedIn: sub => sub === 'a' })).rejects.toThrow()
+  expect(api.mutations.keepEpisode).not.toHaveBeenCalled()
+})
+
+it('stops archive paging as soon as the original listener leaves', async () => {
+  api.session.mockResolvedValue({ tokens: { accessToken: { payload: { sub: 'a' }, toString: () => 'token-a' } } })
+  let connected = true
+  api.queries.episodeArchive.mockImplementationOnce(async () => {
+    connected = false
+    return { data: { episodes: [one], token: 'more' } }
+  }).mockResolvedValueOnce({ data: { episodes: [two], token: null } })
+  await expect(amplifyServices().data.episodeArchive(podcastId, () => connected)).rejects.toThrow()
+  expect(api.queries.episodeArchive).toHaveBeenCalledTimes(1)
 })

@@ -65,6 +65,20 @@ export function openLibrary(services: Services) {
   const device = { ...services.device, storage }
   const data = withLocalCopy({
     ...services.data,
+    async episodeArchive(podcastId) {
+      if (!current()) throw new Error('Waiting for sign-in')
+      const result = await services.data.episodeArchive(podcastId, sub => current() && sub === owner)
+      if (!current()) throw new Error('Listening session ended')
+      return result
+    },
+    async keepEpisode(podcastId, episodeId, options) {
+      if (!current()) throw new Error('Waiting for sign-in')
+      const result = await services.data.keepEpisode(podcastId, episodeId, {
+        ifMissing: options?.ifMissing, stillSignedIn: sub => current() && sub === owner,
+      })
+      if (!current()) throw new Error('Listening session ended')
+      return result
+    },
     async saveEpisodeState(episodeId, podcastId, change, at) {
       if (!current()) throw new Error('Waiting for sign-in')
       const result = await services.data.saveEpisodeState(episodeId, podcastId, change, at, current)

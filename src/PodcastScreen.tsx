@@ -63,8 +63,8 @@ export function PodcastScreen({
   onSettings: () => void
   /** Removes the podcast from the library. Rejects if that failed. */
   onUnsubscribe: () => Promise<void>
-  sequence?: { episodeId: string; position: number }
-  onContinue: (episode: Episode, saved: Episode[]) => void
+  sequence?: { episode: Pick<Episode, 'title' | 'durationSeconds'>; position: number }
+  onContinue: () => void
   actions: EpisodeActions
 }) {
   const observe = useMemo(() => data.observeEpisodes.bind(data, podcastId), [data, podcastId])
@@ -72,9 +72,6 @@ export function PodcastScreen({
   const [unplayedOnly, setUnplayedOnly] = useState(false)
   // Episodes added from the feed while this screen is open, listed at once rather than when the library next says so.
   const [kept, setKept] = useState<Episode[]>([])
-  const resume = sequence && episodes.status === 'loaded'
-    ? episodes.items.find(({ id }) => id === sequence.episodeId)
-    : undefined
   const statesStatus = useEpisodeStates(actions.listening, podcastId)
   const category = categories && (categories.find(({ id }) => id === podcast?.categoryId)?.name ?? OTHER)
 
@@ -107,15 +104,15 @@ export function PodcastScreen({
       ) : (
         <p>Loading…</p>
       )}
-      {podcast && sequence && resume && episodes.status === 'loaded' && (
+      {podcast && sequence && (
         <section className="sequence-resume">
-          <button type="button" onClick={() => onContinue(resume, episodes.items)}>
+          <button type="button" onClick={onContinue}>
             <span className="sequence-play"><PlayIcon size={21} /></span>
             <span>
               <strong>Continue listening</strong>{' '}
-              <small>{resume.title}</small>{' '}
+              <small>{sequence.episode.title}</small>{' '}
               <span className="sequence-time">
-                {formatClock(sequence.position)}{resume.durationSeconds ? ` of ${formatClock(resume.durationSeconds)}` : ''}
+                {formatClock(sequence.position)}{sequence.episode.durationSeconds ? ` of ${formatClock(sequence.episode.durationSeconds)}` : ''}
               </span>
             </span>
           </button>
