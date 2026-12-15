@@ -45,6 +45,7 @@ function onlyPositionMoved(from: PlayerState, to: PlayerState): boolean {
     from.episode === to.episode &&
     from.book === to.book &&
     from.sequenceNext === to.sequenceNext &&
+    from.caughtUp === to.caughtUp &&
     from.playing === to.playing &&
     from.loading === to.loading &&
     from.duration === to.duration &&

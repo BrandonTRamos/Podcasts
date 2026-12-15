@@ -12,6 +12,8 @@ The original sections cover episode changes and the queue. The Swift file store,
 ## Sequential playback
 
 - A `sequence` checkpoint stores the listener, podcast, episode, confirmed seconds and device change time. Each new checkpoint replaces the previous one for that listener and show. Episode history acknowledgments never remove it. The checkpoint remains pending for cross-device sync.
+- A natural end with no successor writes `sequenceState: "caughtUp"` on the same checkpoint. Earlier checkpoints without that field still mean playback is in progress. A cold launch restores the finished episode paused with an empty successor list, even when the cached order already contains newer releases.
+- The show page compares complete saved and feed lists with the caught-up episode ID. Only tapping the offer selects the first later episode and writes a new checkpoint at zero. If that episode is only in the feed, native playback journals its reach just like any other successor.
 - A separate device-only `selection` identifies which show to restore. Starting ordinary audio or a book deselects the sequence. Switching shows preserves both places. A page joining live audio takes its state directly. On a cold launch the player uses the journal and the account's complete cached episode order to cue the sequence paused, before the ordinary last-episode cue.
 - The player checkpoints the start and each successor even before its first tick. It saves movement alongside history, including on pause, interruption, switch and backgrounding. A seek target may be shown before it lands. Only the confirmed move triggers a checkpoint and increments `sequenceSeeks` so the page rereads it. A canceled move, late end or replaced engine cannot advance the saved place.
 

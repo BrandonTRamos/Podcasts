@@ -41,3 +41,9 @@ The native player checks for a copy at each turn, including when a stream was fe
 - In both themes, headless Chromium measured the rendered recovery panel with the app CSS, a long title, a 320 × 700 viewport and 16 and 20 px root text. Removing the duplicate offline notice restored the full player viewport. Controls had no horizontal overflow. The 44 px buttons sit side by side at 16 px and stack at 55 px high with vertical scrolling at 20 px.
 - Node 24.24.0 passed `npm run check` with lint, both type checks and 1,160 tests across 87 files, and `npm run build`. The lockfile is unchanged.
 - Xcode and the full macOS tests remain for CI. Actual locked audio, iOS suspension, VoiceOver and Dynamic Type remain for the TestFlight check in ticket 08. These tests use fake services and do not verify live cloud synchronization.
+
+### 2026-12-14 · Integration with ticket 06
+
+- The app test now follows a failed final episode through Retry at zero, playback and natural completion. Only the natural end shows **Caught up**. Both manual queue entries stay in order. The fake native player picks up the current download on each advance and records a feed-only episode once when reached.
+- The native test reproduced two issues after completing the retry. Restoring offline without a copy showed a failure, and replay after reconnect started at the old end. The finished player now stays paused on restore and explicit Replay starts at zero. A missing unfinished episode still waits for listener action.
+- Node 24.24.0 passed `npm run check` with four Vitest workers, 1,170 tests across 87 files, and `npm run build`. All four merged Swift files passed syntax parsing. The Linux Swift 6.2 harness described above passed 112 tests. Xcode, real iOS audio and live cloud sync remain unverified here.

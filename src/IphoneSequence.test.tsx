@@ -489,4 +489,158 @@ it('retries a broken stream at 15:30, then stops on each failure without falling
   expect(data.savedState(id42)).toMatchObject({ played: false, positionSeconds: 930 })
   expect(data.savedState(id43)).toMatchObject({ played: true, queueOrder: 2 })
   expect(audio.queue.map(({ episode }) => episode.id)).toEqual([id44, id43])
+
+  await user.click(screen.getByRole('button', { name: 'Retry' }))
+  expect(audio.loaded).toMatchObject({ episode: { id: id44 }, position: 0, status: 'waiting' })
+  expect(screen.getByText('Last available episode')).toBeVisible()
+  await act(async () => {
+    audio.playTo(7199, 7200)
+    audio.playToEnd()
+  })
+  expect(screen.getByText('Caught up')).toBeVisible()
+  expect(data.savedState(id44)).toMatchObject({ played: true, queueOrder: 1 })
+  expect(audio.queue.map(({ episode }) => episode.id)).toEqual([id44, id43])
+})
+
+it.each(['dark', 'light'])('shows caught up only after a locked natural end in %s mode', async theme => {
+  const phone = await launch(theme)
+  const { user, audio, data, podcast, id44 } = phone
+  const title = '50 · ' + 'The long journey through the northern passage '.repeat(3) + 'home'
+  const [id50] = await act(async () => data.ingest(podcast, [{ ...last, title, publishedAt: '2026-12-01T00:00:00Z' }]))
+  await chooseAction(user, episodeRow(title), 'Play from here')
+  await act(async () => audio.pauseByItself(7199))
+  expect(await screen.findByRole('button', { name: /Continue listening.*50/ })).toBeVisible()
+  await setIphoneVisibility(phone, 'hidden')
+  audio.useControl('play')
+  audio.playTo(7199, 7200)
+  audio.playToEnd()
+  await setIphoneVisibility(phone, 'visible')
+  expect(audio.loaded).toMatchObject({ episode: { id: id50 }, status: 'paused', position: 7200 })
+  expect(data.savedState(id50)).toMatchObject({ played: true, positionSeconds: 7200 })
+  expect(data.savedState(id44)?.queueOrder).toBe(1)
+  expect(screen.queryByRole('button', { name: /Continue listening/ })).toBeNull()
+  await user.click(within(miniPlayer()).getByRole('button', { name: /50.*Caught up/ }))
+  expect(screen.getByText('Caught up')).toBeVisible()
+  expect(screen.getByText('You’ve finished the latest episode.')).toBeVisible()
+  expect(screen.queryByText(/Last available episode|Next ·/)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Next episode' })).toBeNull()
+})
+
+it('restores caught up paused after a cold launch and keeps the card hidden through plain Play', async () => {
+  const phone = await launch()
+  const { user, audio, id44 } = phone
+  await chooseAction(user, episodeRow(last.title), 'Play from here')
+  await act(async () => {
+    audio.playTo(7199, 7200)
+    audio.playToEnd()
+  })
+  const fresh = reopen(phone)
+  const mini = await screen.findByRole('region', { name: 'Mini player' })
+  expect(mini).toHaveTextContent('Caught up')
+  expect(fresh.loaded).toMatchObject({ episode: { id: id44 }, status: 'paused', position: 7200, sequenceNext: null })
+  await openExampleShow(user)
+  await user.click(within(episodeRow(start.title)).getByRole('button', { name: start.title }))
+  await act(async () => fresh.playTo(960))
+  expect(mini).not.toHaveTextContent('Caught up')
+  expect(screen.queryByRole('button', { name: /Continue listening/ })).toBeNull()
+})
+
+function release(n: number) {
+  return {
+    title: n === 51 ? '51 · ' + 'The northern lights over the mountains '.repeat(3) + 'at midnight' : 'Release ' + n,
+    durationSeconds: 2280, publishedAt: new Date(Date.UTC(2026, 11, n - 49)).toISOString(),
+  }
+}
+
+async function finish50(theme = 'dark', data = fakeDataApi()) {
+  const phone = await launch(theme, data)
+  const { user, audio, podcast } = phone
+  const [id50] = await act(async () => data.ingest(podcast, [release(50)]))
+  await chooseAction(user, episodeRow(release(50).title), 'Play from here')
+  await act(async () => {
+    audio.playTo(2279, 2280)
+    audio.playToEnd()
+  })
+  return { ...phone, id50 }
+}
+
+it.each(['dark', 'light'])('offers only the first new release at zero on repeated refreshes in %s mode', async theme => {
+  const phone = await finish50(theme)
+  const { data, podcast, audio, id50, other } = phone
+  const refresh = (day: number) => act(async () => {
+    data.recordRefresh(podcast, { lastFetchedAt: new Date(Date.UTC(2026, 11, day)).toISOString(), lastFetchError: null })
+  })
+  await refresh(2)
+  expect(screen.queryByRole('button', { name: /Continue listening/ })).toBeNull()
+  const [, id51] = await act(async () => data.ingest(podcast, [release(53), release(51), release(52)]))
+  await saveOn(other, id51, podcast, { played: true, positionSeconds: 157 })
+  await refresh(5)
+  await refresh(6)
+  const card = await screen.findByRole('button', { name: /Continue listening/ })
+  expect(card).toHaveAccessibleName('Continue listening ' + release(51).title + ' New episode · 0:00 of 38:00')
+  expect(audio.loaded).toMatchObject({ episode: { id: id50 }, position: 2280, status: 'paused', sequenceNext: null })
+  expect(miniPlayer()).toHaveTextContent('Caught up')
+  await act(async () => {
+    data.goOffline()
+    phone.device.goOffline()
+  })
+  const fresh = reopen(phone)
+  expect(await screen.findByRole('region', { name: 'Mini player' })).toHaveTextContent('Caught up')
+  expect(fresh.loaded).toMatchObject({ episode: { id: id50 }, status: 'paused', position: 2280, sequenceNext: null })
+  await openExampleShow(phone.user)
+  expect(await screen.findByRole('button', { name: /Continue listening.*51.*New episode/ })).toBeVisible()
+})
+
+it('starts the new release at zero only on tap and continues through 52 and 53', async () => {
+  const { user, audio, data, podcast } = await finish50()
+  const [id53, id52, id51] = await act(async () => data.ingest(podcast, [release(53), release(52), release(51)]))
+  await user.click(within(episodeRow(release(51).title)).getByRole('button', { name: release(51).title }))
+  await act(async () => {
+    audio.playTo(600, 2280)
+    data.recordRefresh(podcast, { lastFetchedAt: '2026-12-06T00:00:00Z', lastFetchError: null })
+  })
+  const card = await screen.findByRole('button', { name: /Continue listening.*51.*New episode.*0:00/ })
+  expect(audio.loaded).toMatchObject({ episode: { id: id51 }, status: 'playing', position: 600 })
+  await user.click(card)
+  for (const id of [id51, id52, id53]) {
+    expect(audio.loaded).toMatchObject({ episode: { id }, status: 'waiting', position: 0 })
+    await act(async () => {
+      audio.playTo(10, 2280)
+      audio.playToEnd()
+    })
+  }
+  expect(screen.getByText('Caught up')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Close now playing' }))
+  await act(async () => data.recordRefresh(podcast, { lastFetchedAt: '2026-12-07T00:00:00Z', lastFetchError: null }))
+  expect(screen.queryByRole('button', { name: /Continue listening/ })).toBeNull()
+})
+
+it('waits through an incomplete refresh and saves the feed-only first release only on tap', async () => {
+  const { data, podcast, audio, user, id50 } = await finish50()
+  const [id51] = data.publishOlderEpisodes(podcast, [release(51), release(52)])
+  data.breakFeedOf(podcast)
+  await act(async () => {
+    data.ingest(podcast, [release(53)])
+    data.recordRefresh(podcast, { lastFetchedAt: '2026-12-04T00:00:00Z', lastFetchError: null })
+  })
+  expect(screen.queryByRole('button', { name: /Continue listening/ })).toBeNull()
+  data.repairFeedOf(podcast)
+  await act(async () => data.recordRefresh(podcast, { lastFetchedAt: '2026-12-05T00:00:00Z', lastFetchError: null }))
+  const card = await screen.findByRole('button', { name: /Continue listening.*51.*New episode/ })
+  const saved = () => within(screen.getByRole('list', { name: 'Episodes' }))
+  expect(saved().queryByText(release(51).title)).toBeNull()
+  expect(audio.loaded).toMatchObject({ episode: { id: id50 }, status: 'paused' })
+  await user.click(card)
+  expect(audio.loaded).toMatchObject({ episode: { id: id51 }, position: 0, sequenceNext: release(52).title })
+  await user.click(screen.getByRole('button', { name: 'Close now playing' }))
+  expect(await saved().findByText(release(51).title)).toBeVisible()
+  expect(saved().queryByText(release(52).title)).toBeNull()
+})
+
+it('uses the live releases even when storage cannot replace the earlier order', async () => {
+  const { device, data, podcast, audio, user } = await finish50()
+  device.storage.full = true
+  const [id51] = await act(async () => data.ingest(podcast, [release(51), release(52)]))
+  await user.click(await screen.findByRole('button', { name: /Continue listening.*51.*New episode/ }))
+  expect(audio.loaded).toMatchObject({ episode: { id: id51 }, position: 0, sequenceNext: release(52).title })
 })
