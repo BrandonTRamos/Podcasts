@@ -37,6 +37,8 @@ export interface NativeAudio {
     position: number
     play: boolean
     following?: PlayableEpisode[]
+    /** Restore a finished sequence paused, without arming any new releases. */
+    caughtUp?: boolean
   }): Promise<NativeAudioState>
   /**
    * Plays what is loaded on: from the start if it is at its end, and loaded
@@ -161,6 +163,7 @@ export type NativeLoaded = (
   bookFinished?: boolean
   /** Absent during ordinary playback, null on the last episode in a sequence. */
   sequenceNext?: string | null
+  caughtUp?: boolean
   bookProblem?: BookPlaybackProblem
   /** The latest failure's domain and code, which hold no address. Missing if there was none. */
   error?: string

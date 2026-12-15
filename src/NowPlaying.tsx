@@ -47,7 +47,7 @@ export function MiniPlayer({
           {state.sequenceNext !== undefined ? (
             <span className="mini-player-podcast mini-sequence">
               {author && <><span>{author}</span><span> · </span></>}
-              <span className="mini-mode">Playing in order</span>
+              <span className="mini-mode">{state.caughtUp ? 'Caught up' : 'Playing in order'}</span>
             </span>
           ) : (chapter || author) && (
             <span className="mini-player-podcast">{chapter && `${chapter} · `}{author}</span>
@@ -205,8 +205,9 @@ export function NowPlayingScreen({
             <div className="playing-in-order">
               <OrderIcon size={24} />
               <div>
-                <strong>Playing in order</strong>
-                <span>{state.sequenceNext === null ? 'Last available episode' : 'Next · ' + state.sequenceNext}</span>
+                <strong>{state.caughtUp ? 'Caught up' : 'Playing in order'}</strong>
+                <span>{state.caughtUp ? 'You’ve finished the latest episode.'
+                  : state.sequenceNext === null ? 'Last available episode' : 'Next · ' + state.sequenceNext}</span>
               </div>
               {state.sequenceNext !== null && (
                 <button type="button" className="icon-button" aria-label="Next episode" onClick={player.skipToNext}>
