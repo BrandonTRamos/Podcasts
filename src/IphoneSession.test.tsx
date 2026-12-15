@@ -34,10 +34,16 @@ beforeEach(() => {
 afterEach(() => {
   // Whatever happened, no token, or who it is for, is in the log.
   expect(logs.flatMap((lines) => lines()).join('\n')).not.toMatch(/fake-|other-|not-signed|Cognito|example.user|example.com/)
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   Reflect.deleteProperty(document, 'visibilityState')
 })
+
+function expectSecretsAbsent(...secrets: string[]) {
+  const saved = JSON.stringify([localStorage, sessionStorage, logs.flatMap((lines) => lines())])
+  for (const secret of secrets) expect(saved).not.toContain(secret)
+}
 
 /** The data API as it is: it answers only a call that has a token. */
 function needingTokens(api: FakeDataApi): FakeDataApi {
@@ -563,12 +569,9 @@ describe('first sign-in', () => {
   const temporary = 'Temp!Access1'
   const replacement = 'New!Personal2'
   const email = 'invited@example.com'
+  const otherPassword = 'Different@Pass3'
 
-  afterEach(() => {
-    vi.useRealTimers()
-    const saved = JSON.stringify([localStorage, sessionStorage, logs.flatMap((lines) => lines())])
-    for (const secret of [temporary, replacement, 'fake-setup', 'fake-mfa']) expect(saved).not.toContain(secret)
-  })
+  afterEach(() => expectSecretsAbsent(temporary, replacement, otherPassword, 'fake-setup', 'fake-mfa'))
 
   async function start(user: User, login = email) {
     cognito.temporary = cognito.subject
@@ -612,6 +615,44 @@ describe('first sign-in', () => {
     expect(await next.services.auth.storedSession()).toEqual({ status: 'signedIn', user: { id: 'example-user', email } })
   })
 
+  it.each(['ordinary', 'first'])('keeps the account handover intact on %s sign-in with blocked session storage', async (kind) => {
+    const native = await signedIn()
+    vi.setSystemTime(Date.now() + 3_601_000)
+    cognito.sessionOver = true
+    const { user, unmount } = launch(native)
+    await user.click(await screen.findByRole('button', { name: 'Sign in' }))
+    cognito.sessionOver = false
+    cognito.subject = 'invited-user'
+    native.downloads.refuseClear = true
+    sessionStorage.setItem('unrelated', 'keep')
+    const blocked = () => { throw new DOMException('Blocked', 'SecurityError') }
+    // Amplify has its own storage reference. The page may no longer be
+    // allowed to enumerate or remove the mirrored challenge.
+    const storage = sessionStorage
+    vi.stubGlobal('sessionStorage', new Proxy(storage, kind === 'ordinary'
+      ? { ownKeys: blocked }
+      : { get: (target, key) => key === 'removeItem' ? blocked : Reflect.get(target, key) }))
+    try {
+      if (kind === 'first') {
+        await start(user)
+        await fill(user)
+        await user.click(save())
+      } else await signIn(user, email)
+      expect(await screen.findByRole('alert')).toHaveTextContent(/prepare this device/i)
+      expect(screen.queryByRole('navigation')).toBeNull()
+      expect(JSON.parse(native.tokens.item!)).toMatchObject({ owner: 'invited-user', clearing: 'example-user' })
+    } finally {
+      vi.stubGlobal('sessionStorage', storage)
+    }
+    expect(sessionStorage.getItem('unrelated')).toBe('keep')
+    sessionStorage.removeItem('unrelated')
+    unmount()
+    native.downloads.refuseClear = false
+    const next = launch(native.endApp())
+    await appOpen()
+    expect(await next.services.auth.storedSession()).toMatchObject({ user: { id: 'invited-user', email } })
+  })
+
   it('checks confirmation, allows correction after rejection and submits only once while waiting', async () => {
     const { user } = launch(new FakeNativeBridge())
     await start(user)
@@ -636,7 +677,7 @@ describe('first sign-in', () => {
     await appOpen()
   })
 
-  it('drops a cancelled invitation even when Cognito completes after a different listener signs in', async () => {
+  it.each(['success', 'NotAuthorizedException'])('drops a cancelled invitation on late %s and lets a different listener sign in', async (outcome) => {
     const native = new FakeNativeBridge()
     const { user, unmount } = launch(native)
     await start(user)
@@ -651,11 +692,21 @@ describe('first sign-in', () => {
     await user.clear(screen.getByLabelText('Email'))
     cognito.subject = 'other-user'
     await signIn(user)
-    await appOpen()
-    const saved = native.tokens.item
+    expect(await screen.findByRole('alert')).toHaveTextContent(/wait.*try again/i)
+    expect(screen.getByLabelText('Password')).toHaveValue('')
+    if (outcome !== 'success') cognito.setupError = outcome
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
     await act(async () => pending.release())
     await settle()
-    expect(native.tokens.item).toBe(saved)
+    online.mockReturnValue(true)
+    await comeBack()
+    expect(screen.queryByRole('navigation')).toBeNull()
+    expect(inKeychain(native) ?? {}).toEqual({})
+    expect(inWebStorage()).toEqual({})
+    expect(screen.getByRole('alert')).toHaveTextContent(/wait.*try again/i)
+    await user.type(screen.getByLabelText('Password'), owner.password)
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    await appOpen()
     expect((await getCurrentUser()).userId).toBe('other-user')
     unmount()
     const relaunched = launch(native.endApp())
@@ -700,29 +751,46 @@ describe('first sign-in', () => {
     expect(inKeychain(native) ?? {}).toEqual({})
   }, 10000)
 
-  it('never sends a second listener’s password into an abandoned challenge that returned another step', async () => {
+  it('keeps a second password out of an abandoned challenge even while its unexpected setup step is pending', async () => {
     const native = new FakeNativeBridge()
     const { user } = launch(native)
     await start(user)
     await fill(user)
-    cognito.extraStep = true
+    cognito.extraStep = 'MFA_SETUP'
     const pending = cognito.hold('RespondToAuthChallenge')
+    const association = cognito.hold('AssociateSoftwareToken')
     await user.click(save())
     await waitFor(() => expect(pending.waiting()).toBe(1))
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
     await user.clear(screen.getByLabelText('Email'))
     cognito.subject = 'other-user'
-    cognito.extraStep = false
-    await start(user, owner.email)
-    await act(async () => pending.release())
-    await settle()
+    cognito.temporary = cognito.subject
+    cognito.extraStep = undefined
+    await signIn(user)
+    pending.release()
+    await waitFor(() => expect(association.waiting()).toBe(1))
+    try {
+      expect(await screen.findByRole('alert')).toHaveTextContent(/wait.*try again/i)
+      await user.type(screen.getByLabelText('Password'), temporary)
+      await user.click(screen.getByRole('button', { name: 'Sign in' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent(/wait.*try again/i)
+      expect(screen.getByLabelText('Password')).toHaveValue('')
+      expect(screen.queryByLabelText('New password')).toBeNull()
+      expect(inKeychain(native) ?? {}).toEqual({})
+    } finally {
+      association.release()
+      await settle()
+    }
     expect(screen.getByLabelText('Email')).toHaveValue(owner.email)
-    await fill(user)
+    await user.type(screen.getByLabelText('Password'), temporary)
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    for (const label of ['New password', 'Confirm new password']) await user.type(await screen.findByLabelText(label), otherPassword)
     await user.click(save())
-    expect(await screen.findByRole('alert')).toHaveTextContent(/sign in again/i)
-    expect(cognito.setups).toEqual([replacement])
-    expect(inKeychain(native) ?? {}).toEqual({})
-    expect(screen.getByLabelText('Password')).toHaveValue('')
+    await appOpen()
+    expect(cognito.mfaResponses).toEqual([])
+    expect(cognito.setups).toEqual([replacement, otherPassword])
+    expect((await getCurrentUser()).userId).toBe('other-user')
+    expect(native.tokens.written.join('')).not.toContain(otherPassword)
   })
 
   it('retains the outgoing listener’s data until setup succeeds and waits for cleanup before opening the new library', async () => {
@@ -818,7 +886,7 @@ describe('first sign-in', () => {
     const { user } = launch(native)
     await start(user)
     await fill(user)
-    cognito.extraStep = true
+    cognito.extraStep = 'SOFTWARE_TOKEN_MFA'
     await user.click(save())
     expect(await screen.findByRole('alert')).toHaveTextContent(/contact your administrator/i)
     expect(screen.getByLabelText('Password')).toHaveValue('')
@@ -834,11 +902,7 @@ describe('recovering a password', () => {
   const code = '001794'
   const replacement = 'A!newPassword3'
 
-  afterEach(() => {
-    vi.useRealTimers()
-    const stored = JSON.stringify([localStorage, sessionStorage, logs.flatMap((lines) => lines())])
-    for (const secret of [owner.password, replacement, code, '000821', '098765']) expect(stored).not.toContain(secret)
-  })
+  afterEach(() => expectSecretsAbsent(owner.password, replacement, code, '000821', '098765'))
 
   async function forgot(user: User, email = owner.email) {
     await user.type(await screen.findByLabelText('Email'), email)
@@ -968,6 +1032,24 @@ describe('recovering a password', () => {
     expect(await screen.findByLabelText('Password')).toHaveValue('')
     expect(cognito.resets.at(-1)?.ConfirmationCode).toBe('000821')
   }, 15_000)
+
+  it.each([
+    ['ExpiredCodeException', /expired.*new code/i],
+    ['CodeMismatchException', /check the code/i],
+  ] as const)('explains how to check a reset when the first reply is lost and the retry returns %s', async (reason, correction) => {
+    const { user } = launch(new FakeNativeBridge())
+    await requestCode(user)
+    await fillReset(user)
+    cognito.dropNextReply = 'ConfirmForgotPassword'
+    cognito.resetError = reason
+    await user.click(button('Reset password'))
+    const alert = await screen.findByRole('alert', {}, { timeout: 6000 })
+    expect(cognito.resets).toHaveLength(2)
+    expect(alert).toHaveTextContent(correction)
+    expect(alert).toHaveTextContent(/sign.*in with.*new password/i)
+    expect(screen.getByRole('status')).not.toHaveTextContent(/password reset/i)
+    expect(screen.queryByRole('navigation')).toBeNull()
+  }, 10_000)
 
   it('never queues a request or confirmation offline and explains a lost confirmation', async () => {
     const { user } = launch(new FakeNativeBridge())
@@ -1167,11 +1249,7 @@ describe('changing a password', () => {
   const current = 'Old!Password1'
   const replacement = 'New!Password2'
 
-  afterEach(() => {
-    vi.useRealTimers()
-    const stored = JSON.stringify([localStorage, sessionStorage, logs.flatMap((lines) => lines())])
-    for (const secret of [current, replacement]) expect(stored).not.toContain(secret)
-  })
+  afterEach(() => expectSecretsAbsent(current, replacement))
 
   async function openChange(user: User) {
     await user.click(await screen.findByRole('button', { name: 'Settings' }))
@@ -1296,6 +1374,21 @@ describe('changing a password', () => {
     expect(cognito.changes).toEqual([])
   })
 
+  it('explains how to check a change when the first reply is lost and a retry rejects the old password', async () => {
+    const { user } = launch(await signedIn())
+    const account = await openChange(user)
+    await fill(user)
+    cognito.dropNextReply = 'ChangePassword'
+    cognito.changeError = 'NotAuthorizedException'
+    cognito.changeMessage = 'Incorrect username or password.'
+    await user.click(save())
+    const alert = await account.findByRole('alert', {}, { timeout: 6000 })
+    expect(cognito.changes).toHaveLength(2)
+    expect(alert).toHaveTextContent(/check your current password/i)
+    expect(alert).toHaveTextContent(/sign.*in with.*new password.*recovery/i)
+    expect(account.getByRole('status')).not.toHaveTextContent('Password changed')
+  }, 10_000)
+
   it('explains how to check a change if the reply never arrives', async () => {
     const { user } = launch(await signedIn())
     const account = await openChange(user)
@@ -1416,15 +1509,62 @@ describe('changing a password', () => {
     await waitFor(() => expect(data.savedState(queued)?.queueOrder).toEqual(expect.any(Number)))
   }, 15_000)
 
-  it('offers sign-in when Cognito refuses a revoked access token instead of asking for the current password again', async () => {
-    const { user } = launch(await signedIn())
+  it('keeps sync paused across relaunch after a revoked access token until the listener signs in again', async () => {
+    const podcast = data.podcastIdFor('https://feeds.example.com/show.xml')!
+    const [, queued] = data.ingest(podcast, [first, second])
+    const native = await signedIn()
+    const { user, unmount } = launch(native)
+    await openExampleShow(user)
+    await download({ user, native }, first.title, episodeRow(first.title))
+    await within(episodeRow(first.title)).findByText('Downloaded')
     await openChange(user)
     await fill(user)
     cognito.changeError = 'NotAuthorizedException'
     cognito.changeMessage = 'Access Token has been revoked'
     await user.click(save())
     expect(await screen.findByRole('status', { name: 'Session expired' })).toBeVisible()
+    await openExampleShow(user)
+    await chooseAction(user, episodeRow(second.title), 'Add to queue')
+    expect(within(episodeRow(second.title)).getByText('Queued')).toBeVisible()
+    unmount()
+
+    const next = launch(native.endApp())
+    await appOpen()
+    await comeBack()
+    expect(data.savedState(queued)).toBeUndefined()
+    const expired = await screen.findByRole('status', { name: 'Session expired' })
+    await openExampleShow(next.user)
+    expect(within(episodeRow(first.title)).getByText('Downloaded')).toBeVisible()
+    expect(within(episodeRow(second.title)).getByText('Queued')).toBeVisible()
+    await next.user.click(within(expired).getByRole('button', { name: 'Sign in' }))
+    cognito.refuseSignIn = true
+    await signIn(next.user)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/incorrect/i)
+    expect(data.savedState(queued)).toBeUndefined()
+    cognito.refuseSignIn = false
+    await next.user.type(screen.getByLabelText('Password'), owner.password)
+    await next.user.click(screen.getByRole('button', { name: 'Sign in' }))
+    await appOpen()
+    await waitFor(() => expect(data.savedState(queued)?.queueOrder).toEqual(expect.any(Number)))
     expect(cognito.ended).toEqual([])
+  }, 15_000)
+
+  it('remembers a token refusal even when the phone goes offline before the reply', async () => {
+    const native = await signedIn()
+    const { user, unmount } = launch(native)
+    await openChange(user)
+    await fill(user)
+    const reply = cognito.hold('ChangePassword')
+    await user.click(save())
+    await waitFor(() => expect(reply.waiting()).toBe(1))
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    cognito.changeError = 'TokenRevokedException'
+    await act(async () => reply.release())
+    await waitFor(() => expect(screen.queryByLabelText('Current password')).toBeNull())
+    unmount()
+    online.mockReturnValue(true)
+    launch(native.endApp())
+    expect(await screen.findByRole('status', { name: 'Session expired' })).toBeVisible()
   })
 
   it('distinguishes rejected fields and a rate limit from a lost response', async () => {
