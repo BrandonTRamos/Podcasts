@@ -24,6 +24,25 @@ final class UpcomingQueueTests: XCTestCase {
         return (next, taken.map(\.id))
     }
 
+    func testSequenceAdvancesFromZeroWithoutTakingTheOverlappingQueueOrFallingThrough() {
+        queue.set([entry("other"), entry("43", at: 900)], without: [])
+        queue.follow([Episode(id: "43"), Episode(id: "44")])
+        XCTAssertEqual(queue.next(after: "42")?.item.id, "43")
+        XCTAssertEqual(queue.ahead(of: "42", position: 90, length: 100, speed: 1)?.position, 0)
+        let first = take(after: "42")
+        XCTAssertEqual(first.next?.item.id, "43")
+        XCTAssertEqual(first.next?.position, 0)
+        XCTAssertEqual(first.taken, [])
+        XCTAssertEqual(ids, ["other", "43"])
+        set(["new", "43"])
+        XCTAssertEqual(take(after: "43").next?.item.id, "44")
+        XCTAssertNil(queue.next(after: "44"))
+        XCTAssertNil(take(after: "44").next)
+        XCTAssertEqual(ids, ["new", "43"])
+        queue.follow(nil)
+        XCTAssertEqual(take(after: "44").taken, ["new"])
+    }
+
     func testTakesEachInOrderFromWhereItIsToStart() {
         queue.set([entry("b", at: 1200), entry("c")], without: [])
         XCTAssertEqual(queue.next(after: "a")?.item.id, "b")

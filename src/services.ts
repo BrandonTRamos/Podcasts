@@ -296,8 +296,8 @@ export interface DataApi {
    * the backend can't be reached.
    */
   placeFavorite(podcastId: string, favoriteOrder: number | null): Promise<void>
-  /** One podcast's episodes, in no particular order, kept current as they are ingested. */
-  observeEpisodes(podcastId: string, observer: Observer<Episode[]>): () => void
+  /** A show's saved episodes. Wait for all live pages when a stale first result could skip a release. */
+  observeEpisodes(podcastId: string, observer: Observer<Episode[]>, options?: { waitForLive: boolean }): () => void
   /**
    * An episode's show notes as the feed gave them: untrusted HTML or plain
    * text, to sanitise before display. Null when it has none or no longer
@@ -440,6 +440,8 @@ export type LoadedState = (
   loading: boolean
   bookProblem?: BookPlaybackProblem
   bookFinished?: boolean
+  /** Absent during ordinary playback, null on the last episode in a sequence. */
+  sequenceNext?: string | null
   /** The recording failed to load, or stopped loading part way. */
   failed: boolean
   /** The playback rate: 1 is normal speed. */
@@ -549,6 +551,8 @@ export interface Player {
    * where it is, unless it failed.
    */
   play(episode: PlayableEpisode, startAt?: number): void
+  /** Start here at zero, with a separate list of successors. An empty list means stop after this episode. */
+  playInOrder(episode: PlayableEpisode, following: PlayableEpisode[]): void
   /**
    * Loads this episode's file, paused at `startAt` seconds, so that it starts
    * within a moment when played. `startAt` is where the app would open it now.
@@ -565,7 +569,7 @@ export interface Player {
   seekTo(seconds: number): void
   skipBack(): void
   skipForward(): void
-  /** Moves on to the next queued episode, keeping the place in this one. Does nothing if none is queued. */
+  /** Advances once in the active sequence or manual queue, keeping the place in this episode. */
   skipToNext(): void
   /**
    * Told the upcoming queue, in the order it is to play, in place of what it

@@ -795,6 +795,7 @@ final class FakePlaybackEngine: PlaybackEngine {
     var pendingStretchSummary: PlaybackEngineStretchSummary?
 
     private(set) var prefetchedToken: Int?
+    private var prefetchedPosition: Double = 0
 
     init(kind: PlaybackEngineKind) {
         self.kind = kind
@@ -870,6 +871,7 @@ final class FakePlaybackEngine: PlaybackEngine {
     func prefetchNext(source: PlaybackEngineSource, at position: Double, token: Int) -> Bool {
         guard kind == .standard else { return false }
         prefetchedToken = token
+        prefetchedPosition = position
         return true
     }
 
@@ -884,6 +886,8 @@ final class FakePlaybackEngine: PlaybackEngine {
         guard prefetchedToken == token else { return nil }
         prefetchedToken = nil
         promotedTokens.append(token)
+        loadedGenerations.append(generation)
+        currentTime = prefetchedPosition
         hasLoadedMedia = true
         isReady = true
         return PlaybackEnginePromotedPrefetch(isReady: true, readyInfo: PlaybackEngineReadyInfo())

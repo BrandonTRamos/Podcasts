@@ -56,6 +56,15 @@ export const LatestIcon = memo(icon(
   </>,
 ))
 
+export const NextIcon = memo(icon(
+  <>
+    <path d="M5 5v14l11-7z" fill="currentColor" />
+    <path d="M19 5v14" strokeWidth={3} />
+  </>,
+))
+
+export const OrderIcon = memo(icon(<path d="M3 5h10M3 12h6M3 19h10M13 9l5 3-5 3zM21 9v6" />))
+
 export const QueueIcon = memo(icon(
   <>
     <path d="M4 6h16M4 12h16M4 18h9" />
