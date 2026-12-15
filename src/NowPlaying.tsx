@@ -44,7 +44,12 @@ export function MiniPlayer({
         )}
         <span className="mini-player-text">
           <span className="mini-player-title">{(book ?? episode).title}</span>
-          {(chapter || author) && (
+          {state.sequenceNext !== undefined ? (
+            <span className="mini-player-podcast mini-sequence">
+              {author && <><span>{author}</span><span> · </span></>}
+              <span className="mini-mode">Playing in order</span>
+            </span>
+          ) : (chapter || author) && (
             <span className="mini-player-podcast">{chapter && `${chapter} · `}{author}</span>
           )}
         </span>

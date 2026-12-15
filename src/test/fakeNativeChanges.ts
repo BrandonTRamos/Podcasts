@@ -30,8 +30,15 @@ export class FakeNativeChanges {
   /** Native code stores a change. */
   store(change: NewChange) {
     const owner = change.owner ?? this.episodeOwner
-    const last = this.stored.at(-1)
-    if (last?.kind === 'position' && last.owner === owner && last.episodeId === change.episodeId && change.kind === 'position') this.stored.pop()
+    if (change.kind === 'sequence' || change.kind === 'selection') {
+      this.stored = this.stored.filter((old) => old.kind !== change.kind || old.owner !== owner ||
+        (change.kind === 'sequence' && old.podcastId !== change.podcastId))
+    }
+    const prior = this.stored.findLastIndex((c) => c.kind !== 'selection' && c.kind !== 'sequence')
+    const last = this.stored[prior]
+    if (last?.kind === 'position' && last.owner === owner && last.episodeId === change.episodeId && change.kind === 'position') {
+      this.stored.splice(prior, 1)
+    }
     this.stored.push({ owner, ...change, id: `change-${++this.#made}` })
   }
 

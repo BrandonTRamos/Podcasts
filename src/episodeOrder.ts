@@ -1,6 +1,6 @@
 import { timestamp } from '../amplify/data/latestEpisodes'
-import { readJson, writeJson } from './localCopy'
-import type { DataApi, DeviceStorage, Episode, Observer } from './services'
+import { copiedPodcasts, readJson, writeJson } from './localCopy'
+import type { DataApi, DeviceStorage, Episode, Observer, PlayableEpisode } from './services'
 
 export type OrderedEpisode = Episode & { needsKeep?: true }
 
@@ -11,6 +11,21 @@ export function cachedEpisodeOrder(storage: DeviceStorage, podcastId: string) {
   const order = readJson<OrderedEpisode[]>(storage, key(podcastId))
   return Array.isArray(order) && order.every(e => e?.podcastId === podcastId && e.id && e.title && e.enclosureUrl)
     ? order : undefined
+}
+
+/** Restore from the complete order even when a library save is still pending. */
+export function copiedSequence(storage: DeviceStorage, podcastId: string, episodeId: string) {
+  const order = cachedEpisodeOrder(storage, podcastId)
+  const podcast = copiedPodcasts(storage).find(({ id }) => id === podcastId)
+  if (!order || !podcast) return
+  const index = order.findIndex(episode => episode.id === episodeId)
+  if (index < 0) return
+  const playable = ({ id, title, enclosureUrl, durationSeconds, hasTranscript, needsKeep }: OrderedEpisode): PlayableEpisode => ({
+    id, podcastId, title, enclosureUrl, durationSeconds, hasTranscript,
+    podcastTitle: podcast.title, artworkUrl: podcast.artworkUrl,
+    ...(needsKeep && { needsKeep }),
+  })
+  return { episode: playable(order[index]), following: order.slice(index + 1).map(playable) }
 }
 
 export function forgetEpisodeOrder(storage: DeviceStorage, podcastId: string) {

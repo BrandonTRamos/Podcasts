@@ -139,6 +139,8 @@ export interface NativeAudioState {
   finishedOrTaken: number
   /** New book saves since launch, including a seek while paused. */
   bookChanges: number
+  /** A requested position can be reported before a seek lands. Reread only on confirmation. */
+  sequenceSeeks: number
   /** How many episodes are in the queue that native code holds, whichever page gave it. */
   queued: number
 }

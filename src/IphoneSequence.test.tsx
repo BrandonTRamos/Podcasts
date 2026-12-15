@@ -3,8 +3,9 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it } from 'vitest'
 import { App } from './App'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
+import { download } from './test/nativePlayback'
 import { first, owner, second, show, third } from './test/shows'
-import { chooseAction, episodeRow, miniPlayer, openActions, openExampleShow, saveOn, setIphoneVisibility } from './test/ui'
+import { chooseAction, episodeRow, miniPlayer, openActions, openExampleShow, openLibrary, saveOn, setIphoneVisibility } from './test/ui'
 
 const start = { ...first, title: '42 · The Last Transmission' }
 const next = { ...second, showNotes: '1:22 Signals', title: '43 · Into the White and back through the northern passage in winter' }
@@ -22,10 +23,10 @@ async function launch(theme = 'dark', data = fakeDataApi()) {
   const device = new FakeDevice()
   device.library(owner).set('theme', theme)
   const services = fakeIphoneServices({ auth: fakeAuth(owner), data, native, device })
-  render(<App services={services} />)
+  const { unmount } = render(<App services={services} />)
   const user = userEvent.setup()
   await openExampleShow(user)
-  return { user, data, other, podcast, id42, id43, id44, native, audio: native.audio }
+  return { user, data, device, unmount, other, podcast, id42, id43, id44, native, audio: native.audio }
 }
 
 afterEach(() => {
@@ -174,4 +175,189 @@ it('keeps an overlapping queue entry while seeking from the playing episode’s 
   await user.click(await screen.findByRole('button', { name: 'Seek to 1:22' }))
   expect(audio.loaded).toMatchObject({ position: 82, sequenceNext: last.title })
   expect(audio.queue.map(({ episode }) => episode.id)).toContain(id43)
+})
+
+it('resumes 42 from its own place after regular Play on 42, then advances to 43 at zero', async () => {
+  const { user, audio, id42, id43 } = await launch()
+  await chooseAction(user, episodeRow(start.title), 'Play from here')
+  await act(async () => {
+    audio.playTo(930)
+    audio.pauseByItself()
+  })
+  await user.click(within(episodeRow(start.title)).getByRole('button', { name: start.title }))
+  await act(async () => {
+    audio.playTo(1250)
+    audio.pauseByItself()
+  })
+  expect(miniPlayer()).not.toHaveTextContent('Playing in order')
+  const resume = await screen.findByRole('button', { name: /Continue listening.*42.*15:30 of 45:00/ })
+  await user.click(resume)
+  expect(audio.loaded).toMatchObject({ episode: { id: id42 }, position: 930, status: 'waiting', sequenceNext: next.title })
+  await act(async () => {
+    audio.playTo(2699, 2700)
+    audio.playToEnd()
+  })
+  expect(audio.loaded).toMatchObject({ episode: { id: id43 }, position: 0, status: 'waiting' })
+  await user.click(screen.getByRole('button', { name: 'Close now playing' }))
+  expect(await screen.findByRole('button', { name: /Continue listening.*43.*0:00 of 1:02:03/ })).toBeVisible()
+})
+
+function reopen(phone: Awaited<ReturnType<typeof launch>>, cold = true) {
+  const { native, data, device, unmount } = phone
+  native.endPage()
+  const bridge = cold ? native.endApp() : native
+  unmount()
+  render(<App services={fakeIphoneServices({ auth: fakeAuth(owner), data, native: bridge, device })} />)
+  return bridge.audio
+}
+
+it.each(['dark', 'light'])('restores the last sequence paused on Latest after an offline rewind in %s mode', async (theme) => {
+  const phone = await launch(theme)
+  const { user, audio, device, data, id42, id43 } = phone
+  await chooseAction(user, episodeRow(start.title), 'Play from here')
+  act(() => {
+    device.goOffline()
+    data.goOffline()
+    audio.playTo(1540, 2700)
+    audio.pauseByItself()
+    audio.scrubTo(930)
+  })
+  const fresh = reopen(phone)
+  expect(await screen.findByRole('heading', { name: 'Latest episodes' })).toBeVisible()
+  const mini = await screen.findByRole('region', { name: 'Mini player' })
+  expect(within(mini).getByRole('button', { name: /42.*The Example Show.*Playing in order/ })).toBeVisible()
+  expect(fresh.loaded).toMatchObject({ episode: { id: id42 }, status: 'paused', position: 930, sequenceNext: next.title })
+  await user.click(within(mini).getByRole('button', { name: 'Play' }))
+  expect(fresh.loaded).toMatchObject({ status: 'waiting', position: 930 })
+  await act(async () => {
+    fresh.playTo(2699, 2700)
+    fresh.playToEnd()
+  })
+  expect(fresh.loaded).toMatchObject({ episode: { id: id43 }, position: 0 })
+})
+
+it.each(['light', 'dark'])('shows the confirmed paused seek with long titles and no invented duration in %s mode', async (theme) => {
+  const { user, data, podcast, audio } = await launch(theme)
+  const title = 'Expedition diary · ' + 'Northern Passage '.repeat(6) + 'finale'
+  act(() => { data.ingest(podcast, [{ ...last, title, durationSeconds: null }]) })
+  await chooseAction(user, episodeRow(title), 'Play from here')
+  await act(async () => {
+    audio.playTo(960)
+    audio.pauseByItself()
+  })
+  await user.click(within(miniPlayer()).getByRole('button', { name: /Expedition diary.*Playing in order/ }))
+  await user.click(screen.getByRole('button', { name: 'Skip back 15 seconds' }))
+  await user.click(screen.getByRole('button', { name: 'Close now playing' }))
+  const resume = await screen.findByRole('button', { name: /Continue listening/ })
+  expect(resume).toHaveAccessibleName('Continue listening ' + title + ' 15:45')
+  expect(resume).toBeVisible()
+  await user.click(resume)
+  expect(audio.loaded).toMatchObject({ status: 'waiting', position: 945, sequenceNext: null })
+})
+
+it('keeps both shows across a book and regular Play, even after restarting offline', async () => {
+  const data = fakeDataApi()
+  const b = data.seedPodcast('https://feeds.example.com/other.xml', { ...show, title: 'Northern Lights' })
+  const [other] = data.ingest(b, [{ ...first, title: 'First Light' }])
+  const phone = await launch('dark', data)
+  const { audio, native, device, user, id42 } = phone
+  const openB = async () => {
+    await openLibrary(user)
+    await user.click(await screen.findByRole('button', { name: /Northern Lights/ }))
+    await screen.findByRole('list', { name: 'Episodes' })
+  }
+  await chooseAction(user, episodeRow(start.title), 'Play from here')
+  await act(async () => audio.playTo(930))
+  await openB()
+  expect(audio.loaded).toMatchObject({ episode: { id: id42 }, status: 'playing' })
+  await user.click(within(miniPlayer()).getByRole('button', { name: 'Pause' }))
+  await chooseAction(user, episodeRow('First Light'), 'Play from here')
+  await act(async () => audio.playTo(180))
+  expect(audio.loaded?.episode?.id).toBe(other)
+
+  native.books.pages = [[{
+    id: 'one', title: 'Windward', author: 'Alex Lake', duration: 3660,
+    format: 'M4B', supported: true, edition: '2025',
+  }]]
+  await openLibrary(user)
+  await user.click(screen.getByRole('tab', { name: 'Audiobooks' }))
+  await user.click(await screen.findByRole('button', { name: 'Connect Audiobookshelf' }))
+  await user.click(await screen.findByRole('button', { name: /Windward/ }))
+  await user.click(await screen.findByRole('button', { name: 'Play' }))
+  expect(audio.loaded?.book?.title).toBe('Windward')
+  await user.click(screen.getByRole('button', { name: 'Close now playing' }))
+  await user.click(screen.getByRole('tab', { name: 'Podcasts' }))
+  await openExampleShow(user)
+  await user.click(within(episodeRow(start.title)).getByRole('button', { name: start.title }))
+  await act(async () => {
+    audio.playTo(1250)
+    audio.pauseByItself()
+    device.goOffline()
+    data.goOffline()
+  })
+  const fresh = reopen(phone)
+  expect(await screen.findByRole('region', { name: 'Mini player' })).not.toHaveTextContent('Playing in order')
+  expect(fresh.loaded).toMatchObject({ episode: { id: id42 }, status: 'paused', position: 1250 })
+  await openB()
+  expect(await screen.findByRole('button', { name: /Continue listening First Light 3:00/ })).toBeVisible()
+  await openExampleShow(user)
+  await user.click(await screen.findByRole('button', { name: /Continue listening.*42.*15:30/ }))
+  expect(fresh.loaded).toMatchObject({ episode: { id: id42 }, position: 930, status: 'waiting', sequenceNext: next.title })
+  await act(async () => {
+    fresh.playTo(2699, 2700)
+    fresh.playToEnd()
+  })
+  expect(fresh.loaded).toMatchObject({ episode: { id: phone.id43 }, position: 0 })
+})
+
+it.each([true, false])('prefers the locked advance over a stale screen when cold launch is %s', async (cold) => {
+  const phone = await launch()
+  const { user, audio, native, id43 } = phone
+  await chooseAction(user, episodeRow(start.title), 'Play from here')
+  native.background(true)
+  audio.useControl('next')
+  audio.playTo(92)
+  expect(miniPlayer()).toHaveTextContent(start.title)
+  native.background(false)
+  const current = reopen(phone, cold)
+  const mini = await screen.findByRole('region', { name: 'Mini player' })
+  expect(mini).toHaveTextContent(next.title)
+  expect(current.loaded).toMatchObject({
+    episode: { id: id43 }, position: 92, status: cold ? 'paused' : 'playing', sequenceNext: last.title,
+  })
+  await openExampleShow(user)
+  expect(await screen.findByRole('button', { name: /Continue listening.*43.*1:32/ })).toBeVisible()
+})
+
+it('forgets the active show on unsubscribe even with an outstanding read', async () => {
+  const phone = await launch()
+  const { user, native, audio } = phone
+  await chooseAction(user, episodeRow(start.title), 'Play from here')
+  await act(async () => audio.pauseByItself(930))
+  native.changes.holdReads()
+  act(() => audio.scrubTo(900))
+  await user.click(screen.getByRole('button', { name: 'Show details' }))
+  await user.click(screen.getByRole('button', { name: 'Unsubscribe' }))
+  const dialog = screen.getByRole('alertdialog', { name: `Unsubscribe from ${show.title}?` })
+  await user.click(within(dialog).getByRole('button', { name: 'Unsubscribe' }))
+  await act(async () => native.changes.releaseReads())
+  const fresh = reopen(phone)
+  await screen.findByRole('heading', { name: 'Latest episodes' })
+  expect(fresh.loaded).toBeNull()
+  expect(native.changes.stored.filter((c) => c.podcastId === phone.podcast)).toEqual([])
+})
+
+it('deleting the active download stops restoration without discarding the show’s place', async () => {
+  const phone = await launch()
+  const { user, audio } = phone
+  await download(phone, start.title, episodeRow(start.title))
+  await chooseAction(user, episodeRow(start.title), 'Play from here')
+  await act(async () => audio.playTo(930))
+  await user.click(screen.getByRole('button', { name: 'Downloads' }))
+  await user.click(await screen.findByRole('button', { name: 'Delete download' }))
+  expect(audio.loaded).toBeNull()
+  const fresh = reopen(phone)
+  await openExampleShow(user)
+  expect(fresh.loaded).toBeNull()
+  expect(await screen.findByRole('button', { name: /Continue listening.*15:30/ })).toBeVisible()
 })

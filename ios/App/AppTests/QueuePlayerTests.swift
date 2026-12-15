@@ -643,14 +643,20 @@ extension QueuePlayerTests {
         }
         player.load(episode("20"), at: 0, play: true, following: [missing("21"), missing("22"), missing("23")])
         player.enterBackground()
-        XCTAssertTrue(try changes.read(owner: "first").isEmpty)
+        XCTAssertTrue(try journal("reached", owner: "first").isEmpty)
+        XCTAssertEqual(try journal("sequence", owner: "first").last?["episodeId"] as? String, "20")
         let generation = try play(standard, to: 120)
         standard.callbacks.onEnded?(generation, Date())
         XCTAssertEqual(player.lockScreen.now?.title, "21")
         player.lockScreen.use(.next)
         XCTAssertEqual(player.lockScreen.now?.title, "22")
         let reopened = StoredChanges(file: file) { _, _ in XCTFail("Could not reopen") }
-        let reached = try reopened.read(owner: "first").filter { $0["kind"] as? String == "reached" }
+        let records = try reopened.read(owner: "first")
+        let checkpoint = records.filter { $0["kind"] as? String == "sequence" }
+        XCTAssertEqual(checkpoint.compactMap { $0["episodeId"] as? String }, ["22"])
+        XCTAssertEqual(checkpoint.last?["position"] as? Double, 0)
+        XCTAssertEqual(records.first { $0["kind"] as? String == "finished" }?["episodeId"] as? String, "20")
+        let reached = records.filter { $0["kind"] as? String == "reached" }
         XCTAssertEqual(reached.compactMap { $0["episodeId"] as? String }, ["21", "22"])
         XCTAssertTrue(try reopened.read(owner: "second").isEmpty)
     }
@@ -680,5 +686,135 @@ extension QueuePlayerTests {
         XCTAssertEqual(saved.filter { $0["kind"] as? String == "finished" }.compactMap { $0["episodeId"] as? String },
                        ["42", "43", "44"])
         XCTAssertFalse(saved.contains { $0["kind"] as? String == "taken" })
+    }
+}
+
+extension QueuePlayerTests {
+    /// A fresh reader sees exactly what would survive killing the app without another callback.
+    private func journal(_ kind: String, owner: String = "A") throws -> [[String: Any]] {
+        let disk = StoredChanges(file: file) { _, _ in XCTFail("Journal unreadable") }
+        return try disk.read(owner: owner).filter { $0["kind"] as? String == kind }
+    }
+
+    func testBackgroundAndInterruptionCheckpointOnlySequentialPlayback() async throws {
+        changes.episodeOwner = "A"
+        player.load(episode("42"), at: 0, play: true, following: [episode("43")])
+        XCTAssertEqual(try journal("sequence").last?["position"] as? Double, 0)
+        _ = try play(standard, to: 25)
+        player.enterBackground()
+        XCTAssertEqual(try journal("sequence").last?["position"] as? Double, 25)
+        standard.currentTime = 29
+        player.session.tell(.interrupted(isClear: true), Date())
+        XCTAssertEqual(try journal("sequence").last?["position"] as? Double, 29)
+        player.load(episode("42"), at: 0, play: true)
+        player.session.tell(.resumeRecommended(true), Date())
+        player.play(by: "app")
+        standard.currentTime = 33
+        standard.callbacks.onPeriodicPosition?(try XCTUnwrap(standard.loadedGenerations.last), 33)
+        player.pause(by: "app")
+        XCTAssertEqual(try journal("position").last?["position"] as? Double, 33)
+        XCTAssertEqual(try journal("sequence").last?["position"] as? Double, 29)
+        XCTAssertTrue(try journal("sequence", owner: "B").isEmpty)
+    }
+
+    func testOnlyTheLatestCompletedSeekChangesTheSequenceEvenAfterSwitching() async throws {
+        changes.episodeOwner = "A"
+        player.load(episode("42"), at: 0, play: true, following: [])
+        _ = try play(standard, to: 71)
+        standard.deferSeeks = true
+        player.seek(to: 16)
+        player.seek(to: 30)
+        standard.finishSeek(success: true)
+        player.enterBackground()
+        XCTAssertEqual(try journal("sequence").last?["position"] as? Double, 71)
+        standard.finishSeek(success: true)
+        XCTAssertEqual(try journal("sequence").last?["position"] as? Double, 30)
+        player.seek(to: 70)
+        standard.finishSeek(success: false)
+        player.pause(by: "app")
+        XCTAssertEqual(try journal("sequence").last?["position"] as? Double, 30)
+        player.seek(to: 105)
+        player.load(episode("other"), at: 0, play: true)
+        standard.finishSeek(success: true)
+        XCTAssertEqual(try journal("sequence").last?["position"] as? Double, 30)
+        XCTAssertEqual(try journal("position").last?["position"] as? Double, 30)
+    }
+
+    func testLockedAdvanceCheckpointsTheSuccessorEvenBeforeItsFirstTick() async throws {
+        changes.episodeOwner = "A"
+        player.load(episode("42"), at: 0, play: true, following: [episode("43"), episode("44")])
+        player.enterBackground()
+        _ = try play(standard, to: 25)
+        player.lockScreen.use(.next)
+        XCTAssertEqual(try journal("sequence").last?["episodeId"] as? String, "43")
+        XCTAssertEqual(try journal("sequence").last?["position"] as? Double, 0)
+        let generation = try play(standard, to: 120)
+        standard.callbacks.onEnded?(generation, Date())
+        XCTAssertEqual(try journal("sequence").last?["episodeId"] as? String, "44")
+        XCTAssertEqual(try journal("sequence").last?["position"] as? Double, 0)
+        let last = try play(standard, to: 120)
+        standard.callbacks.onEnded?(last, Date())
+        XCTAssertEqual(try journal("sequence").last?["position"] as? Double, 120)
+    }
+
+    func testOnlyTheLastActiveShowRestoresAndCueingItDoesNotRedateTheCheckpoint() async throws {
+        changes.episodeOwner = "A"
+        let other = QueuePlayer.Item(id: "B1", podcastId: "B", url: episode("B1").url,
+                                     title: "B1", episode: ["id": "B1", "title": "B1"])
+        player.load(episode("42"), at: 0, play: true, following: [])
+        _ = try play(standard, to: 30)
+        player.load(other, at: 0, play: true, following: [])
+        XCTAssertEqual(try journal("sequence").compactMap { $0["position"] as? Double }, [30, 0])
+        XCTAssertEqual(try journal("selection").last?["podcastId"] as? String, "B")
+        player.load(other, at: 0, play: true)
+        XCTAssertEqual(try journal("selection").last?["podcastId"] as? String, "")
+        player.load(episode("42"), at: 30, play: true, following: [])
+        player.stop()
+        let id = try XCTUnwrap(try journal("sequence").last?["id"] as? String)
+        player.load(episode("42"), at: 30, play: false, following: [])
+        XCTAssertEqual(try journal("sequence").last?["id"] as? String, id)
+        XCTAssertEqual(try journal("selection").last?["podcastId"] as? String, "show")
+        try changes.forget(podcastId: "show", owner: "A")
+        XCTAssertTrue(try journal("selection").isEmpty)
+        XCTAssertEqual(try journal("sequence").compactMap { $0["podcastId"] as? String }, ["B"])
+    }
+
+    func testEngineSwitchDuringAnUnconfirmedSeekKeepsLastHeardPlace() async throws {
+        changes.episodeOwner = "A"
+        player.load(episode("42"), at: 0, play: true, following: [])
+        _ = try play(standard, to: 45)
+        standard.deferSeeks = true
+        player.seek(to: 80)
+        player.setAudioEffects(voiceBoost: true, smartSpeed: true)
+        player.enterBackground()
+        standard.finishSeek(success: true)
+        XCTAssertEqual(try journal("sequence").last?["position"] as? Double, 45)
+    }
+
+    func testRepeatedOfflineCheckpointsKeepOnlyTheLatestHistoryAndSequenceForReplay() async throws {
+        changes.episodeOwner = "A"
+        player.load(episode("42"), at: 0, play: true, following: [])
+        _ = try play(standard, to: 10)
+        for second in 10...50 {
+            standard.currentTime = Double(second)
+            player.enterBackground()
+        }
+        XCTAssertEqual(try journal("sequence").compactMap { $0["position"] as? Double }, [50])
+        XCTAssertEqual(try journal("position").compactMap { $0["position"] as? Double }, [50])
+        let history = try XCTUnwrap(try journal("position").last?["id"] as? String)
+        try changes.remove([history])
+        XCTAssertEqual(try journal("sequence").last?["position"] as? Double, 50)
+    }
+
+    func testAnEndDeliveredAfterARewindCannotAdvanceTheSequence() async throws {
+        changes.episodeOwner = "A"
+        player.load(episode("42"), at: 0, play: true, following: [episode("43")])
+        let generation = try play(standard, to: 120)
+        let oldEnd = Date().addingTimeInterval(-1)
+        player.seek(to: 54)
+        standard.callbacks.onEnded?(generation, oldEnd)
+        XCTAssertEqual(player.loadedId, "42")
+        XCTAssertEqual(try journal("sequence").last?["position"] as? Double, 54)
+        XCTAssertTrue(try journal("finished").isEmpty)
     }
 }

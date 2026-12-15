@@ -106,7 +106,12 @@ it('retains history behind a failed keep across restart and coalesces duplicate 
   render(<App services={fakeIphoneServices({ data, device, native: next, auth: fakeAuth(owner) })} />)
   await waitFor(() => expect(data.savedState(id21)).toMatchObject({ positionSeconds: 14, played: false }))
   expect(keep).toHaveBeenCalledTimes(1)
-  expect(next.changes.stored.filter(c => c.episodeId === id21)).toEqual([])
+  expect(next.changes.stored.filter(c => c.episodeId === id21)).toEqual([
+    expect.objectContaining({ kind: 'sequence', position: 14 }),
+  ])
+  expect(next.audio.loaded).toMatchObject({
+    episode: { id: id21 }, status: 'paused', position: 14, sequenceNext: release(22).title,
+  })
 })
 
 it('uses the current feed title at the saved boundary once, then plays the saved-only release', async () => {
@@ -155,4 +160,51 @@ it('keeps undated and tied releases in stable ID order when overlapping archive 
     expect(audio.loaded?.sequenceNext).toBe('Release 401')
   }
   expect(keep.mock.calls.some(([, id]) => id === id21)).toBe(true)
+})
+
+it('resumes an unsaved episode after an offline launch and a switch, then keeps the next archive release', async () => {
+  const { data, native, audio, podcast, id21, id22, start, view, device, user } = await launch()
+  await start()
+  native.background(true)
+  audio.useControl('next')
+  audio.playTo(37, 120)
+  audio.useControl('pause')
+  const next = native.endApp()
+  view.unmount()
+  device.goOffline()
+  data.goOffline()
+  render(<App services={fakeIphoneServices({ data, device, native: next, auth: fakeAuth(owner) })} />)
+  const mini = await screen.findByRole('region', { name: 'Mini player' })
+  expect(mini).toHaveTextContent(release(21).title)
+  expect(next.audio.loaded).toMatchObject({
+    episode: { id: id21 }, status: 'paused', position: 37, sequenceNext: release(22).title,
+  })
+  await openExampleShow(user)
+  const resume = await screen.findByRole('button', { name: /Continue listening The crossing.*0:37/ })
+  data.breakFeedOf(podcast)
+  await act(async () => {
+    data.goOnline()
+    device.goOnline()
+  })
+  await user.click(screen.getByText(release(401).title))
+  expect(next.audio.loaded?.sequenceNext).toBeUndefined()
+  await user.click(resume)
+  expect(next.audio.loaded).toMatchObject({
+    episode: { id: id21 }, status: 'waiting', position: 37, sequenceNext: release(22).title,
+  })
+  expect(data.savedState(id21)).toBeUndefined()
+  data.repairFeedOf(podcast)
+  await act(async () => {
+    next.audio.playTo(119, 120)
+    next.audio.playToEnd()
+    next.audio.playTo(7, 120)
+    next.audio.useControl('pause')
+  })
+  expect(next.audio.loaded).toMatchObject({ episode: { id: id22 }, sequenceNext: release(23).title })
+  await waitFor(() => expect(data.savedState(id22)).toMatchObject({ positionSeconds: 7, played: false }))
+  expect(data.savedState(id21)).toMatchObject({ positionSeconds: 120, played: true })
+  await user.click(screen.getByRole('button', { name: 'Close now playing' }))
+  const library = within(await screen.findByRole('list', { name: 'Episodes' }))
+  expect(await library.findByText(release(22).title)).toBeVisible()
+  expect(library.queryByText(release(23).title)).toBeNull()
 })

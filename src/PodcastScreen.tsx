@@ -7,8 +7,8 @@ import { type EpisodeActions, EpisodeRow } from './EpisodeRow'
 import { isStored, useDownloadUpdates } from './downloads'
 import { recentlyAdded } from './episodes'
 import { useNewEpisodeIds } from './newEpisodes'
-import { formatDateTime } from './format'
-import { ChevronRightIcon, CloseIcon, RefreshIcon, SearchIcon, SettingsIcon, StarIcon } from './Icons'
+import { formatClock, formatDateTime } from './format'
+import { ChevronRightIcon, CloseIcon, PlayIcon, RefreshIcon, SearchIcon, SettingsIcon, StarIcon } from './Icons'
 import { Artwork, BackButton, PodcastHeading } from './ScreenHeader'
 import { useEpisodeStates } from './listening'
 import { useFeedSearch } from './feedSearch'
@@ -41,6 +41,8 @@ export function PodcastScreen({
   onBack,
   onSettings,
   onUnsubscribe,
+  sequence,
+  onContinue,
   actions,
 }: {
   data: DataApi
@@ -61,6 +63,8 @@ export function PodcastScreen({
   onSettings: () => void
   /** Removes the podcast from the library. Rejects if that failed. */
   onUnsubscribe: () => Promise<void>
+  sequence?: { episode: Pick<Episode, 'title' | 'durationSeconds'>; position: number }
+  onContinue: () => void
   actions: EpisodeActions
 }) {
   const observe = useMemo(() => data.observeEpisodes.bind(data, podcastId), [data, podcastId])
@@ -99,6 +103,20 @@ export function PodcastScreen({
         </header>
       ) : (
         <p>Loading…</p>
+      )}
+      {podcast && sequence && (
+        <section className="sequence-resume">
+          <button type="button" onClick={onContinue}>
+            <span className="sequence-play"><PlayIcon size={21} /></span>
+            <span>
+              <strong>Continue listening</strong>{' '}
+              <small>{sequence.episode.title}</small>{' '}
+              <span className="sequence-time">
+                {formatClock(sequence.position)}{sequence.episode.durationSeconds ? ` of ${formatClock(sequence.episode.durationSeconds)}` : ''}
+              </span>
+            </span>
+          </button>
+        </section>
       )}
       {/* Wait for the listening state too, so an episode tapped at once still resumes. */}
       {(episodes.status === 'loading' || statesStatus === 'loading') && podcast && <p>Loading episodes…</p>}

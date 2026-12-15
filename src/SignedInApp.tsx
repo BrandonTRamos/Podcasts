@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useDownloads } from './downloads'
 import { DownloadsScreen } from './DownloadsScreen'
 import type { EpisodeActions } from './EpisodeRow'
-import { forgetEpisodeOrder, loadEpisodeOrder } from './episodeOrder'
+import { copiedSequence, forgetEpisodeOrder, loadEpisodeOrder } from './episodeOrder'
 import { EpisodeScreen } from './EpisodeScreen'
 import { LatestScreen } from './LatestScreen'
 import { useBooks } from './useBooks'
@@ -280,6 +280,13 @@ export function SignedInApp({
     whenQueueKnown: listening.whenQueueKnown,
     resumeFrom: (episodeId) => resumePosition(listening.get(episodeId)),
   })
+  const showId = screen.name === 'podcast' ? screen.podcastId : undefined
+  const place = useSyncExternalStore(player.subscribe, () => showId ? player.sequencePlace(showId) : undefined)
+  const sequence = useMemo(() => {
+    if (!showId || !place) return
+    const order = copiedSequence(device.storage, showId, place.episodeId)
+    return order && { ...order, position: place.position }
+  }, [device, showId, place])
   const loaded = playerState.episode
   // After `usePlayer`, which connects the player: disconnecting it empties what it was told.
   useEffect(() => tellUpcoming(player, listening, downloads, toPlayable), [player, listening, downloads, toPlayable])
@@ -643,6 +650,14 @@ export function SignedInApp({
         onBack={() => setScreen(screen.from === 'search' ? { name: 'search' } : { name: 'library' })}
         onSettings={() => setScreen({ name: 'settings' })}
         onUnsubscribe={() => unsubscribe(screen.podcastId)}
+        sequence={sequence}
+        onContinue={() => {
+          if (!sequence) return
+          setStartFrom(null)
+          setOrderFailed(false)
+          player.continueInOrder(sequence.episode, sequence.following)
+          setNowPlayingOpen(true)
+        }}
         actions={episodeActions}
       />
     )

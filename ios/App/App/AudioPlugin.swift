@@ -210,7 +210,10 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func stop(_ call: CAPPluginCall) {
-        perform("stop", call, for: call.getString("episodeId"), book: call.getString("bookId")) { $0.stop() }
+        let episodeId = call.getString("episodeId")
+        perform("stop", call, for: episodeId, book: call.getString("bookId")) {
+            $0.stop(deselect: episodeId != nil)
+        }
     }
 
     @objc func getState(_ call: CAPPluginCall) {
