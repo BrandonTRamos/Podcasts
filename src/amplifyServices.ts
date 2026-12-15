@@ -1,5 +1,5 @@
 import { generateClient } from 'aws-amplify/data'
-import { fetchAuthSession, getCurrentUser, signIn, signOut, updatePassword } from 'aws-amplify/auth'
+import { confirmResetPassword, fetchAuthSession, getCurrentUser, resetPassword, signIn, signOut, updatePassword } from 'aws-amplify/auth'
 import { newestFirst } from '../amplify/data/latestEpisodes'
 import { listAll, type GraphQLErrors, type Page } from '../amplify/data/pages'
 import { beginSignIn, discardStoredChallenge, newPasswordChallenge } from './amplifyFirstLogin'
@@ -102,6 +102,9 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
         try {
           const result = await signInClearingStaleSession(email, password)
           if (result.isSignedIn) return { ok: true, user: { id: (await getCurrentUser()).userId, email } }
+          if (result.nextStep.signInStep === 'RESET_PASSWORD') {
+            return { ok: false, step: 'resetPassword', message: 'Reset your password before signing in.' }
+          }
           if (setupTokens && result.nextStep.signInStep === 'CONFIRM_SIGN_IN_WITH_NEW_PASSWORD_REQUIRED' &&
               !result.nextStep.missingAttributes?.length) {
             return newPasswordChallenge(email, setupTokens, attempt)
@@ -118,6 +121,37 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
           return { ok: false, message: 'Sign-in failed. Check your connection and try again.' }
         } finally {
           discardStoredChallenge()
+        }
+      },
+
+      async requestResetCode(username) {
+        try {
+          const result = await resetPassword({ username })
+          if (result.isPasswordReset && result.nextStep.resetPasswordStep === 'DONE') return 'reset'
+          return result.nextStep.resetPasswordStep === 'CONFIRM_RESET_PASSWORD_WITH_CODE' ? 'code' : 'unavailable'
+        } catch (error) {
+          const name = error instanceof Error ? error.name : ''
+          if (name === 'LimitExceededException' || name === 'TooManyRequestsException') return 'limited'
+          // Missing accounts, pending invitations and undeliverable mail must
+          // lead to the same prompt as a successful request.
+          if (['UserNotFoundException', 'InvalidParameterException', 'NotAuthorizedException',
+            'UserNotConfirmedException', 'CodeDeliveryFailureException'].includes(name)) return 'code'
+          return 'unavailable'
+        }
+      },
+
+      async confirmReset(username, confirmationCode, newPassword) {
+        try {
+          await confirmResetPassword({ username, confirmationCode, newPassword })
+          return 'reset'
+        } catch (error) {
+          const name = error instanceof Error ? error.name : ''
+          if (name === 'LimitExceededException' || name === 'TooManyRequestsException') return 'limited'
+          if (name === 'ExpiredCodeException') return 'expired'
+          if (name === 'InvalidPasswordException' || name === 'PasswordHistoryPolicyViolationException') return 'rejected'
+          if (['CodeMismatchException', 'UserNotFoundException', 'NotAuthorizedException',
+            'UserNotConfirmedException', 'InvalidParameterException'].includes(name)) return 'incorrect'
+          return 'uncertain'
         }
       },
 

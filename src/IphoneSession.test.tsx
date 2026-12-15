@@ -827,6 +827,342 @@ describe('first sign-in', () => {
   })
 })
 
+describe('recovering a password', () => {
+  const button = (name: string) => screen.getByRole('button', { name })
+  const other = 'second@example.com'
+
+  const code = '001794'
+  const replacement = 'A!newPassword3'
+
+  afterEach(() => {
+    vi.useRealTimers()
+    const stored = JSON.stringify([localStorage, sessionStorage, logs.flatMap((lines) => lines())])
+    for (const secret of [owner.password, replacement, code, '000821', '098765']) expect(stored).not.toContain(secret)
+  })
+
+  async function forgot(user: User, email = owner.email) {
+    await user.type(await screen.findByLabelText('Email'), email)
+    await user.type(screen.getByLabelText('Password'), owner.password)
+    await user.click(button('Forgot password?'))
+  }
+
+  it('reuses the email, allows correction and gives unknown and eligible addresses the same prompt', async () => {
+    const native = new FakeNativeBridge()
+    const { user } = launch(native)
+    await forgot(user, other)
+    const email = screen.getByLabelText('Email')
+    expect(email).toHaveValue(other)
+    await user.clear(email)
+    await user.type(email, owner.email)
+    await user.click(button('Send code'))
+    await screen.findByLabelText('Email code')
+    const prompt = screen.getByRole('main').textContent
+    expect(prompt).toMatch(/if this email can receive a code, check your inbox/i)
+    expect(prompt).not.toContain('o***')
+    expect(prompt).toMatch(/inbox.*invitation.*administrator/i)
+    await user.click(button('Cancel'))
+    expect(signInScreen()).toHaveValue('')
+
+    cognito.requestError = 'UserNotFoundException'
+    await user.clear(screen.getByLabelText('Email'))
+    await forgot(user, other)
+    await user.click(button('Send code'))
+    await screen.findByLabelText('Email code')
+    expect(screen.getByRole('main').textContent).toBe(prompt)
+    expect(cognito.resetRequests).toEqual([owner.email, other])
+    expect(inKeychain(native) ?? {}).toEqual({})
+    expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
+  })
+
+  async function fillReset(user: User, confirmation = replacement) {
+    for (const [label, value] of [
+      ['Email code', code],
+      ['New password', replacement],
+      ['Confirm new password', confirmation],
+    ]) {
+      await user.click(screen.getByLabelText(label))
+      await user.paste(value)
+    }
+  }
+
+  it('handles required recovery across a trip to Mail and returns to sign-in without opening the library', async () => {
+    const native = new FakeNativeBridge()
+    const app = launch(native)
+    const { user } = app
+    cognito.resetRequired = true
+    await signIn(user)
+    expect(await screen.findByRole('status')).toHaveTextContent(/reset.*before signing in/i)
+    expect(screen.getByLabelText('Email')).toHaveValue(owner.email)
+    await user.click(button('Send code'))
+    expect(await screen.findByLabelText('Email code')).toHaveAttribute('autocomplete', 'one-time-code')
+    expect(screen.getByText(/8 characters.*uppercase.*lowercase.*number.*symbol/i)).toBeVisible()
+    await comeBack()
+    await fillReset(user)
+    await comeBack()
+    await user.click(button('Reset password'))
+    expect(await screen.findByLabelText('Password')).toHaveValue('')
+    expect(screen.getByLabelText('Email')).toHaveValue(owner.email)
+    expect(screen.getByRole('status')).toHaveTextContent(/password reset.*sign in/i)
+    expect(cognito.resets).toEqual([{ Username: owner.email, ConfirmationCode: code, Password: replacement }])
+    expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
+    await expectSignedOutForGood(native, app)
+  })
+
+  async function requestCode(user: User) {
+    await forgot(user)
+    await user.click(button('Send code'))
+    await screen.findByLabelText('Email code')
+  }
+
+  it('lets the listener fix mismatched or rejected passwords and correct a mistyped code', async () => {
+    const { user } = launch(new FakeNativeBridge())
+    await requestCode(user)
+    await fillReset(user, replacement + ' ')
+    await user.click(button('Reset password'))
+    expect(screen.getByRole('alert')).toHaveTextContent(/passwords don’t match/i)
+    expect(cognito.resets).toEqual([])
+    await user.type(screen.getByLabelText('New password'), ' ')
+    cognito.resetError = 'InvalidPasswordException'
+    await user.click(button('Reset password'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/different new password/i)
+    expect(cognito.resets[0].Password).toBe(replacement + ' ')
+    for (const field of ['New password', 'Confirm new password']) {
+      await user.type(screen.getByLabelText(field), '{Backspace}')
+    }
+    cognito.resetError = 'CodeMismatchException'
+    await user.click(button('Reset password'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/check.*code/i)
+    expect(screen.getByRole('main')).not.toHaveTextContent(replacement)
+    cognito.resetError = undefined
+    await user.clear(screen.getByLabelText('Email code'))
+    await user.type(screen.getByLabelText('Email code'), '098765')
+    await user.click(button('Reset password'))
+    expect(await screen.findByLabelText('Password')).toHaveValue('')
+    expect(cognito.resets.at(-1)).toMatchObject({ Username: owner.email, ConfirmationCode: '098765', Password: replacement })
+  })
+
+  it('clears an expired code on resend and explains when to wait before retrying', async () => {
+    const { user } = launch(new FakeNativeBridge())
+    await requestCode(user)
+    await fillReset(user)
+    cognito.resetError = 'ExpiredCodeException'
+    await user.click(button('Reset password'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/expired.*new code/i)
+    cognito.requestError = 'LimitExceededException'
+    await user.click(button('Resend code'))
+    expect(screen.getByLabelText('Email code')).toHaveValue('')
+    expect(await screen.findByRole('alert', {}, { timeout: 6000 })).toHaveTextContent(/wait/i)
+    cognito.requestError = undefined
+    await user.click(button('Resend code'))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent(/if this email can receive a code/i)
+    // Amplify can retry a throttled network request.
+    expect(cognito.resetRequests.length).toBeGreaterThanOrEqual(3)
+    expect(new Set(cognito.resetRequests)).toEqual(new Set([owner.email]))
+    await user.type(screen.getByLabelText('Email code'), '000821')
+    cognito.resetError = 'TooManyRequestsException'
+    await user.click(button('Reset password'))
+    expect(await screen.findByRole('alert', {}, { timeout: 6000 })).toHaveTextContent(/wait/i)
+    cognito.resetError = undefined
+    await user.click(button('Reset password'))
+    expect(await screen.findByLabelText('Password')).toHaveValue('')
+    expect(cognito.resets.at(-1)?.ConfirmationCode).toBe('000821')
+  }, 15_000)
+
+  it('never queues a request or confirmation offline and explains a lost confirmation', async () => {
+    const { user } = launch(new FakeNativeBridge())
+    await forgot(user)
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    await user.click(button('Send code'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/connect to the internet/i)
+    online.mockReturnValue(true)
+    await comeBack()
+    expect(cognito.resetRequests).toEqual([])
+    await user.click(button('Send code'))
+    await screen.findByLabelText('Email code')
+    await fillReset(user)
+    online.mockReturnValue(false)
+    await user.click(button('Reset password'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/connect to the internet/i)
+    online.mockReturnValue(true)
+    await comeBack()
+    expect(cognito.resets).toEqual([])
+    cognito.loseResetResponse = true
+    await user.click(button('Reset password'))
+    const alert = await screen.findByRole('alert', {}, { timeout: 6000 })
+    expect(alert).toHaveTextContent(/couldn’t confirm.*signing in with your new password/i)
+    expect(cognito.resets.length).toBeGreaterThan(0)
+    expect(signInScreen()).not.toBeInTheDocument()
+  }, 10_000)
+
+  it('announces progress and blocks duplicate requests and confirmations', async () => {
+    const { user } = launch(new FakeNativeBridge())
+    await forgot(user)
+    const request = cognito.hold('ForgotPassword')
+    await user.dblClick(button('Send code'))
+    expect(screen.getByRole('status')).toHaveTextContent(/requesting/i)
+    expect(screen.getByLabelText('Email')).toBeDisabled()
+    expect(request.waiting()).toBe(1)
+    await act(async () => request.release())
+    await screen.findByLabelText('Email code')
+    await fillReset(user)
+    const confirmation = cognito.hold('ConfirmForgotPassword')
+    await user.dblClick(button('Reset password'))
+    expect(screen.getByRole('status')).toHaveTextContent(/resetting/i)
+    expect(button('Resend code')).toBeDisabled()
+    expect(screen.getByLabelText('New password')).toBeDisabled()
+    expect(confirmation.waiting()).toBe(1)
+    await act(async () => confirmation.release())
+    expect(await screen.findByLabelText('Password')).toHaveValue('')
+  })
+
+  it('discards the old code, passwords and delayed confirmation when changing email', async () => {
+    const { user } = launch(new FakeNativeBridge())
+    await requestCode(user)
+    await fillReset(user)
+    const reply = cognito.hold('ConfirmForgotPassword')
+    await user.click(button('Reset password'))
+    await waitFor(() => expect(reply.waiting()).toBe(1))
+    await user.click(button('Change email'))
+    await user.clear(screen.getByLabelText('Email'))
+    await user.type(screen.getByLabelText('Email'), other)
+    await user.click(button('Send code'))
+    for (const field of ['Email code', 'New password', 'Confirm new password']) {
+      expect(screen.getByLabelText(field)).toHaveValue('')
+    }
+    await fillReset(user)
+    await act(async () => reply.release())
+    await settle()
+    expect(screen.getByLabelText('Email code')).toHaveValue(code)
+    await user.click(button('Reset password'))
+    expect(await screen.findByLabelText('Password')).toHaveValue('')
+    expect(screen.getByLabelText('Email')).toHaveValue(other)
+    expect(cognito.resetRequests).toEqual([owner.email, other])
+    expect(cognito.resets.map((reset) => reset.Username)).toEqual([owner.email, other])
+  })
+
+  it('ignores a resend that finishes after the listener starts another attempt', async () => {
+    const { user } = launch(new FakeNativeBridge())
+    await requestCode(user)
+    const reply = cognito.hold('ForgotPassword')
+    await user.click(button('Resend code'))
+    await waitFor(() => expect(reply.waiting()).toBe(1))
+    await user.click(button('Change email'))
+    await user.clear(screen.getByLabelText('Email'))
+    await user.type(screen.getByLabelText('Email'), other)
+    await act(async () => reply.release())
+    await settle()
+    expect(screen.getByLabelText('Email')).toHaveValue(other)
+    expect(screen.queryByLabelText('Email code')).not.toBeInTheDocument()
+  })
+
+  it.each(['InvalidParameterException', 'NotAuthorizedException', 'CodeDeliveryFailureException'])(
+    'keeps delivery and invitation problems private on %s',
+    async (reason) => {
+      const { user } = launch(new FakeNativeBridge())
+      cognito.requestError = reason
+      await requestCode(user)
+      expect(screen.getByRole('status')).toHaveTextContent(/if this email can receive a code/i)
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      expect(screen.getByRole('main')).not.toHaveTextContent('Private delivery details')
+    },
+  )
+
+  async function afterExpiry() {
+    const podcast = data.podcastIdFor('https://feeds.example.com/show.xml')!
+    const [, queued] = data.ingest(podcast, [first, second])
+    const native = await signedIn()
+    const { user, unmount } = launch(native)
+    await openExampleShow(user)
+    await download({ user, native }, first.title, episodeRow(first.title))
+    await within(episodeRow(first.title)).findByText('Downloaded')
+    await user.click(button('Settings'))
+    await user.click(screen.getByRole('radio', { name: 'Dark' }))
+    await user.click(await screen.findByRole('button', { name: 'Connect Audiobookshelf' }))
+    await screen.findByText('Fiction')
+    await openExampleShow(user)
+    vi.setSystemTime(Date.now() + 3_601_000)
+    cognito.sessionOver = true
+    await comeBack()
+    const notice = await screen.findByRole('status', { name: 'Session expired' })
+    await chooseAction(user, episodeRow(second.title), 'Add to queue')
+    expect(within(episodeRow(second.title)).getByText('Queued')).toBeVisible()
+    await user.click(within(notice).getByRole('button', { name: 'Sign in' }))
+    cognito.sessionOver = false
+    await requestCode(user)
+    await fillReset(user)
+    return { user, native, unmount, queued }
+  }
+
+  it('keeps downloads and edits through recovery and resumes sync only after the listener signs back in', async () => {
+    const { user, native, unmount, queued } = await afterExpiry()
+    await user.click(button('Reset password'))
+    expect(await screen.findByLabelText('Password')).toHaveValue('')
+    expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
+    expect(cognito.ended).toEqual([])
+    expect(data.savedState(queued)).toBeUndefined()
+    await user.type(screen.getByLabelText('Password'), replacement)
+    await user.click(button('Sign in'))
+    await appOpen()
+    await waitFor(() => expect(data.savedState(queued)?.queueOrder).toEqual(expect.any(Number)))
+    unmount()
+    const next = launch(native.endApp())
+    await appOpen()
+    await openExampleShow(next.user)
+    expect(await within(episodeRow(first.title)).findByText('Downloaded')).toBeVisible()
+    expect(await within(episodeRow(second.title)).findByText('Queued')).toBeVisible()
+    await next.user.click(button('Settings'))
+    expect(screen.getByRole('radio', { name: 'Dark' })).toBeChecked()
+  }, 15_000)
+
+  it('ignores cancelled recovery after another listener signs in and keeps the first listener’s data private', async () => {
+    const { user, native, unmount } = await afterExpiry()
+    const reply = cognito.hold('ConfirmForgotPassword')
+    await user.click(button('Reset password'))
+    await waitFor(() => expect(reply.waiting()).toBe(1))
+    await user.click(button('Cancel'))
+    expect(signInScreen()).toHaveValue('')
+    await user.click(button('Forgot password?'))
+    await user.click(button('Send code'))
+    for (const field of ['Email code', 'New password', 'Confirm new password']) {
+      expect(screen.getByLabelText(field)).toHaveValue('')
+    }
+    await user.click(button('Cancel'))
+    cognito.subject = 'other-listener'
+    await user.clear(screen.getByLabelText('Email'))
+    await signIn(user, other)
+    await appOpen()
+    await act(async () => reply.release())
+    await settle()
+    await openExampleShow(user)
+    expect(screen.queryByText('Downloaded')).not.toBeInTheDocument()
+    expect(screen.queryByText('Queued')).not.toBeInTheDocument()
+    expect(data.stateWrites()).toEqual([])
+    await user.click(button('Settings'))
+    expect(screen.getByRole('radio', { name: 'Dark' })).not.toBeChecked()
+    expect(await screen.findByRole('button', { name: 'Connect Audiobookshelf' })).toBeVisible()
+    expect(screen.queryByText(/password reset/i)).not.toBeInTheDocument()
+    unmount()
+    launch(native.endApp())
+    await appOpen()
+    expect(JSON.parse(native.tokens.item!)).toMatchObject({ owner: 'other-listener' })
+    const stored = JSON.stringify([native.tokens.written, native.changes.stored, native.log.kept])
+    for (const secret of [owner.password, code, replacement]) expect(stored).not.toContain(secret)
+  }, 15_000)
+
+  it('can use an emailed code even when the request reply is lost', async () => {
+    const { user } = launch(new FakeNativeBridge())
+    await forgot(user)
+    cognito.offline = true
+    await user.click(button('Send code'))
+    expect(await screen.findByRole('alert', {}, { timeout: 6000 })).toHaveTextContent(/couldn’t confirm.*inbox/i)
+    cognito.offline = false
+    await fillReset(user)
+    await user.click(button('Reset password'))
+    expect(await screen.findByLabelText('Password')).toHaveValue('')
+  }, 10_000)
+})
+
 describe('changing a password', () => {
   const current = 'Old!Password1'
   const replacement = 'New!Password2'

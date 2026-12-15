@@ -31,7 +31,7 @@ export type PasswordSetup = {
   /** Claim the still-open form just before committing the completed session. */
   confirm(password: string, claim: () => boolean): Promise<SignedIn | { ok: false; message: string; retry?: boolean }>
 }
-export type SignInResult = SignedIn | PasswordSetup | { ok: false; step?: undefined; message: string }
+export type SignInResult = SignedIn | PasswordSetup | { ok: false; step?: 'resetPassword'; message: string }
 
 /** `ok` is false if this device still has the session, and the listener is still signed in. */
 export type SignOutResult = { ok: boolean }
@@ -56,6 +56,8 @@ export type ChangePasswordResult =
   | 'unavailable'
   | 'uncertain'
 
+export type ResetPasswordResult = 'reset' | 'incorrect' | 'expired' | 'rejected' | 'limited' | 'uncertain'
+
 export interface AuthService {
   /** Only the verified original account can read the completed migration receipt. */
   originalListener?(): Promise<string | undefined>
@@ -63,6 +65,8 @@ export interface AuthService {
   storedSession(): Promise<StoredSession>
   /** Check connectivity and that the form is still open before sending, including after token renewal. */
   changePassword(current: string, replacement: string, canSubmit: () => boolean): Promise<ChangePasswordResult>
+  requestResetCode(email: string): Promise<'code' | 'reset' | 'limited' | 'unavailable'>
+  confirmReset(email: string, code: string, newPassword: string): Promise<ResetPasswordResult>
   /** Challenge tokens stay private to this attempt until the session accepts them. */
   signIn(email: string, password: string, setupTokens?: Record<string, string>): Promise<SignInResult>
   /** Called on local removal, before waiting for network revocation. */
