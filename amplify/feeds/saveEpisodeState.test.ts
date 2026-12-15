@@ -94,3 +94,59 @@ it('does not leave a queue entry when a first save lands after unsubscribe has c
   await expect(saveEpisodeState({ ...first, changedAt: late, queueOrder: 1 })).rejects.toThrow('Episode unavailable')
   expect(data.episodeStates()).toEqual(before)
 })
+
+it('keeps a show boundary independently of episode history and other subscriptions to the same feed', async () => {
+  const { saveSequence, saveEpisodeState, first, second } = await sharedShow()
+  const boundary = { ...first, position: 310, state: 'caughtUp' as const, changedAt: early }
+  await saveSequence(boundary)
+  await saveEpisodeState({ ...first, positionSeconds: 60, changedAt: late })
+  await saveSequence({ ...boundary, ...second, state: 'playing' }, secondListener)
+  await expect(saveSequence(boundary)).resolves.toEqual(boundary)
+})
+
+it('returns the winning rewind, replacement or clear on a stale save or retry, even across episodes', async () => {
+  const { saveSequence, data, first } = await sharedShow()
+  const old = { ...first, state: 'playing' as const, position: 300, changedAt: early }
+  const rewind = { ...old, position: 15, changedAt: '2026-11-14T10:20:00+02:00' }
+  await Promise.all([saveSequence(rewind), saveSequence(old)])
+  await expect(saveSequence(old)).resolves.toMatchObject({ position: 15, changedAt: '2026-11-14T08:20:00.000Z' })
+  const replacement = { ...old, episodeId: data.episodesOf(first.podcastId)[1].id, changedAt: late }
+  await saveSequence(replacement)
+  await expect(saveSequence(rewind)).resolves.toEqual(replacement)
+  const clear = { ...replacement, state: 'cleared' as const, changedAt: '2026-11-14T09:00:00.001Z' }
+  await saveSequence(clear)
+  await expect(saveSequence(replacement)).resolves.toEqual(clear)
+  await expect(saveSequence(clear)).resolves.toEqual(clear)
+})
+
+it('refuses foreign, mixed, missing and unsubscribed sequence targets without disclosing a winner', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const { saveSequence, first, second, subscribeAndIngest, unsubscribe } = await sharedShow()
+  const another = 'https://feeds.example.com/another'
+  fakeHttp({ [another]: feedWithEpisodes(1) })
+  const { podcastId } = await subscribeAndIngest(another)
+  const clear = { ...first, state: 'cleared' as const, position: 90, changedAt: early }
+  await saveSequence({ ...clear, ...second, changedAt: late }, secondListener)
+  for (const target of [second, { podcastId: podcastId! }, { episodeId: second.episodeId },
+    { podcastId: second.podcastId }, { episodeId: 'missing' }]) {
+    await expect(saveSequence({ ...clear, ...target })).rejects.toThrow('Episode unavailable')
+  }
+  await unsubscribe(first.podcastId)
+  await expect(saveSequence(clear)).rejects.toThrow('Episode unavailable')
+})
+
+it('rejects checkpoints from before a re-follow, including one racing the conditional write', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const { data, first, saveSequence, unsubscribe, subscribeAndIngest } = await sharedShow()
+  const change = { ...first, state: 'playing' as const, position: 15, changedAt: late,
+    sourceRequestId: (await data.store.getPodcast(first.podcastId))!.sourceRequestId }
+  const write = data.store.saveSequence
+  vi.spyOn(data.store, 'saveSequence').mockImplementationOnce(async (...args) => {
+    await unsubscribe(first.podcastId)
+    expect((await subscribeAndIngest(feed)).podcastId).toBe(first.podcastId)
+    return write(...args)
+  })
+  await expect(saveSequence(change)).rejects.toThrow('Sequence unavailable')
+  await expect(saveSequence(change)).rejects.toThrow('Episode unavailable')
+  expect((await data.store.getPodcast(first.podcastId))?.sequence).toBeUndefined()
+})

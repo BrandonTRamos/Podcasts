@@ -1525,14 +1525,24 @@ button.show-notes-button::after {
   box-shadow:
     var(--shadow),
     0 0 0 1px var(--line);
-  /* Room to scroll clear of the bars at the foot of the screen. */
-  scroll-margin-bottom: 10rem;
+  scroll-margin-bottom: var(--bar-clearance);
   transform-origin: top right;
   opacity: 0;
   transform: translate3d(0, -6px, 0) scale(0.94);
   transition:
     opacity var(--dur-fast) ease,
     transform var(--dur-fast) var(--ease-sheet);
+}
+
+/* An absolute panel can extend past main's padding. Give its last action
+   real scrollable space above the floating bars, even on the final row. */
+.episode-row .more-actions-panel::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  height: var(--bar-clearance);
+  width: 1px;
+  pointer-events: none;
 }
 
 .more-actions-panel[data-phase='open'] {
@@ -1552,6 +1562,26 @@ button.show-notes-button::after {
   color: var(--ink);
   font-size: 1rem;
   font-weight: 400;
+}
+
+/* Let the episode menu wrap at large text sizes without extending past the screen. */
+.episode-row .more-actions-panel {
+  min-width: 0;
+  width: min(13.125rem, calc(100vw - 3.5rem));
+  box-sizing: border-box;
+}
+
+.episode-row .more-actions-panel button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.more-actions-panel .play-from-here {
+  gap: 0.625rem;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
 }
 
 .episode-download button {
@@ -1899,13 +1929,17 @@ button.transcript-time {
 }
 
 /* Room at the top and foot of each screen so the bars hide nothing. */
-.with-tab-bar main {
-  padding-top: calc(var(--pill-top) + var(--pill-h) + 0.5rem);
-  padding-bottom: calc(var(--tabbar-h) + var(--tabbar-gap) + 1.5rem);
+.with-tab-bar {
+  --bar-clearance: calc(var(--tabbar-h) + var(--tabbar-gap) + 1.5rem);
 }
 
-.with-mini-player main {
-  padding-bottom: calc(var(--tabbar-h) + var(--tabbar-gap) + 5.5rem);
+.with-mini-player {
+  --bar-clearance: calc(var(--tabbar-h) + var(--tabbar-gap) + 5.5rem);
+}
+
+.with-tab-bar main {
+  padding-top: calc(var(--pill-top) + var(--pill-h) + 0.5rem);
+  padding-bottom: var(--bar-clearance);
 }
 
 .mini-player {
@@ -2360,6 +2394,68 @@ button.chapter-title {
   font-size: 0.75rem;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
+}
+
+/* Reserve the title and the smallest cover before giving the cover any spare
+   height. Long titles can then scroll with the deck instead of overlapping it. */
+.now-playing:has(.playing-in-order, .sequence-error) > .now-playing-header {
+  flex: 1 0 auto;
+  justify-content: center;
+}
+
+.now-playing:has(.playing-in-order, .sequence-error) .now-playing-cover {
+  flex: 1 0 7.5rem;
+  height: 7.5rem;
+  max-height: min(18.75rem, 82vw, 100cqw);
+}
+
+.sequence-error {
+  overflow-wrap: anywhere;
+}
+
+.sequence-error p {
+  margin: 0.5rem 0 0.875rem;
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+.sequence-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.sequence-actions button {
+  flex: 1 1 7.5rem;
+  min-height: 2.75rem;
+  white-space: normal;
+}
+
+.playing-in-order {
+  display: flex;
+  align-items: center;
+  gap: 0.6875rem;
+  color: var(--accent);
+  margin-top: 0.875rem;
+  padding: 0.75rem 0 0 0.1875rem;
+  border-top: 1px solid var(--line);
+  font-size: 0.875rem;
+}
+
+.playing-in-order > div {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.playing-in-order span {
+  display: block;
+  margin-top: 0.125rem;
+  color: var(--muted);
+}
+
+.playing-in-order .icon-button {
+  flex: none;
+  background: var(--fill);
 }
 
 .transport {
@@ -3247,4 +3343,168 @@ button.plain.book-card {
   overflow-wrap: anywhere;
   margin: 0.25rem 0.375rem;
   min-height: 2.75rem;
+}
+
+.sequence-retry {
+  flex-basis: 100%;
+  padding: 0 0.8125rem 0.8125rem;
+  line-height: 1.4;
+}
+
+.sequence-retry button {
+  display: flex;
+  margin-top: 0.5rem;
+}
+
+.sequence-resume {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  margin-bottom: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: var(--card);
+}
+
+.sequence-resume > button {
+  flex: 1;
+  min-width: 0;
+  gap: 0.75rem;
+  justify-content: flex-start;
+  padding: 0.8125rem;
+  background: none;
+  color: var(--accent);
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+
+.sequence-play {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2.625rem;
+  height: 2.625rem;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.sequence-resume strong {
+  font-size: 1rem;
+}
+
+.sequence-resume small,
+.sequence-time {
+  display: block;
+  margin-top: 0.1875rem;
+  color: var(--ink);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.sequence-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 400;
+}
+
+.mini-player-text:has(.mini-sequence) {
+  flex: 1;
+}
+
+.mini-sequence {
+  container-type: inline-size;
+  display: flex;
+  gap: 0.25em;
+}
+
+.mini-sequence > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mini-mode {
+  flex: none;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Leave the show name accessible when only the playback mode fits. */
+@container (width < 10em) {
+  .mini-sequence > span:not(.mini-mode) {
+    position: absolute;
+    width: 1px;
+    clip-path: inset(50%);
+  }
+}
+
+.sequence-confirmation {
+  width: min(20.8125rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 2rem);
+  padding: 0;
+  border: 0;
+  border-radius: 1.375rem;
+  color: var(--ink);
+  background: var(--bg);
+  box-shadow: var(--shadow);
+  overflow-wrap: anywhere;
+}
+
+.sequence-confirmation::backdrop {
+  background: rgb(4 12 25 / 0.5);
+  backdrop-filter: blur(3px);
+}
+
+.sequence-confirmation section {
+  padding: 1.375rem;
+}
+
+.sequence-confirmation h2 {
+  font-size: 1.25rem;
+  letter-spacing: -0.03em;
+}
+
+.sequence-confirmation p {
+  margin: 0.5625rem 0 1.25rem;
+  font-size: 0.9375rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.sequence-confirmation button {
+  width: 100%;
+  min-height: 2.75rem;
+  font-size: 1rem;
+  white-space: normal;
+}
+
+.sequence-confirmation button:last-child {
+  margin-top: 0.3125rem;
+  background: transparent;
+}
+
+.sequence-resume .more-actions {
+  margin-right: 0.375rem;
+}
+
+.sequence-resume .more-actions-panel {
+  box-sizing: border-box;
+  min-width: 0;
+  width: min(14.6875rem, calc(100vw - 3.5rem));
+}
+
+.sequence-resume .more-actions-panel button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.sequence-resume .clear-sequence,
+.sequence-confirmation .clear-sequence {
+  color: light-dark(#b42525, #ff948d);
 }

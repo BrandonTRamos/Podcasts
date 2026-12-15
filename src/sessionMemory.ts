@@ -22,9 +22,15 @@ export function withSessionMemory(data: DataApi): DataApi {
     (feedUrl) => data.previewPodcast(feedUrl),
     (result) => result.outcome === 'found',
   )
+  const chapters = rememberLatest(PUBLISHED_CHAPTERS_REMEMBERED, id => data.getPublishedChapters(id))
   return {
     ...data,
-    getPublishedChapters: rememberLatest(PUBLISHED_CHAPTERS_REMEMBERED, (episodeId) => data.getPublishedChapters(episodeId)),
+    async keepEpisode(podcastId, id, options) {
+      const result = await data.keepEpisode(podcastId, id, options)
+      if (result === 'kept') chapters.forget(id)
+      return result
+    },
+    getPublishedChapters: chapters,
     getTranscript: rememberLatest(TRANSCRIPTS_REMEMBERED, (episodeId) => data.getTranscript(episodeId)),
     previewPodcast: (feedUrl) => preview(normaliseFeedUrl(feedUrl) ?? feedUrl),
   }
@@ -40,11 +46,11 @@ export function rememberLatest<T>(
   limit: number,
   ask: (key: string) => Promise<T>,
   keep: (answer: T) => boolean = () => true,
-): (key: string) => Promise<T> {
+) {
   // In the order last asked about: a Map keeps the order keys were set in.
   const answers = new Map<string, Promise<T>>()
   const inFlight = new Map<string, Promise<T>>()
-  return (key) => {
+  function read(key: string) {
     const remembered = answers.get(key)
     if (remembered) {
       answers.delete(key)
@@ -57,7 +63,8 @@ export function rememberLatest<T>(
     inFlight.set(key, asked)
     asked.then(
       (value) => {
-        if (inFlight.get(key) === asked) inFlight.delete(key)
+        if (inFlight.get(key) !== asked) return
+        inFlight.delete(key)
         if (!keep(value)) return
         answers.delete(key)
         answers.set(key, asked)
@@ -69,4 +76,10 @@ export function rememberLatest<T>(
     )
     return asked
   }
+  return Object.assign(read, {
+    forget(key: string) {
+      answers.delete(key)
+      inFlight.delete(key)
+    },
+  })
 }

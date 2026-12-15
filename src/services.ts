@@ -10,6 +10,7 @@
  */
 
 import type { Book, BookPlaybackProblem, BookService, BookState } from './books'
+import type { Sequence } from '../amplify/feeds/saveSequence'
 import type { DirectoryPodcast } from '../amplify/directory/directory'
 import type { DirectoryGenre } from '../amplify/directory/genres'
 import type { Cue } from '../amplify/episodeFiles/readTranscript'
@@ -49,6 +50,8 @@ export interface AuthService {
 }
 
 export interface Podcast {
+  sourceRequestId?: string | null
+  sequence?: Sequence
   id: string
   title: string
   author: string | null
@@ -265,6 +268,8 @@ export interface DataApi {
   saveBookState(change: BookState, stillSignedIn?: (subject: string) => boolean): Promise<BookState>
   listBookStates(stillSignedIn?: (subject: string) => boolean): Promise<BookState[]>
 
+  /** The accepted sequence, or the newer decision already stored for this subscription. */
+  saveSequence(sequence: Sequence & { sourceRequestId?: string | null }, stillSignedIn?: (subject: string) => boolean): Promise<Sequence>
   /** The library, kept current as podcasts are added. Returns a function that stops observing. */
   observePodcasts(observer: Observer<Podcast[]>): () => void
   /** The listener's categories, in no particular order, kept current as they change. */
@@ -296,8 +301,8 @@ export interface DataApi {
    * the backend can't be reached.
    */
   placeFavorite(podcastId: string, favoriteOrder: number | null): Promise<void>
-  /** One podcast's episodes, in no particular order, kept current as they are ingested. */
-  observeEpisodes(podcastId: string, observer: Observer<Episode[]>): () => void
+  /** A show's saved episodes. Wait for all live pages when a stale first result could skip a release. */
+  observeEpisodes(podcastId: string, observer: Observer<Episode[]>, options?: { waitForLive: boolean }): () => void
   /**
    * An episode's show notes as the feed gave them: untrusted HTML or plain
    * text, to sanitise before display. Null when it has none or no longer
@@ -327,13 +332,18 @@ export interface DataApi {
    * nothing. Throws when the backend can't be reached.
    */
   searchEpisodes(podcastId: string, term: string): Promise<EpisodeSearch>
+  /** Every feed page, without notes or a library write. Reject an incomplete archive. */
+  episodeArchive(podcastId: string, stillSignedIn?: (subject: string) => boolean): Promise<Episode[]>
   /**
    * Adds an episode found by `searchEpisodes` to the library, where it stays:
    * it then plays, queues and downloads like any other. Resolves once it is
    * stored; it arrives through `observeEpisodes` too. Throws when the backend
    * can't be reached.
    */
-  keepEpisode(podcastId: string, episodeId: string): Promise<KeepEpisodeOutcome>
+  keepEpisode(podcastId: string, episodeId: string, options?: {
+    ifMissing?: boolean
+    stillSignedIn?: (subject: string) => boolean
+  }): Promise<KeepEpisodeOutcome>
   /**
    * The newest dated episodes across every podcast, newest first, up to
    * `LATEST_EPISODES_LIMIT` of them, kept current as new ones are found.
@@ -420,6 +430,10 @@ export type SkipDirection = keyof SkipSeconds
 export interface PlayableEpisode extends Omit<Episode, 'publishedAt'> {
   podcastTitle: string | null
   artworkUrl: string | null
+  /** Request that created this subscription. Empty for pre-request subscriptions. */
+  subscription?: string
+  /** Archive metadata alone. Native playback journals the first load for later keeping. */
+  needsKeep?: true
   /** True for an ephemeral preview episode from an unsubscribed podcast. */
   preview?: true
 }
@@ -440,6 +454,9 @@ export type LoadedState = (
   loading: boolean
   bookProblem?: BookPlaybackProblem
   bookFinished?: boolean
+  /** Which list controls advancement. A detached episode stops without consuming the queue. */
+  mode: { kind: 'ordinary' | 'detached'; next?: undefined }
+    | { kind: 'sequence'; next: string | null; caughtUp: boolean }
   /** The recording failed to load, or stopped loading part way. */
   failed: boolean
   /** The playback rate: 1 is normal speed. */
@@ -492,6 +509,10 @@ export type LocalCopyOf = (episodeId: string) => string | null
 
 /** What the player asks of the app it serves, and tells it. */
 export interface PlayerApp {
+  orderMissing(podcastId: string): void
+  subscriptionEnded(podcastId: string): void
+  saveSequence: DataApi['saveSequence']
+  keepReached(episode: EpisodeRef): Promise<boolean>
   bookChanged(change: BookState): void
   saveListeningState: SaveListeningState
   /**
@@ -549,6 +570,15 @@ export interface Player {
    * where it is, unless it failed.
    */
   play(episode: PlayableEpisode, startAt?: number): void
+  /** A native sequence checkpoint, independent of ordinary episode history. */
+  sequencePlace(podcastId: string): { at: number; episodeId: string; position: number; sequenceState?: 'caughtUp' | 'cleared' } | undefined
+  syncSequences(podcasts: Podcast[]): void
+  clearSequence(podcastId: string): void
+  continueInOrder(episode: PlayableEpisode, following: PlayableEpisode[]): void
+  /** Start here at zero, with a separate list of successors. An empty list means stop after this episode. */
+  playInOrder(episode: PlayableEpisode, following: PlayableEpisode[], expectedSelection?: number): void
+  selection(): number
+  restoreInOrder(episode: PlayableEpisode, following: PlayableEpisode[]): void
   /**
    * Loads this episode's file, paused at `startAt` seconds, so that it starts
    * within a moment when played. `startAt` is where the app would open it now.
@@ -565,7 +595,7 @@ export interface Player {
   seekTo(seconds: number): void
   skipBack(): void
   skipForward(): void
-  /** Moves on to the next queued episode, keeping the place in this one. Does nothing if none is queued. */
+  /** Advances once in the active sequence or manual queue, keeping the place in this episode. */
   skipToNext(): void
   /**
    * Told the upcoming queue, in the order it is to play, in place of what it

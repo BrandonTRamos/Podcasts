@@ -63,14 +63,24 @@ export function openLibrary(services: Services) {
     },
   }
   const device = { ...services.device, storage }
+  const sameListener = (subject: string) => current() && subject === owner
+  async function inSession<T>(request: () => Promise<T>) {
+    if (!current()) throw new Error('Waiting for sign-in')
+    const result = await request()
+    if (!current()) throw new Error('Listening session ended')
+    return result
+  }
   const data = withLocalCopy({
     ...services.data,
-    async saveEpisodeState(episodeId, podcastId, change, at) {
-      if (!current()) throw new Error('Waiting for sign-in')
-      const result = await services.data.saveEpisodeState(episodeId, podcastId, change, at, current)
-      if (!current()) throw new Error('Listening session ended')
-      return result
-    },
+    episodeArchive: id => inSession(() => services.data.episodeArchive(id, sameListener)),
+    keepEpisode: (podcastId, episodeId, options) => inSession(() =>
+      services.data.keepEpisode(podcastId, episodeId, { ifMissing: options?.ifMissing, stillSignedIn: sameListener })),
+    saveSequence: sequence => inSession(() => {
+      if (!device.isOnline()) throw new Error('Waiting for sign-in')
+      return services.data.saveSequence(sequence, sameListener)
+    }),
+    saveEpisodeState: (episodeId, podcastId, change, at) => inSession(() =>
+      services.data.saveEpisodeState(episodeId, podcastId, change, at, current)),
   }, device, current)
   return {
     device,
