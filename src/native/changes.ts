@@ -29,7 +29,7 @@ export interface StoredChanges {
  * `AnyStoredChange`, and whatever else it needs (`docs/iphone/listening-changes.md`).
  * A kind that JavaScript doesn't know is left stored.
  */
-export type StoredChange = StoredPosition | EpisodeFinished | EpisodeTaken | StoredBook
+export type StoredChange = StoredPosition | EpisodeFinished | EpisodeTaken | StoredBook | (AnyStoredChange & { kind: 'reached' })
 
 /** Empty episode fields keep this kind readable by earlier builds. Only the named owner receives it. */
 export interface StoredBook extends AnyStoredChange, BookState {

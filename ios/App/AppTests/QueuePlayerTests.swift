@@ -635,6 +635,26 @@ extension QueuePlayerTests {
         XCTAssertEqual(remote.now?.position, 9)
     }
 
+    func testLockedArchiveRecordsOnlyReachedEpisodesEvenWithoutProgress() async throws {
+        changes.episodeOwner = "first"
+        func missing(_ id: String) -> QueuePlayer.Item {
+            QueuePlayer.Item(id: id, podcastId: "show", url: episode(id).url,
+                             title: id, episode: ["id": id, "needsKeep": true])
+        }
+        player.load(episode("20"), at: 0, play: true, following: [missing("21"), missing("22"), missing("23")])
+        player.enterBackground()
+        XCTAssertTrue(try changes.read(owner: "first").isEmpty)
+        let generation = try play(standard, to: 120)
+        standard.callbacks.onEnded?(generation, Date())
+        XCTAssertEqual(player.lockScreen.now?.title, "21")
+        player.lockScreen.use(.next)
+        XCTAssertEqual(player.lockScreen.now?.title, "22")
+        let reopened = StoredChanges(file: file) { _, _ in XCTFail("Could not reopen") }
+        let reached = try reopened.read(owner: "first").filter { $0["kind"] as? String == "reached" }
+        XCTAssertEqual(reached.compactMap { $0["episodeId"] as? String }, ["21", "22"])
+        XCTAssertTrue(try reopened.read(owner: "second").isEmpty)
+    }
+
     func testSequenceFinishesInBackgroundWithoutTakingTheQueue() async throws {
         player.load(episode("42"), at: 90, play: true)
         player.setQueue([.init(item: episode("other"), position: 3), .init(item: episode("43"), position: 70)], known: [])

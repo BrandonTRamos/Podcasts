@@ -39,6 +39,7 @@ final class StoredChanges {
         static let position = "position"
         static let finished = "finished"
         static let taken = "taken"
+        static let reached = "reached"
 
         /// This is all that is left to know once it has followed the other directly.
         func replaces(_ other: Change) -> Bool {
@@ -92,6 +93,11 @@ final class StoredChanges {
     /// The episode played to its end, which was here, at this time.
     func addFinished(_ position: Double, episodeId: String, podcastId: String, at: Date) {
         add(Change.finished, position, episodeId: episodeId, podcastId: podcastId, at: at, owner: episodeOwner)
+    }
+
+    /// Keep an archive episode even when it is skipped before its position moves.
+    func addReached(episodeId: String, podcastId: String, at: Date) {
+        add(Change.reached, nil, episodeId: episodeId, podcastId: podcastId, at: at, owner: episodeOwner)
     }
 
     /// The episode was taken from the queue, to play it or to pass it over, at this time.

@@ -38,6 +38,8 @@ export interface ParsedFeed {
   titled: boolean
   /** In feed order. Items without audio are left out, as are repeats of a GUID. */
   episodes: ParsedEpisode[]
+  /** Private publisher continuation. Never sent to clients. */
+  nextPage?: string
 }
 
 /**
@@ -63,16 +65,28 @@ const parser = new XMLParser({
 })
 
 /** RSS XML in, normalised podcast and episode records out. Null if the document is not an RSS feed. */
-export function parseFeed(xml: string): ParsedFeed | null {
+export function parseFeed(xml: string, archiveBase?: string): ParsedFeed | null {
   let document: unknown
   try {
-    document = parser.parse(xml)
+    // The normal parser tolerates truncated XML. Never infer the end of an archive from it.
+    document = parser.parse(xml, archiveBase !== undefined)
   } catch {
     return null
   }
   const channel = child(child(document, 'rss'), 'channel')
   if (!isObject(channel)) return null
 
+  let nextPage: string | undefined
+  if (archiveBase) {
+    for (const link of [channel['atom:link'], channel.link].flat()) {
+      if (attribute(link, 'rel') !== 'next') continue
+      const href = attribute(link, 'href')
+      if (!href || !URL.canParse(href, archiveBase)) return null
+      const url = normaliseFeedUrl(new URL(href, archiveBase).href)
+      if (!url || (nextPage && url !== nextPage)) return null
+      nextPage = url
+    }
+  }
   const rawTitle = text(channel.title)
   return {
     podcast: {
@@ -83,6 +97,7 @@ export function parseFeed(xml: string): ParsedFeed | null {
     },
     titled: rawTitle !== null,
     episodes: parseItems(channel.item),
+    ...(nextPage && { nextPage }),
   }
 }
 

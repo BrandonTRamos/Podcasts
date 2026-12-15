@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useDownloads } from './downloads'
 import { DownloadsScreen } from './DownloadsScreen'
 import type { EpisodeActions } from './EpisodeRow'
-import { followingEpisodes } from './episodes'
+import { forgetEpisodeOrder, loadEpisodeOrder } from './episodeOrder'
 import { EpisodeScreen } from './EpisodeScreen'
 import { LatestScreen } from './LatestScreen'
 import { useBooks } from './useBooks'
@@ -246,30 +246,26 @@ export function SignedInApp({
   const [orderFailed, setOrderFailed] = useState(false)
   useEffect(() => {
     if (!startFrom) return
-    // Take one complete snapshot. Later refreshes must never restart playback.
-    let pending = true
-    const stop = data.observeEpisodes(startFrom.podcastId, {
-      next(saved) {
-        if (!pending) return
-        pending = false
+    return loadEpisodeOrder(data, device.storage, startFrom, online, {
+      next(following) {
         setStartFrom(null)
-        player.playInOrder(toPlayable(startFrom), followingEpisodes(startFrom, saved).map(toPlayable))
+        player.playInOrder(toPlayable(startFrom), following.map(episode => ({
+          ...toPlayable(episode),
+          ...(episode.needsKeep && { needsKeep: true as const }),
+        })))
       },
       error() {
-        if (!pending) return
-        pending = false
         setStartFrom(null)
         setOrderFailed(true)
       },
-    }, { waitForLive: online })
-    return () => {
-      pending = false
-      stop()
-    }
-  }, [data, online, player, startFrom, toPlayable])
+    })
+  }, [data, device, online, player, startFrom, toPlayable])
 
   const downloads = useDownloads(downloadsService)
   const { state: playerState, position } = usePlayer(player, {
+    async keepReached({ podcastId, id }) {
+      return device.isOnline() && await backend.keepEpisode(podcastId, id, { ifMissing: true }) === 'kept'
+    },
     bookChanged: shelf.bookChanged,
     saveListeningState({ id, podcastId }, { positionSeconds, played }, changedAt) {
       if (isPreviewPodcast(podcastId)) return
@@ -355,6 +351,7 @@ export function SignedInApp({
     if (startFrom?.podcastId === podcastId) setStartFrom(null)
     if (player.getState().episode?.podcastId === podcastId) stopPlayer()
     player.forgetPodcast(podcastId)
+    forgetEpisodeOrder(device.storage, podcastId)
     await data.unsubscribe(podcastId)
     listening.forgetPodcast(podcastId)
     void downloads.removePodcast(podcastId)
