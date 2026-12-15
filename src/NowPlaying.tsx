@@ -7,7 +7,7 @@ import { useChapters } from './chapterSources'
 import { chapterIndexAt, nextChapterStart, previousChapterStart } from './chapters'
 import { pictureAddress } from './webAddresses'
 import { formatClock } from './format'
-import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, InfoIcon, PauseIcon, PlayIcon, QueueIcon, SkipBackIcon, SkipForwardIcon } from './Icons'
+import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, InfoIcon, NextIcon, OrderIcon, PauseIcon, PlayIcon, QueueIcon, SkipBackIcon, SkipForwardIcon } from './Icons'
 import { Artwork } from './ScreenHeader'
 import { useLongPress } from './longPress'
 import { AnimatedOverlay, Collapsible } from './Motion'
@@ -196,6 +196,20 @@ export function NowPlayingScreen({
               <SkipForwardIcon size={32} seconds={state.skip.forward} />
             </button>
           </div>
+          {state.sequenceNext !== undefined && (
+            <div className="playing-in-order">
+              <OrderIcon size={24} />
+              <div>
+                <strong>Playing in order</strong>
+                <span>{state.sequenceNext === null ? 'Last available episode' : 'Next · ' + state.sequenceNext}</span>
+              </div>
+              {state.sequenceNext !== null && (
+                <button type="button" className="icon-button" aria-label="Next episode" onClick={player.skipToNext}>
+                  <NextIcon />
+                </button>
+              )}
+            </div>
+          )}
         </div>
         <div className="now-playing-extras">
           <div className="now-playing-extras-row">

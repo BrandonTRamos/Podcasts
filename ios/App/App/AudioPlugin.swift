@@ -105,7 +105,20 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         let play = call.getBool("play") ?? false
-        perform("load", call) { $0.load(item, at: position, play: play) }
+        // Only an explicit list opts into sequential playback. Never drop a malformed
+        // successor and silently play the one after it.
+        var following: [QueuePlayer.Item]?
+        if call.options["following"] != nil {
+            guard let values = call.getArray("following", JSObject.self) else {
+                return call.reject("Invalid episode order", "INVALID")
+            }
+            let items = values.compactMap { Self.item($0) }
+            guard items.count == values.count, items.allSatisfy({ $0.podcastId == item.podcastId }) else {
+                return call.reject("Invalid episode in order", "INVALID")
+            }
+            following = items
+        }
+        perform("load", call) { $0.load(item, at: position, play: play, following: following) }
     }
 
     /// Nil if it lacks something. One whose address is not valid is loaded all the same, and fails as any file that

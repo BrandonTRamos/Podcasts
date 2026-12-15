@@ -1,7 +1,7 @@
 import { memo, type ReactNode } from 'react'
 import { DownloadControl, DownloadedBadge } from './DownloadControl'
 import { formatDate, formatDuration } from './format'
-import { InfoIcon, PauseIcon, PlayIcon } from './Icons'
+import { InfoIcon, OrderIcon, PauseIcon, PlayIcon } from './Icons'
 import { Artwork } from './ScreenHeader'
 import type { ListeningStore } from './listening'
 import { MoreActions } from './MoreActions'
@@ -22,6 +22,7 @@ export interface EpisodeActions {
   downloads: Downloads
   playingId: string | null
   online: boolean
+  onPlayFromHere: (episode: Episode) => void
   onPlay: (episode: Episode) => void
   player: Pick<Player, 'pause' | 'subscribe'>
   onOpen: (episode: Episode) => void
@@ -98,6 +99,12 @@ const Row = memo(function Row({ episode, state, actions, download, showPodcast, 
         </button>
       )}
       <MoreActions>
+        {!unavailable && (
+          <button type="button" className="play-from-here" onClick={() => actions.onPlayFromHere(episode)}>
+            <OrderIcon />
+            Play from here
+          </button>
+        )}
         <button type="button" onClick={togglePlayed}>
           {played ? 'Mark unplayed' : 'Mark played'}
         </button>

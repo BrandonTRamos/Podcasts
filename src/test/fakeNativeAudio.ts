@@ -13,6 +13,7 @@ export class FakeNativeAudio {
   loaded: NativeLoaded | null = null
   /** The upcoming queue that native code holds. */
   queue: NativeUpcomingEpisode[] = []
+  #following?: NativeUpcomingEpisode[]
   /** Each queue that native code was given, oldest first. */
   readonly queuesGiven: NativeUpcomingEpisode[][] = []
   /** Where the stored copy is that native code was last told of, for what is loaded. */
@@ -59,6 +60,7 @@ export class FakeNativeAudio {
   #stop() {
     this.#storePlace()
     this.loaded = null
+    this.#following = undefined
     Object.assign(this, this.#podcast)
   }
 
@@ -101,6 +103,7 @@ export class FakeNativeAudio {
           if (owner !== this.#changes.episodeOwner) return
           this.#storePlace()
           this.localCopy = null
+          this.#following = undefined
           this.speed = speed
           this.voiceBoost = false
           this.smartSpeed = false
@@ -114,11 +117,16 @@ export class FakeNativeAudio {
             bookFinished: saved?.kind === 'book' && saved.finished,
           }
         }),
-      load: ({ command: id, episode, position, play, localCopy }) =>
+      load: ({ command: id, episode, position, play, localCopy, following }) =>
         command('load', id, () => {
+          this.#following = following?.map((episode) => ({ episode, position: 0, localCopy: null }))
+          if (following) return this.#load({ episode, position, localCopy }, play)
           if (play) this.queue = this.queue.filter((queued) => queued.episode.id !== episode.id)
           if (episode.id !== this.loaded?.episode?.id) this.#load({ episode, position, localCopy }, play)
-          else if (play) this.#play(localCopy)
+          else if (play) {
+            delete this.loaded.sequenceNext
+            this.#play(localCopy)
+          }
         }),
       play: ({ command: id, localCopy, ...item }) => command('play', id, () => this.#play(localCopy), ...target(item)),
       pause: ({ command: id }) =>
@@ -370,6 +378,7 @@ export class FakeNativeAudio {
     this.#storedPlace = position
     Object.assign(this, this.#podcast)
     this.loaded = { episode, status: play ? 'waiting' : 'paused', position }
+    if (this.#following) this.loaded.sequenceNext = this.#following[0]?.episode.title ?? null
   }
 
   #play(localCopy: string | null) {
@@ -389,6 +398,12 @@ export class FakeNativeAudio {
   /** Plays the next queued episode, passing over the one loaded. False if there is none. */
   #moveOn() {
     if (this.loaded?.book) return false
+    if (this.#following) {
+      const next = this.#following.shift()
+      if (!next) return false
+      this.#load(next, true)
+      return true
+    }
     for (;;) {
       const next = this.queue.shift()
       if (!next) return false

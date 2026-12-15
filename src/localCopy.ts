@@ -31,8 +31,9 @@ export function withLocalCopy(
     observer: Observer<T>,
     /** What of a value to keep: by default, all of it. */
     toCopy: (value: T) => T = (value) => value,
+    waitForLive = false,
   ): () => void {
-    const copy = readJson<T>(storage, COPY_PREFIX + key)
+    const copy = waitForLive ? undefined : readJson<T>(storage, COPY_PREFIX + key)
     let closed = false
     let delivered = false
     let stopLive: (() => void) | null = null
@@ -98,8 +99,8 @@ export function withLocalCopy(
     ...data,
     observePodcasts: (observer) => observeWithCopy('podcasts', data.observePodcasts, observer),
     observeCategories: (observer) => observeWithCopy('categories', data.observeCategories, observer),
-    observeEpisodes: (podcastId, observer) =>
-      observeWithCopy(`episodes:${podcastId}`, (o) => data.observeEpisodes(podcastId, o), observer),
+    observeEpisodes: (podcastId, observer, options) =>
+      observeWithCopy(`episodes:${podcastId}`, (o) => data.observeEpisodes(podcastId, o), observer, undefined, options?.waitForLive),
     observeLatestEpisodes: (observer) => observeWithCopy('latest', data.observeLatestEpisodes, observer),
     observeEpisodeStates: (podcastId, observer) =>
       observeWithCopy(`states:${podcastId}`, (o) => data.observeEpisodeStates(podcastId, o), observer),

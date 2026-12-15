@@ -1554,6 +1554,26 @@ button.show-notes-button::after {
   font-weight: 400;
 }
 
+/* Let the episode menu wrap at large text sizes without extending past the screen. */
+.episode-row .more-actions-panel {
+  min-width: 0;
+  width: min(13.125rem, calc(100vw - 3.5rem));
+  box-sizing: border-box;
+}
+
+.episode-row .more-actions-panel button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.more-actions-panel .play-from-here {
+  gap: 0.625rem;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
 .episode-download button {
   max-width: 100%;
   white-space: normal;
@@ -2360,6 +2380,46 @@ button.chapter-title {
   font-size: 0.75rem;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
+}
+
+/* Reserve the title and the smallest cover before giving the cover any spare
+   height. Long titles can then scroll with the deck instead of overlapping it. */
+.now-playing:has(.playing-in-order) > .now-playing-header {
+  flex: 1 0 auto;
+  justify-content: center;
+}
+
+.now-playing:has(.playing-in-order) .now-playing-cover {
+  flex: 1 0 7.5rem;
+  height: 7.5rem;
+  max-height: min(18.75rem, 82vw, 100cqw);
+}
+
+.playing-in-order {
+  display: flex;
+  align-items: center;
+  gap: 0.6875rem;
+  color: var(--accent);
+  margin-top: 0.875rem;
+  padding: 0.75rem 0 0 0.1875rem;
+  border-top: 1px solid var(--line);
+  font-size: 0.875rem;
+}
+
+.playing-in-order > div {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.playing-in-order span {
+  display: block;
+  margin-top: 0.125rem;
+  color: var(--muted);
+}
+
+.playing-in-order .icon-button {
+  flex: none;
+  background: var(--fill);
 }
 
 .transport {

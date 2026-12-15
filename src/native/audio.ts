@@ -29,9 +29,15 @@ export interface NativeAudio {
    * Loads the episode in place of whatever is loaded, at `position` seconds,
    * and plays it if `play`. If it is what is loaded, JavaScript hadn't heard
    * so, and `position` is older than where it is: it stays there, and plays on
-   * if `play`.
+   * if `play`. Supplying `following` explicitly restarts even that episode and
+   * selects a sequence in place of queue advancement, including for an empty list.
    */
-  load(options: Command & Copy & { episode: PlayableEpisode; position: number; play: boolean }): Promise<NativeAudioState>
+  load(options: Command & Copy & {
+    episode: PlayableEpisode
+    position: number
+    play: boolean
+    following?: PlayableEpisode[]
+  }): Promise<NativeAudioState>
   /**
    * Plays what is loaded on: from the start if it is at its end, and loaded
    * afresh, where it was, if it failed. If there is a stored copy that isn't
@@ -67,7 +73,7 @@ export interface NativeAudio {
    * (`NativeChanges.read`), or where an episode starts could be out of date.
    */
   setQueue(options: Command & { queue: NativeUpcomingEpisode[]; known: string[] }): Promise<NativeAudioState>
-  /** Plays the next queued episode, other than the one loaded, in its place. Does nothing if there is none. */
+  /** Advances once in the active sequence or manual queue. Does nothing if there is no successor. */
   next(options: ForEpisode): Promise<NativeAudioState>
   getState(): Promise<NativeAudioState>
   /**
@@ -151,6 +157,8 @@ export type NativeLoaded = (
   /** The file's own length in seconds. Missing until it is known. */
   duration?: number
   bookFinished?: boolean
+  /** Absent during ordinary playback, null on the last episode in a sequence. */
+  sequenceNext?: string | null
   bookProblem?: BookPlaybackProblem
   /** The latest failure's domain and code, which hold no address. Missing if there was none. */
   error?: string

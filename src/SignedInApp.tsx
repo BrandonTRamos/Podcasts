@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useDownloads } from './downloads'
 import { DownloadsScreen } from './DownloadsScreen'
 import type { EpisodeActions } from './EpisodeRow'
+import { followingEpisodes } from './episodes'
 import { EpisodeScreen } from './EpisodeScreen'
 import { LatestScreen } from './LatestScreen'
 import { useBooks } from './useBooks'
@@ -241,6 +242,32 @@ export function SignedInApp({
     },
     [podcastById, previews],
   )
+  const [startFrom, setStartFrom] = useState<Episode | null>(null)
+  const [orderFailed, setOrderFailed] = useState(false)
+  useEffect(() => {
+    if (!startFrom) return
+    // Take one complete snapshot. Later refreshes must never restart playback.
+    let pending = true
+    const stop = data.observeEpisodes(startFrom.podcastId, {
+      next(saved) {
+        if (!pending) return
+        pending = false
+        setStartFrom(null)
+        player.playInOrder(toPlayable(startFrom), followingEpisodes(startFrom, saved).map(toPlayable))
+      },
+      error() {
+        if (!pending) return
+        pending = false
+        setStartFrom(null)
+        setOrderFailed(true)
+      },
+    }, { waitForLive: online })
+    return () => {
+      pending = false
+      stop()
+    }
+  }, [data, online, player, startFrom, toPlayable])
+
   const downloads = useDownloads(downloadsService)
   const { state: playerState, position } = usePlayer(player, {
     bookChanged: shelf.bookChanged,
@@ -325,6 +352,7 @@ export function SignedInApp({
    * in its episodes. Playback stays stopped if removing fails.
    */
   async function unsubscribe(podcastId: string) {
+    if (startFrom?.podcastId === podcastId) setStartFrom(null)
     if (player.getState().episode?.podcastId === podcastId) stopPlayer()
     player.forgetPodcast(podcastId)
     await data.unsubscribe(podcastId)
@@ -407,6 +435,8 @@ export function SignedInApp({
   }
 
   const playEpisode = useCallback((episode: Episode) => {
+    setStartFrom(null)
+    setOrderFailed(false)
     const preview = isPreviewPodcast(episode.podcastId)
     player.play(toPlayable(episode), preview ? 0 : resumePosition(listening.get(episode.id)) ?? 0)
     if (!preview) listening.dequeue(episode.id)
@@ -420,10 +450,13 @@ export function SignedInApp({
 
   /** Seeks the notes' episode, preserving pause if loaded, or starts it at that point. One that failed is tried again from there. */
   const seekEpisode = useCallback((episode: Episode, seconds: number) => {
+    setStartFrom(null)
+    setOrderFailed(false)
     const current = player.getState()
     if (current.episode && current.episode.id === episode.id) {
       player.seekTo(seconds)
       if (current.failed) player.resume()
+      if (current.sequenceNext !== undefined) return
     } else player.play(toPlayable(episode), seconds)
     if (!isPreviewPodcast(episode.podcastId)) listening.dequeue(episode.id)
   }, [listening, player, toPlayable])
@@ -442,6 +475,10 @@ export function SignedInApp({
     playingId,
     online,
     onPlay: playEpisode,
+    onPlayFromHere(episode) {
+      setOrderFailed(false)
+      setStartFrom(episode)
+    },
     player,
     onOpen: openEpisode,
     setAdded: ({ id, podcastId }, added) =>
@@ -617,6 +654,8 @@ export function SignedInApp({
       <LibraryScreen
         shelf={shelf}
         onOpenBook={(book, play) => {
+          setStartFrom(null)
+          setOrderFailed(false)
           player.openBook(book, { play, place: shelf.places.get(book.id) })
           setNowPlayingOpen('book')
         }}
@@ -647,6 +686,8 @@ export function SignedInApp({
       }
     >
       <PullToRefresh enabled={!showingNowPlaying && PULL_TO_REFRESH.has(screen.name)} onRefresh={refreshAll}>
+        {startFrom && <p role="status">Finding episodes…</p>}
+        {orderFailed && <p role="alert">Couldn’t load the episodes. Try Play from here again.</p>}
         {!online && (
           <p className="connection-notice" role="status">
             You’re offline. Downloaded episodes still play, and what you play syncs when you’re back online.

@@ -209,6 +209,7 @@ export function createIphonePlayer(
       failed,
       bookProblem: loaded.bookProblem,
       bookFinished: loaded.bookFinished,
+      sequenceNext: loaded.sequenceNext,
       ...(loaded.book ? bookPreferences() : podcast),
       embeddedChapters: embeddedChapters(chapters, previousChapters),
     })
@@ -347,7 +348,7 @@ export function createIphonePlayer(
    * it is first given what was read before it was stopped.
    */
   function adopt() {
-    if (!app || waiting || !state.episode || state.playing || state.failed) return
+    if (!app || waiting || !state.episode || state.sequenceNext !== undefined || state.playing || state.failed) return
     if (document.visibilityState === 'hidden') return
     const position = app.resumeFrom(state.episode.id)
     if (position === null || position === knownPlace) return
@@ -376,7 +377,7 @@ export function createIphonePlayer(
     return app?.localCopyOf(episodeId) ?? null
   }
 
-  function load(episode: PlayableEpisode, startAt: number, play: boolean) {
+  function load(episode: PlayableEpisode, startAt: number, play: boolean, following?: PlayableEpisode[]) {
     const localCopy = localCopyOf(episode.id)
     const position = Math.max(startAt, 0)
     silent(false)
@@ -387,6 +388,7 @@ export function createIphonePlayer(
     set({
       episode,
       playing: play,
+      sequenceNext: following && (following[0]?.title ?? null),
       position,
       duration: episode.durationSeconds,
       loading: play,
@@ -396,7 +398,10 @@ export function createIphonePlayer(
     })
     // Native code has then stored where the one before got to.
     void send('load', (command) =>
-      audio.load({ ...command, episode: forNative(episode), position, play, localCopy }),
+      audio.load({
+        ...command, episode: forNative(episode), position, play, localCopy,
+        ...(following && { following: following.map(forNative) }),
+      }),
     ).then(takeChanges)
   }
 
@@ -569,13 +574,14 @@ export function createIphonePlayer(
     },
     play(episode, startAt = 0) {
       whenJoined(() => {
-        if (state.episode?.id === episode.id) {
+        if (state.episode && state.episode.id === episode.id && state.sequenceNext === undefined) {
           playOn()
           return
         }
         load(episode, startAt, true)
       })
     },
+    playInOrder: (episode, following) => whenJoined(() => load(episode, 0, true, following)),
     cue: (episode) =>
       whenJoined(() => {
         // Not from where the app asked: changes may have been taken since. One that has since finished starts over.
@@ -597,6 +603,12 @@ export function createIphonePlayer(
         // As it is now: what is taken first can say that native code has moved on from it already.
         const episodeId = state.episode?.id
         if (episodeId === undefined) return
+        // The entire sequence is already native. Waiting for a queue refresh here could
+        // send Next after plain Play has taken over the same episode.
+        if (state.episode && state.sequenceNext !== undefined) {
+          void send('next', (command) => audio.next({ ...command, episodeId }))
+          return
+        }
         // Once native code has the latest queue, if that can be given.
         const from = app
         void takeChanges().then(() => {

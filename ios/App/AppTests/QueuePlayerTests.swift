@@ -12,7 +12,8 @@ final class PlaybackLog {
 }
 
 final class Downloader {
-    func copy(of id: String) -> URL? { nil }
+    var copies: [String: URL] = [:]
+    func copy(of id: String) -> URL? { copies[id] }
     func artwork(at url: URL) -> URL? { nil }
 }
 
@@ -54,8 +55,9 @@ final class QueuePlayerTests: XCTestCase {
     }()
     private lazy var changes = StoredChanges(file: file) { _, _ in XCTFail("Failed to store listening change") }
     private var catalogStream: BookStream?
+    private let downloads = Downloader()
     private lazy var player = QueuePlayer(
-        log: PlaybackLog(), changes: changes, downloads: Downloader(),
+        log: PlaybackLog(), changes: changes, downloads: downloads,
         coordinator: DualEngineCoordinator(standardEngine: standard, makeCustomEngine: { [custom] in custom },
                                            customEngineAvailability: { _ in .supported }),
         clock: { [unowned self] in self.start.advanced(by: .seconds(self.elapsed)) },
@@ -566,5 +568,97 @@ extension QueuePlayerTests {
         try await Task.sleep(for: .milliseconds(1050))
         XCTAssertEqual(player.loadedId, "podcast")
         XCTAssertEqual(standard.loadedPositions.last, 12)
+    }
+}
+
+// MARK: - Sequential playback
+
+extension QueuePlayerTests {
+    private func play(_ engine: FakePlaybackEngine, to position: Double) throws -> Int {
+        let generation = try XCTUnwrap(engine.loadedGenerations.last)
+        engine.isReady = true
+        engine.duration = 120
+        engine.callbacks.onReady?(generation, PlaybackEngineReadyInfo(duration: 120), Date())
+        XCTAssertEqual(engine.transportStatus, .playing)
+        engine.callbacks.onPeriodicPosition?(generation, engine.currentTime)
+        engine.currentTime = position
+        engine.callbacks.onPeriodicPosition?(generation, position)
+        return generation
+    }
+
+    func testRestartInOrderIgnoresAnEndFromThePreviousLoadOfTheSameEpisode() async throws {
+        player.load(episode("42"), at: 0, play: true)
+        let old = try play(standard, to: 25)
+        standard.currentTime = 30
+        standard.callbacks.onPeriodicPosition?(old, 30)
+        let late = Date()
+        player.load(episode("42"), at: 0, play: true, following: [])
+        standard.callbacks.onEnded?(old, late)
+        XCTAssertEqual(player.lockScreen.now?.position, 0)
+        XCTAssertFalse(player.lockScreen.hasNext)
+        XCTAssertEqual(try changes.read().compactMap { $0["kind"] as? String }, ["position"])
+    }
+
+    func testRemoteNextWhileLockedPlaysOneReleaseAtATimeAndRejectsLateEnds() async throws {
+        let copy = URL(filePath: "/tmp/43.mp3")
+        downloads.copies["43"] = copy
+        player.setSpeed(1.5)
+        player.setAudioEffects(voiceBoost: true, smartSpeed: true)
+        player.setQueue([.init(item: episode("43"), position: 80)], known: [])
+        player.load(episode("42"), at: 0, play: true, following: [episode("43"), episode("44")])
+        player.enterBackground()
+        let remote = player.lockScreen
+        let skipped = try play(custom, to: 30)
+        let late = Date()
+        remote.use(.next)
+        custom.callbacks.onEnded?(skipped, late)
+        XCTAssertEqual(remote.now?.title, "43")
+        XCTAssertEqual(remote.now?.position, 0)
+        XCTAssertEqual(custom.loadedURL, copy)
+        XCTAssertEqual(custom.lastBaseSpeed, 1.5)
+        XCTAssertEqual(custom.lastEffects, PlaybackEngineEffects(voiceBoost: true, smartSpeed: true))
+        player.setQueue([.init(item: episode("other"), position: 9), .init(item: episode("43"), position: 0)], known: [])
+        _ = try play(custom, to: 12)
+        remote.use(.next)
+        XCTAssertEqual(remote.now?.title, "44")
+        XCTAssertEqual(remote.now?.position, 0)
+        XCTAssertEqual(custom.loadedURL, episode("44").url)
+        XCTAssertFalse(remote.hasNext)
+        let saved = try changes.read()
+        XCTAssertEqual(saved.compactMap { $0["kind"] as? String }, ["position", "position"])
+        XCTAssertEqual(saved.compactMap { $0["position"] as? Double }, [30, 12])
+        XCTAssertEqual(player.state["queued"] as? Int, 2)
+        player.load(episode("44"), at: 0, play: true)
+        XCTAssertTrue(remote.hasNext)
+        remote.use(.next)
+        XCTAssertEqual(remote.now?.title, "other")
+        XCTAssertEqual(remote.now?.position, 9)
+    }
+
+    func testSequenceFinishesInBackgroundWithoutTakingTheQueue() async throws {
+        player.load(episode("42"), at: 90, play: true)
+        player.setQueue([.init(item: episode("other"), position: 3), .init(item: episode("43"), position: 70)], known: [])
+        player.load(episode("42"), at: 0, play: true, following: [episode("43"), episode("44")])
+        player.enterBackground()
+        let remote = player.lockScreen
+        XCTAssertEqual(remote.now?.position, 0)
+        XCTAssertTrue(remote.hasNext)
+        XCTAssertEqual((player.state["loaded"] as? [String: Any])?["sequenceNext"] as? String, "43")
+        for id in ["42", "43", "44"] {
+            XCTAssertEqual(remote.now?.title, id)
+            XCTAssertEqual(remote.now?.position, 0)
+            let generation = try play(standard, to: 120)
+            let end = Date()
+            standard.callbacks.onEnded?(generation, end)
+            standard.callbacks.onEnded?(generation, end)
+        }
+        XCTAssertEqual(remote.now?.title, "44")
+        XCTAssertEqual(remote.now?.rate, 0)
+        XCTAssertFalse(remote.hasNext)
+        XCTAssertEqual(player.state["queued"] as? Int, 2)
+        let saved = try changes.read()
+        XCTAssertEqual(saved.filter { $0["kind"] as? String == "finished" }.compactMap { $0["episodeId"] as? String },
+                       ["42", "43", "44"])
+        XCTAssertFalse(saved.contains { $0["kind"] as? String == "taken" })
     }
 }

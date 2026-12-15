@@ -298,6 +298,7 @@ final class QueuePlayer {
         if activeBook?.matches(id: book.id, owner: owner) == true { return }
         interruptions.forget()
         replaceLoaded(with: .book(BookPlayback(book, owner: owner)), at: 0)
+        queue.follow(nil)
         removeFile()
         coordinator.setAudioEffects(PlaybackEngineEffects())
         setSpeed(speed)
@@ -323,10 +324,11 @@ final class QueuePlayer {
 
     /// Loads the episode in place of whatever is loaded, at this position.
     ///
-    /// If it is what is loaded, JavaScript hadn't heard that this had moved on to it. So the position given is older
-    /// than where the episode is, and it stays there.
-    func load(_ item: Item, at position: Double, play: Bool) {
-        if item.id == loadedId {
+    /// An ordinary load of the current episode keeps its live position. Play from here
+    /// explicitly restarts it, even if the listener chose the same episode again.
+    func load(_ item: Item, at position: Double, play: Bool, following: [Item]? = nil) {
+        if following == nil, item.id == loadedId {
+            queue.follow(nil)
             if play {
                 queue.played(item.id)
                 self.play(by: "app")
@@ -338,7 +340,12 @@ final class QueuePlayer {
         replaceLoaded(with: .episode(item), at: position)
         if leavingBook { restorePodcastSettings() }
         // Only now, or the one being replaced would have the file of another fetched ahead as its place is stored.
-        if play { queue.played(item.id) }
+        queue.follow(following)
+        if following != nil {
+            left = nil
+        } else if play {
+            queue.played(item.id)
+        }
         loadNewFile()
         if play { self.play(by: "app") }
         changed()
@@ -363,7 +370,10 @@ final class QueuePlayer {
         recordEngineSummary()
         let now = Date()
         left = nil
-        if let loaded, let item = loaded.recording.episode, recording.book == nil, loaded.hasMedia, !loaded.isAtEnd {
+        // Once the listener has skipped or switched away from a sequence, its old
+        // file must never turn a position checkpoint into a completion.
+        if !queue.playingInOrder, let loaded, let item = loaded.recording.episode,
+           recording.book == nil, loaded.hasMedia, !loaded.isAtEnd {
             left = Left(
                 generation: loaded.loadGeneration,
                 item: item,
@@ -589,6 +599,7 @@ final class QueuePlayer {
         recordEngineSummary()
         let leavingBook = activeBook != nil
         loaded = nil
+        queue.follow(nil)
         if leavingBook { restorePodcastSettings() }
         // Nothing more is to be stored for it: what is stored may be about to be forgotten.
         left = nil
@@ -607,7 +618,11 @@ final class QueuePlayer {
             "position": position
         ]
         switch loaded.recording {
-        case .episode(let item): state["episode"] = item.episode
+        case .episode(let item):
+            state["episode"] = item.episode
+            if queue.playingInOrder {
+                state["sequenceNext"] = queue.next(after: item.id)?.item.title as Any? ?? NSNull()
+            }
         case .book(let book):
             state["book"] = book.metadata.forPlayer
             if let problem = book.problem { state["bookProblem"] = problem.rawValue }
