@@ -1,5 +1,5 @@
 import { generateClient } from 'aws-amplify/data'
-import { fetchAuthSession, getCurrentUser, signIn, signOut } from 'aws-amplify/auth'
+import { fetchAuthSession, getCurrentUser, signIn, signOut, updatePassword } from 'aws-amplify/auth'
 import { newestFirst } from '../amplify/data/latestEpisodes'
 import { listAll, type GraphQLErrors, type Page } from '../amplify/data/pages'
 import { isInProgress } from './episodes'
@@ -110,6 +110,26 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
             return { ok: false, message: 'Incorrect email or password.' }
           }
           return { ok: false, message: 'Sign-in failed. Check your connection and try again.' }
+        }
+      },
+
+      async changePassword(oldPassword, newPassword, canSubmit) {
+        if (!canSubmit()) return 'unavailable'
+        try {
+          await updatePassword({ oldPassword, newPassword })
+          return 'changed'
+        } catch (error) {
+          const name = error instanceof Error ? error.name : ''
+          // Cognito uses the same exception for a wrong password and an
+          // invalid access token. Never pass provider text to the screen.
+          if (name === 'NotAuthorizedException') {
+            return error instanceof Error && /access token/i.test(error.message) ? 'expired' : 'incorrect'
+          }
+          if (name === 'UserUnAuthenticatedException' || SESSION_ENDED.includes(name)) return 'expired'
+          if (name === 'InvalidPasswordException' || name === 'PasswordHistoryPolicyViolationException') return 'rejected'
+          if (name === 'InvalidParameterException') return 'invalid'
+          if (name === 'LimitExceededException' || name === 'TooManyRequestsException') return 'limited'
+          return 'uncertain'
         }
       },
 

@@ -38,11 +38,23 @@ export type StoredSession =
    */
   | { status: 'unconfirmed' }
 
+export type ChangePasswordResult =
+  | 'changed'
+  | 'incorrect'
+  | 'expired'
+  | 'rejected'
+  | 'invalid'
+  | 'limited'
+  | 'unavailable'
+  | 'uncertain'
+
 export interface AuthService {
   /** Only the verified original account can read the completed migration receipt. */
   originalListener?(): Promise<string | undefined>
   /** The session stored on this device. Needs no network unless it has expired. */
   storedSession(): Promise<StoredSession>
+  /** Check connectivity and that the form is still open before sending, including after token renewal. */
+  changePassword(current: string, replacement: string, canSubmit: () => boolean): Promise<ChangePasswordResult>
   signIn(email: string, password: string): Promise<SignInResult>
   /** Called on local removal, before waiting for network revocation. */
   signOut(removed?: () => void): Promise<SignOutResult>

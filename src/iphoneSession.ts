@@ -282,6 +282,23 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
 
     /** Amplify's sign-in, which is asked nothing until the keychain has been read. */
     withTokens: (auth: AuthService, stop: () => Promise<void>): AuthService => ({
+      async changePassword(current, next, canSubmit) {
+        if (!confirmed || !owner || clearing || !canSubmit()) return 'unavailable'
+        const started = generation
+        // Renew before handing over either password. A failed renewal means
+        // nothing was submitted, unlike losing the reply to a password change.
+        const session = await auth.storedSession()
+        if (started !== generation || !canSubmit()) return 'unavailable'
+        if (session.status === 'signedOut') {
+          confirmed = false
+          return 'expired'
+        }
+        if (session.status !== 'signedIn' || session.user.id !== owner) return 'unavailable'
+        const result = await auth.changePassword(current, next, canSubmit)
+        if (started !== generation) return 'unavailable'
+        if (result === 'expired' && canSubmit()) confirmed = false
+        return result
+      },
       signIn: (email, password) => signIn(auth, email, password),
       // One at a time, as asking twice has nothing more to do.
       signOut: (removed) => (signingOut ??= signOut(auth, stop, removed).finally(() => (signingOut = null))),

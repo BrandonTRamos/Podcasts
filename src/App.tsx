@@ -11,13 +11,7 @@ type Session =
   | { status: 'ending' }
   | { status: 'clearingBooks' }
   | { status: 'clearFailed' }
-  | { status: 'signedOut' }
-  | { status: 'signedIn' }
-  /**
-   * Expired, with no network to renew it. The app opens on what this device
-   * holds, as local playback never needs a session, and checks again once online.
-   */
-  | { status: 'unconfirmed' }
+  | StoredSession
   /** Found expired for good once back online. The app stays open, asking the listener to sign in again. */
   | { status: 'expired' }
 
@@ -37,7 +31,7 @@ export function App({ services }: { services: Services }) {
       if (stored.status === 'signedOut') {
         await books.disconnect()
         if (!cancelled) setSession({ status: known ? 'expired' : 'signedOut' })
-      } else setSession({ status: stored.status })
+      } else setSession(stored)
     }).catch(() => {
       if (!cancelled) setSession({ status: 'clearFailed' })
     })
@@ -92,7 +86,7 @@ export function App({ services }: { services: Services }) {
               // A late keychain read may be the first chance to attach native
               // services. Preserve the screen already open in this case.
               if (!owner) await services.prepareAccount()
-              if (!cancelled) setSession({ status: 'signedIn' })
+              if (!cancelled) setSession(stored)
             }
           } else if (stored.status === 'unconfirmed' && session.status === 'signedIn') {
             setSession({ status: 'unconfirmed' })
@@ -155,6 +149,13 @@ function Library({ services, session, setSession }: {
       player={player}
       device={device}
       downloads={services.downloads}
+      account={session.status === 'expired' || session.status === 'clearingBooks' ? undefined : {
+        username: session.status === 'signedIn' ? session.user.email : undefined,
+        changePassword(current, next, stillOpen) {
+          return auth.changePassword(current, next, () => device.isOnline() && stillOpen())
+        },
+        onExpired: () => setSession({ status: 'clearingBooks' }),
+      }}
       sessionExpired={session.status === 'expired'}
       onSignIn={() => setSession({ status: 'signedOut' })}
       theme={theme}

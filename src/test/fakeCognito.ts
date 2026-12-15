@@ -21,6 +21,7 @@ const USERNAME = 'example.user.1'
 export class FakeCognito {
   /** Sign-ins are refused, as with a wrong password. */
   refuseSignIn = false
+  subject = 'example-user'
   /** The session is over: renewals are refused, as when it was signed in to too long ago. */
   sessionOver = false
   /** Nothing can be reached. */
@@ -29,6 +30,10 @@ export class FakeCognito {
   readonly ended: string[] = []
   /** How long the tokens given from now on last. A negative time makes ones that have already expired. */
   tokenSeconds = 3600
+  readonly changes: { PreviousPassword: string; ProposedPassword: string; AccessToken: string }[] = []
+  changeError?: string
+  changeMessage?: string
+  loseChangeResponse = false
   #signIns = 0
   #renewals = 0
   #held: Record<string, (() => void)[]> = {}
@@ -38,7 +43,7 @@ export class FakeCognito {
   }
 
   /** From now on, this kind of call is answered only by the function returned. */
-  hold(operation: 'GetTokensFromRefreshToken' | 'RevokeToken'): { waiting: () => number; release: () => void } {
+  hold(operation: 'GetTokensFromRefreshToken' | 'RevokeToken' | 'ChangePassword'): { waiting: () => number; release: () => void } {
     const held: (() => void)[] = (this.#held[operation] = [])
     return {
       waiting: () => held.length,
@@ -55,6 +60,10 @@ export class FakeCognito {
     if (this.offline || !operation) throw new TypeError('Failed to fetch')
     const request = JSON.parse(String(init!.body)) as Record<string, string>
     if (operation === 'RevokeToken') this.ended.push(request.Token)
+    if (operation === 'ChangePassword') {
+      const { PreviousPassword, ProposedPassword, AccessToken } = request
+      this.changes.push({ PreviousPassword, ProposedPassword, AccessToken })
+    }
     const held = this.#held[operation]
     if (held) await new Promise<void>((resolve) => held.push(resolve))
 
@@ -78,6 +87,10 @@ export class FakeCognito {
         if (this.sessionOver) return refusal('NotAuthorizedException')
         this.#renewals += 1
         return answer({ AuthenticationResult: this.#tokens() })
+      case 'ChangePassword':
+        if (this.loseChangeResponse) throw new TypeError('Failed to fetch')
+        if (this.changeError) return refusal(this.changeError, this.changeMessage ?? request.ProposedPassword)
+        return answer({})
       case 'RevokeToken':
         return answer({})
       default:
@@ -90,7 +103,7 @@ export class FakeCognito {
     const token = (use: string) => {
       const payload = {
         iss: `https://cognito-idp.us-east-1.amazonaws.com/${fakeOutputs.auth.user_pool_id}`,
-        sub: 'example-user',
+        sub: this.subject,
         username: USERNAME,
         'cognito:username': USERNAME,
         origin_jti: `fake-sign-in-${this.#signIns}`,
@@ -107,4 +120,4 @@ export class FakeCognito {
 
 const answer = (body: object) => new Response(JSON.stringify(body), { status: 200 })
 
-const refusal = (type: string) => new Response(JSON.stringify({ __type: type, message: type }), { status: 400 })
+const refusal = (type: string, message = type) => new Response(JSON.stringify({ __type: type, message }), { status: 400 })
