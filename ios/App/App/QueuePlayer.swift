@@ -359,7 +359,7 @@ final class QueuePlayer {
         }
         if play { changes.selectSequence(following == nil ? nil : item.podcastId) }
         loadNewFile()
-        if play { self.play(by: "app") }
+        if play && status != .failed { self.play(by: "app") }
         changed()
     }
 
@@ -699,7 +699,8 @@ final class QueuePlayer {
         changes.selectSequence(nil)
         queue.stopAfterCurrent()
         removeFileAhead()
-        if retry != nil { pause(by: "listener") } else { changed() }
+        // A listener's Retry may still be loading. Only audio already playing should carry on.
+        if status == .waiting { pause(by: "listener") } else { changed() }
     }
 
     /// Plays the next queued episode in place of the one loaded, if there is one, keeping the place in that one.
@@ -709,7 +710,7 @@ final class QueuePlayer {
         askForBackgroundTime()
         let hasMovedOn = moveOn(after: "skip")
         // The listener has asked for it, whatever stopped the one before.
-        if hasMovedOn { play(by: requester) } else { changed() }
+        if hasMovedOn && status != .failed { play(by: requester) } else { changed() }
     }
 
     /// Takes the next episode from the queue, and loads it in place of the one loaded, paused where it is to start.
@@ -781,6 +782,7 @@ final class QueuePlayer {
             queue.failedAhead(entry.item.id)
             return
         }
+        guard !queue.playingInOrder || isOnline || source.isCopy else { return }
         let start = entry.position.isFinite ? max(entry.position, 0) : 0
         nextAheadToken += 1
         let token = nextAheadToken
@@ -808,6 +810,7 @@ final class QueuePlayer {
         // A stored copy can have come, or gone, since it was fetched.
         let copy = storedCopy
         guard let fetched, ahead?.token == fetched.token, isSame(fetched.item, as: loaded?.recording.episode),
+              !queue.playingInOrder || isOnline || fetched.source.isCopy,
               let url = fetched.source.current, !fetched.source.shouldChange(to: copy),
               copy != nil || !fetched.source.isCopy else { return false }
         let engineSource = PlaybackEngineSource(url: url, isCopy: fetched.source.isCopy)
@@ -903,6 +906,10 @@ final class QueuePlayer {
             return
         }
         let isCopy = loaded?.source.isCopy == true
+        if queue.playingInOrder && !isOnline && !isCopy {
+            fileFailed(URLError(.notConnectedToInternet), at: Date())
+            return
+        }
         install(PlaybackEngineSource(url: url, isCopy: isCopy), resetFallback: resetFallback)
     }
 
@@ -926,7 +933,9 @@ final class QueuePlayer {
         resolving?.cancel()
         resolving = nil
         ahead = nil
-        if queue.playingInOrder { loaded?.place.cancelMove() }
+        // Cancel only seeks sent to the departing file. Replay after an offline restore
+        // chooses zero before there is any media to replace.
+        if queue.playingInOrder && loaded?.hasMedia == true { loaded?.place.cancelMove() }
         if let book = activeBook {
             loaded?.place.cancelMove()
             loaded?.chaptersFrom = nil
@@ -1279,7 +1288,7 @@ final class QueuePlayer {
         loaded?.recovery.isMovedOnTo = true
         // This isn't the listener's play, so what is known of interruptions and of the output stands. If it is left
         // paused, an interruption that is open may still carry on with it, and a lost output can't.
-        if playsNext { start() } else { changed() }
+        if playsNext && status != .failed { start() } else { changed() }
     }
 
     private func engineFailed(generation: Int, error: Error?, at: Date) {
@@ -1290,6 +1299,12 @@ final class QueuePlayer {
     /// The file failed to load, or to play on.
     private func fileFailed(_ error: Error?, at: Date) {
         guard let loaded, !loaded.hasFailed else { return }
+        // Restoring a completed sequence needs no audio. A missing stream only matters on replay.
+        if queue.playingInOrder && loaded.isAtEnd {
+            removeFile()
+            changed()
+            return
+        }
         let failure = Failure(error)
         let isNetwork = loaded.source.isNetworkAtFault(for: failure, isOnline: isOnline)
         let hadJustPaused = loaded.pausedItself.map { abs(at.timeIntervalSince($0)) < Self.pauseBeforeFailure } ?? false
@@ -1316,6 +1331,9 @@ final class QueuePlayer {
             if step == .giveUp {
                 book.problem = BookPlaybackProblem(problem)
             }
+        } else if queue.playingInOrder {
+            // Keep the checkpoint and wait for an explicit Retry or Next, even after reconnect.
+            step = .giveUp
         } else {
             step = self.loaded?.recovery.failed(wanted: isWanted, network: isNetwork)
         }
@@ -1399,7 +1417,10 @@ final class QueuePlayer {
         }
         self.isOnline = isOnline
         record(isOnline ? "online" : "offline")
-        guard isOnline else { return }
+        guard isOnline else {
+            if queue.playingInOrder && status == .waiting { changed() }
+            return
+        }
         queue.mayFetchAheadAgain()
         lockScreen.fetchMissingArtwork()
         if retry != nil { tryAgain() } else { watchForStuck(wait: Recovery.stuckWaitOnline) }
@@ -1740,6 +1761,13 @@ final class QueuePlayer {
     private func changed(at: Date = Date()) {
         // It has no sound, so nothing is lost by playing a copy that has come since, even with no network.
         if status == .waiting, retry == nil, changeToCopy() { startIfAble() }
+        // A stream may stall indefinitely without an engine error. Let buffered
+        // audio play out, then stop at the last confirmed place.
+        if queue.playingInOrder, !isOnline, status == .waiting, loaded?.hasMedia == true,
+           loaded?.source.isCopy == false {
+            fileFailed(URLError(.notConnectedToInternet), at: at)
+            return
+        }
         noteStatus(at: at)
         // Before the app can be suspended.
         if status == .waiting || interruptions.isWaiting || isMovingOn {

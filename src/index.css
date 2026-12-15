@@ -2384,15 +2384,37 @@ button.chapter-title {
 
 /* Reserve the title and the smallest cover before giving the cover any spare
    height. Long titles can then scroll with the deck instead of overlapping it. */
-.now-playing:has(.playing-in-order) > .now-playing-header {
+.now-playing:has(.playing-in-order, .sequence-error) > .now-playing-header {
   flex: 1 0 auto;
   justify-content: center;
 }
 
-.now-playing:has(.playing-in-order) .now-playing-cover {
+.now-playing:has(.playing-in-order, .sequence-error) .now-playing-cover {
   flex: 1 0 7.5rem;
   height: 7.5rem;
   max-height: min(18.75rem, 82vw, 100cqw);
+}
+
+.sequence-error {
+  overflow-wrap: anywhere;
+}
+
+.sequence-error p {
+  margin: 0.5rem 0 0.875rem;
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+.sequence-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.sequence-actions button {
+  flex: 1 1 7.5rem;
+  min-height: 2.75rem;
+  white-space: normal;
 }
 
 .playing-in-order {
