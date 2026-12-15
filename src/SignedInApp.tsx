@@ -252,18 +252,30 @@ export function SignedInApp({
   const [startFrom, setStartFrom] = useState<Episode | null>(null)
   const [orderFailed, setOrderFailed] = useState(false)
   useEffect(() => {
-    if (!startFrom) return
-    return loadEpisodeOrder(data, device.storage, startFrom, online, {
+    if (!startFrom || orderFailed) return
+    const selection = player.getState()
+    const cancel = loadEpisodeOrder(data, device.storage, startFrom, online, {
       next(following) {
         setStartFrom(null)
         player.playInOrder(toPlayable(startFrom), following.map(toPlayable))
       },
       error() {
-        setStartFrom(null)
         setOrderFailed(true)
       },
     })
-  }, [data, device, online, player, startFrom, toPlayable])
+    // Lock-screen Next can supersede a lookup without passing through an app action.
+    const unsubscribe = player.subscribe(() => {
+      const current = player.getState()
+      if (current.episode?.id !== selection.episode?.id || current.book?.id !== selection.book?.id) {
+        cancel()
+        setStartFrom(null)
+      }
+    })
+    return () => {
+      unsubscribe()
+      cancel()
+    }
+  }, [data, device, online, orderFailed, player, startFrom, toPlayable])
 
   const downloads = useDownloads(downloadsService)
   const { state: playerState, position } = usePlayer(player, {
@@ -421,6 +433,7 @@ export function SignedInApp({
   const showingNowPlaying = nowPlayingOpen === 'book'
     ? !!playerState.book
     : nowPlayingOpen && !!(playerState.episode || playerState.book)
+  const showingSequenceError = showingNowPlaying && playerState.episode && playerState.failed && playerState.sequenceNext !== undefined
   const view = useRef<View>({ screen, nowPlayingOpen: showingNowPlaying, libraryView, podcastView })
   useEffect(() => {
     view.current = { screen, nowPlayingOpen: showingNowPlaying, libraryView, podcastView }
@@ -698,7 +711,7 @@ export function SignedInApp({
         onUnsubscribe={() => unsubscribe(screen.podcastId)}
         sequence={sequence}
         sequenceActive={playerState.episode !== null && playerState.episode.podcastId === screen.podcastId &&
-          playerState.sequenceNext !== undefined && !playerState.caughtUp}
+          playerState.sequenceNext !== undefined && playerState.playing && !playerState.loading}
         onClear={() => {
           if (startFrom?.podcastId === screen.podcastId) setStartFrom(null)
           player.clearSequence(screen.podcastId)
@@ -763,9 +776,14 @@ export function SignedInApp({
         />
       )}
       <PullToRefresh enabled={!showingNowPlaying && PULL_TO_REFRESH.has(screen.name)} onRefresh={refreshAll}>
-        {startFrom && <p role="status">Finding episodes…</p>}
-        {orderFailed && <p role="alert">Couldn’t load the episodes. Try Play from here again.</p>}
-        {!online && (
+        {startFrom && (orderFailed ? (
+          <section className="now-playing-card sequence-error" role="alert">
+            <h2>Couldn’t load the episodes in order</h2>
+            <p>Your place hasn’t changed. Try again to start from {startFrom.title}.</p>
+            <button type="button" className="primary" autoFocus onClick={() => setOrderFailed(false)}>Retry</button>
+          </section>
+        ) : <p role="status">Finding episodes…</p>)}
+        {!online && !showingSequenceError && (
           <p className="connection-notice" role="status">
             You’re offline. Downloaded episodes still play, and what you play syncs when you’re back online.
           </p>

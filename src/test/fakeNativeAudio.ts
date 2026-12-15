@@ -44,7 +44,10 @@ export class FakeNativeAudio {
   #bookChanges = 0
   #sequenceSeeks = 0
 
-  constructor(changes: FakeNativeChanges) {
+  readonly #copyOf: (id: string) => string | null
+
+  constructor(changes: FakeNativeChanges, copyOf: (id: string) => string | null) {
+    this.#copyOf = copyOf
     this.#changes = changes
     changes.detachSequence = podcastId => {
       if (this.loaded?.episode?.podcastId !== podcastId || this.loaded.sequenceNext === undefined) return
@@ -213,6 +216,7 @@ export class FakeNativeAudio {
             this.#selectSequence()
             this.#following = []
             this.loaded.stopsAfterCurrent = true
+            if (this.loaded.status === 'waiting') this.loaded.status = 'paused'
             delete this.loaded.caughtUp
             delete this.loaded.sequenceNext
           }
@@ -457,7 +461,7 @@ export class FakeNativeAudio {
     if (this.#following) {
       const next = this.#following.shift()
       if (!next) return false
-      this.#load(next, true)
+      this.#load({ ...next, localCopy: this.#copyOf(next.episode.id) }, true)
       return true
     }
     for (;;) {
