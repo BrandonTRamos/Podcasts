@@ -25,9 +25,9 @@ export function fakeFeedStore() {
   let nextId = 1
 
   const store: FeedStore = {
-    async saveSequence(listener, sequence) {
+    async saveSequence(listener, sequence, sourceRequestId) {
       const podcast = podcasts.get(sequence.podcastId)
-      if (podcast?.listenerId !== listener) return null
+      if (podcast?.listenerId !== listener || (podcast.sourceRequestId ?? null) !== sourceRequestId) return null
       if (podcast.sequence && podcast.sequence.changedAt >= sequence.changedAt) return null
       podcasts.set(podcast.id, { ...podcast, sequence })
       return sequence

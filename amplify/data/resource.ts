@@ -139,6 +139,7 @@ const schema = a
     saveSequence: a
       .mutation()
       .arguments({
+        sourceRequestId: a.id(),
         podcastId: a.id().required(),
         episodeId: a.id().required(),
         position: a.float().required(),

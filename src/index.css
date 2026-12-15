@@ -1525,14 +1525,24 @@ button.show-notes-button::after {
   box-shadow:
     var(--shadow),
     0 0 0 1px var(--line);
-  /* Room to scroll clear of the bars at the foot of the screen. */
-  scroll-margin-bottom: 10rem;
+  scroll-margin-bottom: var(--bar-clearance);
   transform-origin: top right;
   opacity: 0;
   transform: translate3d(0, -6px, 0) scale(0.94);
   transition:
     opacity var(--dur-fast) ease,
     transform var(--dur-fast) var(--ease-sheet);
+}
+
+/* An absolute panel can extend past main's padding. Give its last action
+   real scrollable space above the floating bars, even on the final row. */
+.episode-row .more-actions-panel::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  height: var(--bar-clearance);
+  width: 1px;
+  pointer-events: none;
 }
 
 .more-actions-panel[data-phase='open'] {
@@ -1919,13 +1929,17 @@ button.transcript-time {
 }
 
 /* Room at the top and foot of each screen so the bars hide nothing. */
-.with-tab-bar main {
-  padding-top: calc(var(--pill-top) + var(--pill-h) + 0.5rem);
-  padding-bottom: calc(var(--tabbar-h) + var(--tabbar-gap) + 1.5rem);
+.with-tab-bar {
+  --bar-clearance: calc(var(--tabbar-h) + var(--tabbar-gap) + 1.5rem);
 }
 
-.with-mini-player main {
-  padding-bottom: calc(var(--tabbar-h) + var(--tabbar-gap) + 5.5rem);
+.with-mini-player {
+  --bar-clearance: calc(var(--tabbar-h) + var(--tabbar-gap) + 5.5rem);
+}
+
+.with-tab-bar main {
+  padding-top: calc(var(--pill-top) + var(--pill-h) + 0.5rem);
+  padding-bottom: var(--bar-clearance);
 }
 
 .mini-player {
@@ -3331,8 +3345,20 @@ button.plain.book-card {
   min-height: 2.75rem;
 }
 
+.sequence-retry {
+  flex-basis: 100%;
+  padding: 0 0.8125rem 0.8125rem;
+  line-height: 1.4;
+}
+
+.sequence-retry button {
+  display: flex;
+  margin-top: 0.5rem;
+}
+
 .sequence-resume {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.75rem;
   align-items: center;
   margin-bottom: 1rem;

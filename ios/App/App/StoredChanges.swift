@@ -33,6 +33,7 @@ final class StoredChanges {
         var synced: Bool?
         /// Absent for in-progress checkpoints, including those written by older builds.
         var sequenceState: String?
+        var subscription: String?
 
         var recording: Recording {
             if kind == Self.selection, let owner { return .selection(owner: owner) }
@@ -105,10 +106,11 @@ final class StoredChanges {
     }
 
     /// A complete replacement for the show's previous checkpoint, independent of episode history.
-    func addSequence(_ position: Double, episodeId: String, podcastId: String, at: Date, sequenceState: String? = nil) {
+    func addSequence(_ position: Double, episodeId: String, podcastId: String, at: Date, sequenceState: String? = nil,
+                     subscription: String? = nil) {
         guard let episodeOwner else { return }
         add(Change.sequence, position, episodeId: episodeId, podcastId: podcastId, at: at, owner: episodeOwner,
-            sequenceState: sequenceState)
+            sequenceState: sequenceState, subscription: subscription)
     }
 
     /// Keep the last confirmed identity and time for sync, even if the page was behind.
@@ -118,7 +120,7 @@ final class StoredChanges {
         let key = Recording.sequence(owner: owner, podcastId: podcastId)
         guard let saved = entries.last(where: { $0.change.recording == key })?.change else { return }
         add(Change.sequence, saved.position, episodeId: saved.episodeId, podcastId: podcastId,
-            at: Date(), owner: owner, sequenceState: "cleared")
+            at: Date(), owner: owner, sequenceState: "cleared", subscription: saved.subscription)
     }
 
     /// The listener's place in the episode got here at this time.
@@ -162,6 +164,7 @@ final class StoredChanges {
         let position: Double
         let at: Int
         var sequenceState: String?
+        var subscription: String?
     }
 
     /// Never let a list or subscription acknowledge a pending change. Return true
@@ -185,7 +188,8 @@ final class StoredChanges {
             }
             let change = Change(id: UUID().uuidString, at: state.at, kind: Change.sequence,
                                 episodeId: state.episodeId, podcastId: state.podcastId,
-                                position: state.position, owner: owner, synced: true, sequenceState: state.sequenceState)
+                                position: state.position, owner: owner, synced: true, sequenceState: state.sequenceState,
+                                subscription: state.subscription)
             let line = try JSONEncoder().encode(change)
             let original = entries
             insert(Entry(change: change, line: line, isWritten: false))
@@ -309,14 +313,14 @@ final class StoredChanges {
     /// to another field, it would lose to it. An end can be heard of late, and the phone's clock can be put back.
     private func add(_ kind: String, _ position: Double?, episodeId: String, podcastId: String, at date: Date,
                      owner: String? = nil, bookId: String? = nil, finished: Bool? = nil,
-                     sequenceState: String? = nil) {
+                     sequenceState: String? = nil, subscription: String? = nil) {
         // First, for the times in it. If it can't be read, the change waits here, as one that can't be written does.
         try? orReport("listening changes not read") { try readFile() }
         let at = Int((date.timeIntervalSince1970 * 1000).rounded())
         var change = Change(
             id: UUID().uuidString, at: at, kind: kind,
             episodeId: episodeId, podcastId: podcastId, position: position, owner: owner, bookId: bookId,
-            finished: finished, sequenceState: sequenceState
+            finished: finished, sequenceState: sequenceState, subscription: subscription
         )
         if let previous = latest[change.recording] {
             // Order same-millisecond decisions without borrowing another device's clock.

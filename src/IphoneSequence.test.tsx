@@ -1071,3 +1071,149 @@ it('cancels a waiting load when another phone clears the sequence', async () => 
   expect(audio.loaded).toMatchObject({ status: 'paused', stopsAfterCurrent: true })
   expect(screen.queryByRole('button', { name: /Continue listening/ })).toBeNull()
 })
+
+it('does not rewind the native sequence from a stale Continue card while journal reads are delayed', async () => {
+  const { user, native, audio, id43 } = await launch()
+  await chooseAction(user, episodeRow(start.title), 'Play from here')
+  await act(async () => audio.pauseByItself(930))
+  const card = await screen.findByRole('button', { name: /Continue listening.*15:30/ })
+  native.changes.holdReads()
+  await act(async () => audio.useControl('next'))
+  await user.click(card)
+  expect(audio.loaded).toMatchObject({ episode: { id: id43 }, position: 0, sequenceNext: last.title })
+  await act(async () => native.changes.releaseReads())
+  expect(native.changes.stored.findLast(c => c.kind === 'sequence')?.episodeId).toBe(id43)
+})
+
+it('rejects a delayed start even when a locked Next never reached JavaScript', async () => {
+  const data = fakeDataApi()
+  const archive = data.episodeArchive
+  let release = () => {}
+  let delay = false
+  data.episodeArchive = async id => {
+    if (delay) await new Promise<void>(resolve => { release = resolve })
+    return archive(id)
+  }
+  const phone = await launch('dark', data)
+  const { user, audio, id43 } = phone
+  await chooseAction(user, episodeRow(start.title), 'Play from here')
+  delay = true
+  await chooseAction(user, episodeRow(start.title), 'Play from here')
+  await setIphoneVisibility(phone, 'hidden')
+  audio.useControl('next')
+  await act(async () => release())
+  await setIphoneVisibility(phone, 'visible')
+  expect(audio.loaded).toMatchObject({ episode: { id: id43 }, sequenceNext: last.title })
+})
+
+it.each(['playing', 'cleared'] as const)('abandons a confirmed start on a newer remote %s decision without changing loaded ID', async state => {
+  const data = fakeDataApi()
+  const archive = data.episodeArchive
+  let release = () => {}
+  let delay = false
+  data.episodeArchive = async id => {
+    if (delay) await new Promise<void>(resolve => { release = resolve })
+    return archive(id)
+  }
+  const { user, audio, other, podcast, id42, id44 } = await launch('dark', data)
+  await chooseAction(user, episodeRow(start.title), 'Play from here')
+  await act(async () => audio.playTo(930))
+  delay = true
+  await chooseAction(user, episodeRow(next.title), 'Play from here')
+  await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Play from here' }))
+  await act(async () => {
+    await other.saveSequence({ podcastId: podcast, episodeId: id44, position: 10, state, changedAt: new Date().toISOString() })
+  })
+  await act(async () => release())
+  expect(audio.loaded).toMatchObject({ episode: { id: id42 }, position: 930, stopsAfterCurrent: true })
+  expect(screen.queryByText('Finding episodes…')).toBeNull()
+})
+
+it.each([false, true])('drops the old sequence on remote re-follow, missed unsubscribe = %s', async missed => {
+  const { user, data, native, other, podcast, audio, device } = await launch()
+  await chooseAction(user, episodeRow(start.title), 'Play from here')
+  await act(async () => audio.pauseByItself(930))
+  expect(await screen.findByRole('button', { name: /Continue listening.*15:30/ })).toBeVisible()
+  if (missed) data.sleep()
+  await act(async () => other.unsubscribe(podcast))
+  await act(async () => {
+    data.seedPodcast('https://feeds.example.com/show.xml', { ...show, id: podcast, sourceRequestId: 'second' })
+    data.ingest(podcast, [start])
+  })
+  if (missed) {
+    data.wake()
+    await setIphoneVisibility({ native }, 'visible')
+  }
+  expect(screen.queryByRole('button', { name: /Continue listening/ })).toBeNull()
+  expect(native.changes.stored.some(c => c.podcastId === podcast)).toBe(false)
+  expect(device.library(owner).get('episodeOrder:' + podcast)).toBeNull()
+  expect(audio.loaded).toBeNull()
+})
+
+it('keeps Continue, Clear and Retry available while a fresh phone cannot read the archive', async () => {
+  const { user, audio, other, data, podcast, id43 } = await launch()
+  data.breakFeedOf(podcast)
+  await act(async () => {
+    await other.saveSequence({
+      podcastId: podcast, episodeId: id43, position: 90, state: 'playing', changedAt: new Date().toISOString(),
+    })
+  })
+  expect(await screen.findByRole('button', { name: /Continue listening.*43.*1:30/ })).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Sequence options' }))
+  expect(screen.getByRole('button', { name: 'Clear sequential playback' })).toBeVisible()
+  await user.keyboard('{Escape}')
+  expect(audio.loaded).toBeNull()
+  data.repairFeedOf(podcast)
+  await user.click(screen.getByRole('button', { name: 'Retry' }))
+  await user.click(await screen.findByRole('button', { name: /Continue listening.*43.*1:30/ }))
+  expect(audio.loaded).toMatchObject({ episode: { id: id43 }, position: 90, sequenceNext: last.title })
+})
+
+it('never assigns an offline checkpoint to a new subscription after losing the library cache', async () => {
+  const phone = await launch()
+  const { user, native, audio, data, other, podcast, device, id42 } = phone
+  await chooseAction(user, episodeRow(start.title), 'Play from here')
+  await act(async () => {
+    device.goOffline()
+    data.disconnect()
+    audio.pauseByItself(930)
+  })
+  const fresh = native.endApp()
+  phone.unmount()
+  const storage = device.library(owner)
+  storage.remove('copy:podcasts')
+  await other.unsubscribe(podcast)
+  data.seedPodcast('https://feeds.example.com/show.xml', { ...show, id: podcast, sourceRequestId: 'second' })
+  data.ingest(podcast, [{ ...start, id: id42 }])
+  device.goOnline()
+  render(<App services={fakeIphoneServices({ data: other, device, native: fresh, auth: fakeAuth(owner) })} />)
+  await openExampleShow(user)
+  expect(screen.queryByRole('button', { name: /Continue listening/ })).toBeNull()
+  expect(fresh.audio.loaded).toBeNull()
+  expect(fresh.changes.stored.some(c => c.kind === 'sequence')).toBe(false)
+})
+
+it('cancels a pending replacement if another device clears the inactive show', async () => {
+  const data = fakeDataApi()
+  const archive = data.episodeArchive
+  let release = () => {}
+  let delay = false
+  data.episodeArchive = async id => {
+    if (delay) await new Promise<void>(resolve => { release = resolve })
+    return archive(id)
+  }
+  const { user, audio, other, podcast, id42 } = await launch('dark', data)
+  await chooseAction(user, episodeRow(start.title), 'Play from here')
+  await act(async () => audio.pauseByItself(930))
+  await user.click(within(episodeRow(start.title)).getByRole('button', { name: start.title }))
+  delay = true
+  await chooseAction(user, episodeRow(next.title), 'Play from here')
+  await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Play from here' }))
+  await act(async () => {
+    await other.saveSequence({ podcastId: podcast, episodeId: id42, position: 930, state: 'cleared', changedAt: new Date().toISOString() })
+  })
+  await act(async () => release())
+  expect(audio.loaded?.episode?.id).toBe(id42)
+  expect(audio.loaded?.sequenceNext).toBeUndefined()
+  expect(screen.queryByRole('button', { name: /Continue listening/ })).toBeNull()
+})

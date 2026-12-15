@@ -41,7 +41,7 @@ export function createKeepEpisodeHandler({ store }: { store: FeedStore }) {
         if (saved?.listenerId === listenerId && saved.podcastId === podcastId) return { outcome: 'kept' }
       }
 
-      const fetched = await readArchive(store, podcast)
+      const fetched = await readArchive(store, podcast, { match: e => episodeId(podcastId, e.guid) === wanted, firstOnly: true })
       if (!fetched) return { outcome: 'feedUnavailable' }
 
       const episode = fetched.find(({ guid }) => episodeId(podcastId, guid) === wanted)

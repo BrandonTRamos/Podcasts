@@ -1,3 +1,4 @@
+import { sequenceOf } from './sequence'
 import { getAmplifyDataClientConfig } from '@aws-amplify/backend/function/runtime'
 import { Amplify } from 'aws-amplify'
 import { generateClient } from 'aws-amplify/data'
@@ -54,7 +55,7 @@ export async function amplifyFeedStore(): Promise<FeedStore> {
       return toPodcast(data)
     },
 
-    async saveSequence(listenerId, change) {
+    async saveSequence(listenerId, change, sourceRequestId) {
       const { podcastId: id, episodeId, position, state, changedAt } = change
       // First writer wins ties. A replay reads the winner without emitting another update.
       try {
@@ -64,6 +65,7 @@ export async function amplifyFeedStore(): Promise<FeedStore> {
             input: { id, sequenceEpisodeId: episodeId, sequencePosition: position, sequenceState: state, sequenceChangedAt: changedAt },
             condition: {
               listenerId: { eq: listenerId },
+              sourceRequestId: sourceRequestId == null ? { attributeExists: false } : { eq: sourceRequestId },
               or: [{ sequenceChangedAt: { attributeExists: false } }, { sequenceChangedAt: { lt: changedAt } }],
             },
           },
@@ -233,10 +235,7 @@ function throwIfErrors(errors: GraphQLErrors | undefined) {
 function toPodcast(podcast: Schema['Podcast']['type']): PodcastRecord {
   return {
     id: podcast.id,
-    sequence: podcast.sequenceEpisodeId && podcast.sequenceState && podcast.sequenceChangedAt && podcast.sequencePosition != null
-      ? { podcastId: podcast.id, episodeId: podcast.sequenceEpisodeId, position: podcast.sequencePosition,
-          state: podcast.sequenceState, changedAt: podcast.sequenceChangedAt }
-      : undefined,
+    sequence: sequenceOf(podcast),
     listenerId: podcast.listenerId ?? '',
     sourceRequestId: podcast.sourceRequestId,
     categoryId: podcast.categoryId,

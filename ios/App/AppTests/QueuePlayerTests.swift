@@ -12,6 +12,7 @@ final class PlaybackLog {
 }
 
 final class Downloader {
+    @MainActor var onRemoval: ((String) -> Void)?
     var copies: [String: URL] = [:]
     func copy(of id: String) -> URL? { copies[id] }
     func artwork(at url: URL) -> URL? { nil }
@@ -586,6 +587,21 @@ extension QueuePlayerTests {
         return generation
     }
 
+    func testDelayedStartCannotReplaceALockedAdvanceOrADetachedEpisode() async throws {
+        changes.episodeOwner = "A"
+        player.load(episode("42"), at: 0, play: true, following: [episode("43")])
+        player.enterBackground()
+        let start = try XCTUnwrap(player.state["selection"] as? Int)
+        player.lockScreen.use(.next)
+        player.load(episode("42"), at: 0, play: true, following: [], expectedSelection: start)
+        XCTAssertEqual(player.loadedId, "43")
+        let afterNext = try XCTUnwrap(player.state["selection"] as? Int)
+        player.clearSequence("show")
+        player.load(episode("43"), at: 0, play: true, following: [episode("44")], expectedSelection: afterNext)
+        XCTAssertFalse(player.lockScreen.hasNext)
+        XCTAssertEqual(try journal("sequence").last?["sequenceState"] as? String, "cleared")
+    }
+
     func testRestartInOrderIgnoresAnEndFromThePreviousLoadOfTheSameEpisode() async throws {
         player.load(episode("42"), at: 0, play: true)
         let old = try play(standard, to: 25)
@@ -881,6 +897,21 @@ extension QueuePlayerTests {
 }
 
 extension QueuePlayerTests {
+    func testRemovingAPrefetchedDownloadWhilePausedReleasesOnlyItsCopy() async throws {
+        downloads.copies["43"] = URL(filePath: "/tmp/43.mp3")
+        player.load(episode("42"), at: 0, play: true, following: [episode("43")])
+        _ = try play(standard, to: 110)
+        player.pause(by: "app")
+        XCTAssertNotNil(standard.prefetchedToken)
+        downloads.copies.removeValue(forKey: "43")
+        downloads.onRemoval?("43")
+        XCTAssertNil(standard.prefetchedToken)
+        XCTAssertEqual(player.lockScreen.now?.position, 110)
+        XCTAssertEqual(standard.loadedURL, episode("42").url)
+        player.lockScreen.use(.next)
+        XCTAssertEqual(standard.loadedURL, episode("43").url)
+    }
+
     func testLockedDownloadsStopAtTheFirstMissingReleaseUntilExplicitSkip() async throws {
         changes.episodeOwner = "A"
         for id in ["41", "42", "44"] { downloads.copies[id] = URL(filePath: "/tmp/\(id).mp3") }
@@ -937,6 +968,20 @@ extension QueuePlayerTests {
         XCTAssertEqual(player.lockScreen.now?.title, "44")
         XCTAssertEqual(try journal("sequence").last?["position"] as? Double, 0)
         XCTAssertTrue(try journal("finished").isEmpty)
+    }
+
+    func testFailedRetryAfterShowNotesSeekKeepsTheConfirmedPlaceWithoutMedia() async throws {
+        changes.episodeOwner = "A"
+        player.load(episode("43"), at: 0, play: true, following: [episode("44")])
+        let generation = try play(standard, to: 39)
+        standard.callbacks.onFailed?(generation, URLError(.networkConnectionLost), Date())
+        player.networkChanged(isOnline: false)
+        player.seek(to: 85)
+        player.play(by: "app")
+        player.enterBackground()
+        XCTAssertEqual(player.lockScreen.now?.position, 39)
+        XCTAssertEqual(try journal("sequence").last?["position"] as? Double, 39)
+        XCTAssertEqual(try journal("position").last?["position"] as? Double, 39)
     }
 
     func testOfflineStallAndSecondMissingEpisodeEachWaitForTheListener() async throws {

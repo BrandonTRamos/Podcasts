@@ -219,3 +219,93 @@ it('resumes an unsaved episode after an offline launch and a switch, then keeps 
   expect(await library.findByText(release(22).title)).toBeVisible()
   expect(library.queryByText(release(23).title)).toBeNull()
 })
+
+it('syncs a later owned episode and clear past a failed keep, then retries history without reviving the sequence', async () => {
+  const { user, data, native, audio, start, podcast, id21, id22 } = await launch()
+  const other = data.anotherDevice()
+  const read = () => other.saveSequence({
+    podcastId: podcast, episodeId: id22, state: 'playing', position: 0, changedAt: '2020-01-01T00:00:00.000Z',
+  })
+  await start()
+  await act(async () => { await other.keepEpisode(podcast, id22) })
+  data.breakFeedOf(podcast)
+  await act(async () => {
+    audio.useControl('next')
+    audio.playTo(14, 120)
+    audio.useControl('next')
+    audio.pauseByItself(32)
+  })
+  expect(await read()).toMatchObject({ episodeId: id22, position: 32 })
+  await user.click(screen.getByRole('button', { name: 'Sequence options' }))
+  await user.click(screen.getByRole('button', { name: 'Clear sequential playback' }))
+  await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Clear sequential playback' }))
+  expect(await read()).toMatchObject({ state: 'cleared' })
+  expect(data.savedState(id21)).toBeUndefined()
+  data.repairFeedOf(podcast)
+  await setIphoneVisibility({ native }, 'visible')
+  await waitFor(() => expect(data.savedState(id21)).toMatchObject({ positionSeconds: 14 }))
+  expect(await read()).toMatchObject({ state: 'cleared' })
+  expect(screen.queryByRole('button', { name: /Continue listening/ })).toBeNull()
+})
+
+it('clears the last synced place even if the currently reached episode cannot be kept', async () => {
+  const { user, data, audio, start, podcast, id20 } = await launch()
+  await start()
+  data.breakFeedOf(podcast)
+  await act(async () => audio.useControl('next'))
+  await user.click(screen.getByRole('button', { name: 'Sequence options' }))
+  await user.click(screen.getByRole('button', { name: 'Clear sequential playback' }))
+  await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Clear sequential playback' }))
+  expect(await data.anotherDevice().saveSequence({
+    podcastId: podcast, episodeId: id20, state: 'playing', position: 0, changedAt: '2020-01-01T00:00:00.000Z',
+  })).toMatchObject({ state: 'cleared' })
+})
+
+it('restores chapter navigation after a delayed keep with Now Playing already open', async () => {
+  const data = fakeDataApi()
+  const keep = data.keepEpisode
+  let finish = () => {}
+  let ready = false
+  let target = ''
+  data.keepEpisode = async (...args) => {
+    if (args[1] === target) await new Promise<void>(resolve => { finish = resolve })
+    const result = await keep(...args)
+    if (args[1] === target) ready = true
+    return result
+  }
+  data.getPublishedChapters = async id => id === target && ready
+    ? [{ start: 0, title: 'Sunrise' }, { start: 45, title: 'Night' }] : []
+  const { start, user, audio, id21 } = await launch('dark', data)
+  target = id21
+  await start()
+  await user.click(within(miniPlayer()).getByText(release(20).title))
+  await act(async () => audio.useControl('next'))
+  expect(screen.queryByRole('button', { name: 'Next chapter' })).toBeNull()
+  await act(async () => finish())
+  await user.click(await screen.findByRole('button', { name: 'Next chapter' }))
+  expect(audio.loaded).toMatchObject({ episode: { id: id21 }, position: 45, sequenceNext: release(22).title })
+})
+
+it('recovers the locked checkpoint paused instead of cueing the stale screen after an order write fails', async () => {
+  const { data, native, device, audio, start, id21, view, user, podcast, saved } = await launch()
+  const write = device.storage.set.bind(device.storage)
+  device.storage.set = (key, value) => { if (!key.includes('episodeOrder:')) write(key, value) }
+  await act(async () => { await data.saveEpisodeState(saved[0], podcast, { queueOrder: 1 }, new Date().toISOString()) })
+  await start()
+  native.background(true)
+  audio.useControl('next')
+  audio.playTo(15, 120)
+  const fresh = native.endApp()
+  view.unmount()
+  data.breakFeedOf(podcast)
+  render(<App services={fakeIphoneServices({ data, device, native: fresh, auth: fakeAuth(owner) })} />)
+  await screen.findByRole('button', { name: 'Library' })
+  const retry = await screen.findByRole('button', { name: 'Retry' })
+  expect(fresh.audio.loaded).toBeNull()
+  data.repairFeedOf(podcast)
+  await user.click(retry)
+  await waitFor(() => expect(fresh.audio.loaded).toMatchObject({
+    episode: { id: id21 }, position: 15, status: 'paused', sequenceNext: release(22).title,
+  }))
+  expect(fresh.audio.queue.map(q => q.episode.id)).toEqual([saved[0]])
+})

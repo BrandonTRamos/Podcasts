@@ -124,7 +124,10 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
             following = items
         }
         let caughtUp = call.getBool("caughtUp") ?? false
-        perform("load", call) { $0.load(item, at: position, play: play, following: following, caughtUp: caughtUp) }
+        let selection = call.getInt("expectedSelection")
+        perform("load", call) {
+            $0.load(item, at: position, play: play, following: following, caughtUp: caughtUp, expectedSelection: selection)
+        }
     }
 
     /// Nil if it lacks something. One whose address is not valid is loaded all the same, and fails as any file that

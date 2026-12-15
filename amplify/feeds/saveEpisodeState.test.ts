@@ -134,3 +134,19 @@ it('refuses foreign, mixed, missing and unsubscribed sequence targets without di
   await unsubscribe(first.podcastId)
   await expect(saveSequence(clear)).rejects.toThrow('Episode unavailable')
 })
+
+it('rejects checkpoints from before a re-follow, including one racing the conditional write', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const { data, first, saveSequence, unsubscribe, subscribeAndIngest } = await sharedShow()
+  const change = { ...first, state: 'playing' as const, position: 15, changedAt: late,
+    sourceRequestId: (await data.store.getPodcast(first.podcastId))!.sourceRequestId }
+  const write = data.store.saveSequence
+  vi.spyOn(data.store, 'saveSequence').mockImplementationOnce(async (...args) => {
+    await unsubscribe(first.podcastId)
+    expect((await subscribeAndIngest(feed)).podcastId).toBe(first.podcastId)
+    return write(...args)
+  })
+  await expect(saveSequence(change)).rejects.toThrow('Sequence unavailable')
+  await expect(saveSequence(change)).rejects.toThrow('Episode unavailable')
+  expect((await data.store.getPodcast(first.podcastId))?.sequence).toBeUndefined()
+})

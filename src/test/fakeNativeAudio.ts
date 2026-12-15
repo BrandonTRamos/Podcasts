@@ -43,6 +43,7 @@ export class FakeNativeAudio {
   #finishedOrTaken = 0
   #bookChanges = 0
   #sequenceSeeks = 0
+  #selection = 0
 
   readonly #copyOf: (id: string) => string | null
 
@@ -66,6 +67,7 @@ export class FakeNativeAudio {
 
   #stop() {
     this.#storePlace()
+    this.#selection++
     this.loaded = null
     this.#following = undefined
     Object.assign(this, this.#podcast)
@@ -120,13 +122,15 @@ export class FakeNativeAudio {
             (change) => change.kind === 'book' && change.owner === owner && change.bookId === book.id,
           )
           this.#storedPlace = saved?.kind === 'book' ? saved.position : 0
+          this.#selection++
           this.loaded = {
             book, position: this.#storedPlace, status: 'paused',
             bookFinished: saved?.kind === 'book' && saved.finished,
           }
         }),
-      load: ({ command: id, episode, position, play, localCopy, following, caughtUp }) =>
+      load: ({ command: id, episode, position, play, localCopy, following, caughtUp, expectedSelection }) =>
         command('load', id, () => {
+          if (expectedSelection !== undefined && this.#selection !== expectedSelection) return
           this.#storePlace()
           if (play) this.#selectSequence(following && episode.podcastId)
           this.#following = following?.map((episode) => ({ episode, position: 0, localCopy: null }))
@@ -204,7 +208,7 @@ export class FakeNativeAudio {
           if (saved?.kind === 'sequence') {
             this.#changes.store({
               kind: 'sequence', owner, podcastId, episodeId: saved.episodeId, position: saved.position,
-              sequenceState: 'cleared', at: Date.now(),
+              subscription: saved.subscription, sequenceState: 'cleared', at: Date.now(),
             })
           }
           this.#detachSequence(podcastId)
@@ -324,6 +328,7 @@ export class FakeNativeAudio {
     this.#change({ status: 'paused', position })
     this.#store({ kind: 'finished', at: Date.now(), episodeId, podcastId, position })
     if (!this.#moveOn() && this.loaded.sequenceNext !== undefined) {
+      this.#selection++
       this.#change({ caughtUp: true })
       this.#checkpoint()
     }
@@ -418,6 +423,7 @@ export class FakeNativeAudio {
     }
     this.#storedPlace = position
     Object.assign(this, this.#podcast)
+    this.#selection++
     this.loaded = { episode, status: play ? 'waiting' : 'paused', position }
     if (this.#following) {
       this.loaded.sequenceNext = this.#following[0]?.episode.title ?? null
@@ -493,6 +499,7 @@ export class FakeNativeAudio {
 
   #detachSequence(podcastId: string) {
     if (this.loaded?.episode?.podcastId !== podcastId || this.loaded.sequenceNext === undefined) return false
+    this.#selection++
     this.#selectSequence()
     this.#following = []
     this.loaded.stopsAfterCurrent = true
@@ -515,7 +522,7 @@ export class FakeNativeAudio {
     if (!owner || !this.loaded?.episode || this.loaded.sequenceNext === undefined) return
     const { episode, position } = this.loaded
     this.#changes.store({
-      kind: 'sequence', owner, episodeId: episode.id, podcastId: episode.podcastId, position, at: Date.now(),
+      kind: 'sequence', owner, subscription: episode.subscription, episodeId: episode.id, podcastId: episode.podcastId, position, at: Date.now(),
       ...(this.loaded.caughtUp && { sequenceState: 'caughtUp' }),
     })
   }
@@ -542,6 +549,7 @@ export class FakeNativeAudio {
       finishedOrTaken: this.#finishedOrTaken,
       bookChanges: this.#bookChanges,
       sequenceSeeks: this.#sequenceSeeks,
+      selection: this.#selection,
       queued: this.queue.length,
     }
   }

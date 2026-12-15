@@ -95,6 +95,7 @@ function availableOrder(saved: Episode[], archive: Episode[], start?: Episode) {
 export function watchNewReleases(
   data: DataApi, storage: DeviceStorage, podcastId: string, boundary: string,
   offer: (following: OrderedEpisode[], current: OrderedEpisode) => void,
+  unavailable: (saved?: Episode) => void = () => {},
 ) {
   let saved: Episode[] = []
   let known = new Set<string>()
@@ -108,10 +109,10 @@ export function watchNewReleases(
     reading = false
     if (closed) return
     if (before !== saved) return void refresh()
-    if (!archive) return
+    if (!archive) return unavailable(saved.find(e => e.id === boundary))
     const order = availableOrder(saved, archive)
     const index = order.findIndex(e => e.id === boundary)
-    if (index < 0) return
+    if (index < 0) return unavailable()
     known = new Set(order.map(e => e.id))
     writeJson(storage, key(podcastId), order)
     offer(order.slice(index + 1), order[index])
@@ -121,7 +122,10 @@ export function watchNewReleases(
       saved = episodes
       if (!reading && (!known.size || episodes.some(e => !known.has(e.id)))) void refresh()
     },
-    error() { closed = true },
+    error() {
+      if (!closed) unavailable()
+      closed = true
+    },
   }, { waitForLive: true })
   return () => {
     closed = true

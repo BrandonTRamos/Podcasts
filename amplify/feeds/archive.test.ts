@@ -120,3 +120,12 @@ it('invalidates an old page token when the same listener resubscribes to the sam
   expect((await subscribeAndIngest(url)).podcastId).toBe(podcastId)
   await expect(read(token!)).rejects.toThrow('Archive unavailable')
 })
+
+it('still finds and adds a first-page match when the next page is unavailable', async () => {
+  const { searchEpisodes, keepEpisode, podcastId, read } = await library()
+  fakeHttp({ [url]: feed(400, 500, next(older)) })
+  const found = await searchEpisodes(podcastId, 'Release 400')
+  expect(found.episodes.map(e => e.title)).toEqual(['Release 400'])
+  expect(await keepEpisode(podcastId, found.episodes[0].id)).toEqual({ outcome: 'kept' })
+  await expect(read()).rejects.toThrow('Archive unavailable')
+})

@@ -269,7 +269,7 @@ export function fakeDataApi() {
   const notifyCategories = () => notify(categoryListeners, categories.map((category) => ({ ...category })))
 
   function addPodcast(feedUrl: string, feed: Omit<Podcast, 'id'>) {
-    const podcast = { id: `podcast-${nextId++}`, feedUrl, ...feed }
+    const podcast = { id: `podcast-${nextId++}`, sourceRequestId: null, feedUrl, ...feed }
     podcasts.push(podcast)
     notifyPodcasts()
     return podcast.id
@@ -395,8 +395,9 @@ export function fakeDataApi() {
         )
         return { outcome: 'found', episodes: found.slice(0, 50).map((episode) => ({ ...episode })), more: found.length > 50 }
       },
-      async keepEpisode(podcastId, episodeId) {
+      async keepEpisode(podcastId, episodeId, options) {
         reach(connection)
+        if (options?.ifMissing && episodes.some(e => e.id === episodeId && e.podcastId === podcastId)) return 'kept'
         if (unreachableFeeds.has(podcastId)) return 'feedUnavailable'
         if (episodes.some((episode) => episode.id === episodeId)) return 'kept'
         const index = olderEpisodes.findIndex((episode) => episode.id === episodeId && episode.podcastId === podcastId)
@@ -494,10 +495,11 @@ export function fakeDataApi() {
         books.set(bookId, saved)
         return saved
       },
-      async saveSequence(change) {
+      async saveSequence({ sourceRequestId, ...change }) {
         reach(connection)
         const show = podcasts.find(p => p.id === change.podcastId)
-        if (!show || !episodes.some(e => e.id === change.episodeId && e.podcastId === show.id)) throw new Error('Episode unavailable')
+        if (!show || (sourceRequestId !== undefined && show.sourceRequestId !== sourceRequestId) ||
+          !episodes.some(e => e.id === change.episodeId && e.podcastId === show.id)) throw new Error('Episode unavailable')
         if (show.sequence && show.sequence.changedAt >= change.changedAt) return show.sequence
         show.sequence = change
         queueMicrotask(notifyPodcasts)
@@ -745,10 +747,9 @@ export function fakeDataApi() {
     ingest(
       podcastId: string,
       newEpisodes: (Omit<Episode, 'podcastId' | 'id' | 'enclosureUrl'> &
-        Partial<Pick<Episode, 'enclosureUrl'>> & { showNotes?: string | null; publishedChapters?: Chapter[]; transcript?: Cue[] })[],
+        Partial<Pick<Episode, 'enclosureUrl' | 'id'>> & { showNotes?: string | null; publishedChapters?: Chapter[]; transcript?: Cue[] })[],
     ) {
-      const ids = newEpisodes.map(({ showNotes: notes = null, publishedChapters: chapters = [], transcript, ...episode }) => {
-        const id = `episode-${nextId++}`
+      const ids = newEpisodes.map(({ id = `episode-${nextId++}`, showNotes: notes = null, publishedChapters: chapters = [], transcript, ...episode }) => {
         episodes.push({
           id,
           podcastId,

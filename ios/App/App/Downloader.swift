@@ -44,6 +44,7 @@ final class Downloader: NSObject, @unchecked Sendable {
     private var onChange: (@MainActor ([String: Any]) -> Void)?
     /// The app is in the background. Unlike the rest, this is the main queue's, and changes there as the app leaves or
     /// comes back. So what is about to be sent from there can't be sent in the background.
+    @MainActor var onRemoval: ((String) -> Void)?
     @MainActor private var isAway = true
     @MainActor private lazy var observers = Observers()
 
@@ -168,7 +169,10 @@ final class Downloader: NSObject, @unchecked Sendable {
             guard let store = try? self.current(id) else { return answer(.failure(DownloadAccess.replaced)) }
             self.check(store)
             do {
-                if let removal = try store.remove(episode) { self.tell(of: removal, for: episode) }
+                if let removal = try store.remove(episode) {
+                    self.tell(of: removal, for: episode)
+                    DispatchQueue.main.async { self.onRemoval?(episode) }
+                }
             } catch {
                 self.record("download not removed", about: episode, ["error": .failure(Failure(error))])
                 answer(.failure(error))
