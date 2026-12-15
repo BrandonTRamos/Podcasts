@@ -21,6 +21,7 @@ const USERNAME = 'example.user.1'
 export class FakeCognito {
   /** Sign-ins are refused, as with a wrong password. */
   refuseSignIn = false
+  resetRequired = false
   subject = 'example-user'
   /** The session is over: renewals are refused, as when it was signed in to too long ago. */
   sessionOver = false
@@ -34,6 +35,11 @@ export class FakeCognito {
   changeError?: string
   changeMessage?: string
   loseChangeResponse = false
+  readonly resetRequests: string[] = []
+  requestError?: string
+  resetError?: string
+  loseResetResponse = false
+  readonly resets: { Username: string; ConfirmationCode: string; Password: string }[] = []
   #signIns = 0
   #renewals = 0
   #held: Record<string, (() => void)[]> = {}
@@ -43,7 +49,7 @@ export class FakeCognito {
   }
 
   /** From now on, this kind of call is answered only by the function returned. */
-  hold(operation: 'GetTokensFromRefreshToken' | 'RevokeToken' | 'ChangePassword'): { waiting: () => number; release: () => void } {
+  hold(operation: 'GetTokensFromRefreshToken' | 'RevokeToken' | 'ChangePassword' | 'ForgotPassword' | 'ConfirmForgotPassword') {
     const held: (() => void)[] = (this.#held[operation] = [])
     return {
       waiting: () => held.length,
@@ -64,6 +70,11 @@ export class FakeCognito {
       const { PreviousPassword, ProposedPassword, AccessToken } = request
       this.changes.push({ PreviousPassword, ProposedPassword, AccessToken })
     }
+    if (operation === 'ForgotPassword') this.resetRequests.push(request.Username)
+    if (operation === 'ConfirmForgotPassword') {
+      const { Username, ConfirmationCode, Password } = request
+      this.resets.push({ Username, ConfirmationCode, Password })
+    }
     const held = this.#held[operation]
     if (held) await new Promise<void>((resolve) => held.push(resolve))
 
@@ -81,6 +92,7 @@ export class FakeCognito {
         })
       case 'RespondToAuthChallenge':
         if (this.refuseSignIn) return refusal('NotAuthorizedException')
+        if (this.resetRequired) return refusal('PasswordResetRequiredException')
         this.#signIns += 1
         return answer({ AuthenticationResult: { ...this.#tokens(), RefreshToken: `fake-refresh-${this.#signIns}` } })
       case 'GetTokensFromRefreshToken':
@@ -90,6 +102,13 @@ export class FakeCognito {
       case 'ChangePassword':
         if (this.loseChangeResponse) throw new TypeError('Failed to fetch')
         if (this.changeError) return refusal(this.changeError, this.changeMessage ?? request.ProposedPassword)
+        return answer({})
+      case 'ForgotPassword':
+        if (this.requestError) return refusal(this.requestError, 'Private delivery details')
+        return answer({ CodeDeliveryDetails: { AttributeName: 'email', DeliveryMedium: 'EMAIL', Destination: 'o***@e***' } })
+      case 'ConfirmForgotPassword':
+        if (this.loseResetResponse) throw new TypeError('Failed to fetch')
+        if (this.resetError) return refusal(this.resetError, request.Password + request.ConfirmationCode)
         return answer({})
       case 'RevokeToken':
         return answer({})

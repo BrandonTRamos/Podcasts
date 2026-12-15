@@ -282,6 +282,9 @@ export function createIphoneSession(native: NativeTokens, log: { record(line: Li
 
     /** Amplify's sign-in, which is asked nothing until the keychain has been read. */
     withTokens: (auth: AuthService, stop: () => Promise<void>): AuthService => ({
+      // Neither step needs a session or changes the owner of this phone's library.
+      confirmReset: auth.confirmReset,
+      requestResetCode: auth.requestResetCode,
       async changePassword(current, next, canSubmit) {
         if (!confirmed || !owner || clearing || !canSubmit()) return 'unavailable'
         const started = generation
