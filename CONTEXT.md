@@ -34,8 +34,44 @@ _Avoid_: PWA, home-screen app
 
 ### Listening
 
+**Sequential playback**:
+TinCan plays the selected episode and every later episode of the same podcast in publication order, each from 0:00 regardless of listening history.
+
+**Episode order**:
+The full chronological list TinCan assembles at the start of **Sequential playback** from episodes in the **Library** and the podcast’s feed. TinCan saves older episodes missing from the library only as the **Listener** reaches them.
+
+**Offline sequential playback**:
+**Sequential playback** follows the same **Episode order** using existing downloads and stops at the first episode unavailable offline. It never downloads episodes automatically.
+
+**Play from here**:
+The action in an episode’s menu that starts **Sequential playback**. Starting from a different episode replaces that podcast’s **Sequential playback position** only after the **Listener** confirms.
+
+**Playing in order**:
+The label in Now Playing that identifies active **Sequential playback**, shown with the next episode’s title when available. If the app closes during sequential playback, the mini player reopens paused at the saved timestamp with automatic advancement intact.
+
+**Continue listening**:
+The action near the top of a podcast’s page that resumes **Sequential playback** from the displayed episode and timestamp in one tap.
+
+**Sequential playback position**:
+The episode and timestamp saved for each podcast during **Sequential playback** and synced across devices through the **Listener**’s **TinCan account**. Neither regular Play nor a failed attempt to load an episode moves this position.
+
+**Clear sequential playback**:
+The action in a podcast’s menu that removes its **Sequential playback position** after confirmation, preserving listening history and the **Manual queue**. If that sequence is playing, the current episode finishes and playback stops without starting the queue or restoring the cleared position.
+
+**Next**:
+During **Sequential playback**, the app, lock screen and headphone controls advance to the next episode in publication order without marking the skipped episode as played or changing the **Manual queue**.
+
+**Skip episode**:
+The equivalent of **Next** when an episode fails to load during **Sequential playback**. Playback stops at the unavailable episode until the **Listener** chooses **Retry** or **Skip episode**.
+
+**Caught up**:
+The **Listener** has finished the latest episode in **Sequential playback**, so playback stops. When the podcast releases more episodes, **Continue listening** becomes available again and starts with the first new release.
+
+**Manual queue**:
+The ordered list of episodes the **Listener** chooses with **Play next** or **Add to queue**. Regular Play follows this queue, while **Sequential playback** leaves it untouched.
+
 **Listening state**:
-One **Listener**'s position in an episode, whether they have played it and its place in their queue if it has one.
+One **Listener**'s position in an episode, whether they have played it and its place in their **Manual queue** if it has one. **Sequential playback** updates the episode position and marks the episode as played when it finishes, without changing its queue placement.
 _Avoid_: Progress, playback state
 
 **Listening change**:

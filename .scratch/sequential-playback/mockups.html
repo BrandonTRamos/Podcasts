@@ -1,0 +1,1139 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>TinCan · Sequential playback</title>
+<style>
+body{margin:0;font-family:var(--font-sans,system-ui);color:var(--foreground,CanvasText);color-scheme:light dark}
+*{box-sizing:border-box}
+.stage{display:flex;align-items:center;justify-content:center;gap:clamp(20px,5vw,42px);max-width:790px;margin:auto;padding:6px 0}
+aside{flex:1;max-width:254px;min-width:0}
+aside button,aside select{font:inherit;color:inherit;cursor:pointer;border:0;background:transparent}
+.scenes{display:grid;gap:5px;margin:16px 0}
+.scenes button{display:flex;align-items:center;gap:13px;text-align:left;border-radius:var(--radius,12px);padding:10px 11px;font-size:14px;font-weight:500}
+.scenes button:hover,.tone button:hover{background:var(--secondary,#8585851a)}
+.scenes button[aria-pressed=true],.tone button[aria-pressed=true]{background:var(--secondary,#85858526);font-weight:650}
+.scenes small{color:var(--muted-foreground,#888);font-size:12px;font-weight:500;font-variant-numeric:tabular-nums}
+.scenes button[aria-pressed=true] small{color:inherit}
+.tone{display:flex;gap:2px;padding:3px;border:1px solid var(--border,#8885);border-radius:999px;width:fit-content}
+.tone button{font-size:13px;border-radius:999px;padding:6px 14px}
+aside p{font-size:14px;line-height:1.55;margin:0;padding:14px 4px 0;border-top:1px solid var(--border,#8885);color:var(--muted-foreground,inherit);min-height:106px}
+aside select{display:none}
+.device{width:405px;height:864px;flex:none;background:#09090b;padding:6px;border-radius:58px;box-shadow:0 0 0 1.5px #767880,0 0 0 3px #38393d;zoom:.87}
+.screen{
+  font-family: system-ui, -apple-system, sans-serif;
+  color-scheme: dark;
+  line-height: 1.4;
+  --bg: light-dark(#ffffff, #0f1826);
+  --ink: light-dark(#14263d, #eef2f5);
+  --muted: light-dark(#56636f, #a9b6c2);
+  --line: light-dark(#e3e9ee, #2e4058);
+  --fill: light-dark(#e8edf3, #263952);
+  --accent: light-dark(#1f3a5f, #f4e9cd);
+  --on-accent: light-dark(#f4e9cd, #1f3a5f);
+  --track: light-dark(#c5cfd8, #56636f);
+
+  --star: light-dark(#d4900f, #f2c14e);
+  --shadow: 0 8px 28px rgb(20 38 61 / 0.18);
+  --cover-shadow: 0 8px 20px rgb(20 38 61 / 0.15);
+  --play-shadow: 0 6px 16px rgb(31 58 95 / 0.26);
+  --switch-checked-thumb: light-dark(#ffffff, #14263d);
+  --card: light-dark(#f2f5f8, #152136);
+  --field: light-dark(#ffffff, #1d2d45);
+  --edge: light-dark(rgb(20 38 61 / 0.12), rgb(255 255 255 / 0.14));
+  --row-cover: clamp(52px, 25vw - 24px, 68px);
+
+  --tabbar-bg: light-dark(rgb(255 255 255 / 0.84), rgb(26 42 63 / 0.85));
+  --tabbar-border: light-dark(rgb(20 38 61 / 0.1), rgb(255 255 255 / 0.08));
+  --tab-pill: light-dark(rgb(20 38 61 / 0.07), rgb(255 255 255 / 0.09));
+  --tabbar-h: 3.875rem;
+  --pill-h: 2.5rem;
+  --pill-top: calc(env(safe-area-inset-top) + 0.625rem);
+  --tabbar-gap: max(0.75rem, calc(env(safe-area-inset-bottom) - 0.375rem));
+
+  --gutter: 0.75rem;
+  --page: 40rem;
+
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+  --dur-fast: 160ms;
+  --dur-base: 240ms;
+  --dur-sheet: 280ms;
+
+ --pill-top:8px;--tabbar-gap:26px;--shadow:0 8px 28px #0006;--cover-shadow:0 8px 22px #0006;position:relative;border-radius:52px;overflow:hidden;isolation:isolate;background:var(--bg);color:var(--ink);height:852px;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif}
+.screen.light{color-scheme:light;--shadow:0 8px 28px #14263d2e;--cover-shadow:0 8px 20px #14263d24}
+.status{height:56px;display:flex;align-items:center;justify-content:space-between;padding:0 32px 0 49px;font-size:17px;font-weight:700;letter-spacing:-.6px}
+.status i{position:absolute;top:11px;left:50%;transform:translateX(-50%);background:#000;border-radius:20px;width:122px;height:36px}
+.screen:after{content:'';position:absolute;z-index:15;bottom:7px;left:50%;transform:translateX(-50%);border-radius:10px;background:var(--ink);width:134px;height:5px;opacity:.9}
+@scope (.screen) {
+main{
+  max-width: var(--page);
+  margin: 0 auto;
+  padding: 0.75rem var(--gutter) 1.5rem;
+  box-sizing: border-box;
+}
+h1{
+  margin: 0.25rem 0 0.75rem;
+  font-size: 2rem;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+}
+h2{
+  margin: 0;
+  font-size: 1.125rem;
+}
+p{
+  margin: 0.5rem 0;
+}
+.icon{
+  display: block;
+  flex: none;
+}
+button{
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  min-height: 2.25rem;
+  padding: 0 0.875rem;
+  border: 0;
+  border-radius: 1.375rem;
+  background: var(--fill);
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) ease,
+    color var(--dur-fast) ease,
+    opacity var(--dur-fast) ease,
+    transform 120ms ease;
+}
+button:not(.plain):not(:disabled):active{
+  transform: scale(0.96);
+}
+button:disabled,
+.seek-bar:disabled{
+  opacity: 0.45;
+  cursor: default;
+}
+button.primary{
+  min-height: 2.75rem;
+  padding: 0 1.125rem;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 0.9375rem;
+}
+button.outline{
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+button.icon-button{
+  width: 2.75rem;
+  height: 2.75rem;
+  min-height: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: none;
+}
+button.plain{
+  display: block;
+  min-height: 0;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  text-align: left;
+  white-space: normal;
+}
+input:is([type='text'], [type='url'], [type='search'], [type='email'], [type='password']),
+.category-picker select{
+  min-width: 0;
+  border: 1px solid var(--edge);
+  border-radius: 0.75rem;
+  background: var(--card);
+  color: var(--ink);
+
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 400;
+}
+input:is([type='text'], [type='url'], [type='search'], [type='email'], [type='password']){
+  box-sizing: border-box;
+  width: 100%;
+  height: 2.75rem;
+  padding: 0 0.75rem;
+}
+input:focus-visible{
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+}
+input::placeholder{
+  color: var(--muted);
+}
+label{
+  display: grid;
+  gap: 0.375rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+main > nav{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 2.75rem;
+  margin: -0.25rem 0 0.5rem -0.375rem;
+}
+button.back{
+  position: relative;
+  min-width: 0;
+  margin-left: 0.375rem;
+  padding: 0 0.875rem 0 0.5rem;
+  gap: 0.125rem;
+}
+button.back::after{
+  content: '';
+  position: absolute;
+  inset: -0.25rem 0;
+}
+button.back > span{
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.segmented{
+  position: relative;
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 0.25rem;
+  margin-bottom: 0.75rem;
+  padding: 0;
+}
+.segmented-pill{
+  top: 0;
+  bottom: 0;
+  background: var(--accent);
+  transform: translate3d(var(--pill-x, 0), 0, 0);
+}
+.segmented button,
+.segmented label{
+  position: relative;
+  z-index: 1;
+  min-height: 2.25rem;
+  border-radius: 999px;
+  background: none;
+  padding-inline: 0.25rem;
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--edge);
+  white-space: normal;
+  transition: background-color 200ms ease, color 200ms ease;
+}
+.segmented button:active{
+  transform: none;
+}
+.segmented label{
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.segmented input{
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.segmented label:has(:focus-visible){
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.segmented button[aria-selected='true'],
+.segmented label:has(:checked){
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: none;
+}
+.tray{
+  margin: 0 0 0.5rem;
+  padding: 0.625rem 0;
+}
+.tray > h1{
+  margin: 0.125rem 0.375rem 0.625rem;
+}
+.tray > h1:last-child{
+  margin-bottom: 0.125rem;
+}
+.tray > p{
+  margin: 0.5rem 0.375rem;
+}
+.tray > p:last-child{
+  margin-bottom: 0.25rem;
+}
+.tray > .segmented:last-child{
+  margin-bottom: 0;
+}
+button.category-toggle{
+  justify-content: flex-start;
+  gap: 0.5rem;
+  width: 100%;
+  min-height: 3rem;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--ink);
+  font-size: 1.0625rem;
+}
+.podcast-artwork{
+  position: relative;
+  grid-row: 1 / 3;
+}
+.podcast-title{
+  align-self: end;
+  font-weight: 700;
+}
+.podcast-author{
+  align-self: start;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.artwork{
+  box-sizing: border-box;
+  display: block;
+  flex: none;
+  border-radius: 0.5rem;
+  object-fit: cover;
+  background: var(--fill);
+}
+.artwork-mini{
+  width: 2.5rem;
+  height: 2.5rem;
+}
+.artwork-small{
+  width: var(--row-cover);
+  height: var(--row-cover);
+  border-radius: 0.6875rem;
+}
+.artwork-large{
+  width: clamp(3.625rem, 20vw, 5rem);
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: 0.75rem;
+}
+.artwork-hero{
+  width: 100%;
+  max-width: 24rem;
+  height: auto;
+  aspect-ratio: 1;
+  margin-inline: auto;
+  border-radius: 0.75rem;
+}
+.podcast header{
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-start;
+  margin: 0 0 0.625rem;
+  padding: 0.25rem 0.25rem 0;
+}
+.podcast header h1{
+  margin: 0.125rem 0 0.125rem;
+  font-size: 1.1875rem;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.podcast header .podcast-author{
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 0.875rem;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.podcast-heading{
+  flex: 1;
+  min-width: 0;
+}
+.subscribed-show > nav{
+  margin: 0 -0.5rem 0.875rem;
+}
+.subscribed-show .back{
+  margin: 0 auto 0 0;
+  padding: 0;
+  min-height: 2.75rem;
+  background: none;
+  font-size: 1rem;
+  font-weight: 500;
+}
+.subscribed-show .back .icon{
+  width: 1.375rem;
+  height: 1.375rem;
+}
+.subscribed-show > header{
+  align-items: center;
+  gap: 0.9375rem;
+  padding: 0;
+  margin-bottom: 1rem;
+}
+.subscribed-show header h1{
+  margin: 0 0 0.25rem;
+  font-size: clamp(1.25rem, 6vw, 1.5rem);
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+}
+.subscribed-show header .podcast-author{
+  overflow-wrap: anywhere;
+}
+.show-details-button{
+  gap: 0.125rem;
+  background: none;
+  padding: 0;
+  min-height: 2.75rem;
+  margin-block: -0.125rem -0.75rem;
+}
+.show-episodes .episodes-view > .episodes{
+  margin-top: 0.25rem;
+}
+.episode-tools{
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.75rem;
+}
+.episode-filter{
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  font-size: 0.875rem;
+  font-weight: 400;
+  white-space: nowrap;
+}
+.episodes-view > p{
+  margin: 0.5rem 0.375rem 0.25rem;
+}
+.episode-search{
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+.episode-search .icon{
+  position: absolute;
+  top: 50%;
+  translate: 0 -50%;
+  left: 0.625rem;
+  pointer-events: none;
+  color: var(--muted);
+}
+.episode-search input[type='search']{
+  height: 2.5rem;
+  padding-left: 2.25rem;
+}
+input.transcript-search[type='search']{
+  background: var(--field);
+}
+input.switch{
+  appearance: none;
+  position: relative;
+  width: 2.75rem;
+  height: 1.625rem;
+  margin: 0;
+  border-radius: 0.8125rem;
+  background: var(--track);
+  cursor: pointer;
+  transition: background-color 180ms ease;
+}
+input.switch::after{
+  content: '';
+  position: absolute;
+  top: 0.125rem;
+  left: 0.125rem;
+  width: 1.375rem;
+  height: 1.375rem;
+  border-radius: 50%;
+  background: #fff;
+  transition: translate 180ms var(--ease-sheet);
+}
+input.switch:checked{
+  background: var(--accent);
+}
+input.switch:checked::after{
+  translate: 1.125rem;
+  background: var(--switch-checked-thumb);
+}
+.episode-row{
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  column-gap: 0.5rem;
+  padding: 0.875rem 0.75rem;
+}
+.episode-row-main{
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.episode-row-with-artwork{
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  column-gap: 0.75rem;
+}
+.episode-row-with-artwork > .artwork{
+  align-self: start;
+}
+.episode-row-with-add{
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding-block: 0.625rem;
+}
+.episode-row-with-add .episode-row-main{
+  grid-row: 1 / 3;
+}
+.episode-row-with-add .more-actions{
+  grid-area: 1 / 2;
+  justify-self: end;
+  align-self: start;
+}
+.episode-row-with-add > .add-pill{
+  grid-area: 2 / 2;
+  align-self: end;
+  min-height: 2.75rem;
+  padding-inline: 0.75rem;
+  font-size: 0.8125rem;
+}
+.episode-row-played h2{
+  color: var(--muted);
+  font-weight: 500;
+}
+.episode-meta{
+  margin: 0.25rem 0 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.episode-line,
+.episode-download{
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 0.5rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.episode-line{
+  gap: 0.25rem 0.375rem;
+}
+.episode-line > span + span::before{
+  content: '·';
+  margin-right: 0.375rem;
+}
+button.play-circle,
+button.show-notes-button{
+  position: relative;
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  min-height: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--muted);
+}
+button.play-circle{
+  margin-right: 0.375rem;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+button.play-circle::after,
+button.show-notes-button::after{
+  content: '';
+  position: absolute;
+  inset: -0.375rem;
+}
+.episode-new{
+  color: var(--accent);
+  font-weight: 700;
+}
+.episode-progress,
+.download-progress{
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.episode-progress progress,
+.download-progress progress{
+  width: 3.5rem;
+}
+.episode-unavailable{
+  margin: 0.375rem 0 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.more-actions{
+  position: relative;
+}
+.more-actions-panel{
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 0.25rem);
+  right: 0;
+  display: grid;
+  min-width: 12rem;
+  padding: 0.375rem;
+  border-radius: 0.875rem;
+  background: var(--bg);
+  box-shadow:
+    var(--shadow),
+    0 0 0 1px var(--line);
+
+  scroll-margin-bottom: 10rem;
+  transform-origin: top right;
+  opacity: 0;
+  transform: translate3d(0, -6px, 0) scale(0.94);
+  transition:
+    opacity var(--dur-fast) ease,
+    transform var(--dur-fast) var(--ease-sheet);
+}
+.more-actions-panel[data-phase='open']{
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+.more-actions-panel[data-phase='closing']{
+  pointer-events: none;
+}
+.more-actions-panel button{
+  justify-content: flex-start;
+  min-height: 2.75rem;
+  border-radius: 0.625rem;
+  background: none;
+  color: var(--ink);
+  font-size: 1rem;
+  font-weight: 400;
+}
+.episode-download button{
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.episode-download{
+  gap: 0.5rem;
+}
+.episode-download p{
+  margin: 0;
+}
+button.search-result-open::after{
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.episode h1{
+  margin: 0 0 0.375rem;
+  font-size: 1.375rem;
+  letter-spacing: -0.025em;
+}
+.episode-actions{
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.875rem;
+}
+.episode-actions .episode-download{
+  margin: 0;
+}
+button.show-notes-timestamp,
+button.transcript-time{
+  min-height: 0;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+button.show-notes-timestamp{
+  display: inline;
+}
+button.transcript-time{
+  color: var(--accent);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+.mini-player{
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  box-sizing: border-box;
+  max-width: calc(var(--page) - 2rem);
+  margin: 0 auto 0.5rem;
+  padding: 0.5rem;
+  border-radius: 0.875rem;
+  background: var(--accent);
+  color: var(--on-accent);
+  animation: mini-player-in var(--dur-base) var(--ease-sheet);
+}
+.mini-player{
+    margin-inline: 1rem;
+  }
+.mini-player button{
+  background: none;
+  color: inherit;
+}
+button.mini-player-open{
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  gap: 0.75rem;
+  padding: 0;
+  border-radius: 0.5rem;
+  font-weight: 400;
+  text-align: left;
+}
+.mini-player-text{
+  display: grid;
+  min-width: 0;
+}
+.mini-player-title,
+.mini-player-podcast{
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mini-player-title{
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+.mini-player-podcast{
+  font-size: 0.8125rem;
+  opacity: 0.8;
+}
+.mini-player .play-pause{
+  width: 2.75rem;
+  height: 2.75rem;
+  min-height: 0;
+  padding: 0;
+  border-radius: 50%;
+}
+.tab-bar,
+.settings-pill,
+.now-playing-close,
+.now-playing-notes{
+  border: 1px solid var(--tabbar-border);
+  border-radius: 999px;
+  background: var(--tabbar-bg);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
+  box-shadow: var(--shadow);
+  -webkit-user-select: none;
+  user-select: none;
+}
+.tab-bar{
+  position: relative;
+  display: flex;
+  gap: 0.125rem;
+  box-sizing: border-box;
+  height: var(--tabbar-h);
+  max-width: calc(var(--page) - 2rem);
+  margin: 0 1rem;
+  padding: 0 0.375rem;
+  align-items: center;
+}
+.tab-bar{
+    margin-inline: auto;
+  }
+.tab-bar button{
+  position: relative;
+  z-index: 1;
+
+  flex: 1 1 0;
+  min-width: max-content;
+  flex-direction: column;
+  gap: 0.1875rem;
+  min-height: 0;
+  height: 3.125rem;
+  padding: 0 clamp(2px, 10vw - 1.875rem, 0.625rem);
+  border-radius: 999px;
+  background: none;
+  color: var(--muted);
+  font-size: min(0.6875rem, 3.25vw);
+  font-weight: 600;
+  transition: background-color 200ms ease, color 200ms ease, transform 120ms ease;
+}
+.tab-bar button[aria-current='page']{
+  background: var(--tab-pill);
+  color: var(--ink);
+  font-weight: 800;
+}
+.tab-bar button:active,
+.settings-pill:active{
+  transform: scale(0.95);
+}
+.now-playing{
+  display: flex;
+  flex-direction: column;
+  height: 794px;
+  overflow-y: auto;
+  padding-inline: var(--gutter);
+  padding-top: var(--pill-top);
+  padding-bottom: max(1rem, calc(0.5rem + env(safe-area-inset-bottom)));
+}
+.now-playing > *{
+  flex-shrink: 0;
+}
+.now-playing > nav{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--pill-h);
+  margin: 0 0 0.625rem;
+}
+.now-playing-close,
+.now-playing-notes{
+  color: var(--ink);
+}
+button.now-playing-close{
+  width: var(--pill-h);
+  height: var(--pill-h);
+  background: var(--tabbar-bg);
+}
+.now-playing-notes{
+  font-weight: 600;
+}
+.now-playing > .now-playing-header{
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 1;
+  min-height: 0;
+  margin: auto 0;
+  padding: 0 0.25rem 0.25rem;
+  container-type: inline-size;
+}
+.now-playing-cover{
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: min(18.75rem, 82vw, 100cqw);
+  min-height: 7.5rem;
+  flex-shrink: 1;
+  container-type: size;
+}
+.now-playing-header .artwork-hero{
+  width: min(100cqw, 100cqh);
+  height: min(100cqw, 100cqh);
+  border-radius: 0.875rem;
+  box-shadow: var(--cover-shadow);
+  animation: fade-in 200ms ease;
+}
+.now-playing-titles{
+  overflow-wrap: anywhere;
+  padding: 0.75rem 0.375rem 0.125rem;
+}
+.now-playing-titles .podcast-author{
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+.now-playing .now-playing-titles h1{
+  margin: 0.125rem 0 0;
+  font-size: 1.25rem;
+  line-height: 1.22;
+  letter-spacing: -0.02em;
+}
+.now-playing-deck{
+  margin: 0.5rem 0 0;
+  padding: 0;
+}
+.now-playing-card{
+  padding: 0.875rem 0.875rem 1rem;
+}
+.seek-times{
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.transport{
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2rem;
+  margin-top: 0.625rem;
+}
+.transport .icon-button{
+  width: 3rem;
+  height: 3rem;
+
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: manipulation;
+}
+.transport .play-pause{
+  width: 4rem;
+  height: 4rem;
+  min-height: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: var(--play-shadow);
+}
+.transport .play-pause[aria-label='Play'] .icon{
+  transform: translateX(1.5px);
+}
+.now-playing-extras{
+  display: flex;
+  flex-direction: column;
+  margin-top: 0.5rem;
+}
+.now-playing-extras-row{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.now-playing-extras-row > button{
+  min-height: 2.375rem;
+  background: var(--card);
+}
+.speed-value{
+  position: relative;
+  min-width: 4.25rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.speed-value[aria-expanded='true']{
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: none;
+}
+.speed-value[aria-expanded='true'].speed-effects-active::after{
+  background: var(--on-accent);
+}
+button:not(.plain):not(:disabled):active{
+    transform: none;
+  }
+.artwork.cover-fallback{
+  display: grid;
+  place-items: center;
+  overflow-wrap: anywhere;
+}
+.artwork-mini.cover-fallback{
+  font-size: 0.625rem;
+  padding: 0.125rem;
+}
+main{padding:8px 14px 0;max-width:none}
+main.podcast{height:796px;overflow-y:auto;scrollbar-width:none;padding-bottom:181px}
+nav.tab-bar{margin:0 16px;display:flex;gap:2px;height:62px;align-items:center;position:relative;padding:0 6px}
+nav.tab-bar button{padding-inline:6px;font-size:11px}
+.episodes{list-style:none;margin:6px 0;padding:0}
+.episode-row,.now-playing-card{background:var(--card);border-radius:16px}
+.episode-row+.episode-row{margin-top:8px}
+.episode-row h2{font-size:16px;line-height:1.25;letter-spacing:-.2px;margin:0}
+.artwork-large{width:79px}
+.subscribed-show header h1{font-size:24px;margin:0 0 4px}
+.segmented{margin-bottom:9px}
+.episode-row .more-actions .icon-button{color:var(--muted);margin-right:-12px}
+.more-actions-panel{width:210px}
+.more-actions-panel .start{background:var(--accent);color:var(--on-accent);font-weight:600;gap:10px}
+.bottom{position:absolute;bottom:26px;left:0;right:0;z-index:6}
+.bottom:before{content:"";position:absolute;inset:-24px 0 -26px;z-index:-1;background:linear-gradient(transparent,var(--bg) 24px)}
+.mini-player{margin:0 16px 9px}
+button:not([data-act]),input[readonly]{cursor:default}
+.resume{display:flex;gap:12px;align-items:center;border-radius:16px;background:var(--card);margin:0 0 16px;padding-right:6px;border:1px solid var(--line)}
+.resume .go{display:flex;flex:1;padding:13px 0 13px 13px;gap:12px;justify-content:flex-start;text-align:left;background:none;min-width:0;white-space:normal}
+.resume strong{font-size:16px;display:block;line-height:1.3}
+.resume small{display:block;font-size:14px;font-weight:500;color:var(--ink);margin-top:3px}
+.resume .time{font-variant-numeric:tabular-nums;display:block;color:var(--muted);font-size:13px;font-weight:400;margin-top:3px}
+.round{width:42px;height:42px;display:grid;place-items:center;flex:none;border-radius:50%;background:var(--accent);color:var(--on-accent)}
+.resume .more-actions-panel{width:235px}
+.resume .more-actions-panel button,.alert .clear{color:light-dark(#b42525,#ff948d)}
+.now-playing{height:796px;padding:9px 12px 40px}
+.now-playing-header{padding-top:0}
+.now-playing-cover{height:300px}
+.now-playing .now-playing-titles{padding-top:16px}
+.now-playing-titles h1{font-size:21px}
+.deckline{margin:12px 0 10px;position:relative;background:var(--track);height:5px;border-radius:8px}
+.deckline b{display:block;background:var(--accent);height:100%;border-radius:8px;position:relative}
+.deckline b:after{content:"";position:absolute;right:-8px;top:-6px;width:17px;height:17px;background:var(--accent);border-radius:100%}
+.order{display:flex;align-items:center;gap:11px;color:var(--accent);margin-top:14px;padding:12px 0 0 3px;border-top:1px solid var(--line)}
+.order div{flex:1}
+.order strong{display:block;font-size:14px}
+.order small{display:block;color:var(--muted);font-size:14px;margin-top:2px}
+.order button.icon-button{background:var(--fill)}
+.order .end{font-size:13px}
+.alert{z-index:12;position:absolute;inset:0;background:rgba(4,10,20,.52);display:grid;place-items:center;backdrop-filter:blur(3px)}
+.alert section{border-radius:22px;background:var(--bg);padding:22px;width:333px;box-shadow:var(--shadow)}
+.alert h2{font-size:20px;letter-spacing:-.5px}
+.alert p{font-size:15px;line-height:1.45;color:var(--muted);margin:9px 0 20px}
+.alert button{width:100%;min-height:44px;font-size:16px}
+.alert .clear{background:var(--fill)}
+.alert .cancel{background:transparent;margin-top:5px}
+.fail{padding:15px 16px;border-radius:16px;background:var(--card);margin-top:10px}
+.fail p{font-size:15px;color:var(--muted);margin:5px 0 14px}
+.fail div{display:flex;gap:10px}
+.fail button{flex:1;min-height:44px}
+}
+@media(max-width:610px){
+.stage{flex-direction:column-reverse;gap:16px;padding-bottom:12px}
+aside{display:flex;align-items:center;justify-content:space-between;max-width:405px;width:100%;gap:7px}
+.scenes,aside p{display:none}
+aside select{display:block;min-width:0;flex:1;padding:9px 5px;font-size:14px;border:1px solid var(--border,#8885);border-radius:12px}
+.tone button{padding:6px 10px}
+}
+</style></head>
+<body>
+<div class="stage">
+<div class="device"><div class="screen">
+<div class="status"><span>9:41</span><i></i><svg width="78" height="17" viewBox="0 0 78 17" fill="currentColor"><path d="M1 14v-4h3v4zm5 0V8h3v6zm5 0V5h3v9zm5 0V2h3v12z"/><path d="M25 6q10-9 20 0l-2 2q-8-7-16 0zm4 4q6-6 12 0l-2 2q-4-4-8 0zm4 3q2-2 4 0l-2 2z"/><rect x="49" y="2" width="25" height="13" rx="4" fill="none" stroke="currentColor" opacity=".6"/><rect x="51" y="4" width="21" height="9" rx="2"/><rect x="75.5" y="6" width="2" height="5" rx="1"/></svg></div>
+<div id="view"></div></div></div>
+<aside><select aria-label="Mockup screen"></select><div class="tone"><button data-act="dark" aria-pressed="true">Dark</button><button data-act="light" aria-pressed="false">Light</button></div><div class="scenes"></div><p id="caption" aria-live="polite"></p></aside>
+</div>
+<script>
+const icons={"Refresh":"<path d=\"M20 11a8 8 0 1 0-2.3 5.7\" />\n    <path d=\"M20 4v7h-7\" />","Close":"<path d=\"M6 6l12 12M6 18 18 6\" />","Plus":"<path d=\"M12 5v14M5 12h14\" />","Search":"<circle cx=\"11\" cy=\"11\" r=\"7\" />\n    <path d=\"M20 20l-3.5-3.5\" />","Library":"<path d=\"M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z\" />","Latest":"<circle cx=\"12\" cy=\"12\" r=\"9\" />\n    <path d=\"M12 7v5l3 2\" />","Queue":"<path d=\"M4 6h16M4 12h16M4 18h9\" />\n    <path d=\"M17 15.5l4 2.5-4 2.5z\" fill=\"currentColor\" />","Download":"<path d=\"M12 4v11M7 11l5 5 5-5M5 20h14\" />","ChevronLeft":"<path d=\"M15 6l-6 6 6 6\" />","ChevronRight":"<path d=\"M9 6l6 6-6 6\" />","ChevronDown":"<path d=\"M6 9l6 6 6-6\" />","Info":"<circle cx=\"12\" cy=\"12\" r=\"9\" />\n    <path d=\"M12 7.75h.01\" stroke-width=\"2.6\" />\n    <path d=\"M10.5 11.25H12V16M10 16h4\" />","ArrowUp":"<path d=\"M12 19V5M6 11l6-6 6 6\" />","ArrowDown":"<path d=\"M12 5v14M6 13l6 6 6-6\" />","Play":"<path d=\"M8 5.5v13l11-6.5z\" fill=\"currentColor\" />","Pause":"<path d=\"M8 5.5v13M16 5.5v13\" stroke-width=\"3.2\" />","More":"<circle cx=\"5\" cy=\"12\" r=\"1.4\" fill=\"currentColor\" />\n    <circle cx=\"12\" cy=\"12\" r=\"1.4\" fill=\"currentColor\" />\n    <circle cx=\"19\" cy=\"12\" r=\"1.4\" fill=\"currentColor\" />","Settings":"<path d=\"M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z\" />\n    <circle cx=\"12\" cy=\"12\" r=\"3\" />","Star":"<path d=\"M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z\"/>","Next":"<path d=\"M5 5v14l11-7z\" fill=\"currentColor\"/><path d=\"M19 5v14\" stroke-width=\"3\"/>","Order":"<path d=\"M3 5h10M3 12h6M3 19h10M13 9l5 3-5 3zM21 9v6\"/>","Cover":"<path d=\"M5 15a10 10 0 0 1 15-7M9 18a5 5 0 0 1 5-2M3 3l18 18\"/>","Rewind":"<path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8 M3 3v5h5\"/><text x=\"12\" y=\"15.2\" text-anchor=\"middle\" font-size=\"7.5\" font-weight=\"700\" fill=\"currentColor\" stroke=\"none\">15</text>","Forward":"<path d=\"M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8 M21 3v5h-5\"/><text x=\"12\" y=\"15.2\" text-anchor=\"middle\" font-size=\"7.5\" font-weight=\"700\" fill=\"currentColor\" stroke=\"none\">30</text>"}
+function icon(name,size=20){return `<svg aria-hidden="true" class="icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${icons[name]}</svg>`}
+const scenes=[
+['Start here','Tap Play from here in an episode’s menu. The selected episode starts at 0:00.'],
+['Now Playing','The next title sits below the playback controls. Tap Next to advance without changing your queue.'],
+['Resume a show','Continue listening picks up where you left off. The mini player also remembers the sequence after reopening.'],
+['Offline','A missing download pauses the sequence. Retry or choose to skip the episode.'],
+['Change the start','Confirm before replacing your place in this podcast.'],
+['Clear the sequence','Use the menu beside Continue listening. Clearing lets the current episode finish, then playback stops.'],
+['Caught up','Playback stops here. The next release brings Continue listening back.'],
+['New release','Continue listening starts at the first episode released since you caught up.']
+]
+const $=q=>document.querySelector(q)
+$('.scenes').innerHTML=scenes.map(([t],n)=>`<button data-act="scene${n}"><small>0${n+1}</small>${t}</button>`).join('')
+$('select').innerHTML=scenes.map(([t],n)=>`<option value="${n}">${n+1} · ${t}</option>`).join('')
+$('select').onchange=e=>preset(+e.target.value)
+const titles={38:'The Long Winter',39:'A Voice in the Static',40:'Far From Home',41:'The Weather Station',42:'The Last Transmission',43:'Into the White',44:'Beyond the Ridge',45:'A Light in the Valley'}
+const title=n=>n+' · '+titles[n]
+const minutes={38:26,39:39,40:44,41:35,42:48,43:36,44:41,45:38}
+const clock=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0')
+let seed=18
+const rand=()=>((seed=seed*16807%2147483647)/2147483647)
+const trees=Array.from({length:105},(_,i)=>{
+ const x=i*4-6, y=398-Math.abs(197-x)*.31+rand()*22,h=8+rand()*(18+Math.abs(x-210)*.36)
+ return `<path transform="translate(${x} ${y}) scale(${h/100})" d="M0-100L-10-62L-5-67L-17-40L-9-44L-22-13L-4-19V5H4V-19L22-13L9-44L17-40L5-67L10-62Z"/>`
+}).join('')
+const stars=Array.from({length:124},()=>`<circle cx="${rand()*400}" cy="${rand()*224}" r="${rand()*1.2}" opacity="${rand()*.8+.2}"/>`).join('')
+const poster=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400">
+<defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#072438"/><stop offset=".39" stop-color="#216375"/><stop offset=".62" stop-color="#e5a672"/><stop offset="1" stop-color="#ef664f"/></linearGradient><linearGradient id="lake" x2="0" y2="1"><stop stop-color="#f2b56c"/><stop offset=".27" stop-color="#749699"/><stop offset="1" stop-color="#184458"/></linearGradient>
+<filter id="noise"><feTurbulence baseFrequency=".64" numOctaves="3" stitchTiles="stitch"/></filter></defs>
+<path fill="url(#sky)" d="M0 0h400v400H0z"/><g fill="#fff5d4">${stars}</g>
+<circle fill="#ffb462" cx="198" cy="228" r="65"/>
+<g fill="#fceace" text-anchor="middle" font-family="Arial,sans-serif" font-weight="900"><text x="203" y="78" font-size="64" letter-spacing="4">NORTH</text><text x="199" y="137" font-size="67" letter-spacing="-2">SIGNAL</text></g>
+<path fill="#477989" d="M0 208l80-38 26 26 28 9 43 43 25-9 42 12 85-79 36 14 35-20v178H0z"/>
+<path fill="#ffe5ae" d="M0 208l80-38 26 26 28 9 43 43-51-34-12-2-32-25-16 11 8-16zM280 218l49-46 36 14 35-20-35 33-35-15-26 31 7-15z"/>
+<path fill="#21566b" d="M0 195l78 34 19-6 48 41 80 27 33-24 25-4 61-53 19 9 37-25v142H0z"/>
+<path fill="#10394d" d="M0 228l53 12 63 37 50 19 49 4 72-26 113-44v170H0z"/>
+<path fill="url(#lake)" d="M106 296h191l-26 8 34 10-89 22 80 42-98 20-71-19 56-27-86-37 37-6z"/>
+<path fill="#ffde9d" d="M163 297h62l-25 3 20 2-48 1 18-3zm53 9-10 3-45-1zm-42 9h38l-24 2zm14 7h39l-28 2zm-10 5h26l-14 2z"/>
+<g stroke="#092733" stroke-width="3" fill="none"><path d="M271 279l9-82 8 82m-16-7 13-16-10-12 8-15-5-9m8 52-12-16 10-12-8-15 6-9"/><circle cx="280" cy="196" r="4" fill="#ff794a" stroke="none"/></g>
+<path stroke="#ffd0a2" stroke-width="2" fill="none" d="M272 188q-7 8 0 16m16-16q7 8 0 16m-22-21q-12 13 0 26m28-26q12 13 0 26"/>
+<g fill="#071e2b"><path d="M0 320l115 34 85 32 120-43 80-26v83H0z"/>${trees}</g>
+<path filter="url(#noise)" opacity=".14" d="M0 0h400v400H0z"/></svg>`
+const src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(poster)
+const art=size=>`<img class="artwork artwork-${size}" src="${src}" alt="North Signal"/>`
+const btn=(act,text,cls='',label='')=>`<button class="${cls}" ${act?'data-act="'+act+'"':''} ${label?'aria-label="'+label+'"':''}>${text}</button>`
+const ib=(act,name,label,size=22)=>btn(act,icon(name,size),'icon-button',label)
+let scene,episode,elapsed,playing,menu,modal,mode,last,pausedAfterClear=false
+function preset(n){
+ scene=n; episode=n===6?44:n===7?45:n===3?43:42; elapsed=n===6?2460:n===7||n===3||n===0?0:930;playing=n===1||n===5;menu=n===0?42:n===5?'clear':null;modal=n===4?41:null;mode=n===1||n===3||n===6?'player':'show';last=n===7?45:n===0?43:44;pausedAfterClear=false;if($('main'))$('main').scrollTop=0;render()
+}
+function resume(){
+return `<section class="resume">${btn('resume',`<span class="round">${icon('Play',21)}</span><span><strong>Continue listening</strong><small>${title(episode)}</small><span class="time">${scene===7?'New episode · ':''}${clock(elapsed)} of ${minutes[episode]}:00</span></span>`,'go')}
+<div class="more-actions">${ib('clearMenu','More','Sequence options')}
+${menu==='clear'?`<div class="more-actions-panel" data-phase="open">${btn('clear','Clear sequential playback')}</div>`:''}</div></section>`
+}
+function row(n){
+const opened=menu===n
+return `<li class="episode-row episode-row-with-add"><div class="episode-row-main"><h2>${title(n)}</h2><p class="episode-meta">${n>42?'Dec '+(n-42)*7:'Nov '+(30-(42-n)*7)}, 2026</p><div class="episode-line">${btn('',icon(playing&&episode===n?'Pause':'Play',16),'play-circle','Play')+btn('',icon('Info',24),'show-notes-button','Show notes')}<span>${n===episode&&elapsed>0?Math.ceil((minutes[n]*60-elapsed)/60)+' min left':minutes[n]+' min'}</span></div></div>
+<div class="more-actions">${ib('menu'+n,'More','Episode '+n+' options')}
+${opened?`<div class="more-actions-panel" data-phase="open">${btn('start'+n,icon('Order')+'Play from here','start')}${['Mark played','Play next','Add to queue','Download'].map(x=>btn('',x)).join('')}</div>`:''}</div>
+${btn('','Add','add-pill outline')}</li>`
+}
+function show(){
+const saved=scene!==0&&!pausedAfterClear&&scene!==6
+return `<main class="podcast subscribed-show">
+<nav>${btn('',icon('ChevronLeft',22)+'Library','back')+ib('','Star','Favorite')+ib('','Settings','Settings')}</nav>
+<header>${art('large')}<div class="podcast-heading"><h1>North Signal</h1><p class="podcast-author">Boreal Audio · Fiction</p>${btn('','Show details'+icon('ChevronRight',16),'show-details-button')}</div></header>
+${saved?resume():''}
+<div class="segmented"><button aria-selected="true">Episodes</button><button>Recently Added</button></div>
+<div class="episode-tools"><div class="episode-search">${icon('Search',19)}<input type="search" aria-label="Search" placeholder="Search" readonly></div><label class="episode-filter">Unplayed<input type="checkbox" class="switch" disabled></label></div>
+<ol class="episodes">${Array.from({length:last-37},(_,i)=>row(last-i)).join('')}</ol></main>
+<div class="bottom">${scene!==0&&scene!==7?`<div class="mini-player">${btn('open',art('mini')+`<span class="mini-player-text"><span class="mini-player-title">${title(episode)}</span><span class="mini-player-podcast">North Signal${pausedAfterClear?'':' · Playing in order'}</span></span>`,'mini-player-open')+btn('toggle',icon(playing?'Pause':'Play',26),'play-pause',playing?'Pause':'Play')}</div>`:''}
+<nav class="tab-bar">${['Library','Latest','Queue','Downloads','Search'].map((t,i)=>`<button ${i===0?'aria-current="page"':''}>${icon(i===3?'Download':t,24)}${t}</button>`).join('')}</nav></div>`
+}
+function player(){
+const failed=scene===3,done=scene===6
+const order=pausedAfterClear?'':`<div class="order">${icon('Order',24)}<div><strong>${done?'Caught up':'Playing in order'}</strong><small>${done?'You’ve finished the latest episode.':episode===last?'Last available episode':'Next · '+title(episode+1)}</small></div>${episode<last?ib('next','Next','Next episode',20):''}</div>`
+return `<main class="now-playing"><nav>${btn('back',icon('ChevronDown',22),'icon-button now-playing-close','Close player')+btn('',icon('Info',18)+'Show notes','now-playing-notes')}</nav>
+<header class="now-playing-header tray"><div class="now-playing-cover">${art('hero')}</div><div class="now-playing-titles"><h1>${title(episode)}</h1><p class="podcast-author">North Signal</p></div></header>
+<div class="now-playing-deck tray">
+${failed?`<section class="fail"><h2>Episode unavailable offline</h2><p>Your place is saved. Try again when you’re online or skip to episode 44.</p><div>${btn('retry','Retry','primary')+btn('next','Skip episode')}</div></section>`:
+`<div class="now-playing-card"><div class="deckline"><b style="width:${elapsed/(minutes[episode]*60)*100}%"></b></div><div class="seek-times"><span>${clock(elapsed)}</span><span>${minutes[episode]}:00</span></div><div class="transport">${ib('rewind','Rewind','Back 15 seconds',32)+btn('toggle',icon(playing?'Pause':'Play',32),'play-pause',playing?'Pause':'Play')+ib('forward','Forward','Forward 30 seconds',32)}</div>${order}</div>`}
+<div class="now-playing-extras"><div class="now-playing-extras-row">${btn('','1×','speed-value')+btn('',icon('Queue',18)+'Queue')}</div></div></div></main>`
+}
+function confirmBox(){
+const clear=modal==='clear'
+return `<div class="alert" role="dialog" aria-modal="true"><section><h2>${clear?'Clear sequential playback?':'Start from episode '+modal+'?'}</h2><p>${clear?'This removes your saved place in North Signal. '+(playing?'The current episode will finish, then playback will stop.':'Your listening history and queue will stay the same.'):'This replaces your saved place in episode '+episode+' at '+clock(elapsed)+'. Episode '+modal+' will start at 0:00.'}</p>${btn('confirm',clear?'Clear sequential playback':'Play from here',clear?'clear':'primary')+btn('cancel','Cancel','cancel')}</section></div>`
+}
+function render(){
+ $('.scenes').querySelectorAll('button').forEach((b,i)=>b.setAttribute('aria-pressed',scene===i))
+ $('select').value=scene;$('#caption').textContent=pausedAfterClear?'Sequence cleared. Your queue and listening history are unchanged.':scenes[scene][1]
+ const scroll=$('main.podcast')?.scrollTop||0
+ $('#view').innerHTML=(mode==='show'?show():player())+(modal?confirmBox():'')
+ if(mode==='show'&&menu!==null){
+ $('main').scrollTop=scroll
+ const panel=$('.more-actions-panel')
+ if(panel){
+ const over=panel.getBoundingClientRect().bottom-$('.bottom').getBoundingClientRect().top
+ if(over>0)$('main').scrollTop+=over/($('.device').getBoundingClientRect().width/405)+16
+ }}
+}
+function start(n){episode=n;elapsed=0;playing=true;mode='player';scene=1;pausedAfterClear=false;modal=null}
+document.addEventListener('click',e=>{
+ const a=e.target.closest('[data-act]')?.dataset.act||''
+ if(a==='dark'||a==='light'){
+ $('.screen').classList.toggle('light',a==='light');document.querySelectorAll('.tone button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.act===a));return}
+ if(a.startsWith('scene')){preset(+a.slice(5));return}
+ const old=menu;menu=null
+ if(a.startsWith('menu')){const n=+a.slice(4);menu=n===old?null:n}
+ else if(a.startsWith('start')){const n=+a.slice(5);if(scene===0||pausedAfterClear||scene===6)start(n);else modal=n}
+ else if(a==='clearMenu')menu=old==='clear'?null:'clear'
+ else if(a==='clear')modal='clear'
+ else if(a==='cancel')modal=null
+ else if(a==='confirm'){if(modal==='clear'){modal=null;pausedAfterClear=true;mode=playing?'player':'show'}else start(modal)}
+ else if(a==='resume'||a==='retry'||a==='open'){mode='player';if(a!=='open')playing=true;scene=1}
+ else if(a==='next')start(episode+1)
+ else if(a==='back'){mode='show';if(scene===1)scene=2}
+ else if(a==='toggle'){playing=!playing;if(scene===6)start(episode)}
+ else if(a==='rewind'||a==='forward')elapsed=Math.min(minutes[episode]*60,Math.max(0,elapsed+(a==='rewind'?-15:30)))
+ else if(!old)return
+ render()
+})
+function resize(){const width=$('.stage').clientWidth; $('.device').style.zoom=Math.min(.87,(width-8)/405)}
+// Stable entry points for the spec and tickets. An unlinked visit opens Now Playing.
+const screens = ['start', 'playing', 'resume', 'offline', 'replace', 'clear', 'caught-up', 'new-release']
+function openReference() {
+  const name = location.hash.slice(1)
+  const index = screens.indexOf(name)
+  preset(name === 'confirm-clear' ? 5 : index < 0 ? 1 : index)
+  if (name === 'confirm-clear') {
+    menu = null
+    modal = 'clear'
+    render()
+  }
+}
+resize()
+window.addEventListener('resize', resize)
+window.addEventListener('hashchange', openReference)
+openReference()
+</script></body></html>
