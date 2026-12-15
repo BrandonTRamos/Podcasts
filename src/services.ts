@@ -23,7 +23,15 @@ export interface User {
   email: string
 }
 
-export type SignInResult = { ok: true; user: User } | { ok: false; step?: 'resetPassword'; message: string }
+export type SignedIn = { ok: true; user: User }
+export type PasswordSetup = {
+  ok: false
+  step: 'newPassword'
+  message: string
+  /** Claim the still-open form just before committing the completed session. */
+  confirm(password: string, claim: () => boolean): Promise<SignedIn | { ok: false; message: string; retry?: boolean }>
+}
+export type SignInResult = SignedIn | PasswordSetup | { ok: false; step?: 'resetPassword'; message: string }
 
 /** `ok` is false if this device still has the session, and the listener is still signed in. */
 export type SignOutResult = { ok: boolean }
@@ -59,7 +67,8 @@ export interface AuthService {
   changePassword(current: string, replacement: string, canSubmit: () => boolean): Promise<ChangePasswordResult>
   requestResetCode(email: string): Promise<'code' | 'reset' | 'limited' | 'unavailable'>
   confirmReset(email: string, code: string, newPassword: string): Promise<ResetPasswordResult>
-  signIn(email: string, password: string): Promise<SignInResult>
+  /** Challenge tokens stay private to this attempt until the session accepts them. */
+  signIn(email: string, password: string, setupTokens?: Record<string, string>): Promise<SignInResult>
   /** Called on local removal, before waiting for network revocation. */
   signOut(removed?: () => void): Promise<SignOutResult>
 }

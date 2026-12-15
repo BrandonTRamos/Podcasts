@@ -19,6 +19,13 @@ const USERNAME = 'example.user.1'
  * refuse one. Each token says what it is, and can't be taken for a real one.
  */
 export class FakeCognito {
+  /** The subject with pending access. */
+  temporary?: string
+  extraStep = false
+  temporaryExpired = false
+  loseSetupResponse = false
+  setupError?: string
+  readonly setups: string[] = []
   /** Sign-ins are refused, as with a wrong password. */
   refuseSignIn = false
   resetRequired = false
@@ -49,7 +56,7 @@ export class FakeCognito {
   }
 
   /** From now on, this kind of call is answered only by the function returned. */
-  hold(operation: 'GetTokensFromRefreshToken' | 'RevokeToken' | 'ChangePassword' | 'ForgotPassword' | 'ConfirmForgotPassword') {
+  hold(operation: 'GetTokensFromRefreshToken' | 'RevokeToken' | 'ChangePassword' | 'RespondToAuthChallenge' | 'ForgotPassword' | 'ConfirmForgotPassword') {
     const held: (() => void)[] = (this.#held[operation] = [])
     return {
       waiting: () => held.length,
@@ -64,7 +71,7 @@ export class FakeCognito {
     const target = new Headers(init?.headers).get('x-amz-target') ?? ''
     const operation = target.split('.').at(-1)!
     if (this.offline || !operation) throw new TypeError('Failed to fetch')
-    const request = JSON.parse(String(init!.body)) as Record<string, string>
+    const request = JSON.parse(String(init!.body)) as Record<string, string> & { ChallengeResponses: Record<string, string> }
     if (operation === 'RevokeToken') this.ended.push(request.Token)
     if (operation === 'ChangePassword') {
       const { PreviousPassword, ProposedPassword, AccessToken } = request
@@ -75,8 +82,10 @@ export class FakeCognito {
       const { Username, ConfirmationCode, Password } = request
       this.resets.push({ Username, ConfirmationCode, Password })
     }
+    const subject = this.subject
+    const extraStep = this.extraStep
     const held = this.#held[operation]
-    if (held) await new Promise<void>((resolve) => held.push(resolve))
+    if (held && request.ChallengeName !== 'PASSWORD_VERIFIER') await new Promise<void>((resolve) => held.push(resolve))
 
     switch (operation) {
       case 'InitiateAuth':
@@ -91,10 +100,29 @@ export class FakeCognito {
           },
         })
       case 'RespondToAuthChallenge':
+        if (this.temporaryExpired) return refusal('NotAuthorizedException', 'Temporary password has expired and must be reset by an administrator.')
         if (this.refuseSignIn) return refusal('NotAuthorizedException')
         if (this.resetRequired) return refusal('PasswordResetRequiredException')
+        if (request.ChallengeName === 'NEW_PASSWORD_REQUIRED') {
+          const { NEW_PASSWORD } = request.ChallengeResponses
+          this.setups.push(NEW_PASSWORD)
+          if (request.Session !== 'fake-setup-' + subject) return refusal('NotAuthorizedException')
+          if (extraStep) return answer({ ChallengeName: 'SOFTWARE_TOKEN_MFA', ChallengeParameters: {}, Session: 'fake-mfa' })
+          if (this.loseSetupResponse) throw new TypeError('Failed to fetch')
+          if (this.setupError) return refusal(this.setupError, NEW_PASSWORD)
+          if (this.temporary === subject) this.temporary = undefined
+        } else if (request.ChallengeName === 'SOFTWARE_TOKEN_MFA') {
+          this.setups.push(request.ChallengeResponses.SOFTWARE_TOKEN_MFA_CODE)
+          return refusal('NotAuthorizedException')
+        } else if (this.temporary === subject) {
+          return answer({
+            ChallengeName: 'NEW_PASSWORD_REQUIRED',
+            ChallengeParameters: { requiredAttributes: '[]', userAttributes: '{}' },
+            Session: 'fake-setup-' + subject,
+          })
+        }
         this.#signIns += 1
-        return answer({ AuthenticationResult: { ...this.#tokens(), RefreshToken: `fake-refresh-${this.#signIns}` } })
+        return answer({ AuthenticationResult: { ...this.#tokens(subject), RefreshToken: `fake-refresh-${this.#signIns}` } })
       case 'GetTokensFromRefreshToken':
         if (this.sessionOver) return refusal('NotAuthorizedException')
         this.#renewals += 1
@@ -117,12 +145,12 @@ export class FakeCognito {
     }
   }
 
-  #tokens() {
+  #tokens(subject = this.subject) {
     const now = Math.floor(Date.now() / 1000)
     const token = (use: string) => {
       const payload = {
         iss: `https://cognito-idp.us-east-1.amazonaws.com/${fakeOutputs.auth.user_pool_id}`,
-        sub: this.subject,
+        sub: subject,
         username: USERNAME,
         'cognito:username': USERNAME,
         origin_jti: `fake-sign-in-${this.#signIns}`,
