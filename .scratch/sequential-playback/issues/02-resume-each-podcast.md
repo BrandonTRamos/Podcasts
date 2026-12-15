@@ -1,0 +1,31 @@
+# 02: Save and resume each show on iPhone
+
+**What to build:** Save a separate place for each podcast on this iPhone. Resume that sequence from the podcast page or the restored mini player, even after playing other audio or restarting offline.
+
+**Blocked by:** 01
+
+**Status:** ready-for-agent
+
+**Spec stories:** 14–20, 38, 41
+
+[Feature spec](../spec.md) · [Testing decisions](../spec.md#testing-decisions) · [All approved iPhone mockups](../spec.md#approved-iphone-mockups)
+
+**Prerequisites:** [01 · Play saved episodes in order](01-play-saved-episodes-in-order.md)
+
+## Acceptance criteria
+
+- [ ] Keep a durable sequential playback position per signed-in listener and podcast, separate from normal episode history. Use the native player’s confirmed position during playback, completed seeks, pauses, interruptions, switches, transitions and backgrounding. Preserve unsent changes across restart for ticket 07.
+- [ ] Show **Continue listening** below the podcast heading and above the episode tabs. Include the episode title, elapsed time and duration when known. A single tap resumes at the saved timestamp with chronological advancement intact. Ticket 03 supplies the menu action beside the card.
+- [ ] Playing another podcast or book saves the old sequence and transfers control to the new audio. Regular Play, even on the same episode, cannot overwrite the saved sequence. Navigating between screens alone does not stop playback.
+- [ ] After a cold launch restore the last active sequence paused, with **Playing in order** in the mini player. Keep the normal launch tab. If native playback survived, retain its actual episode and position instead of applying an older snapshot.
+- [ ] Keep pending changes and restored audio private to the current account. Respect existing sign-out and unsubscribe cleanup. Reject late callbacks from a different session.
+- [ ] With full-app and native persistence tests, pause show A at 42 and 15:30, switch to B, a book and regular Play on A, then resume A at 15:30 and advance to 43 at zero. Repeat after an offline restart, a completed rewind, an interruption and an unconfirmed seek. Verify accessible card and mini player layouts in both themes with long titles and unknown duration.
+
+## Approved iPhone mockups
+
+Follow the approved layout and copy for the new controls. Keep existing TinCan behavior elsewhere. Use the spec for playback rules. Select a screen name to open the interactive mockup or a capture to see it at full size.
+
+| Interactive screen | Dark | Light |
+| --- | --- | --- |
+| [03 · Resume a show](../mockups.html#resume) | <a href="../screens/resume-dark.png"><img src="../screens/resume-dark.png" width="156" alt="03 · Resume a show in dark mode"></a> | <a href="../screens/resume-light.png"><img src="../screens/resume-light.png" width="156" alt="03 · Resume a show in light mode"></a> |
+| [02 · Now Playing](../mockups.html#playing) | <a href="../screens/playing-dark.png"><img src="../screens/playing-dark.png" width="156" alt="02 · Now Playing in dark mode"></a> | <a href="../screens/playing-light.png"><img src="../screens/playing-light.png" width="156" alt="02 · Now Playing in light mode"></a> |
