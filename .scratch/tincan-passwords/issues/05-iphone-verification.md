@@ -22,3 +22,11 @@
 At `0cbcb1d` on Linux, Node 24 clean install, web build and Capacitor sync passed with no lockfile or tracked iOS changes. All 77 client build and simulated session tests passed. A separate sync with synthetic `amplify_outputs.json` embedded the expected pool, app client and API endpoint. PR CI compiles unsigned without backend configuration. Ticket 04 used live services in Chromium with a simulated bridge. Its sandboxes were removed.
 
 **All physical checks above remain open.** No Mac or test iPhone was available. Both main and ticket TestFlight builds use production. The [isolated phone check](../../../docs/iphone/onboarding.md#before-rollout) needs a clean iOS 27+ iPhone and an approved build including the review fixes. On a Mac, sync verified fresh sandbox outputs and install through Xcode with development signing. Match the installed build to its revision and sandbox before using two disposable listeners, controlled inboxes in Mail and a synthetic shelf. No installed version or build was verified.
+
+### Post-fix preflight · 2026-12-14
+
+At `6bac6fb` (integration `71b40ec` plus this ticket), Node 24 clean install, all 84 client build and simulated session tests, web build and Capacitor sync passed on Linux. The lockfile and tracked iOS project stayed unchanged. A second sync embedded the verified disposable sandbox’s user pool, client, identity pool and API endpoint.
+
+In Chromium with a simulated bridge and live Cognito and AppSync, both synthetic listeners completed setup. Superseded and consumed temporary passwords failed as expected. Settings rejected an incorrect current password, accepted the correction and kept the session open. Fresh sign-ins rejected the old password and accepted the new one. Switching both ways preserved separate subscriptions and played or queued state. The first feed request stayed pending. Retrying through the app succeeded. No tested passwords appeared in browser storage or copied playback logs.
+
+Invitations were suppressed. No email or code was requested. Verified deletion of all 13 sandbox stacks and associated log groups. Removed private run files. **All physical checks remain open.** No signing, distribution or installed build verification occurred.
