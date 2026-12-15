@@ -54,7 +54,10 @@ export function feedHandlers({ episodeLimit = 100 } = {}) {
     data,
     clock,
     ingest,
-    saveSequence: (args: Sequence, sub = firstListener) => saveSequence({ identity: identityOf(sub), arguments: args }),
+    saveSequence: async (args: Sequence & { sourceRequestId?: string | null }, sub = firstListener) =>
+      saveSequence({ identity: identityOf(sub), arguments: {
+        sourceRequestId: (await data.store.getPodcast(args.podcastId))?.sourceRequestId, ...args,
+      } }),
     saveEpisodeState: (args: SaveEpisodeStateEvent['arguments'], sub = firstListener) =>
       saveEpisodeState({ identity: identityOf(sub), arguments: args }),
     organizePodcast: (args: OrganizePodcastEvent['arguments'], sub = firstListener) =>

@@ -37,6 +37,7 @@ export interface NativeAudio {
     position: number
     play: boolean
     following?: PlayableEpisode[]
+    expectedSelection?: number
     /** Restore a finished sequence paused, without arming any new releases. */
     caughtUp?: boolean
   }): Promise<NativeAudioState>
@@ -131,6 +132,8 @@ export interface Copy {
 }
 
 export interface NativeAudioState {
+  /** Changes on a selection, advance or detachment, even with the page suspended. */
+  selection: number
   /** The last command taken up. Missing before the first. */
   command?: string
   /** Missing when nothing is loaded. */

@@ -1,3 +1,4 @@
+import { sequenceOf } from '../amplify/feeds/sequence'
 import { generateClient } from 'aws-amplify/data'
 import { fetchAuthSession, getCurrentUser, signIn, signOut } from 'aws-amplify/auth'
 import { newestFirst } from '../amplify/data/latestEpisodes'
@@ -42,7 +43,7 @@ type PodcastPage = { items: EpisodeFields[]; nextToken: string | null }
 
 const stateFields = ['id', 'podcastId', 'positionSeconds', 'played', 'queueOrder', 'addedAt', 'updatedAt'] as const
 const podcastFields = ['id', 'title', 'author', 'artworkUrl', 'description', 'lastFetchedAt', 'lastFetchError', 'categoryId', 'libraryOrder', 'favoriteOrder',
-  'sequenceEpisodeId', 'sequencePosition', 'sequenceState', 'sequenceChangedAt'] as const
+  'sourceRequestId', 'sequenceEpisodeId', 'sequencePosition', 'sequenceState', 'sequenceChangedAt'] as const
 const categoryFields = ['id', 'name'] as const
 
 /** Told which of the four calls behind the latest episodes failed, and why. */
@@ -122,7 +123,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
 
     data: {
       observePodcasts: (observer) =>
-        observeList(client.models.Podcast.observeQuery({ selectionSet: [...podcastFields] }), observer, toPodcast),
+        observeList(client.models.Podcast.observeQuery({ selectionSet: [...podcastFields] }), observer, toPodcast, true),
 
       observeCategories: (observer) =>
         observeList(client.models.Category.observeQuery({ selectionSet: [...categoryFields] }), observer, toCategory),
@@ -606,10 +607,8 @@ function toPodcast(record: Pick<Schema['Podcast']['type'], (typeof podcastFields
     categoryId: record.categoryId ?? null,
     libraryOrder: record.libraryOrder ?? null,
     favoriteOrder: record.favoriteOrder ?? null,
-    sequence: record.sequenceEpisodeId && record.sequenceState && record.sequenceChangedAt && record.sequencePosition != null
-      ? { podcastId: record.id, episodeId: record.sequenceEpisodeId, position: record.sequencePosition,
-          state: record.sequenceState, changedAt: record.sequenceChangedAt }
-      : undefined,
+    sourceRequestId: record.sourceRequestId ?? null,
+    sequence: sequenceOf(record),
   }
 }
 

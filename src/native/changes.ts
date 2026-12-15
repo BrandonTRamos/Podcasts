@@ -34,9 +34,10 @@ export type StoredChange = StoredPosition | EpisodeFinished | EpisodeTaken | Sto
   | (AnyStoredChange & { kind: 'reached' })
 
 /** Latest complete place for one show. Only a sequence save can acknowledge it. */
-export type SequenceState = Pick<StoredSequence, 'episodeId' | 'podcastId' | 'position' | 'at' | 'sequenceState'>
+export type SequenceState = Pick<StoredSequence, 'episodeId' | 'podcastId' | 'position' | 'at' | 'sequenceState' | 'subscription'>
 
 export interface StoredSequence extends AnyStoredChange {
+  subscription?: string
   synced?: boolean
   kind: 'sequence'
   sequenceState?: 'cleared' | 'caughtUp'

@@ -67,7 +67,7 @@ export function PodcastScreen({
   onSettings: () => void
   /** Removes the podcast from the library. Rejects if that failed. */
   onUnsubscribe: () => Promise<void>
-  sequence?: { episode: Pick<Episode, 'title' | 'durationSeconds'>; position: number; newRelease?: boolean }
+  sequence?: { episode: Pick<Episode, 'title' | 'durationSeconds'>; position: number; newRelease?: boolean; retry?: () => void }
   onContinue: () => void
   onClear: () => void
   sequenceActive: boolean
@@ -113,7 +113,7 @@ export function PodcastScreen({
       )}
       {podcast && sequence && (
         <section className="sequence-resume">
-          <button type="button" onClick={onContinue}>
+          <button type="button" onClick={sequence.retry ?? onContinue}>
             <span className="sequence-play"><PlayIcon size={21} /></span>
             <span>
               <strong>Continue listening</strong>{' '}
@@ -128,6 +128,12 @@ export function PodcastScreen({
               Clear sequential playback
             </button>
           </MoreActions>
+          {sequence.retry && (
+            <div className="sequence-retry" role="alert">
+              Couldn’t load the episodes in order. Your place is saved.
+              <button type="button" onClick={sequence.retry}>Retry</button>
+            </div>
+          )}
           {clearing && (
             <SequenceConfirmation
               clear

@@ -44,10 +44,10 @@ export function MiniPlayer({
         )}
         <span className="mini-player-text">
           <span className="mini-player-title">{(book ?? episode).title}</span>
-          {state.sequenceNext !== undefined ? (
+          {state.mode.kind === 'sequence' ? (
             <span className="mini-player-podcast mini-sequence">
               {author && <><span>{author}</span><span> · </span></>}
-              <span className="mini-mode">{state.caughtUp ? 'Caught up' : 'Playing in order'}</span>
+              <span className="mini-mode">{state.mode.caughtUp ? 'Caught up' : 'Playing in order'}</span>
             </span>
           ) : (chapter || author) && (
             <span className="mini-player-podcast">{chapter && `${chapter} · `}{author}</span>
@@ -55,7 +55,7 @@ export function MiniPlayer({
         </span>
       </button>
       {state.failed ? (
-        book || state.sequenceNext !== undefined ? (
+        book || state.mode.kind === 'sequence' ? (
           <button type="button" onClick={onOpen}>
             View error
           </button>
@@ -165,10 +165,10 @@ export function NowPlayingScreen({
           {author && <p className="podcast-author">{author}</p>}
         </div>
       </header>
-      {failed && state.sequenceNext === undefined && (book ? <BookError state={state} player={player} shelf={shelf} /> : <FailedMessage />)}
+      {failed && state.mode.kind !== 'sequence' && (book ? <BookError state={state} player={player} shelf={shelf} /> : <FailedMessage />)}
       <div className="now-playing-deck tray">
-        {failed && state.sequenceNext !== undefined ? (
-          <SequenceError next={state.sequenceNext} position={state.position} online={online} player={player} />
+        {failed && state.mode.kind === 'sequence' ? (
+          <SequenceError next={state.mode.next} position={state.position} online={online} player={player} />
         ) : (
           <div className="now-playing-card">
             <Seek
@@ -204,15 +204,15 @@ export function NowPlayingScreen({
                 <SkipForwardIcon size={32} seconds={state.skip.forward} />
               </button>
             </div>
-            {state.sequenceNext !== undefined && (
+            {state.mode.kind === 'sequence' && (
               <div className="playing-in-order">
                 <OrderIcon size={24} />
                 <div>
-                  <strong>{state.caughtUp ? 'Caught up' : 'Playing in order'}</strong>
-                  <span>{state.caughtUp ? 'You’ve finished the latest episode.'
-                    : state.sequenceNext === null ? 'Last available episode' : 'Next · ' + state.sequenceNext}</span>
+                  <strong>{state.mode.caughtUp ? 'Caught up' : 'Playing in order'}</strong>
+                  <span>{state.mode.caughtUp ? 'You’ve finished the latest episode.'
+                    : state.mode.next === null ? 'Last available episode' : 'Next · ' + state.mode.next}</span>
                 </div>
-                {state.sequenceNext !== null && (
+                {state.mode.next !== null && (
                   <button type="button" className="icon-button" aria-label="Next episode" onClick={player.skipToNext}>
                     <NextIcon />
                   </button>

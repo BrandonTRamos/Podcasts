@@ -12,7 +12,7 @@ const api = vi.hoisted(() => ({
   session: vi.fn(),
   queries: { episodeArchive: vi.fn() },
   mutations: { keepEpisode: vi.fn() },
-  models: { Episode: { onCreate: vi.fn(), onUpdate: vi.fn(), onDelete: vi.fn() } },
+  models: { Podcast: { observeQuery: vi.fn() }, Episode: { onCreate: vi.fn(), onUpdate: vi.fn(), onDelete: vi.fn() } },
 }))
 vi.mock('aws-amplify/data', () => ({ generateClient: () => api }))
 vi.mock('aws-amplify/auth', () => ({ fetchAuthSession: api.session }))
@@ -198,4 +198,19 @@ it('does not combine a newer saved release with a feed snapshot taken before it 
   complete()
   await vi.waitFor(() => expect(seen).toEqual([two.title]))
   stop()
+})
+
+it('only treats a complete subscription list as evidence that a podcast disappeared', () => {
+  const { data } = library()
+  api.models.Podcast.observeQuery.mockReturnValue({
+    subscribe(observer: Observer<{ items: unknown[]; isSynced: boolean }>) {
+      observer.next({ items: [], isSynced: false })
+      observer.next({ items: [{ id: podcastId, sourceRequestId: 'first' }], isSynced: true })
+      observer.next({ items: [], isSynced: true })
+      return { unsubscribe() {} }
+    },
+  })
+  const seen: (string | null | undefined)[][] = []
+  data.observePodcasts({ next: rows => seen.push(rows.map(row => row.sourceRequestId)), error: vi.fn() })()
+  expect(seen).toEqual([['first'], []])
 })

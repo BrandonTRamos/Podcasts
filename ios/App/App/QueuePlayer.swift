@@ -279,6 +279,10 @@ final class QueuePlayer {
         self.log = log
         self.changes = changes
         self.downloads = downloads
+        downloads.onRemoval = { [weak self] id in
+            guard let self, let ahead = self.ahead, ahead.item.id == id, ahead.source.isCopy else { return }
+            self.removeFileAhead()
+        }
         setUpSession()
         observeCoordinator()
         observeApp()
@@ -291,6 +295,8 @@ final class QueuePlayer {
 
     // MARK: - Controls. `requester` is who asked: the app, or a remote control such as the lock screen.
 
+    /// A lookup can outlast both an episode and a decision to stop advancing.
+    private var selection = 0
     /// The loaded episode's, which a command for one episode has to be for (`AudioCommands`).
     var loadedId: String? { loaded?.recording.episode?.id }
     private var activeBook: BookPlayback? { loaded?.recording.book }
@@ -329,8 +335,12 @@ final class QueuePlayer {
     ///
     /// An ordinary load of the current episode keeps its live position. Play from here
     /// explicitly restarts it, even if the listener chose the same episode again.
-    func load(_ item: Item, at position: Double, play: Bool, following: [Item]? = nil, caughtUp: Bool = false) {
+    func load(_ item: Item, at position: Double, play: Bool, following: [Item]? = nil, caughtUp: Bool = false,
+              expectedSelection: Int? = nil) {
+        // Checked here, on the same actor as remote Next, even if the page was suspended.
+        if let expectedSelection, selection != expectedSelection { return }
         if following == nil, item.id == loadedId {
+            selection += 1
             if queue.playingInOrder { storePlace() }
             queue.follow(nil)
             if play {
@@ -396,6 +406,7 @@ final class QueuePlayer {
             )
         }
         log.loaded(recording.episode?.id, at: now)
+        selection += 1
         loads += 1
         coordinator.prepareForReplacement()
         lastTransportStatus = .paused
@@ -614,6 +625,7 @@ final class QueuePlayer {
         removeFile()
         recordEngineSummary()
         let leavingBook = activeBook != nil
+        selection += 1
         loaded = nil
         queue.follow(nil)
         if leavingBook { restorePodcastSettings() }
@@ -629,6 +641,7 @@ final class QueuePlayer {
         var all: [String: Any] = ["finishedOrTaken": finishedOrTaken, "queued": queue.entries.count]
         all["bookChanges"] = bookChanges
         all["sequenceSeeks"] = sequenceSeeks
+        all["selection"] = selection
         guard let loaded else { return all }
         var state: [String: Any] = [
             "status": status.rawValue,
@@ -703,6 +716,7 @@ final class QueuePlayer {
     func detachSequence(_ podcastId: String) {
         guard queue.playingInOrder, loaded?.recording.episode?.podcastId == podcastId else { return }
         changes.selectSequence(nil)
+        selection += 1
         queue.stopAfterCurrent()
         removeFileAhead()
         // A listener's Retry may still be loading. Only audio already playing should carry on.
@@ -885,7 +899,7 @@ final class QueuePlayer {
     /// stream otherwise.
     private func loadFile(resetFallback: Bool) {
         cancelRetry()
-        removeFile()
+        removeFile(loading: true)
         guard loaded != nil else { return }
         loaded?.hasBeenReady = false
         if let book = activeBook {
@@ -929,26 +943,27 @@ final class QueuePlayer {
         // At the start, there is nowhere to move to first.
         loaded?.hasMedia = true
         loaded?.loadGeneration = result.generation
-        let inPlace = start == 0 && activeBook?.seeking != true
+        let inPlace = start == 0 && activeBook?.seeking != true && loaded?.place.isMoving != true
         loaded?.isInPlace = inPlace
         lastTransportStatus = .paused
     }
 
     /// Stops the active engine and releases its media, keeping the place. Told of nothing more, it can't fail later.
-    private func removeFile() {
+    private func removeFile(loading: Bool = false) {
         resolving?.cancel()
         resolving = nil
         ahead = nil
-        // Cancel only seeks sent to the departing file. Replay after an offline restore
-        // chooses zero before there is any media to replace.
-        if queue.playingInOrder && loaded?.hasMedia == true { loaded?.place.cancelMove() }
+        // A seek made with no file (including Replay) is still pending on Retry.
+        // Keep its origin until the engine confirms it or this load fails.
+        let pending = loading && queue.playingInOrder && loaded?.hasMedia == false && loaded?.place.isMoving == true
+        if queue.playingInOrder && !pending { loaded?.place.cancelMove() }
         if let book = activeBook {
             loaded?.place.cancelMove()
             loaded?.chaptersFrom = nil
             book.seeking = false
             book.embedded = []
         }
-        loaded?.place.lostFile()
+        if !pending { loaded?.place.lostFile() }
         loaded?.isTold = false
         loaded?.wasMovedAhead = false
         loaded?.isInPlace = false
@@ -1278,6 +1293,7 @@ final class QueuePlayer {
         stopFile()
         recordEngineSummary(at: at)
         loaded?.isWanted = false
+        selection += 1
         loaded?.isAtEnd = true
         // Its place is stored with its end, and not by itself.
         loaded?.place.takeChange()
@@ -1732,7 +1748,8 @@ final class QueuePlayer {
     private func checkpoint(_ item: Item, position: Double, at: Date) {
         guard queue.playingInOrder else { return }
         changes.addSequence(position, episodeId: item.id, podcastId: item.podcastId, at: at,
-                            sequenceState: loaded?.isAtEnd == true ? "caughtUp" : nil)
+                            sequenceState: loaded?.isAtEnd == true ? "caughtUp" : nil,
+                            subscription: item.episode["subscription"] as? String)
     }
 
     private func storeBook(position: Double, at: Date, finished: Bool = false) {

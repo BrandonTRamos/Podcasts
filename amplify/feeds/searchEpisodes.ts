@@ -54,7 +54,7 @@ export function createSearchEpisodesHandler({ store }: { store: FeedStore }) {
       if (!matches) return { outcome: 'found', episodes: [], more: false }
 
       const podcast = await store.getPodcast(podcastId)
-      const fetched = podcast?.listenerId === listenerId ? await readArchive(store, podcast) : null
+      const fetched = podcast?.listenerId === listenerId ? await readArchive(store, podcast, { match: e => matches(searchedText(e)) }) : null
       if (!fetched) return { outcome: 'feedUnavailable', episodes: [], more: false }
 
       const found = newestFirst(fetched.filter((episode) => matches(searchedText(episode))))

@@ -113,7 +113,7 @@ export interface EpisodeStateStore {
 }
 
 export interface FeedStore extends CategoryStore, EpisodeStateStore {
-  saveSequence(listener: string, sequence: Sequence): Promise<Sequence | null>
+  saveSequence(listener: string, sequence: Sequence, sourceRequestId: string | null): Promise<Sequence | null>
   findPodcastByFeedUrl(feedUrl: string, listenerId: string): Promise<PodcastRecord | null>
   /** Omit the listener only for the scheduled refresh across libraries. */
   listPodcasts(listenerId?: string): Promise<PodcastRecord[]>
