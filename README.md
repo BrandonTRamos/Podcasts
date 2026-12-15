@@ -31,22 +31,33 @@ Deploying writes `amplify_outputs.json` at the repo root. The client reads it at
 
 ## Create a listener's account
 
-Sign-up is disabled. An administrator creates each account. For a new sandbox, use the commands below. For an existing library or a new internal tester, follow the [rollout and onboarding checks](docs/iphone/onboarding.md) first.
+Sign-up is disabled. For internal listeners, follow the [rollout and onboarding checks](docs/iphone/onboarding.md) first. Only use temporary access once the listener can install a build with first-login setup. Never change an established listener’s password during onboarding.
+
+For a fresh sandbox, use a controlled test inbox. Verify the AWS identity, region, pool ID and app client against the sandbox deployment and the build you will run. Never assume a local outputs file belongs to the right environment. In a private Bash shell with tracing off, check the intended email and look for an existing account.
 
 ```sh
+aws sts get-caller-identity
+REGION=$(node -p 'require("./amplify_outputs.json").auth.aws_region')
 POOL=$(node -p 'require("./amplify_outputs.json").auth.user_pool_id')
-read -r -p 'Email: ' EMAIL
-read -r -s -p 'Password: ' PASSWORD; echo
-
-aws cognito-idp admin-create-user --user-pool-id "$POOL" --username "$EMAIL" \
-  --user-attributes Name=email,Value="$EMAIL" Name=email_verified,Value=true \
-  --message-action SUPPRESS
-aws cognito-idp admin-set-user-password --user-pool-id "$POOL" --username "$EMAIL" \
-  --password "$PASSWORD" --permanent
-unset PASSWORD
+aws cognito-idp describe-user-pool --region "$REGION" --user-pool-id "$POOL" \
+  --query 'UserPool.[Arn,Name,Policies.PasswordPolicy]'
+read -r -p 'Verified test email: ' EMAIL
+aws cognito-idp admin-get-user --region "$REGION" --user-pool-id "$POOL" --username "$EMAIL"
 ```
 
-The password needs at least 8 characters with upper case, lower case, a number and a symbol. `--permanent` matters: the app has no "set a new password" screen.
+Proceed only on `UserNotFoundException` for that verified address. Stop on any other error or match. For an existing pending invitation, follow [reissuing temporary access](docs/iphone/onboarding.md#reissuing-temporary-access). Generate a unique temporary password in a password manager. Use at least eight characters, uppercase and lowercase letters, a number and a symbol, with no whitespace. The [AWS CLI file input](https://docs.aws.amazon.com/cli/latest/userguide/cli-usage-parameters-file.html) reads the password from the pipe.
+
+```sh
+read -r -s -p 'Temporary password: ' TEMPORARY; echo
+printf '%s' "$TEMPORARY" | aws cognito-idp admin-create-user --region "$REGION" \
+  --user-pool-id "$POOL" --username "$EMAIL" --temporary-password file:///dev/stdin \
+  --user-attributes Name=email,Value="$EMAIL" Name=email_verified,Value=true \
+  --message-action SUPPRESS
+unset TEMPORARY
+aws cognito-idp admin-get-user --region "$REGION" --user-pool-id "$POOL" --username "$EMAIL"
+```
+
+Verify the enabled account, subject, email, verified flag and `FORCE_CHANGE_PASSWORD` status before private delivery. Sign in normally with the temporary password, choose and confirm a personal password, then verify the new empty library. Keep credentials, identifiers and raw output out of logs and tickets.
 
 ## Run the app locally
 

@@ -126,7 +126,7 @@ export function App({ services }: { services: Services }) {
   }
 
   if (session.status === 'signedOut') {
-    return <SignInScreen signIn={auth.signIn} onSignedIn={(user) => setSession({ status: 'loading', result: { status: 'signedIn', user } })} />
+    return <SignInScreen signIn={auth.signIn} isOnline={device.isOnline} onSignedIn={(user) => setSession({ status: 'loading', result: { status: 'signedIn', user } })} />
   }
 
   return <Library services={services} session={session} setSession={setSession} />

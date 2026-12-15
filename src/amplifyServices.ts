@@ -2,6 +2,7 @@ import { generateClient } from 'aws-amplify/data'
 import { fetchAuthSession, getCurrentUser, signIn, signOut, updatePassword } from 'aws-amplify/auth'
 import { newestFirst } from '../amplify/data/latestEpisodes'
 import { listAll, type GraphQLErrors, type Page } from '../amplify/data/pages'
+import { beginSignIn, discardStoredChallenge, newPasswordChallenge } from './amplifyFirstLogin'
 import { isInProgress } from './episodes'
 import type { Schema } from '../amplify/data/resource'
 import {
@@ -96,20 +97,27 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
         }
       },
 
-      async signIn(email, password): Promise<SignInResult> {
+      async signIn(email, password, setupTokens): Promise<SignInResult> {
+        const attempt = beginSignIn()
         try {
           const result = await signInClearingStaleSession(email, password)
           if (result.isSignedIn) return { ok: true, user: { id: (await getCurrentUser()).userId, email } }
-          return {
-            ok: false,
-            message: `This account needs a step TinCan does not support (${result.nextStep.signInStep}). See the README.`,
+          if (setupTokens && result.nextStep.signInStep === 'CONFIRM_SIGN_IN_WITH_NEW_PASSWORD_REQUIRED' &&
+              !result.nextStep.missingAttributes?.length) {
+            return newPasswordChallenge(email, setupTokens, attempt)
           }
+          return { ok: false, message: 'TinCan can’t complete this sign-in. Contact your administrator.' }
         } catch (error) {
           const name = error instanceof Error ? error.name : ''
           if (name === 'NotAuthorizedException' || name === 'UserNotFoundException') {
-            return { ok: false, message: 'Incorrect email or password.' }
+            return {
+              ok: false,
+              message: 'Incorrect email or password. If your temporary password expired, ask your administrator for a new temporary password.',
+            }
           }
           return { ok: false, message: 'Sign-in failed. Check your connection and try again.' }
+        } finally {
+          discardStoredChallenge()
         }
       },
 

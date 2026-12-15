@@ -84,3 +84,12 @@ The listener’s refresh credential lives in a separate Keychain service. Each T
 
 ## In the log
 Every `sign-in` line means that something went wrong: `not saved`, `not read`, `not understood` and `not removed`, each once for each page. Build 8.1 also wrote `sign-in moved to the keychain` and `not moved`; no build does now. `sign-in read from the keychain after all` means that it then worked. `native keychain not read` and `native keychain not written` give iOS's own `status` number, only for the first failure in a row. For example, `-25308` is `errSecInteractionNotAllowed`, and `-34018` is `errSecMissingEntitlement`.
+
+## First sign-in with temporary access
+
+The [invitation procedure](onboarding.md#once-all-checks-pass) requires a compatible build. An ordinary sign-in can return Amplify’s [new password step](https://docs.amplify.aws/react/frontend/auth/sign-in/). Only a successful `confirmSignIn` and the authenticated subject from `getCurrentUser` let setup enter the same session save and account preparation as a regular login.
+
+Two details to recheck on Amplify upgrades (tested with the versions above in the rendered session tests):
+
+- The active challenge is shared even across Amplify contexts. Its `CognitoSignInState.*` session storage copy is removed after each step. The app offers confirmation only to the current form. A late response that replaces the SDK’s active challenge forces a restart before another password can be sent.
+- Amplify writes tokens before returning the result. Setup uses an isolated, in-memory token provider through `createAmplifyContext`. The iPhone session adopts that set only for the current attempt while the form is still open. Cancellation cannot prevent Cognito from changing the password if the request already reached it. In that case, try signing in with the new password.

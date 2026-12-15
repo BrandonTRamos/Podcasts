@@ -559,6 +559,274 @@ describe('signing out', () => {
   })
 })
 
+describe('first sign-in', () => {
+  const temporary = 'Temp!Access1'
+  const replacement = 'New!Personal2'
+  const email = 'invited@example.com'
+
+  afterEach(() => {
+    vi.useRealTimers()
+    const saved = JSON.stringify([localStorage, sessionStorage, logs.flatMap((lines) => lines())])
+    for (const secret of [temporary, replacement, 'fake-setup', 'fake-mfa']) expect(saved).not.toContain(secret)
+  })
+
+  async function start(user: User, login = email) {
+    cognito.temporary = cognito.subject
+    await user.type(await screen.findByLabelText('Email'), login)
+    await user.type(screen.getByLabelText('Password'), temporary)
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    await screen.findByLabelText('New password')
+  }
+
+  async function fill(user: User, confirmation = replacement) {
+    for (const [label, value] of [['New password', replacement], ['Confirm new password', confirmation]]) {
+      await user.click(screen.getByLabelText(label))
+      await user.paste(value)
+    }
+  }
+
+  const save = () => screen.getByRole('button', { name: 'Set password' })
+
+  it('opens the invited listener’s empty library only after setup and keeps that session on relaunch', async () => {
+    data = fakeDataApi()
+    const native = new FakeNativeBridge()
+    const { user, unmount } = launch(native)
+    await start(user)
+    expect(screen.queryByDisplayValue(temporary)).toBeNull()
+    expect(screen.queryByRole('navigation')).toBeNull()
+    expect(inKeychain(native) ?? {}).toEqual({})
+    expect(screen.getByDisplayValue(email)).toHaveAttribute('autocomplete', 'username')
+    expect(screen.getByText(/8 characters.*uppercase.*lowercase.*number.*symbol/i)).toBeVisible()
+    await fill(user)
+    await user.click(save())
+    await appOpen()
+    await openLibrary(user)
+    expect(await screen.findByText('No podcasts yet.')).toBeVisible()
+    expect(cognito.setups).toEqual([replacement])
+    for (const secret of [temporary, replacement]) expect(native.tokens.written.join('')).not.toContain(secret)
+    unmount()
+    localStorage.clear()
+    sessionStorage.clear()
+    const next = launch(native.endApp())
+    await appOpen()
+    expect(await next.services.auth.storedSession()).toEqual({ status: 'signedIn', user: { id: 'example-user', email } })
+  })
+
+  it('checks confirmation, allows correction after rejection and submits only once while waiting', async () => {
+    const { user } = launch(new FakeNativeBridge())
+    await start(user)
+    await fill(user, 'mismatch')
+    await user.click(save())
+    expect(screen.getByRole('alert')).toHaveTextContent(/don’t match/)
+    expect(cognito.setups).toEqual([])
+    await user.clear(screen.getByLabelText('Confirm new password'))
+    await user.type(screen.getByLabelText('Confirm new password'), replacement)
+    cognito.setupError = 'InvalidPasswordException'
+    await user.click(save())
+    expect(await screen.findByRole('alert')).toHaveTextContent(/different password/)
+    expect(screen.queryByRole('navigation')).toBeNull()
+    cognito.setupError = undefined
+    for (const label of ['New password', 'Confirm new password']) await user.type(screen.getByLabelText(label), 'Fixed')
+    const pending = cognito.hold('RespondToAuthChallenge')
+    await user.dblClick(save())
+    expect(screen.getByRole('status')).toHaveTextContent(/Setting password/)
+    expect(save()).toBeDisabled()
+    expect(pending.waiting()).toBe(1)
+    pending.release()
+    await appOpen()
+  })
+
+  it('drops a cancelled invitation even when Cognito completes after a different listener signs in', async () => {
+    const native = new FakeNativeBridge()
+    const { user, unmount } = launch(native)
+    await start(user)
+    await fill(user)
+    const pending = cognito.hold('RespondToAuthChallenge')
+    await user.click(save())
+    await waitFor(() => expect(pending.waiting()).toBe(1))
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByLabelText('Password')).toHaveValue('')
+    expect(screen.queryByDisplayValue(replacement)).toBeNull()
+    expect(JSON.stringify(sessionStorage)).not.toContain('fake-setup')
+    await user.clear(screen.getByLabelText('Email'))
+    cognito.subject = 'other-user'
+    await signIn(user)
+    await appOpen()
+    const saved = native.tokens.item
+    await act(async () => pending.release())
+    await settle()
+    expect(native.tokens.item).toBe(saved)
+    expect((await getCurrentUser()).userId).toBe('other-user')
+    unmount()
+    const relaunched = launch(native.endApp())
+    await appOpen()
+    expect(await relaunched.services.auth.storedSession()).toMatchObject({ user: { id: 'other-user', email: owner.email } })
+  })
+
+  it('restarts expired setup without the passwords and explains expired temporary access', async () => {
+    const native = new FakeNativeBridge()
+    const { user } = launch(native)
+    await start(user)
+    await fill(user)
+    cognito.setupError = 'NotAuthorizedException'
+    await user.click(save())
+    expect(await screen.findByRole('alert')).toHaveTextContent(/sign in again/i)
+    expect(screen.getByLabelText('Password')).toHaveValue('')
+    expect(screen.queryByLabelText('New password')).toBeNull()
+    cognito.temporaryExpired = true
+    await user.type(screen.getByLabelText('Password'), temporary)
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/administrator.*new temporary password/i)
+    expect(screen.getByLabelText('Password')).toHaveValue('')
+    expect(inKeychain(native) ?? {}).toEqual({})
+  })
+
+  it('never queues offline setup and explains how to check a lost reply', async () => {
+    const native = new FakeNativeBridge()
+    const { user } = launch(native)
+    await start(user)
+    await fill(user)
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    await user.click(save())
+    expect(await screen.findByRole('alert')).toHaveTextContent(/internet/i)
+    online.mockReturnValue(true)
+    await comeBack()
+    expect(cognito.setups).toEqual([])
+    cognito.loseSetupResponse = true
+    await user.click(save())
+    expect(await screen.findByRole('alert', {}, { timeout: 6000 })).toHaveTextContent(/sign in with.*new password/i)
+    expect(screen.getByLabelText('Password')).toHaveValue('')
+    expect(cognito.setups.length).toBeGreaterThan(0)
+    expect(inKeychain(native) ?? {}).toEqual({})
+  }, 10000)
+
+  it('never sends a second listener’s password into an abandoned challenge that returned another step', async () => {
+    const native = new FakeNativeBridge()
+    const { user } = launch(native)
+    await start(user)
+    await fill(user)
+    cognito.extraStep = true
+    const pending = cognito.hold('RespondToAuthChallenge')
+    await user.click(save())
+    await waitFor(() => expect(pending.waiting()).toBe(1))
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    await user.clear(screen.getByLabelText('Email'))
+    cognito.subject = 'other-user'
+    cognito.extraStep = false
+    await start(user, owner.email)
+    await act(async () => pending.release())
+    await settle()
+    expect(screen.getByLabelText('Email')).toHaveValue(owner.email)
+    await fill(user)
+    await user.click(save())
+    expect(await screen.findByRole('alert')).toHaveTextContent(/sign in again/i)
+    expect(cognito.setups).toEqual([replacement])
+    expect(inKeychain(native) ?? {}).toEqual({})
+    expect(screen.getByLabelText('Password')).toHaveValue('')
+  })
+
+  it('retains the outgoing listener’s data until setup succeeds and waits for cleanup before opening the new library', async () => {
+    const id = data.podcastIdFor('https://feeds.example.com/show.xml')!
+    data.ingest(id, [first])
+    const native = await signedIn()
+    const original = launch(native)
+    await original.user.click(await screen.findByRole('button', { name: 'Settings' }))
+    await original.user.click(await screen.findByRole('button', { name: 'Connect Audiobookshelf' }))
+    await screen.findByText('Fiction')
+    await openExampleShow(original.user)
+    await download({ user: original.user, native }, first.title, episodeRow(first.title))
+    await within(episodeRow(first.title)).findByText('Downloaded')
+    await original.user.click(within(episodeRow(first.title)).getByRole('button', { name: first.title }))
+    data.holdSaves()
+    await playTo(native, 137, first.durationSeconds)
+    expect(native.changes.stored.length).toBeGreaterThan(0)
+    original.unmount()
+
+    vi.setSystemTime(Date.now() + 3_601_000)
+    cognito.sessionOver = true
+    data = fakeDataApi()
+    const next = native.endApp()
+    const { user } = launch(next)
+    await user.click(await screen.findByRole('button', { name: 'Sign in' }))
+    cognito.subject = 'invited-user'
+    cognito.sessionOver = false
+    await start(user)
+    expect(next.downloads.of(first.title)).toBeDefined()
+    expect(next.changes.stored.length).toBeGreaterThan(0)
+    expect(screen.queryByRole('navigation')).toBeNull()
+    next.downloads.refuseClear = true
+    await fill(user)
+    await user.click(save())
+    expect(await screen.findByRole('alert')).toHaveTextContent(/prepare this device/i)
+    expect(screen.queryByRole('navigation')).toBeNull()
+    expect(JSON.parse(next.tokens.item!)).toMatchObject({ owner: 'invited-user', clearing: 'example-user' })
+    next.downloads.refuseClear = false
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    await appOpen()
+    await openLibrary(user)
+    expect(await screen.findByText('No podcasts yet.')).toBeVisible()
+    expect(next.downloads.of(first.title)).toBeUndefined()
+    expect(next.changes.stored).toEqual([])
+    expect(data.stateWrites()).toEqual([])
+    await user.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(await screen.findByRole('button', { name: 'Connect Audiobookshelf' })).toBeVisible()
+    expect(screen.queryByText('Fiction')).toBeNull()
+  }, 15000)
+
+  it('restarts an interrupted form at sign-in and leaves no reusable challenge or secrets after cancellation', async () => {
+    const native = new FakeNativeBridge()
+    const app = launch(native)
+    await start(app.user)
+    await fill(app.user)
+    expect(JSON.stringify([localStorage, sessionStorage, native.tokens.written])).not.toMatch(/Temp!Access1|New!Personal2|fake-setup/)
+    app.unmount()
+    const { user } = launch(native.endApp())
+    expect(await screen.findByLabelText('Password')).toHaveValue('')
+    expect(screen.queryByLabelText('New password')).toBeNull()
+    await start(user)
+    for (const label of ['New password', 'Confirm new password']) {
+      expect(screen.getByLabelText(label)).toHaveValue('')
+      expect(screen.getByLabelText(label)).toHaveAttribute('autocomplete', 'new-password')
+      expect(screen.getByLabelText(label)).toHaveAttribute('type', 'password')
+    }
+    await fill(user)
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByLabelText('Password')).toHaveValue('')
+    expect(screen.queryByDisplayValue(replacement)).toBeNull()
+    expect(cognito.setups).toEqual([])
+    expect(inKeychain(native) ?? {}).toEqual({})
+  })
+
+  it('announces confirmed setup and closes cancellation while the keychain write finishes', async () => {
+    const native = new FakeNativeBridge()
+    const { user } = launch(native)
+    await start(user)
+    await fill(user)
+    let release!: () => void
+    native.tokens.beforeWrite = () => new Promise<void>((resolve) => { release = resolve })
+    await user.click(save())
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/password set/i))
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
+    expect(screen.queryByDisplayValue(replacement)).toBeNull()
+    expect(screen.queryByRole('navigation')).toBeNull()
+    release()
+    await appOpen()
+  })
+
+  it('exits an unsupported next step without saving credentials or exposing the provider response', async () => {
+    const native = new FakeNativeBridge()
+    const { user } = launch(native)
+    await start(user)
+    await fill(user)
+    cognito.extraStep = true
+    await user.click(save())
+    expect(await screen.findByRole('alert')).toHaveTextContent(/contact your administrator/i)
+    expect(screen.getByLabelText('Password')).toHaveValue('')
+    expect(screen.queryByRole('navigation')).toBeNull()
+    expect(inKeychain(native) ?? {}).toEqual({})
+  })
+})
+
 describe('changing a password', () => {
   const current = 'Old!Password1'
   const replacement = 'New!Password2'
