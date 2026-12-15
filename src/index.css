@@ -273,6 +273,7 @@ button.back > span {
   padding-top: calc(3rem + env(safe-area-inset-top));
 }
 
+.settings form,
 .sign-in form {
   display: grid;
   gap: 1rem;

@@ -28,7 +28,7 @@ import { PullToRefresh } from './PullToRefresh'
 import { QueueScreen } from './QueueScreen'
 import { SearchScreen } from './SearchScreen'
 import { withSessionMemory } from './sessionMemory'
-import { SettingsPill, SettingsScreen } from './SettingsScreen'
+import { type AccountSettings, SettingsPill, SettingsScreen } from './SettingsScreen'
 import { type Tab, TabBar } from './TabBar'
 import {
   isPreviewEpisode,
@@ -159,6 +159,7 @@ export function SignedInApp({
   player,
   device,
   downloads: downloadsService,
+  account,
   onSignOut,
   sessionExpired = false,
   onSignIn,
@@ -170,6 +171,7 @@ export function SignedInApp({
   player: Player
   device: Device
   downloads: DownloadsService
+  account?: AccountSettings
   /** Whether it has been done. */
   onSignOut: () => Promise<boolean>
   /** The session has expired and can't be renewed: nothing syncs until the listener signs in again. */
@@ -568,7 +570,15 @@ export function SignedInApp({
   } else if (screen.name === 'downloads') {
     content = <DownloadsScreen actions={episodeActions} onRemove={removeDownload} />
   } else if (screen.name === 'settings') {
-    content = <SettingsScreen shelf={shelf} theme={theme} onChooseTheme={onChooseTheme} playbackLog={device.playbackLog} />
+    content = (
+      <SettingsScreen
+        shelf={shelf}
+        theme={theme}
+        onChooseTheme={onChooseTheme}
+        playbackLog={device.playbackLog}
+        account={account}
+      />
+    )
   } else if (screen.name === 'search') {
     content = (
       <SearchScreen

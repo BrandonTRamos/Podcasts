@@ -1,13 +1,15 @@
 import { Amplify } from 'aws-amplify'
 import { fetchAuthSession, getCurrentUser } from 'aws-amplify/auth'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { iphoneServices } from './iphoneServices'
 import { FakeCognito, fakeOutputs } from './test/fakeCognito'
 import { type FakeDataApi, fakeDataApi, FakeNativeBridge } from './test/fakes'
-import { chooseLibraryAction, openLibrary } from './test/ui'
+import { download, playback, playTo } from './test/nativePlayback'
+import { first, second } from './test/shows'
+import { chooseAction, chooseLibraryAction, episodeRow, openExampleShow, openLibrary } from './test/ui'
 
 // Staying signed in on the iPhone. The services are the iPhone app's own, with
 // Amplify's own sign-in, as it is Amplify that reads, renews and clears the
@@ -62,8 +64,8 @@ function launch(native: FakeNativeBridge) {
   return { services, unmount, user: userEvent.setup() }
 }
 
-async function signIn(user: User) {
-  await user.type(await screen.findByLabelText('Email'), owner.email)
+async function signIn(user: User, email = owner.email) {
+  await user.type(await screen.findByLabelText('Email'), email)
   await user.type(screen.getByLabelText('Password'), owner.password)
   await user.click(screen.getByRole('button', { name: 'Sign in' }))
 }
@@ -554,5 +556,303 @@ describe('signing out', () => {
     await expectSignedIn(app)
     app.unmount()
     await expectSignedIn(launch(native.endApp()))
+  })
+})
+
+describe('changing a password', () => {
+  const current = 'Old!Password1'
+  const replacement = 'New!Password2'
+
+  afterEach(() => {
+    vi.useRealTimers()
+    const stored = JSON.stringify([localStorage, sessionStorage, logs.flatMap((lines) => lines())])
+    for (const secret of [current, replacement]) expect(stored).not.toContain(secret)
+  })
+
+  async function openChange(user: User) {
+    await user.click(await screen.findByRole('button', { name: 'Settings' }))
+    const account = screen.getByRole('region', { name: 'TinCan account' })
+    await user.click(within(account).getByRole('button', { name: 'Change password' }))
+    return within(account)
+  }
+
+  async function fill(user: User, confirmation = replacement) {
+    for (const [name, value] of [
+      ['Current password', current],
+      ['New password', replacement],
+      ['Confirm new password', confirmation],
+    ]) {
+      await user.click(screen.getByLabelText(name))
+      await user.paste(value)
+    }
+  }
+
+  it('shows masked AutoFill fields and the rules up front, then forgets cancelled entries', async () => {
+    const { user } = launch(await signedIn())
+    const account = await openChange(user)
+    expect(account.getByDisplayValue(owner.email)).toHaveAttribute('autocomplete', 'username')
+    expect(account.getByText(/8 characters.*uppercase.*lowercase.*number.*symbol/i)).toBeVisible()
+    await fill(user)
+    for (const field of account.getAllByLabelText(/password/i)) {
+      expect(field).toHaveAttribute('type', 'password')
+      const isCurrent = field === account.getByLabelText('Current password')
+      expect(field).toHaveAttribute('autocomplete', isCurrent ? 'current-password' : 'new-password')
+    }
+
+    await user.click(account.getByRole('button', { name: 'Cancel' }))
+    expect(cognito.changes).toEqual([])
+    await user.click(account.getByRole('button', { name: 'Change password' }))
+    for (const field of account.getAllByLabelText(/password/i)) expect(field).toHaveValue('')
+  })
+
+  const save = () => screen.getByRole('button', { name: 'Save password' })
+
+  it('requires all three entries and rejects mismatches before sending', async () => {
+    const { user } = launch(await signedIn())
+    const account = await openChange(user)
+    await user.click(save())
+    expect(account.getByLabelText('Current password')).toBeInvalid()
+    await fill(user, replacement + ' ')
+    await user.click(save())
+    expect(account.getByRole('alert')).toHaveTextContent(/passwords don’t match/i)
+    expect(cognito.changes).toEqual([])
+  })
+
+  it('submits once for this account, confirms only on acceptance and keeps the session without saving secrets', async () => {
+    const native = await signedIn()
+    const { user, unmount } = launch(native)
+    const account = await openChange(user)
+    const response = cognito.hold('ChangePassword')
+    await fill(user)
+    await user.dblClick(save())
+    expect(account.getByRole('status')).toHaveTextContent('Changing password')
+    expect(save()).toBeDisabled()
+    expect(account.getByLabelText('New password')).toBeDisabled()
+    await waitFor(() => expect(response.waiting()).toBe(1))
+    expect(cognito.changes).toEqual([{
+      PreviousPassword: current, ProposedPassword: replacement, AccessToken: expect.stringMatching(/^fake-access\./),
+    }])
+    await act(async () => response.release())
+    await waitFor(() => expect(account.getByRole('status')).toHaveTextContent('Password changed'))
+    expect(account.queryByLabelText('Current password')).not.toBeInTheDocument()
+    await user.click(account.getByRole('button', { name: 'Change password' }))
+    for (const field of account.getAllByLabelText(/password/i)) expect(field).toHaveValue('')
+    unmount()
+    launch(native.endApp())
+    await appOpen()
+    for (const secret of [current, replacement]) expect(native.tokens.written.join('')).not.toContain(secret)
+  })
+
+  it('lets the listener correct either rejection without exposing provider details or ending the session', async () => {
+    const native = await signedIn()
+    const { user } = launch(native)
+    const account = await openChange(user)
+    await fill(user)
+    cognito.changeError = 'NotAuthorizedException'
+    await user.click(save())
+    expect(await account.findByRole('alert')).toHaveTextContent(/current password/i)
+    expect(account.getByRole('alert')).not.toHaveTextContent(replacement)
+    await user.type(account.getByLabelText('Current password'), 'corrected')
+
+    cognito.changeError = 'InvalidPasswordException'
+    await user.click(save())
+    expect(await account.findByRole('alert')).toHaveTextContent(/different new password/i)
+    expect(account.getByRole('alert')).not.toHaveTextContent(replacement)
+    for (const name of ['New password', 'Confirm new password']) await user.type(account.getByLabelText(name), 'changed')
+
+    cognito.changeError = undefined
+    await user.click(save())
+    expect(await account.findByText(/Password changed/)).toBeVisible()
+    expect(cognito.changes.at(-1)).toMatchObject({ PreviousPassword: current + 'corrected', ProposedPassword: replacement + 'changed' })
+    expect(cognito.ended).toEqual([])
+  })
+
+  it('does not send or queue an offline change, even when connectivity returns', async () => {
+    const { user } = launch(await signedIn())
+    const account = await openChange(user)
+    await fill(user)
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    await user.click(save())
+    expect(await account.findByRole('alert')).toHaveTextContent(/connect to the internet/i)
+    online.mockReturnValue(true)
+    await comeBack()
+    expect(cognito.changes).toEqual([])
+    await user.click(save())
+    expect(await account.findByText(/Password changed/)).toBeVisible()
+  })
+
+  it('waits for a confirmed listener even if the phone reports being online', async () => {
+    const native = await signedIn()
+    native.tokens.unreadable = true
+    const { user } = launch(native)
+    const account = await openChange(user)
+    await fill(user)
+    await user.click(save())
+    expect(await account.findByRole('alert')).toHaveTextContent(/confirm your session/i)
+    expect(cognito.changes).toEqual([])
+  })
+
+  it('explains how to check a change if the reply never arrives', async () => {
+    const { user } = launch(await signedIn())
+    const account = await openChange(user)
+    await fill(user)
+    cognito.loseChangeResponse = true
+    await user.click(save())
+    const alert = await account.findByRole('alert', {}, { timeout: 6000 })
+    expect(alert).toHaveTextContent(/sign.*in with.*new password/i)
+    expect(account.getByRole('status')).not.toHaveTextContent('Password changed')
+    expect(cognito.changes.length).toBeGreaterThan(0)
+  }, 10_000)
+
+  it('offers sign-in without sign-out cleanup when renewal fails during a change', async () => {
+    const native = await signedIn()
+    const { user } = launch(native)
+    await openChange(user)
+    await user.click(screen.getByRole('radio', { name: 'Dark' }))
+    await fill(user)
+    cognito.sessionOver = true
+    vi.setSystemTime(Date.now() + 3_601_000)
+    await user.click(save())
+    const expired = await screen.findByRole('status', { name: 'Session expired' })
+    expect(screen.queryByLabelText('Current password')).not.toBeInTheDocument()
+    expect(cognito.changes).toEqual([])
+    expect(cognito.ended).toEqual([])
+    await user.click(within(expired).getByRole('button', { name: 'Sign in' }))
+    cognito.sessionOver = false
+    await signIn(user)
+    await openChange(user)
+    expect(screen.getByRole('radio', { name: 'Dark' })).toBeChecked()
+    expect(screen.getByLabelText('Current password')).toHaveValue('')
+  })
+
+  it('distinguishes a connection lost before password submission while renewing the session', async () => {
+    const { user } = launch(await signedIn())
+    const account = await openChange(user)
+    await fill(user)
+    vi.setSystemTime(Date.now() + 3_601_000)
+    cognito.offline = true
+    await user.click(save())
+    expect(await account.findByRole('alert', {}, { timeout: 6000 })).toHaveTextContent(/connect to the internet/i)
+    expect(cognito.changes).toEqual([])
+  }, 10_000)
+
+  it('discards an attempt if the listener leaves Settings before renewal completes', async () => {
+    const { user } = launch(await signedIn())
+    await openChange(user)
+    await fill(user)
+    vi.setSystemTime(Date.now() + 3_601_000)
+    const renewal = cognito.hold('GetTokensFromRefreshToken')
+    await user.click(save())
+    await waitFor(() => expect(renewal.waiting()).toBe(1))
+    await openLibrary(user)
+    await act(async () => renewal.release())
+    await settle()
+    await openChange(user)
+    expect(screen.getByLabelText('Current password')).toHaveValue('')
+    expect(cognito.changes).toEqual([])
+  })
+
+  it('ignores a delayed response after sign-out and a switch to another listener', async () => {
+    const native = await signedIn()
+    const { user, unmount } = launch(native)
+    const reply = cognito.hold('ChangePassword')
+    await openChange(user)
+    await fill(user)
+    await user.click(save())
+    await waitFor(() => expect(reply.waiting()).toBe(1))
+    await signOut(user)
+    cognito.subject = 'other-user'
+    await signIn(user, 'second@example.com')
+    const account = await openChange(user)
+    await user.type(account.getByLabelText('Current password'), 'Still editing')
+    await act(async () => reply.release())
+    await settle()
+    expect(account.getByLabelText('Current password')).toHaveValue('Still editing')
+    expect(account.getByRole('status')).toBeEmptyDOMElement()
+    expect(account.queryByRole('alert')).not.toBeInTheDocument()
+    unmount()
+    const next = native.endApp()
+    launch(next)
+    await appOpen()
+    expect(JSON.parse(next.tokens.item!)).toMatchObject({ owner: 'other-user' })
+  })
+
+  it('keeps playback uninterrupted and retains the download, queue, preference and pending changes across relaunch', async () => {
+    const podcast = data.podcastIdFor('https://feeds.example.com/show.xml')!
+    const [, queued] = data.ingest(podcast, [first, second])
+    const native = await signedIn()
+    const { user, unmount } = launch(native)
+    await openExampleShow(user)
+    await download({ user, native }, first.title, episodeRow(first.title))
+    await within(episodeRow(first.title)).findByText('Downloaded')
+    await user.click(within(episodeRow(first.title)).getByRole('button', { name: first.title }))
+    await playTo(native, 137, first.durationSeconds)
+    data.holdSaves()
+    await chooseAction(user, episodeRow(second.title), 'Add to queue')
+    const playing = playback(native)
+    expect(playing).toMatchObject({ playing: true, position: 137 })
+    await openChange(user)
+    await user.click(screen.getByRole('radio', { name: 'Dark' }))
+    await fill(user)
+    await user.click(save())
+    await screen.findByText(/Password changed/)
+    expect(playback(native)).toEqual(playing)
+    expect(data.savedState(queued)).toBeUndefined()
+    unmount()
+
+    const next = launch(native.endApp())
+    await appOpen()
+    await next.user.click(screen.getByRole('button', { name: 'Queue' }))
+    expect(await screen.findByRole('heading', { name: second.title })).toBeVisible()
+    await openExampleShow(next.user)
+    expect(await within(episodeRow(first.title)).findByText('Downloaded')).toBeVisible()
+    await openChange(next.user)
+    expect(screen.getByRole('radio', { name: 'Dark' })).toBeChecked()
+    await act(async () => data.releaseSaves())
+    await waitFor(() => expect(data.savedState(queued)?.queueOrder).toEqual(expect.any(Number)))
+  }, 15_000)
+
+  it('offers sign-in when Cognito refuses a revoked access token instead of asking for the current password again', async () => {
+    const { user } = launch(await signedIn())
+    await openChange(user)
+    await fill(user)
+    cognito.changeError = 'NotAuthorizedException'
+    cognito.changeMessage = 'Access Token has been revoked'
+    await user.click(save())
+    expect(await screen.findByRole('status', { name: 'Session expired' })).toBeVisible()
+    expect(cognito.ended).toEqual([])
+  })
+
+  it('distinguishes rejected fields and a rate limit from a lost response', async () => {
+    const { user } = launch(await signedIn())
+    const account = await openChange(user)
+    await fill(user)
+    for (const name of ['New password', 'Confirm new password']) await user.type(account.getByLabelText(name), ' ')
+    cognito.changeError = 'InvalidParameterException'
+    await user.click(save())
+    expect(await account.findByRole('alert')).toHaveTextContent(/check both passwords/i)
+    expect(cognito.changes[0].ProposedPassword).toBe(replacement + ' ')
+    cognito.changeError = 'LimitExceededException'
+    await user.click(save())
+    expect(await account.findByRole('alert')).toHaveTextContent(/wait/i)
+  })
+
+  it('keeps a late token refusal from an abandoned form out of the reopened Settings screen', async () => {
+    const { user } = launch(await signedIn())
+    const reply = cognito.hold('ChangePassword')
+    await openChange(user)
+    await fill(user)
+    await user.click(save())
+    await waitFor(() => expect(reply.waiting()).toBe(1))
+    await openLibrary(user)
+    const account = await openChange(user)
+    cognito.changeError = 'TokenRevokedException'
+    await act(async () => reply.release())
+    await settle()
+    expect(account.queryByRole('alert')).not.toBeInTheDocument()
+    cognito.changeError = undefined
+    await fill(user)
+    await user.click(save())
+    expect(await account.findByText(/Password changed/)).toBeVisible()
   })
 })
