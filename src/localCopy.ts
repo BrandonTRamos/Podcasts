@@ -1,4 +1,5 @@
-import type { DataApi, Device, DeviceStorage, Observer, Podcast, QueueSnapshot } from './services'
+import { followingEpisodes } from './episodes'
+import type { DataApi, Device, DeviceStorage, Episode, Observer, PlayableEpisode, Podcast, QueueSnapshot } from './services'
 
 /** Where the copy of each observed list is kept in device storage. */
 const COPY_PREFIX = 'copy:'
@@ -106,6 +107,20 @@ export function withLocalCopy(
       observeWithCopy(`states:${podcastId}`, (o) => data.observeEpisodeStates(podcastId, o), observer),
     observeQueue: (observer) => observeWithCopy('queue', data.observeQueue, observer, copyOfQueue),
   }
+}
+
+/** Rebuild the paused native order from the same account's saved library, even when offline. */
+export function copiedSequence(storage: DeviceStorage, podcastId: string, episodeId: string) {
+  const saved = readJson<Episode[]>(storage, `${COPY_PREFIX}episodes:${podcastId}`)
+  const podcast = copiedPodcasts(storage).find(({ id }) => id === podcastId)
+  if (!podcast || !Array.isArray(saved)) return
+  const start = saved.find((episode) => episode.podcastId === podcastId && episode.id === episodeId)
+  if (!start) return
+  const playable = ({ id, title, enclosureUrl, durationSeconds, hasTranscript }: Episode): PlayableEpisode => ({
+    id, podcastId, title, enclosureUrl, durationSeconds, hasTranscript,
+    podcastTitle: podcast.title, artworkUrl: podcast.artworkUrl,
+  })
+  return { episode: playable(start), following: followingEpisodes(start, saved).map(playable) }
 }
 
 /** The library's podcasts, as this device last saw them. */

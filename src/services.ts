@@ -551,6 +551,9 @@ export interface Player {
    * where it is, unless it failed.
    */
   play(episode: PlayableEpisode, startAt?: number): void
+  /** A native sequence checkpoint, independent of ordinary episode history. */
+  sequencePlace(podcastId: string): { episodeId: string; position: number } | undefined
+  continueInOrder(episode: PlayableEpisode, following: PlayableEpisode[]): void
   /** Start here at zero, with a separate list of successors. An empty list means stop after this episode. */
   playInOrder(episode: PlayableEpisode, following: PlayableEpisode[]): void
   /**

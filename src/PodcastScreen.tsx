@@ -7,8 +7,8 @@ import { type EpisodeActions, EpisodeRow } from './EpisodeRow'
 import { isStored, useDownloadUpdates } from './downloads'
 import { recentlyAdded } from './episodes'
 import { useNewEpisodeIds } from './newEpisodes'
-import { formatDateTime } from './format'
-import { ChevronRightIcon, CloseIcon, RefreshIcon, SearchIcon, SettingsIcon, StarIcon } from './Icons'
+import { formatClock, formatDateTime } from './format'
+import { ChevronRightIcon, CloseIcon, PlayIcon, RefreshIcon, SearchIcon, SettingsIcon, StarIcon } from './Icons'
 import { Artwork, BackButton, PodcastHeading } from './ScreenHeader'
 import { useEpisodeStates } from './listening'
 import { useFeedSearch } from './feedSearch'
@@ -41,6 +41,8 @@ export function PodcastScreen({
   onBack,
   onSettings,
   onUnsubscribe,
+  sequence,
+  onContinue,
   actions,
 }: {
   data: DataApi
@@ -61,6 +63,8 @@ export function PodcastScreen({
   onSettings: () => void
   /** Removes the podcast from the library. Rejects if that failed. */
   onUnsubscribe: () => Promise<void>
+  sequence?: { episodeId: string; position: number }
+  onContinue: (episode: Episode, saved: Episode[]) => void
   actions: EpisodeActions
 }) {
   const observe = useMemo(() => data.observeEpisodes.bind(data, podcastId), [data, podcastId])
@@ -68,6 +72,9 @@ export function PodcastScreen({
   const [unplayedOnly, setUnplayedOnly] = useState(false)
   // Episodes added from the feed while this screen is open, listed at once rather than when the library next says so.
   const [kept, setKept] = useState<Episode[]>([])
+  const resume = sequence && episodes.status === 'loaded'
+    ? episodes.items.find(({ id }) => id === sequence.episodeId)
+    : undefined
   const statesStatus = useEpisodeStates(actions.listening, podcastId)
   const category = categories && (categories.find(({ id }) => id === podcast?.categoryId)?.name ?? OTHER)
 
@@ -99,6 +106,20 @@ export function PodcastScreen({
         </header>
       ) : (
         <p>Loading…</p>
+      )}
+      {podcast && sequence && resume && episodes.status === 'loaded' && (
+        <section className="sequence-resume">
+          <button type="button" onClick={() => onContinue(resume, episodes.items)}>
+            <span className="sequence-play"><PlayIcon size={21} /></span>
+            <span>
+              <strong>Continue listening</strong>{' '}
+              <small>{resume.title}</small>{' '}
+              <span className="sequence-time">
+                {formatClock(sequence.position)}{resume.durationSeconds ? ` of ${formatClock(resume.durationSeconds)}` : ''}
+              </span>
+            </span>
+          </button>
+        </section>
       )}
       {/* Wait for the listening state too, so an episode tapped at once still resumes. */}
       {(episodes.status === 'loading' || statesStatus === 'loading') && podcast && <p>Loading episodes…</p>}

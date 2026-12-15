@@ -284,6 +284,9 @@ export function SignedInApp({
     whenQueueKnown: listening.whenQueueKnown,
     resumeFrom: (episodeId) => resumePosition(listening.get(episodeId)),
   })
+  const sequence = useSyncExternalStore(player.subscribe, () =>
+    screen.name === 'podcast' ? player.sequencePlace(screen.podcastId) : undefined,
+  )
   const loaded = playerState.episode
   // After `usePlayer`, which connects the player: disconnecting it empties what it was told.
   useEffect(() => tellUpcoming(player, listening, downloads, toPlayable), [player, listening, downloads, toPlayable])
@@ -646,6 +649,13 @@ export function SignedInApp({
         onBack={() => setScreen(screen.from === 'search' ? { name: 'search' } : { name: 'library' })}
         onSettings={() => setScreen({ name: 'settings' })}
         onUnsubscribe={() => unsubscribe(screen.podcastId)}
+        sequence={sequence}
+        onContinue={(episode, saved) => {
+          setStartFrom(null)
+          setOrderFailed(false)
+          player.continueInOrder(toPlayable(episode), followingEpisodes(episode, saved).map(toPlayable))
+          setNowPlayingOpen(true)
+        }}
         actions={episodeActions}
       />
     )

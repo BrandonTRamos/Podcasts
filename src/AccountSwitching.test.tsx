@@ -279,3 +279,27 @@ it('finds a download that finished in the background while the same listener sig
   await user.click(within(episodeRow(first.title)).getByRole('button', { name: first.title }))
   expect(native.audio.localCopy).not.toBeNull()
 })
+
+it('discards delayed sequence checkpoints and playback reports across a change of account', async () => {
+  const app = await phone()
+  const { user, native } = app
+  app.two.ingest(app.two.seedPodcast('https://example.com/feed', show), [first, second])
+  await chooseAction(user, episodeRow(first.title), 'Play from here')
+  await act(async () => native.audio.pauseByItself(930))
+  expect(await screen.findByRole('button', { name: /Continue listening.*15:30/ })).toBeVisible()
+  native.changes.holdReads()
+  act(() => native.audio.scrubTo(870))
+  native.audio.holdReports()
+  act(() => native.audio.playTo(880))
+  await app.signOut()
+  await app.login(other)
+  await openExampleShow(user)
+  await act(async () => {
+    native.changes.releaseReads()
+    native.audio.releaseReports()
+  })
+  expect(screen.queryByRole('region', { name: 'Mini player' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /Continue listening/ })).toBeNull()
+  expect(native.changes.stored).toEqual([])
+  expect(app.two.stateWrites()).toEqual([])
+})

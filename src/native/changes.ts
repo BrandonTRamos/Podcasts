@@ -29,7 +29,20 @@ export interface StoredChanges {
  * `AnyStoredChange`, and whatever else it needs (`docs/iphone/listening-changes.md`).
  * A kind that JavaScript doesn't know is left stored.
  */
-export type StoredChange = StoredPosition | EpisodeFinished | EpisodeTaken | StoredBook
+export type StoredChange = StoredPosition | EpisodeFinished | EpisodeTaken | StoredBook | StoredSequence | StoredSelection
+
+/** Latest complete place for one show. Only a sequence save can acknowledge it. */
+export interface StoredSequence extends AnyStoredChange {
+  kind: 'sequence'
+  owner: string
+  position: number
+}
+
+/** Local playback mode only. An empty podcast ID means ordinary playback. */
+export interface StoredSelection extends AnyStoredChange {
+  kind: 'selection'
+  owner: string
+}
 
 /** Empty episode fields keep this kind readable by earlier builds. Only the named owner receives it. */
 export interface StoredBook extends AnyStoredChange, BookState {

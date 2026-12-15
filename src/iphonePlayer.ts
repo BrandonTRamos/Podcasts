@@ -1,8 +1,9 @@
+import { copiedSequence } from './localCopy'
 import type { createBookSync } from './iphoneBookSync'
 import type { Command, NativeAudioState, NativeChapter, NativeLoaded } from './native/audio'
 import type { NativeBridge } from './native/bridge'
 import { overHttps, refusal } from './native/calls'
-import type { StoredChange, StoredChanges } from './native/changes'
+import type { StoredChange, StoredChanges, StoredSequence } from './native/changes'
 import {
   isSkipSeconds,
   PLAY_ON_GRACE_MS,
@@ -122,6 +123,11 @@ export function createIphonePlayer(
   /** What native code last said of how many finished or taken episodes it has stored. */
   let finishedOrTaken = 0
   let bookChanges = 0
+  let sequenceSeeks = 0
+  const places = new Map<string, StoredSequence>()
+  let selectedShow: string | undefined
+  let readNumber = 0
+  let placesRead = 0
   /** Those of the changes, and of any app's before it, that the backend has answered: they are to be removed from the phone. */
   const answered = new Set<string>()
   /** Goes up whenever what is being read may be out of date: changes were forgotten, or JavaScript may have been stopped. */
@@ -175,7 +181,9 @@ export function createIphonePlayer(
   function take(report: NativeAudioState) {
     if (report.queued === 0) hasEarlierQueue = false
     // At once: they are to reach the backend before any change that the listener makes here.
-    if (report.finishedOrTaken !== finishedOrTaken || report.bookChanges !== bookChanges) void takeChanges()
+    if (report.finishedOrTaken !== finishedOrTaken || report.bookChanges !== bookChanges ||
+        report.sequenceSeeks !== sequenceSeeks) void takeChanges()
+    sequenceSeeks = report.sequenceSeeks
     bookChanges = report.bookChanges
     finishedOrTaken = report.finishedOrTaken
     show(report)
@@ -259,17 +267,19 @@ export function createIphonePlayer(
     const to = app
     const outdated = readingsOutdated
     const askedAt = Date.now()
-    if (!to || !books.owner()) return
+    const reading = ++readNumber
+    const owner = books.owner()
+    if (!to || !owner) return
     let stored: StoredChanges
     try {
-      stored = await changes.read({ owner: books.owner() })
+      stored = await changes.read({ owner })
       readingFails = false
     } catch (error) {
       if (!readingFails) log.record(`stored changes not read: ${refusal(error)}`)
       readingFails = true
       return
     }
-    if (app !== to) return
+    if (app !== to || owner !== books.owner()) return
     // The page can still be hidden once JavaScript runs again, so being shown again isn't the only sign.
     if (readingsOutdated !== outdated || Date.now() - askedAt > READING_LATE_MS) return takeChanges()
     removeChanges(stored.changes.map(({ id }) => id).filter((id) => answered.has(id)))
@@ -277,7 +287,20 @@ export function createIphonePlayer(
     // would lose to it. Native code never stores one as made before another that it has stored for that episode.
     const ordered = [...stored.changes].sort((a, b) => a.at - b.at)
     for (const change of ordered) {
-      if (change.owner === books.owner() && !given.has(change.id)) give(change, to)
+      if (change.kind === 'sequence' || change.kind === 'selection') continue
+      if (change.owner === owner && !given.has(change.id)) give(change, to)
+    }
+    // The journal holds one complete checkpoint per show. A delayed snapshot must
+    // never undo a rewind, including two changes made in the same millisecond.
+    if (reading > placesRead) {
+      placesRead = reading
+      selectedShow = stored.changes.find((c) => c.kind === 'selection' && c.owner === owner)?.podcastId
+      for (const change of stored.changes) {
+        if (change.kind !== 'sequence' || change.owner !== owner) continue
+        if (places.get(change.podcastId)?.id === change.id) continue
+        places.set(change.podcastId, change)
+        listeners.forEach((listener) => listener())
+      }
     }
     books.sendPending(ordered)
     adopt()
@@ -440,6 +463,10 @@ export function createIphonePlayer(
     readingsOutdated++
     const owner = books.owner()
     if (!owner) return
+    if (which.podcastId && places.delete(which.podcastId)) {
+      if (selectedShow === which.podcastId) selectedShow = undefined
+      listeners.forEach((listener) => listener())
+    }
     changes.forget({ ...which, owner }).catch((error: unknown) => log.record(`stored changes not forgotten: ${refusal(error)}`))
   }
 
@@ -488,6 +515,8 @@ export function createIphonePlayer(
         readingsOutdated++
         void takeChanges()
       })
+      places.clear()
+      selectedShow = undefined
       given = new Set()
       knownTaken = new Set()
       queueIsKnown = false
@@ -514,6 +543,13 @@ export function createIphonePlayer(
         sendSpeed()
         sendSkip()
         sendAudioEffects()
+        // A surviving player is authoritative. On a cold launch the journal can
+        // be several episodes ahead of the last screen or ordinary history.
+        if (report && !report.loaded && selectedShow) {
+          const place = places.get(selectedShow)
+          const order = place && copiedSequence(storage, selectedShow, place.episodeId)
+          if (order) load(order.episode, place.position, false, order.following)
+        }
         acts.forEach((act) => act())
       }
       // First, so that what waits, such as an episode to load, starts from the place last stored, in its stored copy if
@@ -581,6 +617,13 @@ export function createIphonePlayer(
         load(episode, startAt, true)
       })
     },
+    sequencePlace: (podcastId) => places.get(podcastId),
+    continueInOrder: (episode, following) => whenJoined(() => {
+      const place = places.get(episode.podcastId)
+      if (place?.episodeId !== episode.id) return
+      if (state.episode && state.episode.id === episode.id && state.sequenceNext !== undefined) playOn()
+      else load(episode, place.position, true, following)
+    }),
     playInOrder: (episode, following) => whenJoined(() => load(episode, 0, true, following)),
     cue: (episode) =>
       whenJoined(() => {
@@ -659,6 +702,8 @@ export function createIphonePlayer(
       storage = device.storage
       if (!owner) {
         app = null
+        places.clear()
+        selectedShow = undefined
         waiting = null
         upcoming = []
         queueIsNew = false
