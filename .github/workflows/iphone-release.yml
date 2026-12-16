@@ -51,7 +51,11 @@ jobs:
     environment: iphone-release
     permissions:
       contents: read
-    # No npm installs or bundler here. Listener distribution uses Node built-ins.
+    # Only eligible uploads publish these non-secret archive values. GitHub keeps
+    # them when just the downstream job is re-run, even as run_attempt changes.
+    outputs:
+      number: ${{ steps.upload.outputs.number }}
+      version: ${{ steps.upload.outputs.version }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -60,11 +64,6 @@ jobs:
         with:
           name: iphone-web
           path: ios/App/App
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        if: github.ref == 'refs/heads/main' && vars.IPHONE_LISTENER_FIRST_RUN != ''
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
       - name: Certificate
         run: scripts/iphone/release.sh certificate
         env:
@@ -80,14 +79,47 @@ jobs:
           # Unique and rising, re-runs included, so App Store Connect takes every upload.
           BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
       - name: Upload to TestFlight
+        id: upload
         run: scripts/iphone/release.sh upload
         env:
           # Unset until the isolated main release is ready (docs/iphone/builds-and-signing.md).
           LISTENER_FIRST_RUN: ${{ vars.IPHONE_LISTENER_FIRST_RUN }}
-          LISTENER_GROUP_ID: ${{ secrets.IPHONE_LISTENER_GROUP_ID }}
           API_KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
           API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
       - name: Remove the signing files
         if: always()
         run: scripts/iphone/release.sh clean
+
+  distribute:
+    name: Verify and distribute to listeners
+    needs: release
+    if: >-
+      !cancelled() && needs.release.result == 'success' &&
+      vars.IPHONE_RELEASE_READY == 'true' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      vars.IPHONE_LISTENER_FIRST_RUN != '' && needs.release.outputs.number != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    environment: iphone-release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Check the uploaded build and confirm listener access
+        run: scripts/iphone/release.sh distribute
+        env:
+          UPLOADED_VERSION: ${{ needs.release.outputs.version }}
+          UPLOADED_NUMBER: ${{ needs.release.outputs.number }}
+          LISTENER_FIRST_RUN: ${{ vars.IPHONE_LISTENER_FIRST_RUN }}
+          LISTENER_GROUP_ID: ${{ secrets.IPHONE_LISTENER_GROUP_ID }}
+          API_KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+          API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}

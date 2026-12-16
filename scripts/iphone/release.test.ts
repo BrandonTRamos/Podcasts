@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 
-// Run the real upload command. Only the macOS tools and Apple are stand-ins.
+// Run the real upload and distribution commands. Only the macOS tools and Apple are stand-ins.
 const key = generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ format: 'pem', type: 'pkcs8' }).toString()
 
-function release(inputs: NodeJS.ProcessEnv = {}) {
+function release(inputs: NodeJS.ProcessEnv = {}, retry?: NodeJS.ProcessEnv) {
   const dir = mkdtempSync(join(tmpdir(), 'tincan-release-'))
   try {
     mkdirSync(join(dir, 'iphone-release'))
@@ -24,20 +24,34 @@ case "$2" in
   *) exit 1 ;;
 esac
 `, { mode: 0o700 })
-    const { status, stdout, stderr } = spawnSync('scripts/iphone/release.sh', ['upload'], {
-      encoding: 'utf8',
+    const output = join(dir, 'output')
+    const run = (command: string, extra: NodeJS.ProcessEnv) => spawnSync('scripts/iphone/release.sh', [command], {
+      encoding: 'utf8', timeout: 5000,
       env: {
         HOME: dir, RUNNER_TEMP: dir, PATH: dir + ':' + process.env.PATH,
         NODE_OPTIONS: '--import ./scripts/iphone/testFlight.fake.ts',
         API_KEY: key, API_KEY_ID: 'fake-key', API_ISSUER_ID: 'fake-issuer',
         GITHUB_REF: 'refs/heads/main', GITHUB_EVENT_NAME: 'push',
         GITHUB_RUN_NUMBER: '52', GITHUB_RUN_ATTEMPT: '2',
-        LISTENER_FIRST_RUN: '52', LISTENER_GROUP_ID: 'listeners',
-        ...inputs,
+        LISTENER_FIRST_RUN: '52', ...inputs, ...extra,
       },
     })
+    const upload = run('upload', { GITHUB_OUTPUT: output })
+    const jobs = [upload]
+    if (upload.status === 0 && existsSync(output)) {
+      const values = Object.fromEntries(readFileSync(output, 'utf8').trim().split('\n').map(line => line.split('=')))
+      const distribution = {
+        UPLOADED_VERSION: values.version, UPLOADED_NUMBER: values.number, LISTENER_GROUP_ID: 'listeners',
+      }
+      jobs.push(run('distribute', distribution))
+      if (retry) jobs.push(run('distribute', { ...distribution, GITHUB_RUN_ATTEMPT: '3', ...retry }))
+    }
     const events = join(dir, 'events')
-    return { status, log: stdout + stderr, events: existsSync(events) ? readFileSync(events, 'utf8').trim().split('\n') : [] }
+    return {
+      status: jobs.at(-1)!.status, first: jobs[1]?.status, signal: jobs[1]?.signal,
+      log: jobs.map(job => job.stdout + job.stderr).join(''),
+      events: existsSync(events) ? readFileSync(events, 'utf8').trim().split('\n') : [],
+    }
   } finally {
     rmSync(dir, { recursive: true })
   }
@@ -86,7 +100,7 @@ it('refuses an archive with a different attempt even when that build is availabl
   expect(result.status).toBe(1)
 })
 
-it.each(['FAILED,VALID', 'INVALID,VALID', 'missing', 'PROCESSING', 'expired', 'ambiguous', 'wrong', 'PROCESSING,replacement'])(
+it.each(['FAILED,VALID', 'INVALID,VALID', 'wrong-app', 'wrong-version', 'wrong-platform', 'expired', 'ambiguous', 'wrong', 'PROCESSING,replacement'])(
   'stops at build processing without falling back (%s)', (STATES) => {
     const result = release({ STATES })
     expect(result.events).toEqual(['upload'])
@@ -103,14 +117,14 @@ it.each(['missing', 'denied', 'other', 'renamed', 'external', 'automatic'])('rej
   expect(result.log).not.toContain('fake-issuer')
 })
 
-it('confirms the exact assignment after a lost response without adding a second time', () => {
-  const result = release({ ASSIGN: 'lost' })
+it.each(['lost', 'duplicate'])('confirms the exact assignment without a second POST (%s)', (ASSIGN) => {
+  const result = release({ ASSIGN })
   expect(result.status, result.log).toBe(0)
   expect(result.events).toEqual(['upload', 'add build-52-2 to listeners'])
   expect(result.log).not.toContain('fake-issuer')
 })
 
-it.each(['missing', 'other'])('fails without retrying when a lost response leaves the assignment unconfirmed (%s)', (MATCH) => {
+it.each(['missing', 'other'])('fails without another POST when a lost response leaves the assignment unconfirmed (%s)', (MATCH) => {
   const result = release({ ASSIGN: 'lost', MATCH })
   expect(result.status).toBe(1)
   expect(result.events).toEqual(['upload', 'add build-52-2 to listeners'])
@@ -124,4 +138,75 @@ it('reports a failed assignment if the group still lacks this exact build', () =
   expect(result.events).toEqual(['upload'])
   expect(result.log).toContain('Could not confirm listener assignment')
   expect(result.log).not.toContain('fake-issuer')
+})
+
+it('waits over an hour through transient failures and honors Retry-After', () => {
+  const result = release({ STATES: 'network,rate,unavailable,' + 'PROCESSING,'.repeat(125) + 'VALID' })
+  expect(result.status, result.log).toBe(0)
+  expect(result.log).toContain('3900s elapsed. Apple is processing')
+  expect(result.log).toContain('Confirmed listener access to TinCan 2.0 (52.2)')
+  expect(result.log).not.toContain('fake-issuer')
+  expect(result.events).toEqual(['upload', 'add build-52-2 to listeners'])
+})
+
+it.each(['missing', 'PROCESSING', 'unavailable'])('bounds the wait for %s to 90 minutes', (STATES) => {
+  const result = release({ STATES })
+  expect(result.status).toBe(1)
+  expect(result.log).toContain('5370s elapsed')
+  expect(result.log).not.toContain('5400s elapsed')
+  expect(result.log).toContain('Timed out after 90 minutes')
+  expect(result.events).toEqual(['upload'])
+})
+
+it.each(['FAILED', 'INVALID', 'expired', 'unauthorized'])('explains terminal %s immediately', (state) => {
+  const result = release({ STATES: state + ',VALID' })
+  expect(result.status).toBe(1)
+  expect(result.log).toContain(state === 'unauthorized' ? 'HTTP 401' : state)
+  expect(result.log).not.toContain('elapsed')
+  expect(result.log).not.toContain('fake-issuer')
+  expect(result.events).toEqual(['upload'])
+})
+
+it('retries distribution after timeout using the successful upload from an earlier attempt', () => {
+  const result = release({ STATES: 'PROCESSING' }, { STATES: 'VALID' })
+  expect(result.first).toBe(1)
+  expect(result.status, result.log).toBe(0)
+  expect(result.events).toEqual(['upload', 'add build-52-2 to listeners'])
+})
+
+it('stops on cancellation and resumes the original build without another upload', () => {
+  const result = release({ STATES: 'cancel' }, { STATES: 'VALID' })
+  expect(result.signal).toBe('SIGTERM')
+  expect(result.status, result.log).toBe(0)
+  expect(result.events).toEqual(['upload', 'add build-52-2 to listeners'])
+})
+
+it('requires read-back even after HTTP 204 and recognizes existing access on retry', () => {
+  const result = release({ MATCH: 'missing' }, { ASSIGN: 'already', MATCH: '' })
+  expect(result.first).toBe(1)
+  expect(result.log).toContain('Timed out after 5 minutes')
+  expect(result.status, result.log).toBe(0)
+  expect(result.events).toEqual(['upload', 'add build-52-2 to listeners'])
+})
+
+it('waits for a successful POST to become visible', () => {
+  const result = release({ MATCH: 'delayed' })
+  expect(result.status, result.log).toBe(0)
+  expect(result.log).toContain('Listener access is not yet visible')
+  expect(result.events).toEqual(['upload', 'add build-52-2 to listeners'])
+})
+
+it.each([{ LISTENER_FIRST_RUN: '53' }, { LISTENER_FIRST_RUN: '' }, { GITHUB_REF: 'refs/heads/ticket/07' }])(
+  'rechecks listener eligibility on retry (%j)', (retry) => {
+    const result = release({ STATES: 'FAILED' }, { ...retry, STATES: 'VALID' })
+    expect(result.log).toContain('Listener distribution disabled')
+    expect(result.events).toEqual(['upload'])
+  },
+)
+
+it.each(['51.2', '52.4', '52.0', ''])('rejects invalid upload output %s on retry', (UPLOADED_NUMBER) => {
+  const result = release({ STATES: 'FAILED' }, { UPLOADED_NUMBER, STATES: 'VALID' })
+  expect(result.status).toBe(1)
+  expect(result.log).toMatch(/Unexpected uploaded build|UPLOADED_NUMBER is empty/)
+  expect(result.events).toEqual(['upload'])
 })

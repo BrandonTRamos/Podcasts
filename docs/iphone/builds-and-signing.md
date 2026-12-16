@@ -40,9 +40,18 @@
 
 ### What the release checks
 
-After a successful upload on a push, schedule or manual run of `main`, the signing job uses the existing Developer team key and a [short-lived token](https://developer.apple.com/documentation/appstoreconnectapi/generating-tokens-for-api-requests). It checks the archive's build number against the run and attempt, then [looks up the build](https://developer.apple.com/documentation/appstoreconnectapi/get-v1-builds) by TinCan app, iOS, archive version and build number. It waits through missing and processing results (40 waits of 30 seconds). Only one unexpired, `VALID` build qualifies.
+After a successful upload on a push, schedule or manual run of `main`, the signing job checks the archive’s build number against the run and attempt. For eligible uploads it passes only the archive version and build number as job outputs. Signing cleanup runs immediately, within the existing 60-minute Mac job.
 
-The job checks the pinned group's app, ID, name, internal status and all-builds setting before [adding that build](https://developer.apple.com/documentation/appstoreconnectapi/post-v1-betagroups-_id_-relationships-builds). If the response is lost, it checks that exact relationship. If it cannot confirm success, the job fails. Check App Store Connect privately before retrying. A workflow rerun uploads a new attempt and checks that attempt alone. Public logs omit raw upload and API output.
+**Verify and distribute to listeners** runs on Linux with the existing Developer team key, a [short-lived token](https://developer.apple.com/documentation/appstoreconnectapi/generating-tokens-for-api-requests) per request and the pinned listener group ID. It rechecks eligibility, then [looks up the build](https://developer.apple.com/documentation/appstoreconnectapi/get-v1-builds) for up to 90 minutes. It waits through missing and processing results, temporary connection failures, throttling and server errors. Only one unexpired, `VALID` TinCan iOS build matching the archive version and build number qualifies.
+
+The job checks the group’s app, ID, name, internal status and all-builds setting. It checks for existing access before [adding the build](https://developer.apple.com/documentation/appstoreconnectapi/post-v1-betagroups-_id_-relationships-builds) at most once per attempt. Even after a successful, duplicate or interrupted write, it must read back the exact group/build relationship. Group lookup and assignment each have a five-minute budget within the 110-minute job. Logs show elapsed time and status without account identifiers or raw responses.
+
+### Recover without another upload
+
+1. In Actions → iPhone release, open the original run. Confirm **Sign and upload** succeeded and the exact version and build are still intended for listeners. A newer run on the same branch cancels the old one. Leave superseded builds alone and avoid retrying while another release is active.
+2. Check that build privately in App Store Connect. If Apple is still processing, wait. For an access or group error, resolve the reported issue first. Stop on failed, invalid, expired or mismatched builds. Cancellation during assignment can leave access in place.
+3. [Re-run just the job](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs#re-running-a-specific-job) **Verify and distribute to listeners**. GitHub retains the successful signing job’s outputs even though the attempt increases. Confirm the job reports listener access for the original version and build. Re-running all jobs, signing again or starting a new workflow can upload another build.
+4. This recovery applies only to runs with the separate listener job. If signing was cancelled, the upload outcome is uncertain or that job is unavailable, inspect Apple’s upload and group state privately before taking any further action.
 
 These checks use Apple's [OpenAPI specification](https://developer.apple.com/sample-code/app-store-connect/app-store-connect-openapi-specification.zip) (4.6.1) and simulated releases. Ticket 09 must verify the key's access, actual settings and build selection before onboarding.
 
