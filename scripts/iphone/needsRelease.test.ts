@@ -42,8 +42,17 @@ it('skips upload logging, its tests, the trigger filter and accompanying docs', 
   expect(needsRelease(repo, before, after)).toBe(false)
 })
 
+it('skips the Macs for changes confined to PR checks, upload tests and docs', () => {
+  const base = commit({ 'README.md': 'base' })
+  commit({ '.github/workflows/iphone.yml': 'gate', '.github/workflows/ci.yml': 'lint' })
+  const after = commit({ 'scripts/iphone/upload.test.ts': 'test', 'docs/iphone/README.md': 'notes' })
+  expect(needsRelease(repo, base, after)).toBe(false)
+})
+
 it.each(['src/App.tsx', 'src/playback/log.ts', 'ios/App/App/Player.swift', 'amplify/backend.ts',
-  'package-lock.json', 'capacitor.config.json', 'unknown\nfile'])('builds a mixed push including %s', path => {
+  'ios/App/AppTests/BookPlaybackTests.swift', 'ios/App/App.xcodeproj/project.pbxproj',
+  '.github/workflows/iphone-web.yml', 'scripts/iphone/check-app.sh',
+  'package-lock.json', 'capacitor.config.json', 'unknown\nfile'])('builds a mixed change including %s', path => {
   const before = commit({ 'README.md': 'base' })
   commit({ [path]: 'app' })
   const after = commit({ 'scripts/iphone/upload.py': 'logs' })
