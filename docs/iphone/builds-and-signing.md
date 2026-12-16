@@ -27,6 +27,14 @@
 - Uploads need Xcode 26 or later. No iOS 27 SDK rule had been announced: https://developer.apple.com/news/upcoming-requirements/
 - Automatic distribution in an internal group; builds last 90 days: https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers
 
+### Reading the upload log
+
+**Upload to TestFlight** starts one upload. Each minute it reports how long the command has been running. The one warning at ten minutes draws attention to a long wait. It does not stop or retry the upload, or change the signing job's 60-minute limit. Elapsed time tells you nothing about bytes transferred. A successful exit confirms only that the upload command completed. The separate listener job checks Apple's processing result for eligible builds.
+
+On failure or cancellation, check the exact version and build privately in App Store Connect before any retry. Apple may already have the build. Re-running signing can upload another one.
+
+The Python 3 supervisor uses only the standard library. It drains both output streams privately and keeps at most the first 16 KiB of each in memory for diagnosis. It writes no diagnostic file or artifact. On failure it recognizes only explicit error records pairing `ITMS-90161` with an invalid provisioning profile or `ITMS-90035` with an invalid signature. Other formats and errors outside that window get generic guidance. Never paste raw uploader output into a public log or issue.
+
 ## Internal listener distribution (private libraries, ticket 07)
 
 **Off by default.** Leave the repository variable `IPHONE_LISTENER_FIRST_RUN` unset until ticket 09 verifies isolation and the first safe release. The administrator's existing internal group keeps automatic distribution of every upload, including experimental ticket builds. The workflow never changes that group or invites anyone.
