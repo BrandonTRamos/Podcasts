@@ -1,6 +1,6 @@
-# Compiles the iPhone app, unsigned, and runs the Swift unit tests, on every pull request. Code from anyone's
-# fork runs here, so nothing here or in what it calls may name a secret or an
-# environment. Signed builds are iphone-release.yml, which pull requests can't start.
+# Every PR builds and syncs the web code. Only request Macs for iPhone changes.
+# Forks run here. Keep secrets and environments in iphone-release.yml,
+# which pull requests cannot start.
 name: iPhone
 
 on:
@@ -14,13 +14,42 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Check whether Mac jobs are needed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.changes.outputs.build }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          # The PR merge commit and both parents, including the base below.
+          fetch-depth: 2
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Compare the full PR with its base
+        id: changes
+        env:
+          BEFORE: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/iphone/needsRelease.ts >> "$GITHUB_OUTPUT"
+      - name: Skip both Mac jobs for tooling or documentation only
+        if: steps.changes.outputs.build == 'false'
+        run: echo "No iPhone build or native test inputs changed. Skipping unsigned compile and Swift tests." >> "$GITHUB_STEP_SUMMARY"
+
   web:
     name: Web code
     uses: ./.github/workflows/iphone-web.yml
 
   compile:
     name: Compile (unsigned)
-    needs: web
+    needs: [web, changes]
+    # Only a successful comparison can skip a Mac. The compile also needs the web artifact.
+    if: >-
+      ${{ !cancelled() && needs.web.result == 'success' &&
+          (needs.changes.result != 'success' || needs.changes.outputs.build != 'false') }}
     # The images named for macOS stop at Xcode 26, which can't build for iOS 27.
     runs-on: xcode-27
     timeout-minutes: 30
@@ -48,6 +77,8 @@ jobs:
   # so this needs no web code, simulator or signing (docs/iphone/capacitor-and-swift.md).
   test:
     name: Swift tests
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.build != 'false') }}
     runs-on: xcode-27
     timeout-minutes: 20
     steps:

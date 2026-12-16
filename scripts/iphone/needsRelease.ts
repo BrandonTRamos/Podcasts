@@ -1,8 +1,12 @@
 import { execFileSync } from 'node:child_process'
 
-// Only exclude files known to be outside the shipped app. In particular, a new
-// build input, an app log change or a change to Amplify's outputs must build.
+// Shared by PR Mac checks and signed releases. Only exclude files known to
+// be outside the app, native tests and their build inputs.
 const tooling = new Set([
+  '.github/workflows/ci.yml',
+  '.github/workflows/iphone.yml',
+  'CLAUDE.md',
+  'CONTEXT.md',
   'README.md',
   'scripts/iphone/needsRelease.ts',
   'scripts/iphone/needsRelease.test.ts',
@@ -22,7 +26,7 @@ export function needsRelease(repo: string, before: string, after: string): boole
   const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: 'pipe' })
   if (![before, after].every(sha => /^[0-9a-f]{40}$/.test(sha))) return true
   try {
-    // Compare the entire push. Treat renames as deletion + addition so moving
+    // Compare the entire PR or push. Treat renames as deletion + addition so moving
     // an app file into an ignored directory cannot hide the deletion.
     const files = git('diff', '--no-renames', '--name-only', '-z', before, after, '--').split('\0').filter(Boolean)
     return files.some(file => {
