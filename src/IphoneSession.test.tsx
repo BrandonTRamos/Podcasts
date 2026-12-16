@@ -263,10 +263,10 @@ describe('when the keychain can’t be read', () => {
 describe('renewing the session', () => {
   /** Signed in, with tokens that have since expired. */
   async function expired() {
-    cognito.tokenSeconds = -60
+    // Already-expired tokens trigger renewals during sign-in. A queued save
+    // can then time out on the closed page and warn in the next launch’s log.
     const native = await signedIn()
-    await settle()
-    cognito.tokenSeconds = 3600
+    vi.setSystemTime(Date.now() + (cognito.tokenSeconds + 1) * 1000)
     return native
   }
 
@@ -305,21 +305,24 @@ describe('renewing the session', () => {
 
   it('keeps the listener signed in if the new tokens can’t be saved, and saves them once it can', async () => {
     const native = await expired()
-    const { item } = native.tokens
+    expect(cognito.renewals).toBe(0)
+    const { item, writes } = native.tokens
     native.tokens.unwritable = true
     const app = launch(native)
     await expectSignedIn(app)
-    await settle()
+    await waitFor(() => expect(logged(app, 'sign-in not saved')).toBe(1))
+    expect(native.tokens.writes).toBe(writes + 1)
     expect(native.tokens.item).toBe(item)
-    expect(logged(app, 'sign-in not saved')).toBe(1)
 
     native.tokens.unwritable = false
     await comeBack()
 
     expect(native.tokens.item).not.toBe(item)
+    expect(logged(app, 'sign-in not saved')).toBe(1)
     app.unmount()
     goOffline()
     await expectSignedIn(launch(native.endApp()))
+    expect(cognito.renewals).toBe(1)
   })
 
   it('removes the tokens, and asks to sign in, only once Cognito says that the session is over', async () => {

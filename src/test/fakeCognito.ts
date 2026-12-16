@@ -37,8 +37,7 @@ export class FakeCognito {
   offline = false
   /** The refresh tokens sent to be ended, as signing out does. */
   readonly ended: string[] = []
-  /** How long the tokens given from now on last. A negative time makes ones that have already expired. */
-  tokenSeconds = 3600
+  readonly tokenSeconds = 3600
   readonly changes: { PreviousPassword: string; ProposedPassword: string; AccessToken: string }[] = []
   changeError?: string
   changeMessage?: string
@@ -55,6 +54,11 @@ export class FakeCognito {
 
   constructor() {
     vi.stubGlobal('fetch', (_url: unknown, init?: RequestInit) => this.#answer(init))
+  }
+
+  /** Successful token renewals across launches. */
+  get renewals() {
+    return this.#renewals
   }
 
   /** From now on, this kind of call is answered only by the function returned. */
