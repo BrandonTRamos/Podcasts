@@ -1,0 +1,49 @@
+import { execFileSync } from 'node:child_process'
+
+// Only exclude files known to be outside the shipped app. In particular, a new
+// build input, an app log change or a change to Amplify's outputs must build.
+const tooling = new Set([
+  'README.md',
+  'scripts/iphone/needsRelease.ts',
+  'scripts/iphone/needsRelease.test.ts',
+  'scripts/iphone/upload.py',
+  'scripts/iphone/upload.test.ts',
+  'scripts/iphone/release.test.ts',
+  'scripts/iphone/distribute.ts',
+  'scripts/iphone/testFlight.fake.ts',
+])
+
+// release.sh also builds the archive. Ignore only its upload functions.
+function withoutUpload(source: string) {
+  return source.replace(/^(?:cancel_upload|upload)\(\) \{\n.*?^\}[^\n]*\n+/gms, '')
+}
+
+export function needsRelease(repo: string, before: string, after: string): boolean {
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: 'pipe' })
+  if (![before, after].every(sha => /^[0-9a-f]{40}$/.test(sha))) return true
+  try {
+    // Compare the entire push. Treat renames as deletion + addition so moving
+    // an app file into an ignored directory cannot hide the deletion.
+    const files = git('diff', '--no-renames', '--name-only', '-z', before, after, '--').split('\0').filter(Boolean)
+    return files.some(file => {
+      if (tooling.has(file) || file.startsWith('docs/') || file.startsWith('.scratch/')) return false
+      const read = (sha: string) => git('show', sha + ':' + file)
+      if (file === 'scripts/iphone/release.sh') return withoutUpload(read(before)) !== withoutUpload(read(after))
+      if (file === '.github/workflows/iphone-release.yml') {
+        // The trigger and filter can change independently of the build jobs.
+        const jobs = (sha: string) => read(sha).match(/^    uses: \.\/\.github\/workflows\/iphone-web\.yml\n.*/ms)?.[0]
+        const previous = jobs(before)
+        return !previous || previous !== jobs(after)
+      }
+      return true
+    })
+  } catch {
+    // Missing history, an initial push or an unreadable diff is never proof of a safe skip.
+    return true
+  }
+}
+
+if (import.meta.main) {
+  const build = needsRelease('.', process.env.BEFORE ?? '', process.env.GITHUB_SHA ?? '')
+  console.log('build=' + build)
+}

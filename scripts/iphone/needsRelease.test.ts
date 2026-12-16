@@ -1,0 +1,68 @@
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterEach, beforeEach, expect, it } from 'vitest'
+import { git } from '../testGit.ts'
+import { needsRelease } from './needsRelease.ts'
+
+let repo: string
+beforeEach(() => {
+  repo = mkdtempSync(join(tmpdir(), 'tincan-release-inputs-'))
+  git(repo, 'init', '-q')
+})
+afterEach(() => rmSync(repo, { recursive: true, force: true }))
+
+function commit(files: Record<string, string>) {
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(repo, path)), { recursive: true })
+    writeFileSync(join(repo, path), text)
+  }
+  git(repo, 'add', '-A')
+  git(repo, 'commit', '-qm', 'inputs')
+  return git(repo, 'rev-parse', 'HEAD')
+}
+
+const script = 'scripts/iphone/release.sh'
+const workflow = '.github/workflows/iphone-release.yml'
+const archive = 'archive() {\n  xcodebuild archive\n}\n'
+const sync = '    uses: ./.github/workflows/iphone-web.yml\n    with:\n      production: true\n'
+
+it('skips upload logging, its tests, the trigger filter and accompanying docs', () => {
+  const before = commit({ [script]: archive + 'upload() {\n  xcrun altool\n}\n', [workflow]: 'jobs:\n' + sync })
+  const after = commit({
+    [script]: archive + 'cancel_upload() {\n  stop\n}\n\nupload() {\n  python3 upload.py\n} 2>/dev/null\n',
+    [workflow]: 'jobs:\n  changes:\n' + sync,
+    'scripts/iphone/needsRelease.ts': 'filter',
+    'scripts/iphone/needsRelease.test.ts': 'test',
+    'scripts/iphone/upload.py': 'diagnostics',
+    'scripts/iphone/upload.test.ts': 'tests',
+    'README.md': 'notes',
+    'docs/iphone/builds-and-signing.md': 'notes',
+  })
+  expect(needsRelease(repo, before, after)).toBe(false)
+})
+
+it.each(['src/App.tsx', 'src/playback/log.ts', 'ios/App/App/Player.swift', 'amplify/backend.ts',
+  'package-lock.json', 'capacitor.config.json', 'unknown\nfile'])('builds a mixed push including %s', path => {
+  const before = commit({ 'README.md': 'base' })
+  commit({ [path]: 'app' })
+  const after = commit({ 'scripts/iphone/upload.py': 'logs' })
+  expect(needsRelease(repo, before, after)).toBe(true)
+})
+
+it('builds when the archive or web build changes inside release tooling', () => {
+  const before = commit({ [script]: archive, [workflow]: sync })
+  const changed = commit({ [script]: archive.replace('archive\n', 'archive -quiet\n') })
+  const after = commit({ [workflow]: sync.replace('true', 'false') })
+  expect(needsRelease(repo, before, changed)).toBe(true)
+  expect(needsRelease(repo, changed, after)).toBe(true)
+})
+
+it('sees the deleted input in a rename, and defaults to building for missing history', () => {
+  const before = commit({ 'src/text.md': 'text' })
+  renameSync(join(repo, 'src/text.md'), join(repo, 'README.md'))
+  const after = commit({})
+  expect(needsRelease(repo, before, after)).toBe(true)
+  expect(needsRelease(repo, '0'.repeat(40), after)).toBe(true)
+  expect(needsRelease(repo, '', after)).toBe(true)
+})

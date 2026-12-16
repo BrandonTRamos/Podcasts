@@ -22,12 +22,47 @@ permissions: {}
 
 concurrency:
   group: iphone-release-${{ github.ref }}
-  cancel-in-progress: true
+  # A tooling-only push must not cancel a running or pending app release.
+  queue: max
 
 jobs:
+  changes:
+    name: Check iPhone build inputs
+    if: >-
+      vars.IPHONE_RELEASE_READY == 'true' &&
+      (github.ref == 'refs/heads/main' ||
+      (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/ticket/')))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      build: ${{ steps.changes.outputs.build }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: github.event_name == 'push'
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        if: github.event_name == 'push'
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Compare the full push
+        id: changes
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: node scripts/iphone/needsRelease.ts >> "$GITHUB_OUTPUT"
+      - name: Skip TestFlight for tooling or documentation only
+        if: steps.changes.outputs.build == 'false'
+        run: echo "No iPhone build inputs changed. Skipping TestFlight." >> "$GITHUB_STEP_SUMMARY"
+
   web:
     name: Web code
+    needs: changes
     if: >-
+      needs.changes.outputs.build != 'false' &&
       vars.IPHONE_RELEASE_READY == 'true' &&
       (github.ref == 'refs/heads/main' ||
       (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/ticket/')))

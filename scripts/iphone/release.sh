@@ -118,15 +118,35 @@ PLIST
   echo "Signed build $BUILD_NUMBER."
 }
 
+cancel_upload() {
+  cancelled=$1
+  if [[ -n "$supervisor" ]]; then kill -TERM "$supervisor" || :; fi
+}
+
 upload() {
   need API_KEY API_KEY_ID API_ISSUER_ID
   local key="$WORK/AuthKey_$API_KEY_ID.p8"
-  printf '%s\n' "$API_KEY" > "$key"
+  printf '%s\n' "$API_KEY" > "$key" || fail 'Could not prepare the upload key.'
+  unset API_KEY
+  # Bash defers traps during a foreground command. Wait explicitly so even a
+  # signal sent only to this shell reaches the supervisor and its upload group.
+  local supervisor='' cancelled=0 status=0
+  trap 'cancel_upload 130' INT
+  trap 'cancel_upload 143' TERM
+  trap 'cancel_upload 129' HUP
   # The options are those `xcrun altool --help` lists in Xcode 27.1.
-  xcrun altool --upload-app -f "$WORK/export/App.ipa" \
-    --api-key "$API_KEY_ID" --api-issuer "$API_ISSUER_ID" --p8-file-path "$key" >/dev/null 2>&1 ||
-    fail "TestFlight upload failed. Check the upload status in App Store Connect."
-  echo 'Uploaded. TestFlight offers it once Apple has processed it.'
+  python3 -I -B -S scripts/iphone/upload.py xcrun altool --upload-app -f "$WORK/export/App.ipa" \
+    --api-key "$API_KEY_ID" --api-issuer "$API_ISSUER_ID" --p8-file-path "$key" &
+  supervisor=$!
+  if (( cancelled )); then kill -TERM "$supervisor" || :; fi
+  wait "$supervisor" || status=$?
+  if (( cancelled )); then
+    trap '' INT TERM HUP
+    wait "$supervisor" || :
+    return "$cancelled"
+  fi
+  trap - INT TERM HUP
+  (( status == 0 )) || return "$status"
   eligible || return 0
   local info="$WORK/App.xcarchive/Products/Applications/App.app/Info.plist"
   local number version
@@ -135,7 +155,7 @@ upload() {
   [[ "$number" == "$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" ]] || fail 'Unexpected archive build number'
   [[ "$version" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] || fail 'Unexpected archive version'
   printf 'number=%s\nversion=%s\n' "$number" "$version" >> "$GITHUB_OUTPUT"
-}
+} 2>/dev/null # Shell and tool errors can include private paths and arguments.
 
 # Check both at upload and on every distribution attempt. Never opt in an old
 # upload, even if the threshold changes between jobs.

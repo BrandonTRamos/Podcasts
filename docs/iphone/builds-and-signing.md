@@ -27,6 +27,14 @@
 - Uploads need Xcode 26 or later. No iOS 27 SDK rule had been announced: https://developer.apple.com/news/upcoming-requirements/
 - Automatic distribution in an internal group; builds last 90 days: https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers
 
+### Reading the upload log
+
+**Upload to TestFlight** starts one upload. Each minute it reports how long the command has been running. The one warning at ten minutes draws attention to a long wait. It does not stop or retry the upload, or change the signing job's 60-minute limit. Elapsed time tells you nothing about bytes transferred. A successful exit confirms only that the upload command completed. The separate listener job checks Apple's processing result for eligible builds.
+
+On failure or cancellation, check the exact version and build privately in App Store Connect before any retry. Apple may already have the build. Re-running signing can upload another one.
+
+The Python 3 supervisor uses only the standard library. It drains both output streams privately and keeps at most the first 16 KiB of each in memory for diagnosis. It writes no diagnostic file or artifact. On failure it recognizes only explicit error records pairing `ITMS-90161` with an invalid provisioning profile or `ITMS-90035` with an invalid signature. Other formats and errors outside that window get generic guidance. Never paste raw uploader output into a public log or issue.
+
 ## Internal listener distribution (private libraries, ticket 07)
 
 **Off by default.** Leave the repository variable `IPHONE_LISTENER_FIRST_RUN` unset until ticket 09 verifies isolation and the first safe release. The administrator's existing internal group keeps automatic distribution of every upload, including experimental ticket builds. The workflow never changes that group or invites anyone.
@@ -50,7 +58,7 @@ The job checks the group’s app, ID, name, internal status and all-builds setti
 
 This procedure requires a successful signing job and a separate listener job. If **Upload to TestFlight** succeeded but **Remove the signing files** failed, GitHub skips listener distribution. **Do not re-run failed jobs** in that case. That would repeat signing and upload. Investigate cleanup and check the exact build and listener access privately in App Store Connect. Also check Apple’s records before acting if signing was cancelled or the upload outcome is uncertain.
 
-1. In Actions → iPhone release, open the original run. Confirm **Sign and upload** succeeded and the exact version and build are still intended for listeners. A newer run on the same branch cancels the old one. Leave superseded builds alone and avoid retrying while another release is active.
+1. In Actions → iPhone release, open the original run. Confirm **Sign and upload** succeeded and the exact version and build are still intended for listeners. Runs on the same branch queue so that a tooling-only push cannot cancel an app release. Leave superseded builds alone and avoid retrying while another release is active.
 2. Check that build privately in App Store Connect. If Apple is still processing, wait. For an access or group error, resolve the reported issue first. Stop on failed, invalid, expired or mismatched builds. Cancellation during assignment can leave access in place.
 3. [Re-run just the job](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs#re-running-a-specific-job) **Verify and distribute to listeners**. GitHub retains the successful signing job’s outputs even though the attempt increases. Confirm the job reports listener access for the original version and build. Re-running all jobs, signing again or starting a new workflow can upload another build.
 
