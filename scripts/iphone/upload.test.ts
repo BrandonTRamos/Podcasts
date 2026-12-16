@@ -179,13 +179,52 @@ echo '35: Invalid Signature.' >&2`, 'No recognized upload error.'],
   )
 })
 
+function processGone(pid: number) {
+  try {
+    process.kill(pid, 0)
+    return false
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return true
+    throw error
+  }
+}
+
+// The supervisor must reap the uploader. Only the orphaned helper can be
+// waiting for another parent to reap it, still visible to signal 0 on Linux.
+function helperStopped(pid: number, readStat = () => readFileSync(`/proc/${pid}/stat`, 'utf8')) {
+  if (processGone(pid)) return true
+  if (process.platform !== 'linux') return false
+  try {
+    const stat = readStat()
+    // The parenthesized command can itself contain spaces and ')' characters.
+    return stat.startsWith(`${pid} (`) && stat.slice(stat.lastIndexOf(')')).startsWith(') Z ')
+  } catch (error) {
+    // Reaping can race either opening the stat file (ENOENT) or reading it (ESRCH).
+    const { code } = error as NodeJS.ErrnoException
+    if (code === 'ENOENT' || code === 'ESRCH') return processGone(pid)
+    throw error
+  }
+}
+
+it.runIf(process.platform === 'linux')('requires a confirmed zombie for a helper still visible to signal 0', () => {
+  const pid = process.pid
+  expect(helperStopped(pid)).toBe(false)
+  expect(helperStopped(pid, () => `${pid} (sleep) Z 1`)).toBe(true)
+  expect(helperStopped(pid, () => `${pid} (name) Z here) S 1`)).toBe(false)
+  expect(helperStopped(pid, () => '')).toBe(false)
+  for (const code of ['ENOENT', 'ESRCH']) {
+    const missing = Object.assign(new Error(code), { code })
+    expect(helperStopped(pid, () => { throw missing })).toBe(false)
+  }
+  const denied = Object.assign(new Error(), { code: 'EACCES' })
+  expect(() => helperStopped(pid, () => { throw denied })).toThrow(denied)
+})
+
 async function expectStopped(pids: number[]) {
   expect(pids).toHaveLength(2)
-  for (const pid of pids) {
-    await expect.poll(() => {
-      try { process.kill(pid, 0); return true } catch { return false }
-    }).toBe(false)
-  }
+  const [uploader, helper] = pids
+  await expect.poll(() => processGone(uploader)).toBe(true)
+  await expect.poll(() => helperStopped(helper)).toBe(true)
 }
 
 it('preserves a signal exit and stops helpers holding the pipes open', async () => {
