@@ -18,8 +18,9 @@ function bearer() {
 // response, resource ID, network exception or signing error.
 class Problem extends Error {}
 class Waiting extends Error {
-  delay = 30_000
+  retryAfter = 0
 }
+class TemporaryHttpError extends Waiting {}
 
 async function poll<T>(minutes: number, check: () => Promise<T>): Promise<T> {
   const start = Date.now()
@@ -32,11 +33,16 @@ async function poll<T>(minutes: number, check: () => Promise<T>): Promise<T> {
       const now = Date.now()
       const elapsed = Math.floor((now - start) / 1000)
       console.log(`${elapsed}s elapsed. ${error.message}`)
-      if (now + error.delay >= deadline) {
-        await new Promise(resolve => setTimeout(resolve, Math.max(0, deadline - now)))
+      const remaining = deadline - now
+      if (remaining <= 0) {
         throw new Problem(`Timed out after ${minutes} minutes. ${error.message} Check App Store Connect and retry only the listener job.`)
       }
-      await new Promise(resolve => setTimeout(resolve, error.delay))
+      if (error.retryAfter > remaining) {
+        throw new Problem('Apple’s Retry-After exceeds the remaining wait. Retry only the listener job later.')
+      }
+      // Allow one final check at the deadline, respecting Apple's minimum delay.
+      const delay = Math.min(remaining, Math.max(30_000, error.retryAfter))
+      await new Promise(resolve => setTimeout(resolve, delay))
     }
   }
 }
@@ -51,13 +57,14 @@ async function request(path: string, body?: object) {
     signal: AbortSignal.timeout(30_000),
   }).catch(() => { throw new Waiting('Temporary Apple connection failure.') })
   const { status } = response
+  if (status !== 200) await response.body?.cancel().catch(() => {})
   if (status === 401 || status === 403) throw new Problem(`Apple denied access (HTTP ${status}). Check API credentials and permissions.`)
   if (status === 408 || status === 429 || status >= 500) {
-    const wait = new Waiting(`Temporary Apple error (HTTP ${status}).`)
+    const wait = new TemporaryHttpError(`Temporary Apple error (HTTP ${status}).`)
     const retry = response.headers.get('retry-after')
     if (retry) {
       const delay = /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now()
-      if (delay > wait.delay) wait.delay = delay
+      if (delay > 0) wait.retryAfter = delay
     }
     throw wait
   }
@@ -146,21 +153,24 @@ async function distribute() {
   }
 
   problem = 'Could not confirm listener assignment'
-  let submitted = false
+  let postsLeft = 2
   await poll(5, async () => {
     if (await assigned(group.id, build)) return
-    if (submitted) throw new Waiting('Listener access is not yet visible.')
-    // Even a lost response may have committed. Only retry reads in this job.
-    submitted = true
+    if (!postsLeft) throw new Waiting('Listener access is not yet visible.')
+    postsLeft--
     try {
       await request(`betaGroups/${encodeURIComponent(group.id)}/relationships/builds`, {
         data: [{ type: 'builds', id: build }],
       })
     } catch (error) {
       if (!(error instanceof Waiting)) throw error
+      // Retry a temporary HTTP error only after a fresh read confirms absence.
+      // A lost response may have committed, so only retry reads in that case.
+      if (!(error instanceof TemporaryHttpError)) postsLeft = 0
       console.log('Assignment response uncertain. Checking listener access.')
       throw error
     }
+    postsLeft = 0
     if (!await assigned(group.id, build)) throw new Waiting('Listener access is not yet visible.')
   })
   console.log(`Confirmed listener access to TinCan ${version} (${number}).`)

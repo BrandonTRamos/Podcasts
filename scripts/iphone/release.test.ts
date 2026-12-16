@@ -117,7 +117,7 @@ it.each(['missing', 'denied', 'other', 'renamed', 'external', 'automatic'])('rej
   expect(result.log).not.toContain('fake-issuer')
 })
 
-it.each(['lost', 'duplicate'])('confirms the exact assignment without a second POST (%s)', (ASSIGN) => {
+it.each(['lost', 'duplicate', 'committed'])('confirms the exact assignment without a second POST (%s)', (ASSIGN) => {
   const result = release({ ASSIGN })
   expect(result.status, result.log).toBe(0)
   expect(result.events).toEqual(['upload', 'add build-52-2 to listeners'])
@@ -152,8 +152,8 @@ it('waits over an hour through transient failures and honors Retry-After', () =>
 it.each(['missing', 'PROCESSING', 'unavailable'])('bounds the wait for %s to 90 minutes', (STATES) => {
   const result = release({ STATES })
   expect(result.status).toBe(1)
-  expect(result.log).toContain('5370s elapsed')
-  expect(result.log).not.toContain('5400s elapsed')
+  expect(result.log).toContain('5400s elapsed')
+  expect(result.log).not.toContain('5430s elapsed')
   expect(result.log).toContain('Timed out after 90 minutes')
   expect(result.events).toEqual(['upload'])
 })
@@ -199,6 +199,7 @@ it('waits for a successful POST to become visible', () => {
 it.each([{ LISTENER_FIRST_RUN: '53' }, { LISTENER_FIRST_RUN: '' }, { GITHUB_REF: 'refs/heads/ticket/07' }])(
   'rechecks listener eligibility on retry (%j)', (retry) => {
     const result = release({ STATES: 'FAILED' }, { ...retry, STATES: 'VALID' })
+    expect(result.status, result.log).toBe(0)
     expect(result.log).toContain('Listener distribution disabled')
     expect(result.events).toEqual(['upload'])
   },
@@ -210,3 +211,53 @@ it.each(['51.2', '52.4', '52.0', ''])('rejects invalid upload output %s on retry
   expect(result.log).toMatch(/Unexpected uploaded build|UPLOADED_NUMBER is empty/)
   expect(result.events).toEqual(['upload'])
 })
+
+it('accepts a build that becomes valid at the 90-minute deadline', () => {
+  const result = release({ STATES: 'PROCESSING,'.repeat(180) + 'VALID' })
+  expect(result.status, result.log).toBe(0)
+  expect(result.events).toEqual(['upload', 'add build-52-2 to listeners'])
+})
+
+it('stops immediately when Apple requires a delay beyond the deadline', () => {
+  const result = release({ STATES: 'rate,VALID', RETRY_AFTER: '5401', TRACE_SLEEP: 'yes' })
+  expect(result.status).toBe(1)
+  expect(result.log).toContain('Retry-After')
+  expect(result.events).toEqual(['upload'])
+})
+
+it('honors an HTTP-date and retries incomplete responses, HTTP 408 and temporary lookup failures', () => {
+  const result = release({ STATES: 'rate,malformed,408,VALID', RETRY_AFTER: 'date', LOOKUP_RETRY: 'yes', TRACE_SLEEP: 'yes' })
+  expect(result.status, result.log).toBe(0)
+  expect(result.events).toEqual(['upload', 'wait 30000', 'wait 90000', 'wait 30000', 'wait 30000', 'wait 30000', 'add build-52-2 to listeners'])
+  expect(result.log).not.toContain('fake-issuer')
+})
+
+it.each(['400', '404', '422'])('stops without retrying HTTP %s', (status) => {
+  const result = release({ STATES: status + ',VALID', TRACE_SLEEP: 'yes' })
+  expect(result.status).toBe(1)
+  expect(result.log).toContain('HTTP ' + status)
+  expect(result.log).not.toContain('fake-issuer')
+  expect(result.events).toEqual(['upload'])
+})
+
+it('retries a throttled assignment only after the wait and another confirmed miss', () => {
+  const result = release({ ASSIGN: 'throttled', TRACE_SLEEP: 'yes' })
+  expect(result.status, result.log).toBe(0)
+  expect(result.events).toEqual(['upload', 'absent', 'throttled', 'wait 60000', 'absent', 'add build-52-2 to listeners', 'confirmed'])
+})
+
+it('caps assignment writes even if Apple keeps returning 503', () => {
+  const result = release({ ASSIGN: 'unavailable' })
+  expect(result.status).toBe(1)
+  expect(result.events).toEqual(['upload', 'unavailable', 'unavailable'])
+  expect(result.log).not.toContain('Confirmed listener access')
+})
+
+it.each([{ UPLOADED_VERSION: '2.invalid' }, { LISTENER_FIRST_RUN: '0' }, { LISTENER_FIRST_RUN: '52abc' }])(
+  'fails closed on invalid retry inputs (%j)', (retry) => {
+    const result = release({ STATES: 'FAILED' }, { ...retry, STATES: 'VALID' })
+    expect(result.status).toBe(1)
+    expect(result.log).toMatch(/Unexpected uploaded build|Invalid listener release threshold/)
+    expect(result.events).toEqual(['upload'])
+  },
+)
