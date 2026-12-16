@@ -43,9 +43,19 @@ def upload(command, clock=time.monotonic):
     warned = False
     status = None
     streams = {}
-    try:
-        child = subprocess.Popen(command, start_new_session=True, stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    child = None
+    if not interrupted:
+        try:
+            child = subprocess.Popen(command, start_new_session=True, stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        except FileNotFoundError:
+            status = 127
+        except PermissionError:
+            status = 126
+        except OSError:
+            status = 1
+
+    if child is not None:
         try:
             # Drain both pipes even after the in-memory diagnostic limit. Keep
             # them separate so fragments cannot combine into an error record.
@@ -77,22 +87,19 @@ def upload(command, clock=time.monotonic):
                     if elapsed >= SLOW and not warned:
                         print("::warning::TestFlight upload has taken at least 10 minutes.", flush=True)
                         warned = True
+        except Exception:
+            # Never print supervisor exceptions or replace an observed exit.
+            if status is None:
+                status = 1
         finally:
-            # Include helpers, even if their parent exited first. No background
-            # timer to reap, no diagnostic file to remove on cancellation.
-            try:
-                os.killpg(child.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            child.wait()
-            for pipe in streams:
-                pipe.close()
-    except FileNotFoundError:
-        status = 127
-    except PermissionError:
-        status = 126
-    except OSError:
-        status = 1
+            # The Popen context closes both pipes and waits even if signaling
+            # fails. An exiting group can return EPERM on macOS.
+            with child:
+                try:
+                    os.killpg(child.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    if child.poll() is None:
+                        child.kill()
 
     elapsed = int(clock() - start)
     if interrupted or status < 0:

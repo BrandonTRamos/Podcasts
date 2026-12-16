@@ -71,6 +71,81 @@ it('reports only command completion for a fast success, even with hostile diagno
   expect(result.log).toMatch(/^Starting TestFlight upload\.\nTestFlight upload command completed after \d+s\.\n$/)
 })
 
+// Inject OS failures only in this isolated interpreter. The real supervisor
+// gets neither test flags nor a new way to select its uploader.
+function supervise(test: string) {
+  const result = spawnSync('python3', ['-I', '-B', '-S', '-c', `
+import os, runpy, signal, subprocess, sys
+from unittest.mock import Mock, patch
+upload = runpy.run_path('scripts/iphone/upload.py')['upload']
+def now():
+    return 0
+${test}
+sys.exit(status)
+`], { encoding: 'utf8', timeout: 5000 })
+  expect(result.error).toBeUndefined()
+  expect(result.stderr).toBe('')
+  return result
+}
+
+it.each([0, 37])('keeps exit %i and reaps the uploader when group cleanup returns EPERM', (code) => {
+  const result = supervise(`
+launch = subprocess.Popen
+def track(*args, **kwargs):
+    global child
+    child = launch(*args, **kwargs)
+    child.wait = Mock(wraps=child.wait)
+    return child
+with patch('subprocess.Popen', side_effect=track) as spawn, \\
+     patch('os.killpg', side_effect=PermissionError(1, 'private detail')) as kill:
+    status = upload(['sh', '-c', 'echo private >&2; exit ${code}'], now)
+spawn.assert_called_once()
+kill.assert_called_once_with(child.pid, signal.SIGKILL)
+child.wait.assert_called()
+assert child.stdout.closed and child.stderr.closed
+`)
+  expect(result.status).toBe(code)
+  expect(result.stdout).toBe(start + (code === 0
+    ? 'TestFlight upload command completed after 0s.\n'
+    : '::error::TestFlight upload failed after 0s. No recognized upload error. ' + check))
+})
+
+it.each([['FileNotFoundError', 127], ['PermissionError', 126]] as const)(
+  'maps %s only at launch', (error, code) => {
+    const result = supervise(`
+with patch('subprocess.Popen', side_effect=${error}('private detail')):
+    status = upload(['xcrun'], now)
+`)
+    expect(result.status).toBe(code)
+    expect(result.stdout).toBe(start + '::error::TestFlight upload failed after 0s. No recognized upload error. ' + check)
+  },
+)
+
+it('does not launch an upload if already interrupted', () => {
+  const result = supervise(`
+def cancel():
+    os.kill(os.getpid(), signal.SIGTERM)
+    return 0
+with patch('subprocess.Popen', side_effect=OSError) as spawn:
+    status = upload(['xcrun'], cancel)
+spawn.assert_not_called()
+`)
+  expect(result.status).toBe(143)
+  expect(result.stdout).toBe(start + '::error::TestFlight upload interrupted after 0s. ' + check)
+})
+
+it('stops the live child directly and hides supervisor errors if group cleanup is denied', () => {
+  const result = supervise(`
+with patch('select.select', side_effect=ValueError('private detail')), \\
+     patch('os.killpg', side_effect=PermissionError), patch('os.kill', wraps=os.kill) as kill:
+    status = upload(['sleep', '3'], now)
+kill.assert_called_once()
+assert kill.call_args.args[1] == signal.SIGKILL
+`)
+  expect(result.status).toBe(1)
+  expect(result.stdout).toBe(start + '::error::TestFlight upload failed after 0s. No recognized upload error. ' + check)
+})
+
 it('reports every minute, warns once at ten minutes and keeps draining both streams', () => {
   const result = run(`
 while [ ! -f "$RUNNER_TEMP/done" ]; do
