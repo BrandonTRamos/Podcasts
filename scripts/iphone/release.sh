@@ -7,8 +7,9 @@
 #   profile          PROVISIONING_PROFILE (base64)
 #   archive          BUILD_NUMBER
 #   upload           API_KEY (the .p8's text), API_KEY_ID, API_ISSUER_ID
-#                    Optional on main: LISTENER_FIRST_RUN and LISTENER_GROUP_ID
-#   clean            always, last
+#                    Optional on main: LISTENER_FIRST_RUN
+#   clean            always, last on macOS
+#   distribute       separate Linux job, upload outputs, API credentials and listener group
 #
 # The repo is public, and so are its logs: everything that names the Apple
 # account is masked before anything can print it.
@@ -126,18 +127,33 @@ upload() {
     --api-key "$API_KEY_ID" --api-issuer "$API_ISSUER_ID" --p8-file-path "$key" >/dev/null 2>&1 ||
     fail "TestFlight upload failed. Check the upload status in App Store Connect."
   echo 'Uploaded. TestFlight offers it once Apple has processed it.'
-  # The existing all-builds group needs no API call. Do not opt older
-  # workflow runs into listener distribution when someone retries them.
-  [[ "$GITHUB_REF" == refs/heads/main && -n "${LISTENER_FIRST_RUN:-}" ]] || return 0
-  case "$GITHUB_EVENT_NAME" in push | schedule | workflow_dispatch) ;; *) return 0 ;; esac
-  [[ "$LISTENER_FIRST_RUN" =~ ^[1-9][0-9]{0,14}$ ]] || fail 'Invalid listener release threshold'
-  (( GITHUB_RUN_NUMBER >= LISTENER_FIRST_RUN )) || return 0
+  eligible || return 0
   local info="$WORK/App.xcarchive/Products/Applications/App.app/Info.plist"
   local number version
   number=$(plutil -extract CFBundleVersion raw -o - "$info")
   version=$(plutil -extract CFBundleShortVersionString raw -o - "$info")
   [[ "$number" == "$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" ]] || fail 'Unexpected archive build number'
-  node scripts/iphone/distribute.ts "$BUNDLE_ID" "$version" "$number"
+  [[ "$version" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] || fail 'Unexpected archive version'
+  printf 'number=%s\nversion=%s\n' "$number" "$version" >> "$GITHUB_OUTPUT"
+}
+
+# Check both at upload and on every distribution attempt. Never opt in an old
+# upload, even if the threshold changes between jobs.
+eligible() {
+  [[ "$GITHUB_REF" == refs/heads/main && -n "${LISTENER_FIRST_RUN:-}" ]] || return 1
+  case "$GITHUB_EVENT_NAME" in push | schedule | workflow_dispatch) ;; *) return 1 ;; esac
+  [[ "$LISTENER_FIRST_RUN" =~ ^[1-9][0-9]{0,14}$ ]] || fail 'Invalid listener release threshold'
+  (( GITHUB_RUN_NUMBER >= LISTENER_FIRST_RUN ))
+}
+
+distribute() {
+  eligible || { echo 'Listener distribution disabled for this run.'; return 0; }
+  need UPLOADED_VERSION UPLOADED_NUMBER API_KEY API_KEY_ID API_ISSUER_ID LISTENER_GROUP_ID
+  [[ "$UPLOADED_VERSION" =~ ^[0-9]+(\.[0-9]+){0,2}$ &&
+     "$UPLOADED_NUMBER" =~ ^([1-9][0-9]*)\.([1-9][0-9]*)$ &&
+     "${BASH_REMATCH[1]}" == "$GITHUB_RUN_NUMBER" &&
+     "${BASH_REMATCH[2]}" -le "$GITHUB_RUN_ATTEMPT" ]] || fail 'Unexpected uploaded build details'
+  exec node scripts/iphone/distribute.ts "$BUNDLE_ID" "$UPLOADED_VERSION" "$UPLOADED_NUMBER"
 }
 
 clean() {
@@ -149,6 +165,6 @@ clean() {
 }
 
 case "${1:-}" in
-  certificate | profile | archive | upload | clean) "$1" ;;
+  certificate | profile | archive | upload | clean | distribute) "$1" ;;
   *) fail "Unknown command: '${1:-}'" ;;
 esac

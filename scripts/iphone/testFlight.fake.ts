@@ -6,10 +6,20 @@ import { verify } from 'node:crypto'
 
 const event = (text: string) => appendFileSync(join(process.env.RUNNER_TEMP!, 'events'), text + '\n')
 
-// Skip the wait between simulated processing checks.
+// Advance both the polling deadline and JWT clock without sleeping.
 const states = (process.env.STATES ?? 'VALID').split(',')
-const realTimeout = globalThis.setTimeout
-globalThis.setTimeout = ((callback: () => void) => realTimeout(callback, 0)) as typeof setTimeout
+let now = 1_800_000_000_000
+Date.now = () => now
+globalThis.setTimeout = ((callback: () => void, ms: number) => {
+  if (process.env.TRACE_SLEEP) event(`wait ${ms}`)
+  now += ms
+  queueMicrotask(callback)
+}) as typeof setTimeout
+let assigned = process.env.ASSIGN === 'already'
+let reads = 0
+let posts = 0
+let appLookups = 0
+let groupLookups = 0
 
 globalThis.fetch = async (input, options) => {
   const url = new URL(String(input))
@@ -32,13 +42,26 @@ globalThis.fetch = async (input, options) => {
     assert.equal(data.length, 1)
     assert.equal(data[0].type, 'builds')
     assert.equal(url.pathname, '/v1/betaGroups/listeners/relationships/builds')
+    posts++
+    if (process.env.ASSIGN === 'throttled' && posts === 1) {
+      event('throttled')
+      return new Response('fake-issuer', { status: 429, headers: { 'Retry-After': '60' } })
+    }
+    if (process.env.ASSIGN === 'unavailable') {
+      event('unavailable')
+      return new Response('fake-issuer', { status: 503 })
+    }
     if (process.env.ASSIGN === 'denied') return new Response('fake-issuer', { status: 403 })
     event(`add ${data[0].id} to listeners`)
+    assigned = true
+    if (process.env.ASSIGN === 'committed') return new Response('fake-issuer', { status: 503 })
+    if (process.env.ASSIGN === 'duplicate') return new Response(null, { status: 409 })
     if (process.env.ASSIGN === 'lost') throw new Error('fake-issuer')
     return new Response(null, { status: 204 })
   }
   assert.equal(options?.method ?? 'GET', 'GET')
   if (url.pathname === '/v1/apps') {
+    if (process.env.LOOKUP_RETRY && !appLookups++) throw new TypeError('fake-issuer')
     assert.equal(filter('bundleId'), 'com.brandontramos.tincan')
     return list('apps', 'app', { bundleId: 'com.brandontramos.tincan' })
   }
@@ -47,9 +70,11 @@ globalThis.fetch = async (input, options) => {
     if (filter('builds') !== null) {
       if (filter('app') !== null) return new Response(null, { status: 400 })
       assert.equal(filter('builds'), 'build-52-2')
-      if (process.env.ASSIGN !== 'lost' || process.env.MATCH === 'missing') return Response.json({ data: [] })
+      if (process.env.ASSIGN === 'throttled') event(assigned ? 'confirmed' : 'absent')
+      if (!assigned || process.env.MATCH === 'missing' || (process.env.MATCH === 'delayed' && !reads++)) return Response.json({ data: [] })
       if (process.env.MATCH === 'other') return list('betaGroups', 'other', {})
     } else {
+      if (process.env.LOOKUP_RETRY && !groupLookups++) return new Response('fake-issuer', { status: 503 })
       assert.equal(filter('app'), 'app')
     }
     const { GROUP } = process.env
@@ -67,7 +92,18 @@ globalThis.fetch = async (input, options) => {
   assert.equal(filter('preReleaseVersion.version'), '2.0')
   if (filter('version') === '52.1') return list('builds', 'previous', { version: '52.1', processingState: 'VALID', expired: false })
   assert.equal(filter('version'), '52.2')
-  const state = states.length > 1 ? states.shift() : states[0]
+  const state = states.length > 1 ? states.shift()! : states[0]
+  assert.equal(url.searchParams.get('include'), 'app,preReleaseVersion')
+  if (state === 'cancel') process.kill(process.pid, 'SIGTERM')
+  if (state === 'network') throw new TypeError('fake-issuer')
+  if (state === 'rate') {
+    const retry = process.env.RETRY_AFTER === 'date' ? new Date(now + 90_000).toUTCString() : process.env.RETRY_AFTER ?? '120'
+    return new Response('fake-issuer', { status: 429, headers: { 'Retry-After': retry } })
+  }
+  if (state === 'malformed') return new Response('{"data":')
+  if (/^4[0-9]{2}$/.test(state)) return new Response('fake-issuer', { status: Number(state) })
+  if (state === 'unavailable') return new Response('fake-issuer', { status: 503 })
+  if (state === 'unauthorized') return new Response('fake-issuer', { status: 401 })
   if (state === 'missing') return Response.json({ data: [] })
   if (state === 'ambiguous') {
     const attributes = { version: '52.2', processingState: 'VALID', expired: false }
@@ -76,5 +112,18 @@ globalThis.fetch = async (input, options) => {
   if (state === 'wrong') return list('builds', 'other', { version: '51.2', processingState: 'VALID', expired: false })
   if (state === 'expired') return list('builds', 'old', { version: '52.2', processingState: 'VALID', expired: true })
   if (state === 'replacement') return list('builds', 'replacement', { version: '52.2', processingState: 'VALID', expired: false })
-  return list('builds', 'build-52-2', { version: '52.2', processingState: state, expired: false })
+  return Response.json({
+    data: [{
+      type: 'builds', id: 'build-52-2',
+      attributes: { version: '52.2', processingState: state.startsWith('wrong-') ? 'VALID' : state, expired: false },
+      relationships: {
+        app: { data: { type: 'apps', id: state === 'wrong-app' ? 'other' : 'app' } },
+        preReleaseVersion: { data: { type: 'preReleaseVersions', id: 'release' } },
+      },
+    }],
+    included: [{
+      type: 'preReleaseVersions', id: 'release',
+      attributes: { platform: state === 'wrong-platform' ? 'TV_OS' : 'IOS', version: state === 'wrong-version' ? '1.0' : '2.0' },
+    }],
+  })
 }
