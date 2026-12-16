@@ -16,26 +16,20 @@ private enum BookTones {
             for i in 0..<500 { bytes.append(i < 400 ? low : high) }
             return bytes
         }
-        // Both M4B and M4A use an MPEG-4 audio container with an AAC track.
-        let url = URL.temporaryDirectory.appendingPathComponent("\(UUID()).m4a")
-        defer { try? FileManager.default.removeItem(at: url) }
-        try writeAAC(url)
-        return try Data(contentsOf: url)
-    }
-
-    private static func writeAAC(_ url: URL) throws {
-        let file = try AVAudioFile(forWriting: url, settings: [
-            AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48000,
-            AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 96000
-        ])
-        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 48000))
-        buffer.frameLength = 48000
-        let samples = try XCTUnwrap(buffer.floatChannelData?[0])
-        for (frequency, seconds) in [(330, 480), (1320, 120)] {
-            let step = 2 * Double.pi * Double(frequency) / 48000
-            for i in 0..<48000 { samples[i] = Float(0.125 * sin(step * Double(i))) }
-            for _ in 0..<seconds { try file.write(from: buffer) }
-        }
+        // Use the same fast-start AAC file for M4A and M4B. The index must be in
+        // the first chunk so startup never depends on a tail probe racing the
+        // intentionally unanswered middle range. Keep the 7 MB recording compressed.
+        // FFmpeg: encode each sine above as 96k AAC/ADTS. Copy 25 packets at
+        // 0.32 s from each, repeat the low tile 900 times and the high tile 225,
+        // then remux with -c copy -movflags +faststart and store as raw DEFLATE.
+        let url = try SyntheticAudioFixtures.resource("bookTones.m4a.deflate")
+        let compressed = try Data(contentsOf: url) as NSData
+        let bytes = try compressed.decompressed(using: .zlib) as Data
+        let prefix = bytes.prefix(Int(BookStream.chunkSize))
+        let index = try XCTUnwrap(prefix.range(of: Data("moov".utf8)))
+        let media = try XCTUnwrap(prefix.range(of: Data("mdat".utf8)))
+        XCTAssertLessThan(index.lowerBound, media.lowerBound)
+        return bytes
     }
 }
 
@@ -157,6 +151,9 @@ final class BookPlaybackTests: XCTestCase {
         engine.callbacks.onFailed = { _, _, _ in XCTFail("Book failed") }
         engine.load(source: source, at: 0, generation: 1)
         await fulfillment(of: [ready, cancelled, renewed], timeout: 10)
+        // A failed readiness wait already records a test failure. Avoid a second
+        // asset load (and a misleading cancellation error) on an unready item.
+        guard engine.isReady else { return XCTFail("Book did not become ready") }
         XCTAssertTrue(interrupted.load(ordering: .relaxed))
         let probe = ToneProbe()
         try await probe.attach(to: XCTUnwrap(player.currentItem))

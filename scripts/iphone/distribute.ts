@@ -25,6 +25,8 @@ class TemporaryHttpError extends Waiting {}
 async function poll<T>(minutes: number, check: () => Promise<T>): Promise<T> {
   const start = Date.now()
   const deadline = start + minutes * 60_000
+  let lastMessage = ''
+  let lastReport = start
   for (;;) {
     try {
       return await check()
@@ -32,8 +34,12 @@ async function poll<T>(minutes: number, check: () => Promise<T>): Promise<T> {
       if (!(error instanceof Waiting)) throw error
       const now = Date.now()
       const elapsed = Math.floor((now - start) / 1000)
-      console.log(`${elapsed}s elapsed. ${error.message}`)
       const remaining = deadline - now
+      if (error.message !== lastMessage || now - lastReport >= 300_000 || remaining <= 0) {
+        console.log(`${elapsed}s elapsed. ${error.message}`)
+        lastMessage = error.message
+        lastReport = now
+      }
       if (remaining <= 0) {
         throw new Problem(`Timed out after ${minutes} minutes. ${error.message} Check App Store Connect and retry only the listener job.`)
       }
@@ -142,6 +148,7 @@ async function assigned(group: string, build: string) {
 let problem = 'Could not verify the processed build'
 async function distribute() {
   if (!bundleId || !version || !number || !LISTENER_GROUP_ID) throw new Problem('Missing release details.')
+  if (!API_KEY || !API_KEY_ID || !API_ISSUER_ID) throw new Problem('Missing App Store Connect credentials.')
   console.log(`Verifying TinCan ${version} (${number}).`)
   const { app, build } = await processedBuild()
   problem = 'Could not verify the internal listener group'
@@ -154,24 +161,29 @@ async function distribute() {
 
   problem = 'Could not confirm listener assignment'
   let postsLeft = 2
+  let conflict = false
   await poll(5, async () => {
-    if (await assigned(group.id, build)) return
-    if (!postsLeft) throw new Waiting('Listener access is not yet visible.')
-    postsLeft--
-    try {
-      await request(`betaGroups/${encodeURIComponent(group.id)}/relationships/builds`, {
-        data: [{ type: 'builds', id: build }],
-      })
-    } catch (error) {
-      if (!(error instanceof Waiting)) throw error
-      // Retry a temporary HTTP error only after a fresh read confirms absence.
-      // A lost response may have committed, so only retry reads in that case.
-      if (!(error instanceof TemporaryHttpError)) postsLeft = 0
-      console.log('Assignment response uncertain. Checking listener access.')
-      throw error
+    if (postsLeft) {
+      if (await assigned(group.id, build)) return
+      postsLeft--
+      try {
+        const response = await request(`betaGroups/${encodeURIComponent(group.id)}/relationships/builds`, {
+          data: [{ type: 'builds', id: build }],
+        })
+        conflict = response.status === 409
+        postsLeft = 0
+      } catch (error) {
+        if (!(error instanceof Waiting)) throw error
+        // Only retry a temporary HTTP failure after a fresh read confirms absence.
+        // A lost response may have committed, so only retry reads in that case.
+        if (!(error instanceof TemporaryHttpError)) postsLeft = 0
+        console.log('Assignment response uncertain. Checking listener access.')
+        throw error
+      }
     }
-    postsLeft = 0
-    if (!await assigned(group.id, build)) throw new Waiting('Listener access is not yet visible.')
+    if (await assigned(group.id, build)) return
+    if (conflict) throw new Problem('Apple reported a conflict (HTTP 409) without listener access. Check build eligibility and group settings in TestFlight.')
+    throw new Waiting('Listener access is not yet visible.')
   })
   console.log(`Confirmed listener access to TinCan ${version} (${number}).`)
 }

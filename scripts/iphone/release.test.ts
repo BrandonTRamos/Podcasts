@@ -143,7 +143,8 @@ it('reports a failed assignment if the group still lacks this exact build', () =
 it('waits over an hour through transient failures and honors Retry-After', () => {
   const result = release({ STATES: 'network,rate,unavailable,' + 'PROCESSING,'.repeat(125) + 'VALID' })
   expect(result.status, result.log).toBe(0)
-  expect(result.log).toContain('3900s elapsed. Apple is processing')
+  expect(result.log).toContain('3780s elapsed. Apple is processing')
+  expect(result.log.match(/Apple is processing/g)).toHaveLength(13)
   expect(result.log).toContain('Confirmed listener access to TinCan 2.0 (52.2)')
   expect(result.log).not.toContain('fake-issuer')
   expect(result.events).toEqual(['upload', 'add build-52-2 to listeners'])
@@ -261,3 +262,27 @@ it.each([{ UPLOADED_VERSION: '2.invalid' }, { LISTENER_FIRST_RUN: '0' }, { LISTE
     expect(result.events).toEqual(['upload'])
   },
 )
+
+it('reports an unresolved assignment conflict immediately after checking access', () => {
+  const result = release({ ASSIGN: 'duplicate', MATCH: 'missing', TRACE_SLEEP: 'yes' })
+  expect(result.status).toBe(1)
+  expect(result.events).toEqual(['upload', 'add build-52-2 to listeners'])
+  expect(result.log).toContain('HTTP 409')
+  expect(result.log).not.toContain('Confirmed listener access')
+})
+
+it.each(['0', '52abc'])('rejects an invalid threshold at upload (%s)', (LISTENER_FIRST_RUN) => {
+  const result = release({ LISTENER_FIRST_RUN })
+  expect(result.status).toBe(1)
+  expect(result.log).toContain('Invalid listener release threshold')
+  expect(result.events).toEqual(['upload'])
+})
+
+it('rejects missing API credentials before a standalone listener check', () => {
+  const result = spawnSync(process.execPath, [
+    '--import', './scripts/iphone/testFlight.fake.ts', 'scripts/iphone/distribute.ts', 'com.brandontramos.tincan', '2.0', '52.2',
+  ], { encoding: 'utf8', env: { LISTENER_GROUP_ID: 'listeners' } })
+  expect(result.status).toBe(1)
+  expect(result.stderr).toContain('Missing App Store Connect credentials')
+  expect(result.stdout).toBe('')
+})
