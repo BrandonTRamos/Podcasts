@@ -9,7 +9,7 @@ import { FakeCognito, fakeOutputs } from './test/fakeCognito'
 import { type FakeDataApi, fakeDataApi, FakeNativeBridge } from './test/fakes'
 import { download, playback, playTo } from './test/nativePlayback'
 import { first, second } from './test/shows'
-import { chooseAction, episodeRow, openExampleShow, openLibrary, signOutFromSettings } from './test/ui'
+import { chooseAction, episodeRow, openExampleShow, openLibrary, setIphoneVisibility, signOutFromSettings } from './test/ui'
 
 // Staying signed in on the iPhone. The services are the iPhone app's own, with
 // Amplify's own sign-in, as it is Amplify that reads, renews and clears the
@@ -264,8 +264,9 @@ describe('renewing the session', () => {
   /** Signed in, with tokens that have since expired. */
   async function expired() {
     // Already-expired tokens trigger renewals during sign-in. A queued save
-    // can then time out on the closed page and warn in the next launch’s log.
+    // can then time out on the closed page and warn in the shared playback log.
     const native = await signedIn()
+    // Freeze Date after expiry, leaving timers real until afterEach restores the clock.
     vi.setSystemTime(Date.now() + (cognito.tokenSeconds + 1) * 1000)
     return native
   }
@@ -314,9 +315,19 @@ describe('renewing the session', () => {
     expect(native.tokens.writes).toBe(writes + 1)
     expect(native.tokens.item).toBe(item)
 
-    native.tokens.unwritable = false
-    await comeBack()
+    // Returning while the keychain is still unavailable retries the save without another warning.
+    await setIphoneVisibility({ native }, 'hidden')
+    await setIphoneVisibility({ native }, 'visible')
+    expect(native.tokens.writes).toBe(writes + 2)
+    expect(native.tokens.item).toBe(item)
+    expect(logged(app, 'sign-in not saved')).toBe(1)
+    await expectSignedIn(app)
 
+    native.tokens.unwritable = false
+    await setIphoneVisibility({ native }, 'hidden')
+    await setIphoneVisibility({ native }, 'visible')
+
+    expect(native.tokens.writes).toBe(writes + 3)
     expect(native.tokens.item).not.toBe(item)
     expect(logged(app, 'sign-in not saved')).toBe(1)
     app.unmount()
