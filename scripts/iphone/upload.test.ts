@@ -199,8 +199,9 @@ function helperStopped(pid: number, readStat = () => readFileSync(`/proc/${pid}/
     // The parenthesized command can itself contain spaces and ')' characters.
     return stat.startsWith(`${pid} (`) && stat.slice(stat.lastIndexOf(')')).startsWith(') Z ')
   } catch (error) {
-    // The helper may have been reaped between signal 0 and the read.
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return processGone(pid)
+    // Reaping can race either opening the stat file (ENOENT) or reading it (ESRCH).
+    const { code } = error as NodeJS.ErrnoException
+    if (code === 'ENOENT' || code === 'ESRCH') return processGone(pid)
     throw error
   }
 }
@@ -211,8 +212,10 @@ it.runIf(process.platform === 'linux')('requires a confirmed zombie for a helper
   expect(helperStopped(pid, () => `${pid} (sleep) Z 1`)).toBe(true)
   expect(helperStopped(pid, () => `${pid} (name) Z here) S 1`)).toBe(false)
   expect(helperStopped(pid, () => '')).toBe(false)
-  const missing = Object.assign(new Error(), { code: 'ENOENT' })
-  expect(helperStopped(pid, () => { throw missing })).toBe(false)
+  for (const code of ['ENOENT', 'ESRCH']) {
+    const missing = Object.assign(new Error(code), { code })
+    expect(helperStopped(pid, () => { throw missing })).toBe(false)
+  }
   const denied = Object.assign(new Error(), { code: 'EACCES' })
   expect(() => helperStopped(pid, () => { throw denied })).toThrow(denied)
 })
