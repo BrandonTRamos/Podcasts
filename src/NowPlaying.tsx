@@ -151,7 +151,7 @@ export function NowPlayingScreen({
           {book ? 'Book details' : 'Show notes'}
         </button>
       </nav>
-      {book && details && <BookDetails service={shelf.service} recording={book} close={() => showDetails(false)} />}
+      {book && details && <BookDetails shelf={shelf} recording={book} close={() => showDetails(false)} />}
       <header className="now-playing-header tray">
         <div className="now-playing-cover">
           {book ? (

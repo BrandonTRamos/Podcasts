@@ -13,6 +13,9 @@ public class BooksPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "current", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "connect", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "refresh", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "downloads", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "download", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "removeDownload", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "cover", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "disconnect", returnType: CAPPluginReturnPromise)
     ]
@@ -35,7 +38,7 @@ public class BooksPlugin: CAPPlugin, CAPBridgedPlugin {
             }
         }, onReplacement: {
             DispatchQueue.main.async { AudioPlugin.stopBook() }
-        })
+        }, downloads: Downloader.books)
     }()
 
     @MainActor private static let commands = BookCommands(books)
@@ -118,6 +121,45 @@ public class BooksPlugin: CAPPlugin, CAPBridgedPlugin {
                     try books.disconnect()
                     call.resolve(with: BookShelf())
                 } catch { call.reject("Could not clear books", "STORAGE") }
+            }
+        }
+    }
+
+    @MainActor static func downloadsChanged() {
+        guard UIApplication.shared.applicationState == .active else { return }
+        active?.notifyListeners("downloadsChanged", data: [:])
+    }
+
+    @objc func downloads(_ call: CAPPluginCall) {
+        struct Snapshot: Encodable { let downloads: [BookDownloadState] }
+        accept(call) {
+            Self.commands.submit { books in
+                do { call.resolve(with: Snapshot(downloads: try books.downloadStates())) }
+                catch { call.reject("Cannot read downloads", "STORAGE") }
+            }
+        }
+    }
+
+    @objc func download(_ call: CAPPluginCall) {
+        guard let id = call.getString("id") else { return call.reject("Missing book", "INVALID") }
+        accept(call) {
+            Self.commands.submit { books in
+                do {
+                    try await books.download(id: id)
+                    call.resolve()
+                } catch { call.reject("Cannot download book", DownloadAccess.refusal(error)) }
+            }
+        }
+    }
+
+    @objc func removeDownload(_ call: CAPPluginCall) {
+        guard let id = call.getString("id") else { return call.reject("Missing book", "INVALID") }
+        accept(call) {
+            Self.commands.submit { books in
+                do {
+                    try books.removeDownload(id: id)
+                    call.resolve()
+                } catch { call.reject("Cannot remove download", "STORAGE") }
             }
         }
     }

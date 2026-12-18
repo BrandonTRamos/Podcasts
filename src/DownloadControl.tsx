@@ -8,6 +8,12 @@ const failureMessages: Record<DownloadFailure, string> = {
   other: 'This episode couldn’t be downloaded.',
 }
 
+const bookFailures: Record<DownloadFailure, string> = {
+  unavailable: 'Audiobookshelf didn’t send the complete recording.',
+  noSpace: 'Not enough space on this device to download this audiobook.',
+  other: 'This audiobook couldn’t be downloaded.',
+}
+
 const downloadLabels: Partial<Record<DownloadState['status'], string>> = {
   none: 'Download',
   interrupted: 'Resume download',
@@ -16,7 +22,8 @@ const downloadLabels: Partial<Record<DownloadState['status'], string>> = {
 }
 
 /** Downloads offers removal and shows file sizes. Elsewhere a stored copy gets a badge. */
-export function DownloadControl({ download, onDownload, onRemove }: {
+export function DownloadControl({ download, onDownload, onRemove, book = false }: {
+  book?: boolean
   download: DownloadState
   onDownload?: () => void
   onRemove?: () => void
@@ -31,13 +38,13 @@ export function DownloadControl({ download, onDownload, onRemove }: {
       {status === 'interrupted' && <span>Download interrupted</span>}
       {status === 'downloaded' && (onRemove ? <span>{formatSize(download.bytes)}</span> : <DownloadedBadge />)}
       {status === 'lost' && !onRemove && (
-        <p className="episode-download-lost">This episode’s download is no longer on this device.</p>
+        <p className="episode-download-lost">This {book ? 'audiobook' : 'episode'}’s download is no longer on this device.</p>
       )}
-      {status === 'failed' && <p role="alert">{failureMessages[download.reason]}</p>}
+      {status === 'failed' && <p role="alert">{(book ? bookFailures : failureMessages)[download.reason]}</p>}
       {label && onDownload && <button type="button" onClick={onDownload}>{label}</button>}
       {onRemove && (
         <button type="button" onClick={onRemove}>
-          {status === 'lost' ? 'Dismiss' : status === 'downloaded' ? 'Delete download' : 'Cancel download'}
+          {status === 'lost' || status === 'failed' ? 'Dismiss' : status === 'downloaded' ? 'Delete download' : 'Cancel download'}
         </button>
       )}
     </div>

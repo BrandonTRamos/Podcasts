@@ -1,5 +1,5 @@
 import { registerPlugin, type PluginListenerHandle } from '@capacitor/core'
-import type { BookService, Shelf } from '../books'
+import type { BookDownload, BookService, Shelf } from '../books'
 import type { NativeBridge } from './bridge'
 import { stopping } from './capacitorEvents'
 
@@ -11,7 +11,10 @@ interface BooksPlugin extends Record<ShelfMethod, () => Promise<Partial<Shelf>>>
   join(): Promise<void>
   bindAccount: NativeBridge['books']['bindAccount']
   cover: BookService['cover']
-  addListener(event: 'expired', listener: () => void): Promise<PluginListenerHandle>
+  downloads(): Promise<{ downloads?: BookDownload[] }>
+  download: BookService['download']
+  removeDownload: BookService['removeDownload']
+  addListener(event: 'expired' | 'downloadsChanged', listener: () => void): Promise<PluginListenerHandle>
 }
 
 export function capacitorBooks(): NativeBridge['books'] {
@@ -29,6 +32,13 @@ export function capacitorBooks(): NativeBridge['books'] {
     refresh: () => readShelf('refresh'),
     disconnect: () => readShelf('disconnect'),
     cover: (options) => joined.then(() => plugin.cover(options)),
+    downloads: async () => {
+      await joined
+      return (await plugin.downloads()).downloads ?? []
+    },
+    download: (options) => joined.then(() => plugin.download(options)),
+    removeDownload: (options) => joined.then(() => plugin.removeDownload(options)),
+    onDownloadsChanged: (listener) => stopping(plugin.addListener('downloadsChanged', listener)),
     onExpiry: (listener) => stopping(plugin.addListener('expired', listener)),
   }
 }

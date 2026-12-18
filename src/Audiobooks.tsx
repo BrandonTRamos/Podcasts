@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
+import { DownloadControl } from './DownloadControl'
 import { Dialog, DialogActions } from './Dialog'
 import { formatDuration } from './format'
 import type { Book, BookService } from './books'
 import type { Books } from './useBooks'
 
 const problems = {
-  unreachable: 'Audiobookshelf is unreachable. Cached books can’t play offline.',
+  unreachable: 'Audiobookshelf is unreachable. Only downloaded audiobooks can play offline.',
   expired: 'Your Audiobookshelf session expired. Sign in again.',
   denied: 'Sign-in failed. Check your username and password.',
   noLibraries: 'This account has no accessible book libraries.',
@@ -23,6 +24,7 @@ export function BookConnection({ shelf }: { shelf: Books }) {
       <h2 id="book-connection">Audiobookshelf</h2>
       {connected && <p>{catalog.library}</p>}
       {problem && <p role="alert">{problems[problem]}</p>}
+      {shelf.downloadProblem && <p role="alert">{shelf.downloadProblem}</p>}
       {busy && <p role="status">Loading audiobooks…</p>}
       {!busy && !problem && connected && !catalog.books.length && (
         <p>No audiobooks yet. Add a book in Audiobookshelf, then refresh.</p>
@@ -73,6 +75,23 @@ export function BookCover({ book, service, size }: { book: Book; service?: BookS
 
 type OpenBook = (book: Book, play?: boolean) => void
 
+export function BookDownloadControl({ shelf, book, manage = false }: { shelf: Books; book: Book; manage?: boolean }) {
+  const file = shelf.files.get(book.id)
+  if (!file && (!book.supported || book.downloadable === false)) return null
+  const canRemove = file && (manage || file.status === 'downloading' || file.status === 'interrupted' || !file.current)
+  return (
+    <div className="book-download" role="group" aria-label={`Download options for ${book.title}`}>
+      {file && !file.current && <p>This recording has changed or left the library.</p>}
+      <DownloadControl
+        book
+        download={file ?? { status: 'none' }}
+        onDownload={file?.current === false ? undefined : () => shelf.download(book)}
+        onRemove={canRemove ? () => shelf.removeDownload(book) : undefined}
+      />
+    </div>
+  )
+}
+
 function BookCard({ book, shelf, open, compact }: {
   book: Book
   shelf: Books
@@ -89,12 +108,15 @@ function BookCard({ book, shelf, open, compact }: {
     progress = `${percent}% · ${remaining} left`
   }
   return (
-    <button className="plain book-card" type="button" onClick={() => open(book)}>
-      <BookCover book={book} service={shelf.service} size={compact ? 'mini' : undefined} />
-      <strong>{book.title}</strong>
-      <span>{book.author}</span>
-      <span>{progress}</span>
-    </button>
+    <>
+      <button className="plain book-card" type="button" onClick={() => open(book)}>
+        <BookCover book={book} service={shelf.service} size={compact ? 'mini' : undefined} />
+        <strong>{book.title}</strong>
+        <span>{book.author}</span>
+        <span>{progress}</span>
+      </button>
+      <BookDownloadControl shelf={shelf} book={book} />
+    </>
   )
 }
 
@@ -138,16 +160,16 @@ export function Audiobooks({ shelf, onOpen }: { shelf: Books; onOpen: OpenBook }
           </li>
         ))}
       </ul>
-      {recording && <BookDetails service={shelf.service} recording={recording} close={close} />}
+      {recording && <BookDetails shelf={shelf} recording={recording} close={close} />}
     </>
   )
 }
 
-export function BookDetails({ recording, service, close }: { recording: Book; service?: BookService; close: () => void }) {
+export function BookDetails({ recording, shelf, close }: { recording: Book; shelf: Books; close: () => void }) {
   return (
     <Dialog id="recording" title={recording.title} onClose={close}>
       <div className="cover-heading">
-        <BookCover book={recording} service={service} size="mini" />
+        <BookCover book={recording} service={shelf.service} size="mini" />
         <div>
           <strong>{recording.author}</strong>
           {recording.edition && <p>{recording.edition}</p>}
@@ -159,6 +181,8 @@ export function BookDetails({ recording, service, close }: { recording: Book; se
         {recording.format}
         {recording.duration > 0 && ' · ' + formatDuration(recording.duration)}
       </p>
+      <BookDownloadControl shelf={shelf} book={recording} />
+      {shelf.downloadProblem && <p role="alert">{shelf.downloadProblem}</p>}
       <DialogActions onClose={close} cancel="Close" />
     </Dialog>
   )
