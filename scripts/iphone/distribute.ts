@@ -76,7 +76,8 @@ async function request(path: string, body?: object) {
   }
   // A duplicate relationship still needs read-back.
   if (status !== (body ? 204 : 200) && !(body && status === 409)) {
-    throw new Problem(`Apple rejected the request (HTTP ${status}). Check App Store Connect.`)
+    const operation = body ? 'assignment write' : 'lookup'
+    throw new Problem(`Apple rejected the ${operation} (HTTP ${status}). Check App Store Connect.`)
   }
   return response
 }
@@ -167,8 +168,10 @@ async function distribute() {
       if (await assigned(group.id, build)) return
       postsLeft--
       try {
-        const response = await request(`betaGroups/${encodeURIComponent(group.id)}/relationships/builds`, {
-          data: [{ type: 'builds', id: build }],
+        // Apple's inverse (group-side) write returned 404 for a verified build.
+        // Grant access from the build, then independently read the group back.
+        const response = await request(`builds/${encodeURIComponent(build)}/relationships/betaGroups`, {
+          data: [{ type: 'betaGroups', id: group.id }],
         })
         conflict = response.status === 409
         postsLeft = 0
