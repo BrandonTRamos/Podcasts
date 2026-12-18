@@ -3273,6 +3273,11 @@ button.book-chapter:active {
   margin: 0;
 }
 
+.continue-book .book-download {
+  grid-column: 1 / -1;
+  grid-row: 3;
+}
+
 .continue-book .book-card {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

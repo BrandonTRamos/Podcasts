@@ -1,3 +1,4 @@
+import { useBookDownloads } from './useBookDownloads'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Player } from './services'
 import type { BookService, BookState, Shelf } from './books'
@@ -91,6 +92,7 @@ export function useBooks(service: BookService | undefined, online: boolean, play
       .sort((a, b) => places.get(b.id)!.at - places.get(a.id)!.at)
   }, [catalog, places])
   return {
+    ...useBookDownloads(service, catalog, online, player),
     catalog,
     unfinished,
     places,

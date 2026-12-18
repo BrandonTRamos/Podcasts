@@ -11,6 +11,13 @@ import UIKit
 final class Downloader: NSObject, @unchecked Sendable {
     static let shared = Downloader()
 
+    static let books = BookDownloads(
+        root: URL.applicationSupportDirectory.appending(path: "BookDownloads"), protect: Downloader.protect,
+        session: { Downloader.shared.session }, changed: {
+            DispatchQueue.main.async { BooksPlugin.downloadsChanged() }
+        }
+    )
+
     typealias Answer = (Result<[String: Any], Error>) -> Void
 
     /// iOS knows the session by this between launches, so it can't change while anything is downloading.
@@ -75,7 +82,7 @@ final class Downloader: NSObject, @unchecked Sendable {
         }
         // iOS may launch us only to deliver a file. The task identifies
         // its own directory even before a listener has opened the app.
-        queue.async { _ = self.session }
+        _ = session
     }
 
     @MainActor
@@ -454,6 +461,9 @@ extension Downloader: URLSessionDownloadDelegate {
         _ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
         totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64
     ) {
+        if let book = BookDownloads.transfer(downloadTask.taskDescription) {
+            return Self.books.received(book, bytes: totalBytesWritten)
+        }
         guard let name = activeTask(downloadTask), let store = try? current(binding),
               store.isWanted(name) else { return }
         store.received(
@@ -478,6 +488,18 @@ extension Downloader: URLSessionDownloadDelegate {
     func urlSession(
         _ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL
     ) {
+        if let book = BookDownloads.transfer(downloadTask.taskDescription) {
+            if let response = downloadTask.response as? HTTPURLResponse {
+                Self.books.finished(book, file: location, response: response)
+                if response.statusCode == 401 || response.statusCode == 403 {
+                    let authorization = downloadTask.originalRequest?.value(forHTTPHeaderField: "Authorization")
+                    Task {
+                        await BooksPlugin.books.rejectedDownload(book, authorization: authorization, status: response.statusCode)
+                    }
+                }
+            }
+            return
+        }
         guard let (store, name) = destination(downloadTask),
               let response = downloadTask.response as? HTTPURLResponse else { return }
         let outcome = store.finished(name, file: location, answer: DownloadAnswer(response))
@@ -489,6 +511,9 @@ extension Downloader: URLSessionDownloadDelegate {
 
     /// With no error, the file has been dealt with above, whatever the host answered with.
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let book = BookDownloads.transfer(task.taskDescription) {
+            return Self.books.ended(book, error: error, request: task.originalRequest)
+        }
         guard let (store, name) = destination(task) else { return }
         guard let error else {
             let outcome = store.ended(name)

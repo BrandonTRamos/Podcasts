@@ -21,9 +21,11 @@ final class RecordingServer {
         try? FileManager.default.removeItem(at: folder)
     }
 
-    func connect(interruptAfterPrefix: Bool = false) async throws -> (Audiobookshelf, String) {
+    var saved: String?
+
+    func connect(interruptAfterPrefix: Bool = false, downloads: BookDownloads? = nil) async throws -> (Audiobookshelf, String) {
         RecordingProtocol.install(host) { [weak self] in self?.respond($0) }
-        let app = Audiobookshelf(owner: "first", folder: { _ in self.folder }, read: { _ in nil }, write: { _, _ in }, transport: {
+        let app = Audiobookshelf(owner: "first", folder: { _ in self.folder }, read: { _ in self.saved }, write: { _, value in self.saved = value }, transport: {
             BookTransport(send: { request in
                 let body: String
                 switch request.url?.path {
@@ -44,7 +46,7 @@ final class RecordingServer {
                 }
                 return (200, Data(body.utf8))
             }, cancel: {})
-        }, audioSession: { config, delegate in
+        }, downloads: downloads, audioSession: { config, delegate in
             config.protocolClasses = [RecordingProtocol.self]
             let receiver: URLSessionDataDelegate = interruptAfterPrefix ? InterruptedResponse(delegate) : delegate
             return URLSession(configuration: config, delegate: receiver, delegateQueue: nil)
@@ -394,5 +396,139 @@ extension BookStreamTests {
             _ = try await old.read(0..<10)
             XCTFail("The old stream survived handover")
         } catch { XCTAssertTrue(error is CancellationError) }
+    }
+}
+
+extension BookStreamTests {
+    func testBackgroundBookSurvivesCacheEvictionAndReadsOfflineBeforeRenewing() async throws {
+        let server = RecordingServer()
+        server.length = 6
+        server.chapters = #"[{"start":0,"title":"One"}]"#
+        let root = server.folder.appending(path: "downloads")
+        var requests: [(URLRequest, String)] = []
+        let downloads = BookDownloads(root: root, session: { .shared }, submit: { _, request, description, _ in
+            requests.append((request, description))
+        })
+        let (app, id) = try await server.connect(downloads: downloads)
+        try await app.download(id: id)
+        try await app.download(id: id)
+        XCTAssertEqual(requests.count, 1)
+        let (request, description) = try XCTUnwrap(requests.first)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer PRIVATE")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Accept-Encoding"), "identity")
+        XCTAssertFalse(description.contains("PRIVATE"))
+        XCTAssertNil(DownloadTransfer(description))
+        let transfer = try XCTUnwrap(BookDownloads.transfer(description))
+        let url = try XCTUnwrap(request.url)
+        XCTAssertEqual(url.path, server.trackPath)
+        XCTAssertNil(url.query)
+        downloads.received(transfer, bytes: 3)
+        let progress = try await app.downloadStates()
+        XCTAssertEqual(progress.first?.bytes, 3)
+        XCTAssertEqual(progress.first?.total, 6)
+        let output = String(decoding: try JSONEncoder().encode(progress), as: UTF8.self)
+        XCTAssertFalse(output.contains(server.host))
+        XCTAssertFalse(output.contains("PRIVATE"))
+        let file = server.folder.appending(path: "incoming")
+        let data = Data([1, 2, 3, 4, 5, 6])
+        try data.write(to: file)
+        let reply = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+        downloads.finished(transfer, file: file, response: reply)
+        downloads.ended(transfer, error: nil)
+        let stored = try await app.downloadStates()
+        XCTAssertEqual(stored.first?.status, "downloaded")
+        let stream = try await app.stream(id: id, owner: "first")
+        let end = try await stream.read(4..<6)
+        XCTAssertEqual(end, Data([5, 6]))
+
+        let reopened = BookDownloads(root: root, session: { .shared })
+        let offline = Audiobookshelf(owner: "first", folder: { _ in server.folder.appending(path: "evicted") },
+                                     read: { _ in server.saved }, write: { _, value in server.saved = value },
+                                     transport: { BookTransport(send: { _ in
+                                         XCTFail("Local playback should not call the server")
+                                         throw URLError(.notConnectedToInternet)
+                                     }, cancel: {}) }, downloads: reopened)
+        let shelf = await offline.current()
+        XCTAssertEqual(shelf.books.first?.id, id)
+        let local = try await offline.stream(id: id, owner: "first")
+        XCTAssertEqual(local.chapters.first?.title, "One")
+        let middle = try await local.read(1..<4)
+        XCTAssertEqual(middle, Data([2, 3, 4]))
+        await offline.bindAccount("second")
+        let other = try await offline.downloadStates()
+        XCTAssertTrue(other.isEmpty)
+        do {
+            _ = try await local.read(0..<1)
+            XCTFail("Old reader survived an account switch")
+        } catch is CancellationError {}
+        try await offline.clearAccount("first")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appending(path: transfer.library.uuidString).path))
+        try data.write(to: file)
+        reopened.finished(transfer, file: file, response: reply)
+        XCTAssertTrue(try reopened.recordings(transfer.library).isEmpty)
+    }
+
+    func testBookDownloadRejectsTruncationRedirectAndStaleCompletion() async throws {
+        let server = RecordingServer()
+        server.length = 3
+        var attempts: [String] = []
+        let downloads = BookDownloads(root: server.folder.appending(path: "downloads"), session: { .shared },
+                                      submit: { _, _, description, _ in attempts.append(description) })
+        let (app, id) = try await server.connect(downloads: downloads)
+        let file = server.folder.appending(path: "incoming")
+        let url = try XCTUnwrap(URL(string: "https://" + server.host + server.trackPath))
+        let reply = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+        try await app.download(id: id)
+        let old = try XCTUnwrap(BookDownloads.transfer(attempts.last))
+        try await app.removeDownload(id: id)
+        try await app.download(id: id)
+        try Data([1, 2, 3]).write(to: file)
+        downloads.finished(old, file: file, response: reply)
+        let pending = try await app.downloadStates()
+        XCTAssertEqual(pending.first?.status, "downloading")
+        let second = try XCTUnwrap(BookDownloads.transfer(attempts.last))
+        try Data([1, 2]).write(to: file)
+        downloads.finished(second, file: file, response: reply)
+        let short = try await app.downloadStates()
+        XCTAssertEqual(short.first?.status, "failed")
+        try await app.download(id: id)
+        let third = try XCTUnwrap(BookDownloads.transfer(attempts.last))
+        try Data([1, 2, 3]).write(to: file)
+        let other = try XCTUnwrap(HTTPURLResponse(url: url.appending(path: "elsewhere"), statusCode: 200,
+                                                 httpVersion: nil, headerFields: nil))
+        downloads.finished(third, file: file, response: other)
+        let redirected = try await app.downloadStates()
+        XCTAssertEqual(redirected.first?.status, "failed")
+        try await app.disconnect()
+        XCTAssertTrue(try downloads.recordings(third.library).isEmpty)
+    }
+}
+
+extension BookStreamTests {
+    func testInterruptedBookUsesResumeDataOnlyWithTheSameAuthorization() async throws {
+        let server = RecordingServer()
+        var attempts: [(URLRequest, String, Data?)] = []
+        let downloads = BookDownloads(root: server.folder.appending(path: "downloads"), session: { .shared },
+                                      submit: { _, request, name, data in attempts.append((request, name, data)) })
+        let (app, id) = try await server.connect(downloads: downloads)
+        try await app.download(id: id)
+        let (request, name, _) = try XCTUnwrap(attempts.first)
+        let transfer = try XCTUnwrap(BookDownloads.transfer(name))
+        downloads.received(transfer, bytes: 700)
+        let resume = Data("PRIVATE".utf8)
+        let error = NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost,
+                            userInfo: [NSURLSessionDownloadTaskResumeData: resume])
+        downloads.ended(transfer, error: error, request: request)
+        let progress = try await app.downloadStates()
+        XCTAssertEqual(progress.first?.status, "interrupted")
+        XCTAssertEqual(progress.first?.bytes, 700)
+        try await app.download(id: id)
+        XCTAssertEqual(attempts.last?.2, resume)
+        var expired = request
+        expired.setValue("Bearer OLD", forHTTPHeaderField: "Authorization")
+        let next = try XCTUnwrap(BookDownloads.transfer(attempts.last?.1))
+        downloads.ended(next, error: error, request: expired)
+        try await app.download(id: id)
+        XCTAssertNil(attempts.last?.2)
     }
 }

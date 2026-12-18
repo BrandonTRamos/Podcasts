@@ -30,6 +30,7 @@
 		6FF43CDD9D1E1C3336741678 /* Place.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93838A15A9C5F3D8A2AD7072 /* Place.swift */; };
 		5C2EC705DE8F4ADA9147FF35 /* Audiobookshelf.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF01A435C56A4A4B9F8ED57F /* Audiobookshelf.swift */; };
 		1455E3A4FC5948B5BA2440FC /* BookCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE1A460131494D0A91A283D0 /* BookCatalog.swift */; };
+		BC01E3A4FC5948B5BA2440FC /* BookDownloads.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC03460131494D0A91A283D0 /* BookDownloads.swift */; };
 		8FDF058AE9CA444ABDEB9287 /* BookServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8272868F140449D99E91B355 /* BookServer.swift */; };
 		35AEF9D6BB094460B4BB0C89 /* BookResourceLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8BBC7EF662A4D6093F25E71 /* BookResourceLoader.swift */; };
 		79746AD9E1404534BB59767A /* BookRangeSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A41C5F7F25B42959721C9E0 /* BookRangeSession.swift */; };
@@ -47,6 +48,7 @@
 		6F838A89EB51613CA79EEAB6 /* Place.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93838A15A9C5F3D8A2AD7072 /* Place.swift */; };
 		0268F66CC1304E1E95794EE1 /* Audiobookshelf.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF01A435C56A4A4B9F8ED57F /* Audiobookshelf.swift */; };
 		6692AC014B564509B978B6CE /* BookCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE1A460131494D0A91A283D0 /* BookCatalog.swift */; };
+		BC02AC014B564509B978B6CE /* BookDownloads.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC03460131494D0A91A283D0 /* BookDownloads.swift */; };
 		3B1D27B402B44A7AB816D602 /* BookServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8272868F140449D99E91B355 /* BookServer.swift */; };
 		98BB49C0D89B4A0A9E666CEE /* BookResourceLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8BBC7EF662A4D6093F25E71 /* BookResourceLoader.swift */; };
 		62D1717258D1484F81A2FCD9 /* BookRangeSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A41C5F7F25B42959721C9E0 /* BookRangeSession.swift */; };
@@ -187,6 +189,7 @@
 		93838A15A9C5F3D8A2AD7072 /* Place.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Place.swift; sourceTree = "<group>"; };
 		DF01A435C56A4A4B9F8ED57F /* Audiobookshelf.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Audiobookshelf.swift; sourceTree = "<group>"; };
 		CE1A460131494D0A91A283D0 /* BookCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookCatalog.swift; sourceTree = "<group>"; };
+		BC03460131494D0A91A283D0 /* BookDownloads.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookDownloads.swift; sourceTree = "<group>"; };
 		8272868F140449D99E91B355 /* BookServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookServer.swift; sourceTree = "<group>"; };
 		B8BBC7EF662A4D6093F25E71 /* BookResourceLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookResourceLoader.swift; sourceTree = "<group>"; };
 		2A41C5F7F25B42959721C9E0 /* BookRangeSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookRangeSession.swift; sourceTree = "<group>"; };
@@ -325,6 +328,7 @@
 				93838A15A9C5F3D8A2AD7072 /* Place.swift */,
 				DF01A435C56A4A4B9F8ED57F /* Audiobookshelf.swift */,
 				CE1A460131494D0A91A283D0 /* BookCatalog.swift */,
+				BC03460131494D0A91A283D0 /* BookDownloads.swift */,
 				8272868F140449D99E91B355 /* BookServer.swift */,
 				B8BBC7EF662A4D6093F25E71 /* BookResourceLoader.swift */,
 				2A41C5F7F25B42959721C9E0 /* BookRangeSession.swift */,
@@ -541,6 +545,7 @@
 				6FF43CDD9D1E1C3336741678 /* Place.swift in Sources */,
 				5C2EC705DE8F4ADA9147FF35 /* Audiobookshelf.swift in Sources */,
 				1455E3A4FC5948B5BA2440FC /* BookCatalog.swift in Sources */,
+				BC01E3A4FC5948B5BA2440FC /* BookDownloads.swift in Sources */,
 				8FDF058AE9CA444ABDEB9287 /* BookServer.swift in Sources */,
 				35AEF9D6BB094460B4BB0C89 /* BookResourceLoader.swift in Sources */,
 				79746AD9E1404534BB59767A /* BookRangeSession.swift in Sources */,
@@ -603,6 +608,7 @@
 				6F838A89EB51613CA79EEAB6 /* Place.swift in Sources */,
 				0268F66CC1304E1E95794EE1 /* Audiobookshelf.swift in Sources */,
 				6692AC014B564509B978B6CE /* BookCatalog.swift in Sources */,
+				BC02AC014B564509B978B6CE /* BookDownloads.swift in Sources */,
 				3B1D27B402B44A7AB816D602 /* BookServer.swift in Sources */,
 				98BB49C0D89B4A0A9E666CEE /* BookResourceLoader.swift in Sources */,
 				62D1717258D1484F81A2FCD9 /* BookRangeSession.swift in Sources */,

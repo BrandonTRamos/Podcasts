@@ -7,6 +7,7 @@ import { SequenceConfirmation } from './SequenceConfirmation'
 import { cachedEpisodeOrder, copiedSequence, forgetEpisodeOrder, loadEpisodeOrder, type OrderedEpisode, watchNewReleases } from './episodeOrder'
 import { EpisodeScreen } from './EpisodeScreen'
 import { LatestScreen } from './LatestScreen'
+import type { Book } from './books'
 import { useBooks } from './useBooks'
 import { FAVORITES_SECTION, LibraryScreen, type LibraryView, type OpenSections } from './LibraryScreen'
 import { createListeningStore, resumePosition } from './listening'
@@ -457,6 +458,13 @@ export function SignedInApp({
     setScreen({ name: 'library' })
   }
 
+  function openBook(book: Book, play?: boolean) {
+    setStartFrom(null)
+    setOrderFailed(false)
+    player.openBook(book, { play, place: shelf.places.get(book.id) })
+    setNowPlayingOpen('book')
+  }
+
   /** Deletes the episode's download, first stopping it if it is playing, as it may be playing the copy. */
   function removeDownload(episodeId: string) {
     if (player.getState().episode?.id === episodeId) stopPlayer()
@@ -713,7 +721,7 @@ export function SignedInApp({
   } else if (screen.name === 'latest') {
     content = <LatestScreen data={data} actions={episodeActions} />
   } else if (screen.name === 'downloads') {
-    content = <DownloadsScreen actions={episodeActions} onRemove={removeDownload} />
+    content = <DownloadsScreen actions={episodeActions} onRemove={removeDownload} shelf={shelf} onOpenBook={openBook} />
   } else if (screen.name === 'settings') {
     content = (
       <SettingsScreen
@@ -787,12 +795,7 @@ export function SignedInApp({
     content = (
       <LibraryScreen
         shelf={shelf}
-        onOpenBook={(book, play) => {
-          setStartFrom(null)
-          setOrderFailed(false)
-          player.openBook(book, { play, place: shelf.places.get(book.id) })
-          setNowPlayingOpen('book')
-        }}
+        onOpenBook={openBook}
         view={libraryView}
         onSelectView={setLibraryView}
         podcasts={podcasts}
@@ -847,7 +850,7 @@ export function SignedInApp({
         ) : <p role="status">Finding episodes…</p>)}
         {!online && !showingSequenceError && (
           <p className="connection-notice" role="status">
-            You’re offline. Downloaded episodes still play, and what you play syncs when you’re back online.
+            You’re offline. Downloaded episodes and audiobooks still play, and what you play syncs when you’re back online.
           </p>
         )}
         {online && sessionExpired && (

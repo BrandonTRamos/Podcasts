@@ -1,5 +1,5 @@
 import type { NativeBridge } from '../native/bridge'
-import type { Book, Shelf } from '../books'
+import type { Book, BookDownload, Shelf } from '../books'
 
 type Recording = Book & { cover?: string }
 
@@ -12,6 +12,15 @@ export class FakeNativeBooks {
   expire() {
     this.cache = { ...this.cache, problem: 'expired' }
     if (!this.hidden) this.expired?.()
+  }
+
+  private changes?: () => void
+  private copies = new Map<string, Map<string, BookDownload>>()
+  report(copy: BookDownload) {
+    if (!this.owner) return
+    const copies = this.copies.get(this.owner) ?? new Map<string, BookDownload>()
+    this.copies.set(this.owner, copies.set(copy.book.id, copy))
+    if (!this.hidden) this.changes?.()
   }
 
   pages: Recording[][] = []
@@ -31,7 +40,24 @@ export class FakeNativeBooks {
       bindAccount: async ({ owner, clearing }) => {
         if (!page.open) return gone()
         this.owner = owner
-        if (clearing) this.shelves.delete(clearing)
+        if (clearing) {
+          this.shelves.delete(clearing)
+          this.copies.delete(clearing)
+        }
+      },
+      onDownloadsChanged: (listener) => {
+        this.changes = () => { if (page.open) listener() }
+        return () => { this.changes = undefined }
+      },
+      downloads: async () => [...(this.copies.get(this.owner ?? '')?.values() ?? [])],
+      download: async ({ id }) => {
+        const book = this.cache.books.find((book) => book.id === id)
+        if (!book?.supported) throw new Error()
+        this.report({ book, current: true, status: 'downloading', bytes: 0, total: 1_000_000 })
+      },
+      removeDownload: async ({ id }) => {
+        this.copies.get(this.owner ?? '')?.delete(id)
+        this.changes?.()
       },
       onExpiry: (listener) => {
         this.expired = () => { if (page.open) listener() }
@@ -46,6 +72,7 @@ export class FakeNativeBooks {
       disconnect: async () => {
         if (!page.open) return gone()
         stopBook()
+        if (this.owner) this.copies.delete(this.owner)
         this.cache = { books: [] }
         return this.cache
       },

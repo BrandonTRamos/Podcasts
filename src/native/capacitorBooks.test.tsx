@@ -13,6 +13,7 @@ vi.mock('@capacitor/core', () => ({
   registerPlugin: () => ({
     join: async () => {},
     addListener: async () => ({ remove: async () => {} }),
+    downloads: async () => ({}),
     current: async () => ({}),
     connect: async () => ({ library: 'Fiction' }),
     refresh: async () => ({ library: 'Fiction', problem: 'unreachable' }),

@@ -1,3 +1,5 @@
+import type { DownloadState } from './services'
+
 /** The entire public projection. Native code keeps credentials, paths and server identifiers. */
 export interface Book {
   id: string
@@ -7,6 +9,7 @@ export interface Book {
   edition: string
   format: string
   supported: boolean
+  downloadable?: boolean
 }
 
 export type BookPlaybackProblem = 'expired' | 'unsupported' | 'unavailable'
@@ -17,7 +20,13 @@ export interface Shelf {
   books: Book[]
 }
 
+export type BookDownload = { book: Book; current: boolean } & Exclude<DownloadState, { status: 'none' }>
+
 export interface BookService {
+  downloads(): Promise<BookDownload[]>
+  onDownloadsChanged(listener: () => void): () => void
+  download(options: { id: string }): Promise<void>
+  removeDownload(options: { id: string }): Promise<void>
   onExpiry(listener: () => void): () => void
   current(): Promise<Shelf>
   connect(): Promise<Shelf>

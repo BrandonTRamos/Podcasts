@@ -142,3 +142,12 @@ Offline artwork comes only from the bound store. Artwork requests bypass the sha
 - whether iOS launches the app in the background to report, and if a scene connects then
 - whether the player opens every type of stored file, and how exact its length is. Apple's player may only estimate the length of some MP3s. If that is too short, a place near the end could be taken to be past it
 - how a file seeks while stored, and its picture on the lock screen with no network
+
+## Audiobooks
+
+Library and Book details offer Download for supported single-file recordings with a validated direct track and known length. Downloads includes their sizes in the device total. Deleting a finished copy stops that book if loaded and keeps its listening history.
+
+- `Audiobookshelf` resolves the recording and supplies authorization in native code. `BookDownloads` uses the podcast background session and a separate `DownloadStore` under `Application Support/BookDownloads/<connection UUID>`. Reports identify the connection, attempt and opaque recording ID. They can arrive before the app opens. A removed directory or superseded attempt cannot accept a late file.
+- The final URL, response, encoding and byte count must match the requested audio. The player reads bounded ranges locally before asking for a token. The stored catalog entry and chapter markers can restore a downloaded book if iOS evicts the shelf cache. If a refresh changes the track or removes the item, Downloads still offers removal.
+- The page rereads native state on changes and foreground return. iOS handles transient interruptions. When iOS gives up, the app can retry on opening, reconnect or request. Resume data may contain authorization, so it stays in memory and is used only with the same URL and credential. A retry after process exit or token rotation can start from zero.
+- Disconnect, sign-out and switching Audiobookshelf identities clear the old connection’s files and cancel its tasks. Reconnecting to the same verified listener, server and library keeps the copies. Podcast files have a separate lifecycle.

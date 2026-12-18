@@ -1,3 +1,6 @@
+import { BookCover, BookDownloadControl } from './Audiobooks'
+import type { Book } from './books'
+import type { Books } from './useBooks'
 import { DownloadControl } from './DownloadControl'
 import { useDownloadUpdates } from './downloads'
 import { type EpisodeActions, ShowNotesButton } from './EpisodeRow'
@@ -11,7 +14,9 @@ import type { Episode, StoredDownload } from './services'
  * played or deleted; and those the device has cleared since, which can be
  * downloaded again or dismissed.
  */
-export function DownloadsScreen({ actions, onRemove }: {
+export function DownloadsScreen({ actions, onRemove, shelf, onOpenBook }: {
+  shelf: Books
+  onOpenBook: (book: Book, play: boolean) => void
   actions: EpisodeActions
   /** Deletes what is stored of it, cancelling its download if running, and forgets it. */
   onRemove: (episodeId: string) => void
@@ -21,7 +26,11 @@ export function DownloadsScreen({ actions, onRemove }: {
   const downloading: StoredDownload[] = []
   const downloaded: StoredDownload[] = []
   const lost: StoredDownload[] = []
+  const books = [...shelf.files.values()]
   let used = 0
+  for (const file of books) {
+    if (file.status !== 'lost' && file.status !== 'failed') used += file.bytes
+  }
   for (const download of downloads) {
     const { state } = download
     if (state.status === 'lost') lost.push(download)
@@ -58,13 +67,39 @@ export function DownloadsScreen({ actions, onRemove }: {
     <main className="downloads">
       <div className="tray">
         <h1>Downloads</h1>
-        {downloads.length === 0 ? (
+        {downloads.length === 0 && !books.length ? (
           <p>Nothing is downloaded to this device.</p>
         ) : (
           <p className="downloads-used">{formatSize(used)} used on this device</p>
         )}
       </div>
 
+      {shelf.downloadProblem && <p role="alert">{shelf.downloadProblem}</p>}
+      {books.length > 0 && (
+        <section className="tray">
+          <h2>Audiobooks</h2>
+          <ul className="downloads-list" aria-label="Audiobook downloads">
+            {books.map(({ book, current, status }) => (
+              <li key={book.id}>
+                <div className="cover-heading">
+                  <BookCover book={book} service={shelf.service} size="mini" />
+                  <div>
+                    <h3>
+                      {current && status === 'downloaded' ? (
+                        <button type="button" className="plain" onClick={() => onOpenBook(book, true)}>
+                          {book.title}
+                        </button>
+                      ) : book.title}
+                    </h3>
+                    <p className="episode-meta">{book.author}</p>
+                  </div>
+                </div>
+                <BookDownloadControl shelf={shelf} book={book} manage />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {section('Downloading', 'Downloads in progress', downloading)}
       {section('Downloaded', 'Downloaded episodes', downloaded)}
       {section(
