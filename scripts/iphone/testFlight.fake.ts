@@ -39,9 +39,12 @@ globalThis.fetch = async (input, options) => {
   const list = (type: string, id: string, attributes: object) => Response.json({ data: [{ type, id, attributes }] })
   if (options?.method === 'POST') {
     const { data } = JSON.parse(String(options.body))
-    assert.equal(data.length, 1)
-    assert.equal(data[0].type, 'builds')
-    assert.equal(url.pathname, '/v1/betaGroups/listeners/relationships/builds')
+    // The group-side write returned NOT_FOUND for a valid, testable build.
+    if (url.pathname === '/v1/betaGroups/listeners/relationships/builds') {
+      return new Response('fake-issuer', { status: 404 })
+    }
+    assert.equal(url.pathname, '/v1/builds/build-52-2/relationships/betaGroups')
+    assert.deepEqual(data, [{ type: 'betaGroups', id: 'listeners' }])
     posts++
     if (process.env.ASSIGN === 'throttled' && posts === 1) {
       event('throttled')
@@ -52,7 +55,8 @@ globalThis.fetch = async (input, options) => {
       return new Response('fake-issuer', { status: 503 })
     }
     if (process.env.ASSIGN === 'denied') return new Response('fake-issuer', { status: 403 })
-    event(`add ${data[0].id} to listeners`)
+    if (process.env.ASSIGN === 'not-found') return new Response('fake-issuer', { status: 404 })
+    event(`add build-52-2 to ${data[0].id}`)
     assigned = true
     if (process.env.ASSIGN === 'committed') return new Response('fake-issuer', { status: 503 })
     if (process.env.ASSIGN === 'duplicate') return new Response(null, { status: 409 })
@@ -70,7 +74,7 @@ globalThis.fetch = async (input, options) => {
     if (filter('builds') !== null) {
       if (filter('app') !== null) return new Response(null, { status: 400 })
       assert.equal(filter('builds'), 'build-52-2')
-      if (process.env.ASSIGN === 'throttled') event(assigned ? 'confirmed' : 'absent')
+      if (process.env.ASSIGN === 'throttled' || process.env.TRACE_ACCESS) event(assigned ? 'confirmed' : 'absent')
       if (!assigned || process.env.MATCH === 'missing' || (process.env.MATCH === 'delayed' && !reads++)) return Response.json({ data: [] })
       if (process.env.MATCH === 'other') return list('betaGroups', 'other', {})
     } else {

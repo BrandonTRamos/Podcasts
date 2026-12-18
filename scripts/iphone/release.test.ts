@@ -63,6 +63,22 @@ it('uploads for the administrator and adds only this processed main build to the
   expect(result.events).toEqual(['upload', 'add build-52-2 to listeners'])
 })
 
+it('grants access through the build when the group-side write would return 404, then verifies access', () => {
+  const result = release({ TRACE_ACCESS: 'yes' })
+  expect(result.status, result.log).toBe(0)
+  expect(result.events).toEqual(['upload', 'absent', 'add build-52-2 to listeners', 'confirmed'])
+  expect(result.log).toContain('Confirmed listener access to TinCan 2.0 (52.2)')
+})
+
+it('identifies an assignment write failure without exposing Apple details or retrying a 404', () => {
+  const result = release({ ASSIGN: 'not-found', TRACE_ACCESS: 'yes', TRACE_SLEEP: 'yes' })
+  expect(result.status).toBe(1)
+  expect(result.events).toEqual(['upload', 'absent'])
+  expect(result.log).toContain('assignment write (HTTP 404)')
+  expect(result.log).not.toContain('fake-issuer')
+  expect(result.log).not.toContain('Confirmed listener access')
+})
+
 it.each(['schedule', 'workflow_dispatch'])('includes main releases by %s', (GITHUB_EVENT_NAME) => {
   const result = release({ GITHUB_EVENT_NAME })
   expect(result.status, result.log).toBe(0)
