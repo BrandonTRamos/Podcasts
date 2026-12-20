@@ -14,7 +14,7 @@ function newLog() {
 
 const named = (name: string, more: object = {}, message = '') => Object.assign(new Error(message), { name, ...more })
 
-/** As Amplify gives them, over a faked network (`docs/iphone/native-audio.md`, the Latest section). */
+/** As Amplify gives them, over a faked network (`docs/iphone/latest-and-refresh.md`). */
 const noNetwork = () => named('NetworkError', { underlyingError: new TypeError('Load failed') }, 'A network error has occurred.')
 const noUser = (underlyingError: Error) => named('NoSignedUser', { underlyingError }, 'No current user')
 /** One that the data API, or Amplify in its place, answers the query with: `throwIfErrors` has them as its cause. */

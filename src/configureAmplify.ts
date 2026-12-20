@@ -13,7 +13,7 @@ export interface Outputs {
  * it can't. After each page load, every request made before the first answer
  * asks for the identity's ID as well. AWS allows 25 of those calls a second,
  * and a launch makes over 100 requests. On the owner's iPhone, refused calls
- * made pulling to refresh fail (`docs/iphone/native-audio.md`).
+ * made pulling to refresh fail (`docs/iphone/latest-and-refresh.md`).
  */
 export function configureAmplify(outputs: Outputs) {
   const auth = { ...outputs.auth }

@@ -5,7 +5,7 @@ import Foundation
 /// replace, or stop).
 ///
 /// Pure Swift with zero `UIKit`, `Capacitor`, or `AVAudioSession` imports so it compiles in both
-/// `App` and macOS `AppTests`. How to read the line is documented in `docs/iphone/native-audio.md`.
+/// `App` and macOS `AppTests`. How to read the line is documented in `docs/iphone/voice-boost-and-smart-speed.md`.
 struct SmartSpeedStats: Equatable, Sendable {
     private var activeEngine: PlaybackEngineKind?
     private var trimmedSeconds: Double = 0
