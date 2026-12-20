@@ -405,6 +405,8 @@ final class Downloader: NSObject, @unchecked Sendable {
     /// Keeps each download's picture beside it, for the lock screen to show with no network. One that can't be fetched
     /// is tried again as the app is next opened, and takes nothing away from its download.
     private func fetchMissingArtwork(_ store: DownloadStore) {
+        // Met here on `queue`, and next inside `queue.async`: never from the task between them.
+        nonisolated(unsafe) let store = store
         for (episode, address) in store.missingArtwork() where fetching[episode] == nil {
             let id = binding
             fetching[episode] = Task {

@@ -333,7 +333,9 @@ final class VoiceBoostProcessor {
         _ unit: AudioUnit, _ property: AudioUnitPropertyID, _ scope: AudioUnitScope, _ element: AudioUnitElement,
         _ value: inout T
     ) throws {
-        let status = AudioUnitSetProperty(unit, property, scope, element, &value, UInt32(MemoryLayout<T>.size))
+        let status = withUnsafeBytes(of: &value) { bytes in
+            AudioUnitSetProperty(unit, property, scope, element, bytes.baseAddress, UInt32(bytes.count))
+        }
         guard status == noErr else { throw ProcessorError.audioUnitFailure(status) }
     }
 

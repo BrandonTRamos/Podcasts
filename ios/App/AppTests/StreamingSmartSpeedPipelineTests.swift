@@ -1360,13 +1360,12 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
     }
 
     func testForwardRangeSeekWithTrailingID3v1TagFinishesAtEOFWithoutFallback() async throws {
-        var mp3WithID3v1 = try SyntheticAudioFixtures.cbr96kMP3Data()
         // Append a 128-byte ID3v1 tag (`TAG` + 125 bytes of metadata/padding).
         var id3v1 = Data("TAG".utf8)
         id3v1.append(Data("Episode Title".utf8))
         id3v1.append(Data(repeating: 0x00, count: 128 - id3v1.count))
         XCTAssertEqual(id3v1.count, 128)
-        mp3WithID3v1.append(id3v1)
+        let mp3WithID3v1 = try SyntheticAudioFixtures.cbr96kMP3Data() + id3v1
 
         let transport = ScriptedHTTPByteTransport()
         let sink = StreamingTestSampleBufferSink()

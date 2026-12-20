@@ -57,6 +57,12 @@ Docs: https://capacitorjs.com/docs/ios/custom-code and https://capacitorjs.com/d
 
 - `xcodebuild test` passes when it finds no tests, so the job also looks for how many ran.
 
+## A Swift warning fails the build
+- `OTHER_SWIFT_FLAGS` in the project's own settings is `-warnings-as-errors -Wwarning DeprecatedDeclaration`. Both targets inherit it, so the unsigned compile, the Swift tests and the signed build all stop at a warning in our Swift. Capacitor's packages don't inherit it.
+- **Deprecations stay warnings.** `SampleBufferSink.swift` uses the renderer calls that iOS 27 deprecated, about 20 of them, and a new Xcode on the runner must not stop a release by deprecating more. The order of the two flags matters: the later one wins for its group.
+- Fix a warning where it is. For a group that can't be fixed yet, add another `-Wwarning <group>` there, with the group's name as the warning prints it in `[#...]`.
+- Don't pass the flags to `xcodebuild` on the command line: those reach the packages too.
+
 ## Adding to the native bridge (ticket 05)
 A new part gets what ticket 06's log lines have (`src/native/log.ts`):
 1. its interface in its own file in `src/native/`, its Capacitor half in `capacitor<Part>.ts` there, and a line each in `bridge.ts` and `capacitorBridge.ts`

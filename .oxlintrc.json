@@ -1,8 +1,24 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["react", "typescript", "oxc"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "error"
+  },
   "rules": {
     "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
+    "react/only-export-components": ["warn", { "allowConstantExport": true }],
+    "typescript/no-explicit-any": "error",
+
+    // The rest of this list is what `suspicious` gets wrong here.
+    // The JSX transform imports React by itself (`jsx: react-jsx`).
+    "react/react-in-jsx-scope": "off",
+    // An effect here often names a value only so that a change to it runs the effect again.
+    "react/exhaustive-effect-dependencies": "off",
+    // Short names of the domain are reused on purpose, as in `books.find((book) => ...)`.
+    "no-shadow": "off",
+    // CDK constructs attach themselves to their scope as they are made.
+    "no-new": "off",
+    "no-underscore-dangle": ["error", { "allow": ["_cfnProperties"] }]
   }
 }
