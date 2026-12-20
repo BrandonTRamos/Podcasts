@@ -1,0 +1,62 @@
+# Builds
+
+| Workflow | Runs on | Does |
+| --- | --- | --- |
+| `iphone.yml` | every pull request | Builds and syncs the web code on Linux. When needed, Macs run the Swift tests and compile the unsigned app to check its name, bundle ID, device, minimum iOS, icon, background audio and contents. Uses no secrets or environment. |
+| `iphone-release.yml` | push to `main`; the 1st and 15th of each month; by hand, from `main` or a `ticket/*` branch | Checks the push for iPhone changes before signing and uploading to TestFlight. Manual and scheduled releases always build when enabled. |
+| `iphone-web.yml` | called by both | Builds and syncs the web code on Linux, and hands the result over. |
+
+- **Runner**: `xcode-27`. The images named after macOS (`macos-26` and older) stop at Xcode 26, which can't build for iOS 27. It uses the image's default Xcode, so a scheduled build doesn't fail when an older one is removed.
+- **Secrets** are in the `iphone-release` environment, which only `main` and `ticket/*` can use. Only the signing job and the separate Linux listener job name it. Neither installs dependencies. Each step receives only the secrets it uses. Logs are public, so what names the Apple account is masked in them. Never add a `pull_request` trigger to `iphone-release.yml`, or name the environment or a secret in the other two.
+- **The switch**: signed builds are skipped, not failed, unless the repository variable `IPHONE_RELEASE_READY` is `true`. GitHub creates an environment that a job names but that doesn't exist, unprotected, so the variable is set only once the environment is complete. To turn signed builds off: `gh variable set IPHONE_RELEASE_READY --body false`. Turn them off before deleting or renaming the environment.
+- **By hand**: Actions → iPhone release → Run workflow, then choose the branch. GitHub shows that button only once the workflow file is on `main`. A ticket branch must contain the file too.
+- **Mac checks and automatic releases** share [one filter](../../scripts/iphone/needsRelease.ts). Linux compares the PR base with the proposed merge, or both ends of a push to `main`. Changes limited to documentation, PR checks, upload diagnostics, listener tooling, their tests or the filter skip both Mac jobs and TestFlight. No skip tags are needed. Linux checks and Amplify still run.
+- **When in doubt, build.** App code (including app logs), native tests, dependencies, the shared web build, archive and backend still trigger builds. So do unknown paths and missing history. The PR workflow always starts so GitHub can report both required Mac checks even when it skips them.
+- **Upload progress** shows elapsed time each minute and warns once at ten minutes. Completion means the upload command succeeded. If it fails or stops, [check App Store Connect before any retry](builds-and-signing.md#reading-the-upload-log).
+- **Internal listeners**: the administrator keeps all uploads. [Listener distribution](builds-and-signing.md#internal-listener-distribution-private-libraries-ticket-07) is off until isolation is verified. Only eligible, processed `main` uploads go to the separate group. If Apple is slow after upload, [retry only the listener job](builds-and-signing.md#recover-without-another-upload) for that same build.
+- **Build number**: `<run number>.<attempt>`, so every upload is accepted, re-runs included. It comes from the workflow's own count: renaming or replacing `iphone-release.yml` would start it again from 1. If you do that, raise `MARKETING_VERSION` in the Xcode project too.
+- **Production's configuration** (`amplify_outputs.json`) is made by the Amplify deploy and not committed. It holds no secrets, and the deploy publishes it as it was written. So `scripts/iphone/fetchProductionOutputs.ts` fetches it from the live site and needs no AWS access. A release build without the configuration fails, and so does one where the file is already there. The standard pull request workflow (`iphone.yml`) compiles the app unsigned without that configuration and skips installation. A ticket branch is never deployed, so its release build uses production's current published configuration, without the wait below.
+- **The wait, on `main`**: a build first waits, up to 40 minutes, until all of this is true (`scripts/iphone/deployed.ts`):
+  1. The live `deployed-commit.txt` names a commit, and everything the backend is made from is the same at that commit, at this one and at every commit between. That is `amplify/`, and the files listed in `BACKEND_INPUTS`, such as `package-lock.json` and `amplify.yml`. Comparing only the two ends would miss a deploy between them that changed the backend but hasn't published yet, or failed before it could. This is why the job checks out the whole history.
+  2. The live `amplify_outputs.json` is the one published with that marker: its SHA-256 is the marker's. Files from different deploys, as a cache can serve, don't pass.
+
+  Only then is the file written, as it was fetched. A missing or malformed `deployed-commit.txt` never passes, even if the retirement page is served in its place. A change to `amplify.yml` is a change to the backend's inputs, so a build of the commit that changed what the deploy publishes waited for that deploy, and found its marker.
+- **When the wait fails**, its message says which of these is not true. If the Amplify deploy fails, so does the iPhone build. So does a `[skip-cd]` push that changes anything in `BACKEND_INPUTS`, as it is never deployed, and so do later builds until a deploy includes it: redeploy `main`, then run the build again. A push that changes none of them, such as one to the screens or to documents only, needs no deploy of its own, so it and the scheduled builds still work.
+- **Rollbacks**: don't start a signed build while Amplify is rolling production back. The marker changes only at the end of a deploy, so until then it still names the newer commit, though the backend may already be older. After a rollback, the check relies on Amplify clearing its CDN at each deploy, which has not been measured. An old copy of the marker could otherwise hide the rollback. Adding something to the address doesn't get past the CDN's copy.
+- **Expiry**: a TestFlight build lasts 90 days, and the schedule makes a new one twice a month. **GitHub turns the schedule off after 60 days with no activity in a public repository**. The last build from before then still lasts up to 90 days. If that happens, re-enable it: Actions → iPhone release → Enable workflow, or `gh workflow enable iphone-release.yml`, then run it by hand.
+
+## Setting up signed builds
+
+These steps are done by hand, once. They need an active Apple Developer Program membership, `gh` signed in as the repo's owner, and OpenSSL. The script walks through all of them, checks what it is given, and can be run again. Open your browser before you start: if the script has to start it, it can wait until the browser is closed.
+
+```sh
+scripts/iphone/setup.sh
+```
+
+1. Accept any pending agreement, at developer.apple.com and in App Store Connect.
+2. Register the bundle ID `com.brandontramos.tincan`.
+3. Create the app record.
+4. Create a team App Store Connect API key with the **Developer** role, the narrowest that can upload builds. Apple allows its file to be downloaded only once.
+5. Create the Apple Distribution certificate. With no Mac, `openssl` makes the private key and the signing request, and Apple's portal turns the request into the certificate.
+6. Create the App Store Connect provisioning profile.
+7. Create a TestFlight internal group with automatic distribution, and add yourself. Install TestFlight on the iPhone.
+8. The script creates the `iphone-release` environment, limited to `main` and `ticket/*`, and reads the limits back.
+9. The script puts the six secrets in it: `IPHONE_CERTIFICATE_P12`, `IPHONE_CERTIFICATE_PASSWORD`, `IPHONE_PROVISIONING_PROFILE`, `APP_STORE_CONNECT_KEY`, `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`.
+10. Last, the script checks the limits and secrets again and sets `IPHONE_RELEASE_READY` to `true`.
+
+The script keeps the private key, the certificate, the profile and the API key in `~/.config/tincan-iphone/`, readable only by you. **Back that folder up somewhere private. Never copy it into the repo.** `.gitignore` covers these kinds of file, as a safety net.
+
+`ITSAppUsesNonExemptEncryption` is `false` in `Info.plist`, so TestFlight doesn't ask about encryption for each build. That declares that the app uses only exempt encryption, such as HTTPS. Change it if that stops being true.
+
+## Renewing
+
+| What | Lasts | When it runs out |
+| --- | --- | --- |
+| Signing certificate | Until the date the script shows, normally a year | New builds can't be signed. |
+| Provisioning profile | Until the date the script shows. It stops working when its certificate does. | New builds can't be signed. |
+| API key | Until it is revoked | Builds can't be uploaded. |
+| Apple membership | A year | No uploads, and TestFlight stops. |
+
+From 30 days before the certificate expires, each signed build shows a warning. To renew it, the profile or both, run `scripts/iphone/setup.sh` again. It keeps whatever is good for another 30 days and walks through replacing the rest. A new certificate always needs a new profile. The old key and certificate are moved into a `replaced-…` folder. If Apple won't add a second certificate, revoke the old one first. Then start a build by hand to check the result.
+
+To replace the API key (lost, leaked or revoked): revoke it in App Store Connect → Users and Access → Integrations, run the script again, and give it the new file, key ID and issuer ID.
