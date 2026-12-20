@@ -38,8 +38,8 @@ export function EpisodeRow(props: RowProps) {
  * One episode in a list: its title (tap to play, as the play button
  * beside its length does), its date, how far through it is, and whether it is queued or
  * downloaded. While it plays, that button pauses it instead. The "i" beside
- * that button opens its show notes. Everything else a listener can do with it
- * (mark it played, queue it, download it) is behind its "More actions" button.
+ * that button and "View show notes" in More actions both open the episode’s
+ * notes. The menu also offers playback, queue and download controls.
  * Shows its podcast's title and artwork too when the list mixes podcasts.
  * On its podcast's own screen it has an Add button as well, which puts it in
  * the podcast's Recently Added, or, once added, takes it back out.

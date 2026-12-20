@@ -27,7 +27,7 @@ export async function openActions(user: User, row: HTMLElement) {
   await user.click(within(row).getByRole('button', { name: 'More actions' }))
 }
 
-/** Chooses one of an episode's actions (Mark played, Play next, Add to queue, Download) from its "More actions". */
+/** Chooses an action from the episode’s More actions menu. */
 export async function chooseAction(user: User, row: HTMLElement, name: string) {
   await openActions(user, row)
   await user.click(within(row).getByRole('button', { name }))
