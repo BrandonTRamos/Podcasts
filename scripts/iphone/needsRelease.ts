@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process'
 const tooling = new Set([
   '.github/workflows/ci.yml',
   '.github/workflows/iphone.yml',
+  '.ignore',
   'CLAUDE.md',
   'CONTEXT.md',
   'README.md',
