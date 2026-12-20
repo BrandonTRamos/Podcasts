@@ -1,6 +1,6 @@
 # iPhone app: notes for agents
 
-What tickets 01, 02, 05 to 11 and 13 to 15 found out that the code doesn't show. Read what your ticket needs before you start. How the app is built and released is in the main README ("iPhone app"), and the choice of a shell is in ADR 2.
+What tickets 01, 02, 05 to 11 and 13 to 15 found out that the code doesn't show. Read what your ticket needs before you start. What the app is and where its native code lives is in [overview.md](overview.md), and how it is built and released in [signed-builds.md](signed-builds.md), and the choice of a shell is in ADR 2.
 
 - [capacitor-and-swift.md](capacitor-and-swift.md): versions, the lockfile trap, sync, local Swift plugins, **adding to the native bridge**, with which native code outlasts the window and which commands name their episode, **Swift unit tests**, **why a Swift warning fails the build**, npm plugins, and how the shell differs as a page.
 - [builds-and-signing.md](builds-and-signing.md): runners, signing, upload, GitHub's rules and production's configuration.

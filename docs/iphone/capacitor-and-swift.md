@@ -23,7 +23,7 @@ Measured on npm 10.9.9.
 ## Capacitor plugins from npm
 **There are none.** Ticket 13 wrote its own Swift instead: see [downloads.md](downloads.md). A later ticket that wants one has this to do:
 
-Sync adds an npm plugin to Package.swift as a path into `node_modules`. **The macOS jobs don't run npm, so that path won't exist and the build will fail.** Add a step to both macOS jobs, before any step that has secrets, with no secrets in its `env`. The signing job runs no npm today, by the rule in the README and `iphone-release.yml`, so change both with it, for the owner to review:
+Sync adds an npm plugin to Package.swift as a path into `node_modules`. **The macOS jobs don't run npm, so that path won't exist and the build will fail.** Add a step to both macOS jobs, before any step that has secrets, with no secrets in its `env`. The signing job runs no npm today, by the rule in [signed-builds.md](signed-builds.md) and `iphone-release.yml`, so change both with it, for the owner to review:
 
     npm ci --ignore-scripts
 
