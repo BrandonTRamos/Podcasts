@@ -7,7 +7,7 @@ import UIKit
 ///
 /// This is MediaPlayer's way, and not iOS 27's NowPlaying framework. Apple
 /// says never to use both. Why this one, and what is known of the buttons iOS
-/// draws, is in docs/iphone/native-audio.md.
+/// draws, is in docs/iphone/lock-screen.md.
 @MainActor
 final class LockScreen {
     typealias Control = QueuePlayer.Control
@@ -62,7 +62,7 @@ final class LockScreen {
                   position.isFinite else { return nil }
             return .seek(to: position)
         }
-        // iOS may not draw this beside the skips, which stay on with it: read docs/iphone/native-audio.md. Not among
+        // iOS may not draw this beside the skips, which stay on with it: read docs/iphone/lock-screen.md. Not among
         // `commands`, as it is on only while there is something to move on to.
         handle(center.nextTrackCommand) { _ in .next }
         // Commands start on, with or without a handler, and iOS may draw buttons for them in place of the skips.
@@ -202,7 +202,7 @@ final class LockScreen {
 }
 
 /// Outside the class, as iOS asks for the picture on a thread of its own, where code that belongs to the main one is
-/// said to end the app (docs/iphone/native-audio.md). It must answer at once, so the picture is ready by now.
+/// said to end the app (docs/iphone/lock-screen.md). It must answer at once, so the picture is ready by now.
 private func itemArtwork(_ picture: CGImage) -> MPMediaItemArtwork {
     let image = UIImage(cgImage: picture)
     return MPMediaItemArtwork(boundsSize: image.size) { @Sendable _ in image }

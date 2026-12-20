@@ -2,7 +2,7 @@
 
 What tickets 01, 02, 05 to 11 and 13 to 15 found out that the code doesn't show. Read what your ticket needs before you start. How the app is built and released is in the main README ("iPhone app"), and the choice of a shell is in ADR 2.
 
-- [capacitor-and-swift.md](capacitor-and-swift.md): versions, the lockfile trap, sync, local Swift plugins, **adding to the native bridge**, with which native code outlasts the window and which commands name their episode, **Swift unit tests**, npm plugins, and how the shell differs as a page.
+- [capacitor-and-swift.md](capacitor-and-swift.md): versions, the lockfile trap, sync, local Swift plugins, **adding to the native bridge**, with which native code outlasts the window and which commands name their episode, **Swift unit tests**, **why a Swift warning fails the build**, npm plugins, and how the shell differs as a page.
 - [builds-and-signing.md](builds-and-signing.md): runners, signing, upload, GitHub's rules and production's configuration.
 - [native-audio.md](native-audio.md): **what the owner's iPhone did**, iOS 27's audio changes, speed limits, knowing that the phone is locked, the web build that was, **choices in the plugin** (plain `http`, retries), what a simulator measured, and **follow-ups from the review**.
 - [lock-screen.md](lock-screen.md): **the lock screen and the next button**, and its picture.

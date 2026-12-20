@@ -100,7 +100,7 @@ function reasons(reason: unknown, seen = new Set<unknown>()): string[] {
  * Records which call behind the latest episodes failed, and why, and whether
  * the device said that it was online. **None of it is an error's own text**,
  * which can hold an address or a token: only the names and codes above, and
- * the host's status. `docs/iphone/native-audio.md` says how to read them.
+ * the host's status. `docs/iphone/latest-and-refresh.md` says how to read them.
  */
 export function recordLatestFailures(log: PlaybackLog): LatestFailed {
   return (call, reason) => {

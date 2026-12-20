@@ -3,7 +3,7 @@ import XCTest
 
 /// Reads two small files through Apple's real API, as the phone does: an MP4 and an MP3, each with three chapters
 /// ("Hello" at 0 s, "The middle" at 1 s and "Goodbye" at 2 s) in three seconds of silence. What it found is in
-/// docs/iphone/native-audio.md ("Embedded chapters"). The files were made with ffmpeg 6, from a metadata file
+/// docs/iphone/embedded-chapters.md. The files were made with ffmpeg 6, from a metadata file
 /// listing those chapters:
 ///
 ///     ffmpeg -f lavfi -t 3 -i anullsrc=r=8000:cl=mono -i chapters.txt -map 0:a -map_metadata 1 -map_chapters 1 \

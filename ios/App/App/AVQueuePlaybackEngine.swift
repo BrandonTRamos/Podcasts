@@ -257,7 +257,7 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
         let start = position.isFinite ? max(position, 0) : 0
         if start > 0 {
             // Moved before the player has it, it starts from there, whether or not it is ready once it is the
-            // player's current file. With no completion handler, as it isn't ready (docs/iphone/listening-changes.md).
+            // player's current file. With no completion handler, as it isn't ready (docs/iphone/native-queue.md).
             new.seek(
                 to: CMTime(seconds: start, preferredTimescale: 1000),
                 toleranceBefore: .zero,

@@ -43,6 +43,7 @@ export function withUrlsRedactedFromErrors<Event, Result>(
       const kind = error instanceof Error ? error.name : 'Error'
       const message = redactUrls(error instanceof Error ? error.message : String(error))
       console.error(`${name} failed: ${kind}: ${message}`)
+      // oxlint-disable-next-line preserve-caught-error -- Lambda would log the cause, and with it the URL.
       throw new Error(`${name} failed: ${message}`)
     }
   }
