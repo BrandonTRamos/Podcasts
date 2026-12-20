@@ -44,7 +44,7 @@ it('skips upload logging, its tests, the trigger filter and accompanying docs', 
 
 it('skips the Macs for changes confined to PR checks, upload tests and docs', () => {
   const base = commit({ 'README.md': 'base' })
-  commit({ '.github/workflows/iphone.yml': 'gate', '.github/workflows/ci.yml': 'lint' })
+  commit({ '.github/workflows/iphone.yml': 'gate', '.github/workflows/ci.yml': 'lint', '.ignore': '.scratch/' })
   const after = commit({ 'scripts/iphone/upload.test.ts': 'test', 'docs/iphone/README.md': 'notes' })
   expect(needsRelease(repo, base, after)).toBe(false)
 })
