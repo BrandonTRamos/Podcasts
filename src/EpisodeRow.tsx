@@ -105,6 +105,9 @@ const Row = memo(function Row({ episode, state, actions, download, showPodcast, 
             Play from here
           </button>
         )}
+        <button type="button" onClick={() => onOpen(episode)}>
+          View show notes
+        </button>
         <button type="button" onClick={togglePlayed}>
           {played ? 'Mark unplayed' : 'Mark played'}
         </button>

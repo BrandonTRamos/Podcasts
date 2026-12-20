@@ -55,6 +55,14 @@ async function showNotes() {
 }
 
 describe('an episode’s screen', () => {
+  it('opens show notes from More actions without starting playback', async () => {
+    const { user, native } = await renderShow('Episode highlights')
+    await chooseAction(user, screen.getByRole('list', { name: 'Episodes' }), 'View show notes')
+
+    expect(await screen.findByText('Episode highlights')).toBeInTheDocument()
+    expect(playback(native).address).toBeNull()
+  })
+
   it('shows its title, podcast, date, duration and show notes', async () => {
     const { user } = await renderShow(
       '<h1>Topics</h1><p>We talk about <strong>links</strong>.</p><p>Second paragraph.</p>' +
