@@ -197,7 +197,7 @@ describe('PreviewScreen header, description, episodes, and caching', () => {
     expect(items[0]).toHaveTextContent('Episode 1')
     expect(items[0]).toHaveTextContent('30 min')
     expect(items[0].querySelector('time')).toHaveAttribute('dateTime', episodes[0].publishedAt)
-    expect(within(items[0]).getByRole('button', { name: 'Show notes for Episode 1' })).toBeInTheDocument()
+    expect(within(items[0]).getByRole('button', { name: 'Episode 1' })).toBeInTheDocument()
     expect(items[24]).toHaveTextContent('Episode 25')
     expect(screen.queryByText('Episode 26')).not.toBeInTheDocument()
 
@@ -301,7 +301,7 @@ describe('PreviewScreen header, description, episodes, and caching', () => {
     expect(screen.getByText('Mike Duncan')).toBeInTheDocument()
 
     // Preview episode show notes also carry the directory title fallback.
-    await user.click(screen.getByRole('button', { name: 'Show notes for Episode 1' }))
+    await user.click(screen.getByRole('button', { name: 'Episode 1' }))
     expect(await screen.findByRole('button', { name: 'Back to The History of Rome' })).toBeInTheDocument()
   })
 })
@@ -396,7 +396,7 @@ describe('PreviewScreen error states and Retry', () => {
 })
 
 describe('read-only preview episode show notes', () => {
-  it('opens EpisodeScreen from the info button using in-memory showNotes with no backend fetches, no Download or Transcript controls, and Back returning to PreviewScreen', async () => {
+  it('opens EpisodeScreen from its title using in-memory showNotes with no backend fetches, no Download or Transcript controls, and Back returning to PreviewScreen', async () => {
     const data = fakeDataApi()
     data.listInDirectory(rome)
     const [ep1] = data.publishPreview(rome.feedUrl, {
@@ -425,7 +425,7 @@ describe('read-only preview episode show notes', () => {
     await screen.findByRole('list', { name: 'Episodes' })
     expect(data.previewAskedFor(rome.feedUrl)).toBe(1)
 
-    await user.click(screen.getByRole('button', { name: 'Show notes for Episode 1: In the Beginning' }))
+    await user.click(screen.getByRole('button', { name: 'Episode 1: In the Beginning' }))
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Episode 1: In the Beginning' })).toBeInTheDocument()
     expect(screen.getByText('The History of Rome', { ignore: 'button, button *' })).toBeInTheDocument()
@@ -452,7 +452,7 @@ describe('read-only preview episode show notes', () => {
     expect(data.previewAskedFor(rome.feedUrl)).toBe(1)
 
     // Episode with null show notes displays empty notes message immediately without backend call.
-    await user.click(screen.getByRole('button', { name: 'Show notes for Episode 2: No Notes' }))
+    await user.click(screen.getByRole('button', { name: 'Episode 2: No Notes' }))
     expect(await screen.findByText('This episode has no show notes.')).toBeInTheDocument()
     expect(data.showNotesAskedFor(ep1.id)).toBe(0)
 
@@ -647,7 +647,7 @@ describe('PullToRefresh and background view persistence on preview screens', () 
     await screen.findByRole('list', { name: 'Top shows' })
     await user.click(resultCard('The History of Rome'))
     await screen.findByText('Preview Ep 1')
-    await user.click(screen.getByRole('button', { name: 'Show notes for Preview Ep 1' }))
+    await user.click(screen.getByRole('button', { name: 'Preview Ep 1' }))
     await screen.findByRole('heading', { level: 1, name: 'Preview Ep 1' })
 
     await setIphoneVisibility({ native }, 'hidden')

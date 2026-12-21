@@ -6,7 +6,7 @@ import type { DataApi } from './services'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { download, startDownload } from './test/nativePlayback'
 import { owner, first, show, second } from './test/shows'
-import { chooseAction, episodeRow, openExampleShow, openLibrary, signOutFromSettings } from './test/ui'
+import { chooseAction, episodeRow, openExampleShow, openLibrary, plays, signOutFromSettings } from './test/ui'
 
 const other = { email: 'other@example.com', password: 'different password' }
 
@@ -76,7 +76,7 @@ async function phone(beforeUnsubscribing?: Promise<void>) {
 it('rejects a late library snapshot, lock-screen report and follow-up save after the next login', async () => {
   const app = await phone()
   const { user, native, one, two } = app
-  await user.click(within(episodeRow(first.title)).getByRole('button', { name: first.title }))
+  await user.click(within(episodeRow(first.title)).getByRole('button', { name: plays(first.title) }))
   one.holdSaves()
   await chooseAction(user, episodeRow(first.title), 'Mark played')
   await chooseAction(user, episodeRow(first.title), 'Add to queue')
@@ -108,7 +108,7 @@ it('rejects a late library snapshot, lock-screen report and follow-up save after
 it('keeps the device closed across a restart until the old native changes can be cleared', async () => {
   const app = await phone()
   const { user, native } = app
-  await user.click(within(episodeRow(first.title)).getByRole('button', { name: first.title }))
+  await user.click(within(episodeRow(first.title)).getByRole('button', { name: plays(first.title) }))
   act(() => native.audio.playTo(99))
   native.changes.refuseRemoving = true
   await app.signOut()
@@ -131,7 +131,7 @@ it('ignores a remote control already dispatched for another listener playing the
   const app = await phone()
   app.two.ingest(app.two.seedPodcast('https://example.com/feed', show), [first])
   const play = async () => {
-    await app.user.click(within(episodeRow(first.title)).getByRole('button', { name: first.title }))
+    await app.user.click(within(episodeRow(first.title)).getByRole('button', { name: plays(first.title) }))
     act(() => app.native.audio.playTo(20))
   }
   await play()
@@ -252,7 +252,7 @@ it('keeps delayed downloads out of the next listener’s badges, queue and playb
   await act(async () => read())
   await openExampleShow(user)
   await chooseAction(user, episodeRow(first.title), 'Add to queue')
-  await user.click(within(episodeRow(second.title)).getByRole('button', { name: second.title }))
+  await user.click(within(episodeRow(second.title)).getByRole('button', { name: plays(second.title) }))
   await waitFor(() => expect(native.audio.queue).toMatchObject([{ localCopy: null }]))
   act(() => native.audio.playToEnd())
   expect(native.audio.loaded?.episode?.title).toBe(first.title)
@@ -275,7 +275,7 @@ it('finds a download that finished in the background while the same listener sig
   await app.login(owner)
   await openExampleShow(user)
   expect(within(episodeRow(first.title)).getByText('Downloaded')).toBeVisible()
-  await user.click(within(episodeRow(first.title)).getByRole('button', { name: first.title }))
+  await user.click(within(episodeRow(first.title)).getByRole('button', { name: plays(first.title) }))
   expect(native.audio.localCopy).not.toBeNull()
 })
 

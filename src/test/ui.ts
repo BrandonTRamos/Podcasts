@@ -33,11 +33,17 @@ export async function chooseAction(user: User, row: HTMLElement, name: string) {
   await user.click(within(row).getByRole('button', { name }))
 }
 
-/** Opens the show notes of the one episode in `row`, by the "i" beside it, or in the Queue, which has none, by its title. */
+/** Opens the show notes of the one episode in `row`: by the "i" beside it where there is one, or else by its title. */
 export async function openShowNotes(user: User, row: HTMLElement) {
   const info = within(row).queryByRole('button', { name: /^Show notes for / })
   await user.click(info ?? within(within(row).getByRole('heading')).getByRole('button'))
 }
+
+/** Names the button that plays the episode titled `title`, in a list: "Play", the title, then its length or the time left, if known. */
+export const plays = (title: string) => (name: string) => name === `Play ${title}` || name.startsWith(`Play ${title}, `)
+
+/** As `plays`, for the button that pauses it while it plays. */
+export const pauses = (title: string) => (name: string) => name === `Pause ${title}` || name.startsWith(`Pause ${title}, `)
 
 /** Chooses one of the library's own actions (New category, Import OPML file) from its "More actions". */
 export async function chooseLibraryAction(user: User, name: string) {

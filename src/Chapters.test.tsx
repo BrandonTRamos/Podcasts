@@ -5,7 +5,7 @@ import { App } from './App'
 import { chapterIndexAt, nextChapterStart, parseChapters, previousChapterStart } from './chapters'
 import { fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { failFile, loadLength, playback, playTo } from './test/nativePlayback'
-import { openLibrary } from './test/ui'
+import { openLibrary, plays } from './test/ui'
 import { owner, episode } from './test/shows'
 
 const show = { title: 'The Example Show', author: 'Example Media' }
@@ -33,7 +33,7 @@ async function playWithNotes(
   const user = userEvent.setup()
   await openLibrary(user)
   await user.click(await screen.findByRole('button', { name: /The Example Show/ }))
-  await user.click(await screen.findByRole('button', { name: episode.title }))
+  await user.click(await screen.findByRole('button', { name: plays(episode.title) }))
   const miniPlayer = screen.getByRole('region', { name: 'Mini player' })
   await user.click(within(miniPlayer).getByRole('button', { name: new RegExp(episode.title) }))
   if (fileLoads) await loadLength(native, 3600)

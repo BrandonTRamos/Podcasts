@@ -10,7 +10,7 @@ import {
   fakeIphoneServices,
   FakeNativeBridge,
 } from './test/fakes'
-import { openLibrary, setIphoneVisibility, signOutFromSettings } from './test/ui'
+import { openLibrary, plays, setIphoneVisibility, signOutFromSettings } from './test/ui'
 import { owner, first, show } from './test/shows'
 
 // The listening changes that the iPhone's native code stores on the phone, so
@@ -89,7 +89,7 @@ function row(title: string) {
 /** Launches the app, taps the first episode, and plays to 1:40. */
 async function launchAndPlay(phone: Phone) {
   const app = await launch(phone)
-  await app.user.click(within(row(first.title)).getByRole('button', { name: first.title }))
+  await app.user.click(within(row(first.title)).getByRole('button', { name: plays(first.title) }))
   await act(async () => app.audio.playTo(100, 2700))
   return app
 }

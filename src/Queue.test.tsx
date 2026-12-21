@@ -5,7 +5,7 @@ import { App } from './App'
 import type { DataApi } from './services'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { loadLength, playback, playTo } from './test/nativePlayback'
-import { chooseAction, openActions, openLibrary, saveOn, setIphoneVisibility } from './test/ui'
+import { chooseAction, openActions, openLibrary, plays, saveOn, setIphoneVisibility } from './test/ui'
 import { owner, first, show, second, third } from './test/shows'
 
 // The queue: episodes lined up to play one after another, the same on every device.
@@ -57,7 +57,7 @@ async function atShow(container: HTMLElement) {
     },
     /** Taps the episode in the show's list. */
     async tap(title: string) {
-      await user.click(within(ui.getByRole('list', { name: 'Episodes' })).getByRole('button', { name: title }))
+      await user.click(within(ui.getByRole('list', { name: 'Episodes' })).getByRole('button', { name: plays(title) }))
     },
     async addToQueue(title: string) {
       await chooseAction(user, device.row(title), 'Add to queue')
@@ -469,7 +469,7 @@ describe('telling the player the upcoming queue', () => {
 
     // Played a little there, then moved to the end of the queue.
     const desktop = await openShowOnIphone(data.anotherDevice())
-    await desktop.user.click(within(desktop.row(second.title)).getByRole('button', { name: second.title }))
+    await desktop.user.click(within(desktop.row(second.title)).getByRole('button', { name: plays(second.title) }))
     await playTo(desktop.native, 90)
     await desktop.user.click(within(desktop.miniPlayer()).getByRole('button', { name: 'Pause' }))
     await desktop.addToQueue(second.title)

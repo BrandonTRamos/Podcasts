@@ -6,7 +6,7 @@ import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices
 import { storedAt } from './test/fakeNativeDownloads'
 import { download, loadLength, playback, playTo } from './test/nativePlayback'
 import hostileShowNotes from './test/fixtures/hostile-show-notes.html?raw'
-import { chooseAction, openLibrary, openShowNotes } from './test/ui'
+import { chooseAction, openLibrary, openShowNotes, plays } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 const show = { title: 'The Example Show', author: 'Example Media' }
@@ -288,7 +288,7 @@ describe('timestamps in show notes', () => {
     let otherId = ''
     act(() => { [otherId] = data.ingest(podcastId, [other]) })
     await chooseAction(user, within(screen.getByRole('list', { name: 'Episodes' })).getAllByRole('listitem')[0], 'Add to queue')
-    await user.click(screen.getByRole('button', { name: other.title }))
+    await user.click(screen.getByRole('button', { name: plays(other.title) }))
     await playTo(native, 300)
     await openEpisode(user)
 
@@ -427,7 +427,7 @@ describe('the episode screen’s place in the app', () => {
 
   it('opens from now playing, and goes back there', async () => {
     const { native, user } = await renderShow('Plain notes.')
-    await user.click(screen.getByRole('button', { name: episode.title }))
+    await user.click(screen.getByRole('button', { name: plays(episode.title) }))
     await user.click(within(screen.getByRole('region', { name: 'Mini player' })).getByRole('button', { name: new RegExp(episode.title) }))
 
     await user.click(screen.getByRole('button', { name: 'Show notes' }))

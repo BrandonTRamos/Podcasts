@@ -5,6 +5,7 @@ import { App } from './App'
 import { Collapsible } from './Motion'
 import { screenTransition, type ScreenSnapshot } from './motion'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
+import { plays } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 
@@ -90,7 +91,7 @@ describe('UI transitions in the app', () => {
     await user.click(await screen.findByRole('button', { name: /The Show/ }))
     expect(stage()).toHaveAttribute('data-transition', 'push')
 
-    await user.click(await screen.findByRole('button', { name: 'Show notes for Ep 1' }))
+    await user.click(await screen.findByRole('button', { name: 'Ep 1' }))
     expect(stage()).toHaveAttribute('data-transition', 'push')
 
     await user.click(screen.getByRole('button', { name: 'Back to The Show' }))
@@ -110,7 +111,7 @@ describe('UI transitions in the app', () => {
     data.ingest(podcastId, [{ title: 'Ep 1', publishedAt: '2026-11-01T00:00:00.000Z', durationSeconds: 600 }])
     const { user } = await renderSignedIn(data)
 
-    await user.click(await screen.findByRole('button', { name: 'Ep 1' }))
+    await user.click(await screen.findByRole('button', { name: plays('Ep 1') }))
     const mini = await screen.findByRole('region', { name: 'Mini player' })
     await user.click(within(mini).getByRole('button', { name: /Ep 1/ }))
 

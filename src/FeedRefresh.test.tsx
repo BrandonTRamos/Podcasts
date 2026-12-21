@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { playback } from './test/nativePlayback'
-import { chooseAction, openLibrary } from './test/ui'
+import { chooseAction, openLibrary, plays } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 const showUrl = 'https://feeds.example.com/show.xml'
@@ -263,7 +263,7 @@ describe('the latest episodes', () => {
     expect(oldest).toHaveTextContent('Played')
     expect(newest).toHaveTextContent('50 min left')
 
-    await user.click(within(newest).getByRole('button', { name: 'Show: newest' }))
+    await user.click(within(newest).getByRole('button', { name: plays('Show: newest') }))
 
     expect(playback(native).position).toBe(600)
     expect(playback(native).playing).toBe(true)

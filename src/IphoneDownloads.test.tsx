@@ -5,7 +5,7 @@ import { App } from './App'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { storedAt } from './test/fakeNativeDownloads'
 import { download, startDownload } from './test/nativePlayback'
-import { chooseAction, openExampleShow, setIphoneVisibility, signOutFromSettings } from './test/ui'
+import { chooseAction, openExampleShow, plays, setIphoneVisibility, signOutFromSettings } from './test/ui'
 import { owner, first, show, second } from './test/shows'
 
 // The iPhone app's downloads, which native code and iOS do, over a fake of both.
@@ -47,7 +47,7 @@ const miniPlayer = () => screen.getByRole('region', { name: 'Mini player' })
 
 /** Taps the episode in the show's list, as opposed to the mini player. */
 async function tap({ user }: Pick<Running, 'user'>, title: string) {
-  await user.click(within(row(title)).getByRole('button', { name: title }))
+  await user.click(within(row(title)).getByRole('button', { name: plays(title) }))
 }
 
 afterEach(() => {

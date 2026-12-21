@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { owner, show } from './test/shows'
-import { chooseAction, miniPlayer, openExampleShow, setIphoneVisibility } from './test/ui'
+import { chooseAction, miniPlayer, openExampleShow, plays, setIphoneVisibility } from './test/ui'
 
 function release(n: number) {
   return {
@@ -197,7 +197,7 @@ it('resumes an unsaved episode after an offline launch and a switch, then keeps 
     data.goOnline()
     device.goOnline()
   })
-  await user.click(screen.getByText(release(401).title))
+  await user.click(screen.getByRole('button', { name: plays(release(401).title) }))
   expect(next.audio.loaded?.sequenceNext).toBeUndefined()
   await user.click(resume)
   expect(next.audio.loaded).toMatchObject({

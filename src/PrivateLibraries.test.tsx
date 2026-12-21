@@ -7,7 +7,7 @@ import { feedHandlers, firstListener } from '../amplify/test/feedHandlers'
 import { App } from './App'
 import { type DataApi } from './services'
 import { fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
-import { openLibrary } from './test/ui'
+import { openLibrary, plays } from './test/ui'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -159,6 +159,6 @@ it('keeps separate queues and resumes the surviving subscription after a rewind,
   await waitFor(() => expect(queued(second)).toEqual([['Episode 1', 0], ['Episode 2', 45]]))
   await again.user.click(screen.getByRole('tab', { name: 'Recently Added' }))
   const recent = await screen.findByRole('list', { name: 'Recently added' })
-  await again.user.click(within(recent).getByRole('button', { name: 'Episode 2' }))
+  await again.user.click(within(recent).getByRole('button', { name: plays('Episode 2') }))
   await waitFor(() => expect(second.native.audio.loaded).toMatchObject({ episode: { title: 'Episode 2' }, position: 45 }))
 }, 15_000)

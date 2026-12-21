@@ -1,7 +1,7 @@
-import { type MouseEvent, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { DownloadedBadge } from './DownloadControl'
-import { type EpisodeActions, UnavailableOffline } from './EpisodeRow'
-import { formatDuration } from './format'
+import { type EpisodeActions, EpisodeCard, UnavailableOffline } from './EpisodeRow'
+import { formatDuration, hasLength } from './format'
 import { PlayIcon } from './Icons'
 import { MoreActions } from './MoreActions'
 import { Artwork } from './ScreenHeader'
@@ -26,8 +26,6 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
   const menuButtons = useRef(new Map<string, HTMLButtonElement>())
   /** Where the focus goes once a move or removal shows: the menu button of the episode with this ID, or the heading. */
   const focusNext = useRef<string | null>(null)
-  /** Whether the tap under way began with a menu open, which it closes. */
-  const closingMenu = useRef(false)
   const [announcement, setAnnouncement] = useState('')
   const positionsBefore = useRef<Map<string, number> | null>(null)
 
@@ -72,12 +70,6 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
     }
   }, [queue])
 
-  /** A tap on the row that isn't on one of its controls. One that closes an open menu does no more. */
-  function openFromCard(event: MouseEvent<HTMLLIElement>, episode: Episode) {
-    if (closingMenu.current || (event.target as Element).closest('button, .more-actions-panel')) return
-    onOpen(episode)
-  }
-
   function moveEpisode(episode: Episode, index: number) {
     snapshotPositions()
     focusNext.current = episode.id
@@ -106,20 +98,13 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
             <p>Nothing queued. Add episodes from their menu with Play next or Add to queue.</p>
           )
         ) : (
-          <ol
-            ref={listRef}
-            className="queued"
-            aria-label="Queued episodes"
-            onPointerDownCapture={() => {
-              closingMenu.current = listRef.current?.querySelector('.more-actions > [aria-expanded="true"]') != null
-            }}
-          >
+          <ol ref={listRef} className="queued" aria-label="Queued episodes">
             {queue.map((episode, index) => {
               const podcast = podcastOf(episode.podcastId)
               const downloaded = downloads.get(episode.id).status === 'downloaded'
               const unavailable = !online && !downloaded
               return (
-                <li key={episode.id} data-queue-id={episode.id} onClick={(event) => openFromCard(event, episode)}>
+                <EpisodeCard key={episode.id} data-queue-id={episode.id} onOpen={() => onOpen(episode)}>
                   <button
                     type="button"
                     className="queued-play"
@@ -166,7 +151,7 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
                       Remove
                     </button>
                   </MoreActions>
-                </li>
+                </EpisodeCard>
               )
             })}
           </ol>
@@ -175,11 +160,6 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
       </div>
     </main>
   )
-}
-
-/** Whether the episode's length is known. A feed can also give it as 0. */
-function hasLength(episode: Episode): episode is Episode & { durationSeconds: number } {
-  return episode.durationSeconds !== null && episode.durationSeconds > 0
 }
 
 /** How many episodes are queued and, if every length is known, how long they are in all. */
