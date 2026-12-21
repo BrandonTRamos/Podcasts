@@ -45,20 +45,22 @@ export function ScreenStage({
 /**
  * Scrolls the page to `offset`. A list still loading leaves the page too short
  * for that, so it tries again as the screen fills in, before each change is
- * painted, and meanwhile goes as far as it can. The listener scrolling or using
- * the screen puts an end to it, as does the function returned.
+ * painted, and meanwhile goes as far as it can. Once nothing on the screen is
+ * marked `data-loading` (see `Loading`), it has all it is going to have, and
+ * that is as far as it goes. The listener scrolling or using the screen puts an
+ * end to it too, as does the function returned.
  */
 function scrollPage(offset: number, stage: HTMLElement): () => void {
   if (window.scrollY !== offset) window.scrollTo(0, offset)
   let reached = window.scrollY
   // A page's furthest offset can be a fraction of a pixel short.
-  const arrived = () => reached >= offset - 1
-  if (arrived()) return () => {}
+  const done = () => reached >= offset - 1 || !stage.querySelector('[data-loading]')
+  if (done()) return () => {}
 
   const watch = new MutationObserver(() => {
     window.scrollTo(0, offset)
     reached = window.scrollY
-    if (arrived()) stop()
+    if (done()) stop()
   })
   // The browser's own scroll event, for the last screen's offset not fitting this one, moves nothing further.
   const onScroll = () => {
@@ -70,7 +72,7 @@ function scrollPage(offset: number, stage: HTMLElement): () => void {
     window.removeEventListener('scroll', onScroll)
     for (const use of uses) window.removeEventListener(use, stop, true)
   }
-  watch.observe(stage, { childList: true, subtree: true })
+  watch.observe(stage, { childList: true, subtree: true, attributeFilter: ['data-loading'] })
   window.addEventListener('scroll', onScroll, { passive: true })
   // Capturing, as the click that led here is still on its way up to the window.
   for (const use of uses) window.addEventListener(use, stop, { capture: true, passive: true })

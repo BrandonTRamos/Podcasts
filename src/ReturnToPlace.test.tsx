@@ -4,22 +4,26 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { download } from './test/nativePlayback'
-import { miniPlayer, openActions, openLibrary, openPreview, openShowNotes, pull, signOutFromSettings } from './test/ui'
+import { miniPlayer, openActions, openLibrary, openPreview, openShowNotes, pull, saveOn, signOutFromSettings } from './test/ui'
 import { first, owner, rome, second, show, third } from './test/shows'
 
 // Where the listener is in a list. Every screen shares the page's one scroll,
 // which jsdom has none of, so the page's offset is stood in for: it goes only
 // as far as what shows has room for, and a screen still loading has little.
 
+const saysLoading = () => /Loading/.test(document.querySelector('main')?.textContent ?? '')
+
 let offset = 0
 /** How far the page can scroll once its screen has loaded. */
 let room = 0
 /** The same while it loads. */
 let loadingRoom = 0
+/** Whether the screen is still loading. */
+let isLoading = saysLoading
 
 const page = {
   get offset() {
-    offset = Math.min(offset, /Loading/.test(document.querySelector('main')?.textContent ?? '') ? loadingRoom : room)
+    offset = Math.min(offset, isLoading() ? loadingRoom : room)
     return offset
   },
   /** The listener scrolls. */
@@ -33,6 +37,7 @@ beforeEach(() => {
   offset = 0
   room = 10_000
   loadingRoom = 0
+  isLoading = saysLoading
   vi.spyOn(window, 'scrollY', 'get').mockImplementation(() => page.offset)
   vi.spyOn(window, 'scrollTo').mockImplementation(((_x: number, y: number) => {
     offset = y
@@ -45,11 +50,13 @@ afterEach(() => {
 
 const short = { title: 'A Short One', publishedAt: '2026-11-05T08:00:00.000Z', durationSeconds: 600 }
 
+const chapters = [{ title: 'One', start: 0 }, { title: 'Two', start: 60 }]
+
 /** A backend holding two shows, the first with three episodes: one started, two queued. */
 function library() {
   const data = fakeDataApi()
   const podcastId = data.seedPodcast('https://feeds.example.com/show.xml', show)
-  const [, secondId, thirdId] = data.ingest(podcastId, [first, { ...second, id: 'second' }, third])
+  const [, secondId, thirdId] = data.ingest(podcastId, [{ ...first, id: 'first' }, { ...second, id: 'second', publishedChapters: chapters }, third])
   data.ingest(data.seedPodcast('https://feeds.example.com/other.xml', { title: 'Elsewhere' }), [short])
   const state = { podcastId, positionSeconds: 0, played: false }
   data.seedEpisodeState({ ...state, episodeId: secondId, positionSeconds: 600, queueOrder: 1 })
@@ -70,7 +77,7 @@ async function launch(data: FakeDataApi = library()) {
   render(<App services={fakeIphoneServices({ auth, data, native, device })} />)
   const user = userEvent.setup()
   await list('Latest episodes')
-  return { data, native, user }
+  return { data, device, native, user }
 }
 
 type User = Awaited<ReturnType<typeof launch>>['user']
@@ -260,6 +267,19 @@ describe('Now Playing', () => {
     expect(page.offset).toBe(700)
   })
 
+  it('returns to the place from its show notes once its chapters are there', async () => {
+    isLoading = () => screen.queryByRole('button', { name: 'Close now playing' }) !== null && screen.queryByText(/Show all chapters/) === null
+    const { user } = await launch()
+    await openNowPlaying(user)
+    await screen.findByRole('button', { name: /Show all chapters/ })
+    page.scroll(40)
+    await user.click(screen.getByRole('button', { name: 'Show notes' }))
+
+    await goBack(user)
+    await screen.findByRole('button', { name: /Show all chapters/ })
+    expect(page.offset).toBe(40)
+  })
+
   it('over the show notes of its own episode, opens them from the top, and still leads back to the list', async () => {
     const { user } = await launch()
     page.scroll(700)
@@ -320,6 +340,7 @@ describe('a list that isn’t ready when the listener comes back', () => {
     fireEvent.scroll(window)
     return {
       user,
+      data,
       async arrive() {
         await act(async () => held?.forEach((start) => start()))
         await list('In progress')
@@ -342,6 +363,40 @@ describe('a list that isn’t ready when the listener comes back', () => {
     room = 10_000
     await openActions(app.user, await rowIn('In progress', second.title))
     expect(page.offset).toBe(250)
+  })
+
+  it('stays put if it is now shorter, though it grows before the listener uses it', async () => {
+    const app = await comeBackToLoading(700)
+    room = 250
+    await app.arrive()
+    expect(page.offset).toBe(250)
+
+    room = 10_000
+    const podcastId = app.data.podcastIdFor('https://feeds.example.com/show.xml')!
+    await saveOn(app.data.anotherDevice(), 'first', podcastId, { positionSeconds: 60 })
+    await rowIn('In progress', first.title)
+    expect(page.offset).toBe(250)
+  })
+
+  it('returns to the place in a screen that fills in by stages', async () => {
+    const { data, device, user } = await launch()
+    await openShowNotes(user, await rowIn('Latest episodes', first.title))
+    page.scroll(700)
+    await openNowPlaying(user)
+    data.holdShowNotes()
+    await closeNowPlaying(user)
+    await screen.findByText('Loading show notes…')
+    expect(page.offset).toBe(0)
+
+    // Its heading gains a line, while its notes are still to come.
+    loadingRoom = 250
+    act(() => device.goOffline())
+    screen.getByText('Not available offline')
+    await waitFor(() => expect(page.offset).toBe(250))
+
+    await act(async () => data.releaseShowNotes())
+    expect(screen.queryByText('Loading show notes…')).not.toBeInTheDocument()
+    expect(page.offset).toBe(700)
   })
 
   it('leaves the listener where they scrolled to first', async () => {

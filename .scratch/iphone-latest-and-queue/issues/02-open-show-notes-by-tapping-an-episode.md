@@ -33,3 +33,7 @@
 - A played episode's button shows its whole length, with "Played" beside it.
 - On a podcast's page the menu and Add stay in their own column, as before. On Latest and In Progress the menu moves level with the pill, as in the mockup.
 - The Queue's rows, merged first, now use this ticket's `EpisodeCard` for their tap.
+
+**After review**
+
+- A row's menu is named "More actions for" and the title, as in the Queue, on Latest, In Progress and a podcast's page. Downloads has no such menu, and its "i" already names its episode.

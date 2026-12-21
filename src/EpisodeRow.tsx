@@ -5,6 +5,7 @@ import { InfoIcon, OrderIcon, PauseIcon, PlayIcon } from './Icons'
 import { Artwork } from './ScreenHeader'
 import type { ListeningStore } from './listening'
 import { MoreActions } from './MoreActions'
+import { panelIsOpen } from './openPanels'
 import type { Downloads, DownloadState, Episode, EpisodeState, Player, Podcast } from './services'
 
 interface RowProps {
@@ -113,7 +114,7 @@ const Row = memo(function Row({
     .join(' ')
   const open = () => onOpen(episode)
   const more = (
-    <MoreActions>
+    <MoreActions label={`More actions for ${episode.title}`}>
       {!unavailable && (
         <button type="button" className="play-from-here" onClick={() => onPlayFromHere(episode)}>
           <OrderIcon />
@@ -193,7 +194,7 @@ export function EpisodeCard({ onOpen, children, ...item }: { onOpen: () => void 
   const closingMenu = useRef(false)
 
   function handleClick(event: MouseEvent) {
-    if (closingMenu.current || (event.target as Element).closest('button, .more-actions-panel')) return
+    if (closingMenu.current || (event.target as Element).closest('button')) return
     onOpen()
   }
 
@@ -201,7 +202,7 @@ export function EpisodeCard({ onOpen, children, ...item }: { onOpen: () => void 
     <li
       {...item}
       onPointerDownCapture={() => {
-        closingMenu.current = document.querySelector('.more-actions > [aria-expanded="true"]') !== null
+        closingMenu.current = panelIsOpen()
       }}
       onClick={handleClick}
     >

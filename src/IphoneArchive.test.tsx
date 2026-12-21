@@ -28,7 +28,7 @@ async function launch(theme = 'dark', data = fakeDataApi()) {
   await openExampleShow(user)
   await user.type(screen.getByRole('searchbox'), 'beginning{Enter}')
   const results = await screen.findByRole('list', { name: 'More from the feed' })
-  expect(within(results).queryByRole('button', { name: 'More actions' })).toBeNull()
+  expect(within(results).queryByRole('button', { name: /^More actions/ })).toBeNull()
   await user.click(within(results).getByRole('button', { name: 'Add The beginning' }))
   const start = () => chooseAction(user, within(results).getByRole('listitem'), 'Play from here')
   return { user, data, podcast, native, audio: native.audio, id20, id21, id22, saved, device, view, mount, start }

@@ -1,4 +1,5 @@
 import { type FormEvent, type MouseEvent, useEffect } from 'react'
+import { Loading } from './Loading'
 import { Artwork } from './ScreenHeader'
 import {
   directorySubscribeErrors,
@@ -106,7 +107,7 @@ export function SearchScreen({
           ))}
         </div>
       </div>
-      {load.status === 'loading' && <p role="status">{words.loading}</p>}
+      {load.status === 'loading' && <Loading role="status">{words.loading}</Loading>}
       {load.status === 'offline' && <p role="alert">{words.offline}</p>}
       {load.status === 'done' && load.result.outcome === 'directoryUnavailable' && (
         <p role="alert">Couldn’t reach the podcast directory. Try again later.</p>

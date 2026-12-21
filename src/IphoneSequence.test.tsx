@@ -40,7 +40,7 @@ it('offers Play from here first and restarts even the loaded episode without deq
   expect(audio.loaded?.position).toBe(930)
   await saveOn(other, id42, podcast, { queueOrder: 3 })
   await openActions(user, row)
-  const actions = within(row).getByRole('group', { name: 'More actions' })
+  const actions = within(row).getByRole('group', { name: `More actions for ${start.title}` })
   const action = within(actions).getAllByRole('button')[0]
   expect(action).toHaveAccessibleName('Play from here')
   await user.click(action)

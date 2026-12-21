@@ -1,11 +1,9 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { App } from './App'
-import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
+import type { FakeNativeBridge } from './test/fakes'
 import { playback } from './test/nativePlayback'
-import { owner, show } from './test/shows'
-import { finger, lifted, openActions, saveOn, setIphoneVisibility } from './test/ui'
+import { openQueue } from './test/queue'
+import { finger, lifted, openActions, setIphoneVisibility, stubReducedMotion } from './test/ui'
 
 // Dragging a queued episode by its handle to another place in the queue.
 
@@ -31,37 +29,7 @@ afterEach(() => {
 const all = ['Alpha', 'Bravo', 'Charlie', 'Delta']
 
 /** TinCan open at the queue, holding these episodes in this order. */
-async function atQueue(titles = all) {
-  const data = fakeDataApi()
-  const podcastId = data.seedPodcast('https://feeds.example.com/show.xml', show)
-  const ids = data.ingest(podcastId, titles.map((title) => ({ title, publishedAt: '2026-01-01T00:00:00Z', durationSeconds: 600 })))
-  ids.forEach((episodeId, i) => data.seedEpisodeState({ episodeId, podcastId, positionSeconds: 0, played: false, queueOrder: i + 1 }))
-  const auth = fakeAuth(owner)
-  await auth.signIn(owner.email, owner.password)
-  const native = new FakeNativeBridge()
-  const device = new FakeDevice()
-  render(<App services={fakeIphoneServices({ auth, data, native, device })} />)
-  const user = userEvent.setup()
-  await user.click(await screen.findByRole('button', { name: 'Queue' }))
-  await screen.findByRole('list', { name: 'Queued episodes' })
-  const other = data.anotherDevice()
-  return {
-    data,
-    native,
-    device,
-    user,
-    writes: () => data.stateWrites().length,
-    /** Another device puts the episode at this place in the order, or takes it off the queue. */
-    elsewhere: (title: string, queueOrder: number | null) => saveOn(other, ids[titles.indexOf(title)], podcastId, { queueOrder }),
-    /** The order the backend has, as another device would show it. */
-    saved: () =>
-      titles
-        .map((title, i) => ({ title, order: data.savedState(ids[i])?.queueOrder ?? null }))
-        .filter(({ order }) => order !== null)
-        .sort((a, b) => a.order! - b.order!)
-        .map(({ title }) => title),
-  }
-}
+const atQueue = (titles = all) => openQueue(titles)
 
 /** The queue from the top, as shown: titles, and "gap" where the dragged episode would land. */
 const shown = () => visibleRows().map((row) => within(row).queryByRole('heading')?.textContent ?? 'gap')
@@ -348,11 +316,7 @@ describe('sliding', () => {
     ['slides', false, ['Charlie', 'gap']],
     ['only jumps, with less motion asked for,', true, []],
   ])('the row passed %s out of the way', async (_, reduced, expected) => {
-    vi.stubGlobal('matchMedia', (query: string) => ({
-      matches: reduced && query.includes('reduced-motion'),
-      addEventListener() {},
-      removeEventListener() {},
-    }))
+    stubReducedMotion(reduced)
     const slid = watchSlides()
     await atQueue()
     const held = dragTo('Bravo', over(1, 'top'))

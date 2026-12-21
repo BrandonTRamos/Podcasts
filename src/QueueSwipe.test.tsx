@@ -1,11 +1,9 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { App } from './App'
-import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
+import type { FakeNativeBridge } from './test/fakes'
 import { playback } from './test/nativePlayback'
-import { owner, show } from './test/shows'
-import { openActions, saveOn, setIphoneVisibility } from './test/ui'
+import { openQueue } from './test/queue'
+import { openActions, setIphoneVisibility, stubReducedMotion } from './test/ui'
 
 // Swiping a queued episode left to uncover Remove, and tapping that.
 
@@ -17,30 +15,7 @@ afterEach(() => {
 const all = ['Alpha', 'Bravo', 'Charlie']
 
 /** TinCan open at the queue, holding these episodes in this order. */
-async function atQueue(titles = all) {
-  const data = fakeDataApi()
-  const podcastId = data.seedPodcast('https://feeds.example.com/show.xml', show)
-  const ids = data.ingest(podcastId, titles.map((title) => ({ title, publishedAt: '2026-01-01T00:00:00Z', durationSeconds: 600 })))
-  ids.forEach((episodeId, i) => data.seedEpisodeState({ episodeId, podcastId, positionSeconds: 0, played: false, queueOrder: i + 1 }))
-  const auth = fakeAuth(owner)
-  await auth.signIn(owner.email, owner.password)
-  const native = new FakeNativeBridge()
-  const device = new FakeDevice()
-  render(<App services={fakeIphoneServices({ auth, data, native, device })} />)
-  const user = userEvent.setup()
-  await user.click(await screen.findByRole('button', { name: 'Queue' }))
-  await screen.findByRole('list', { name: 'Queued episodes' })
-  const other = data.anotherDevice()
-  return {
-    data,
-    native,
-    device,
-    user,
-    writes: () => data.stateWrites().length,
-    order: (title: string) => data.savedState(ids[titles.indexOf(title)])?.queueOrder ?? null,
-    elsewhere: (title: string, queueOrder: number | null) => saveOn(other, ids[titles.indexOf(title)], podcastId, { queueOrder }),
-  }
-}
+const atQueue = (titles = all) => openQueue(titles)
 
 const queued = () =>
   within(screen.getByRole('list', { name: 'Queued episodes' })).getAllByRole('heading').map((heading) => heading.textContent)
@@ -264,6 +239,31 @@ describe('an uncovered Remove', () => {
     expect(uncovered()).toEqual([])
   })
 
+  describe.each([
+    ['the queue changes', (app: Awaited<ReturnType<typeof atQueue>>) => app.elsewhere('Alpha', 9)],
+    ['the page scrolls', async () => void fireEvent.scroll(window)],
+    ['the app is hidden', ({ native }: Awaited<ReturnType<typeof atQueue>>) => setIphoneVisibility({ native }, 'hidden')],
+  ])('closed under a still finger as %s', (_, close) => {
+    it.each([15, -15, -60])('stays so when the finger then goes %s px across', async (dx) => {
+      const app = await atQueue()
+      await swipe(title('Bravo'), -90)
+      const on = title('Bravo')
+      down(on)
+      await close(app)
+      expect(uncovered()).toEqual([])
+
+      move(on, dx)
+      expect(screen.queryByText('Remove')).not.toBeInTheDocument()
+      // Nor does letting go open the episode.
+      expect(await up(on, dx)).toBe(false)
+      expect(uncovered()).toEqual([])
+      expect(screen.getByRole('heading', { name: 'Queue' })).toBeInTheDocument()
+
+      await swipe(title('Bravo'), -90)
+      expect(uncovered()).toEqual(['Remove Bravo'])
+    })
+  })
+
   it('is closed on coming back to the screen', async () => {
     const { user } = await atQueue()
     await swipe(title('Bravo'), -90)
@@ -397,11 +397,7 @@ describe('sliding', () => {
     ['slides shut', false],
     ['shuts at once, with less motion asked for', true],
   ])('%s', async (_, reduced) => {
-    vi.stubGlobal('matchMedia', (query: string) => ({
-      matches: reduced && query.includes('reduced-motion'),
-      addEventListener() {},
-      removeEventListener() {},
-    }))
+    stubReducedMotion(reduced)
     Element.prototype.animate = () => ({ cancel() {} }) as unknown as Animation
     await atQueue()
     await swipe(title('Bravo'), -90)

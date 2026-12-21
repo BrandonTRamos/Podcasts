@@ -219,7 +219,7 @@ describe('PreviewScreen header, description, episodes, and caching', () => {
 
     // No library-only controls on preview screen.
     expect(screen.queryByRole('button', { name: /^Add / })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'More actions' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^More actions/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('searchbox', { name: 'Search episodes' })).not.toBeInTheDocument()
     expect(screen.queryByRole('tab', { name: 'Recently Added' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Unsubscribe' })).not.toBeInTheDocument()

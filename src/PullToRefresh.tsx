@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { dragUnderway } from './holdToDrag'
+import { fingerClaimed } from './finger'
 import { RefreshIcon } from './Icons'
 
 /** How far the finger must travel down before a pull counts as one, rather than a tap or a sideways swipe. */
@@ -60,7 +60,7 @@ export function PullToRefresh({
 
     const onStart = (event: TouchEvent) => {
       touch = null
-      if (!latest.current.enabled || event.touches.length !== 1 || !atTop() || busy() || dragUnderway() || dialogOpen()) {
+      if (!latest.current.enabled || event.touches.length !== 1 || !atTop() || busy() || fingerClaimed() || dialogOpen()) {
         return
       }
       const { clientX, clientY } = event.touches[0]
@@ -71,7 +71,7 @@ export function PullToRefresh({
     // stopped from scrolling (and bouncing) the page, which the pull replaces.
     const onMove = (event: TouchEvent) => {
       if (!touch) return
-      if (event.touches.length !== 1 || dragUnderway()) return cancel()
+      if (event.touches.length !== 1 || fingerClaimed()) return cancel()
       const { clientX, clientY } = event.touches[0]
       const down = clientY - touch.startY
       if (!touch.pulling) {

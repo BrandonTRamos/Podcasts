@@ -1,6 +1,7 @@
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { type Point, usePressToDrag } from './holdToDrag'
+import type { Point } from './finger'
 import { animates } from './motion'
+import { usePressToDrag } from './pressToDrag'
 
 /** Something being dragged through a list. `Target` says where it would land, in the list's own terms. */
 export interface ListDrag<Item, Target> {
