@@ -1,6 +1,6 @@
-import { memo, type ReactNode } from 'react'
+import { memo, type MouseEvent, type ReactNode, useRef } from 'react'
 import { DownloadControl, DownloadedBadge } from './DownloadControl'
-import { formatDate, formatDuration } from './format'
+import { formatDate, formatDuration, formatListDate } from './format'
 import { InfoIcon, OrderIcon, PauseIcon, PlayIcon } from './Icons'
 import { Artwork } from './ScreenHeader'
 import type { ListeningStore } from './listening'
@@ -55,11 +55,8 @@ export function EpisodeRow({ episode, actions, isNew = false, showPodcast = fals
 }
 
 /**
- * One episode in a list: its title (tap to play, as the play button
- * beside its length does), its date, how far through it is, and whether it is queued or
- * downloaded. While it plays, that button pauses it instead. The "i" beside
- * that button and "View show notes" in More actions both open the episode’s
- * notes. The menu also offers playback, queue and download controls.
+ * One episode in a list. Tapping it opens its show notes, and only its play
+ * button plays it. Its menu also offers playback, queue and download controls.
  * Shows its podcast's title and artwork too when the list mixes podcasts.
  * On its podcast's own screen it has an Add button as well, which puts it in
  * the podcast's Recently Added, or, once added, takes it back out.
@@ -114,24 +111,58 @@ const Row = memo(function Row({
   ]
     .filter(Boolean)
     .join(' ')
+  const open = () => onOpen(episode)
+  const more = (
+    <MoreActions>
+      {!unavailable && (
+        <button type="button" className="play-from-here" onClick={() => onPlayFromHere(episode)}>
+          <OrderIcon />
+          Play from here
+        </button>
+      )}
+      <button type="button" onClick={open}>
+        View show notes
+      </button>
+      <button type="button" onClick={togglePlayed}>
+        {played ? 'Mark unplayed' : 'Mark played'}
+      </button>
+      <button type="button" onClick={() => listening.enqueue(episode, 'next')}>
+        Play next
+      </button>
+      <button type="button" onClick={() => listening.enqueue(episode, 'last')}>
+        Add to queue
+      </button>
+      {download.status === 'none' && (
+        <button type="button" onClick={() => downloads.download(episode)}>
+          Download
+        </button>
+      )}
+    </MoreActions>
+  )
   return (
-    <li className={className}>
+    <EpisodeCard className={className} onOpen={open}>
       {showPodcast && <Artwork url={artworkUrl} />}
       <EpisodeRowMain
         episode={episode}
         podcastTitle={podcastTitle}
+        state={state}
         playing={playing}
         unavailable={unavailable}
-        onTitleClick={() => onPlay(episode)}
+        onPlay={() => onPlay(episode)}
         onPause={player.pause}
-        onOpen={onOpen}
-        lineDetails={
+        onOpen={open}
+        details={
           <>
-            <ListeningProgress episode={episode} state={state} isNew={isNew} />
+            {played ? (
+              <span className="episode-played">Played</span>
+            ) : (
+              isNew && !hasStarted(state) && <span className="episode-new">New</span>
+            )}
             {state?.queueOrder != null && <span className="episode-queued">Queued</span>}
             {download.status === 'downloaded' && <DownloadedBadge />}
           </>
         }
+        more={!canAdd && more}
         footer={
           download.status !== 'none' && download.status !== 'downloaded' ? (
             <DownloadControl download={download} onDownload={() => downloads.download(episode)} />
@@ -149,88 +180,134 @@ const Row = memo(function Row({
           {added ? 'Added' : 'Add'}
         </button>
       )}
-      <MoreActions>
-        {!unavailable && (
-          <button type="button" className="play-from-here" onClick={() => onPlayFromHere(episode)}>
-            <OrderIcon />
-            Play from here
-          </button>
-        )}
-        <button type="button" onClick={() => onOpen(episode)}>
-          View show notes
-        </button>
-        <button type="button" onClick={togglePlayed}>
-          {played ? 'Mark unplayed' : 'Mark played'}
-        </button>
-        <button type="button" onClick={() => listening.enqueue(episode, 'next')}>
-          Play next
-        </button>
-        <button type="button" onClick={() => listening.enqueue(episode, 'last')}>
-          Add to queue
-        </button>
-        {download.status === 'none' && (
-          <button type="button" onClick={() => downloads.download(episode)}>
-            Download
-          </button>
-        )}
-      </MoreActions>
-    </li>
+      {canAdd && more}
+    </EpisodeCard>
   )
 })
 
 /**
- * The shared core of an episode row: its tappable title, metadata line,
- * play/pause circle and show-notes button (with caller-supplied trailing line
- * details), and offline notice (with optional footer below).
+ * An episode's entry in a list. A tap anywhere on it opens the episode, as its
+ * title does, unless on another control. One that closes an open menu does no more.
  */
-export function EpisodeRowMain<E extends Episode>({
+export function EpisodeCard({ className, onOpen, children }: { className: string; onOpen: () => void; children: ReactNode }) {
+  const closingMenu = useRef(false)
+
+  function handleClick(event: MouseEvent) {
+    if (closingMenu.current || (event.target as Element).closest('button, a, .more-actions-panel')) return
+    onOpen()
+  }
+
+  return (
+    <li
+      className={className}
+      onPointerDownCapture={() => {
+        closingMenu.current = document.querySelector('.more-actions > [aria-expanded="true"]') !== null
+      }}
+      onClick={handleClick}
+    >
+      {children}
+    </li>
+  )
+}
+
+/**
+ * The shared core of an episode's card: its podcast (when given) and date, its
+ * title, which opens it, and its play button. Beside that go the caller's
+ * details and menu, and below it the offline notice and any footer.
+ */
+export function EpisodeRowMain({
   episode,
   podcastTitle,
+  state,
   playing,
   unavailable,
-  onTitleClick,
-  titleDisabled = unavailable,
+  onPlay,
   onPause,
   onOpen,
-  lineDetails,
+  details,
+  more,
   footer,
 }: {
-  episode: E
+  episode: Episode
   podcastTitle?: string
+  state?: EpisodeState
   playing: boolean
+  /** It can't be started, as the device is offline and it isn't downloaded. */
   unavailable: boolean
-  onTitleClick: () => void
-  titleDisabled?: boolean
+  onPlay: () => void
   onPause: () => void
-  onOpen: (episode: E) => void
-  lineDetails?: ReactNode
+  onOpen: () => void
+  details?: ReactNode
+  more?: ReactNode
   footer?: ReactNode
 }) {
   return (
     <div className="episode-row-main">
+      <EpisodeMeta episode={episode} podcastTitle={podcastTitle} inList />
       <h2>
-        <button type="button" className="plain" onClick={onTitleClick} disabled={titleDisabled}>
+        <button type="button" className="plain" onClick={onOpen}>
           {episode.title}
         </button>
       </h2>
-      <EpisodeMeta episode={episode} podcastTitle={podcastTitle} withDuration={false} />
       <div className="episode-line">
-        {playing ? (
-          <button type="button" className="play-circle" onClick={onPause} aria-label={`Pause ${episode.title}`}>
-            <PauseIcon size={16} />
-          </button>
-        ) : (
-          // A second pointer target for the title action. The title carries it for everyone else.
-          <button type="button" className="play-circle" tabIndex={-1} aria-hidden="true" onClick={onTitleClick} disabled={unavailable}>
-            <PlayIcon size={16} />
-          </button>
-        )}
-        <ShowNotesButton episode={episode} onOpen={onOpen} />
-        {lineDetails}
+        <div className="episode-facts">
+          <PlayPill
+            episode={episode}
+            state={state}
+            playing={playing}
+            disabled={unavailable && !playing}
+            onClick={playing ? onPause : onPlay}
+          />
+          {details}
+        </div>
+        {more}
       </div>
       {unavailable && <UnavailableOffline />}
       {footer}
     </div>
+  )
+}
+
+/** Whether an episode has a place to carry on from. */
+const hasStarted = (state: EpisodeState | undefined): state is EpisodeState =>
+  state !== undefined && !state.played && state.positionSeconds > 0
+
+/**
+ * Plays an episode, or pauses it while it plays. Says how much there is to
+ * hear: its length, or what is left once started. With no known length, says
+ * how far in it is, or just "Play".
+ */
+function PlayPill({
+  episode,
+  state,
+  playing,
+  disabled,
+  onClick,
+}: {
+  episode: Episode
+  state: EpisodeState | undefined
+  playing: boolean
+  disabled: boolean
+  onClick: () => void
+}) {
+  const duration = episode.durationSeconds || null
+  const position = hasStarted(state) ? Math.min(state.positionSeconds, duration ?? Infinity) : null
+  let amount: string | null = null
+  if (duration === null) amount = position === null ? null : `${formatDuration(position)} in`
+  else amount = position === null ? formatDuration(duration) : `${formatDuration(duration - position)} left`
+  const action = `${playing ? 'Pause' : 'Play'} ${episode.title}`
+  return (
+    <button
+      type="button"
+      className="play-pill"
+      aria-label={amount === null ? action : `${action}, ${amount}`}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      {playing ? <PauseIcon size={16} /> : <PlayIcon size={16} />}
+      {duration !== null && position !== null && <progress aria-hidden="true" max={duration} value={position} />}
+      {amount ?? (playing ? 'Pause' : 'Play')}
+    </button>
   )
 }
 
@@ -256,60 +333,28 @@ export function UnavailableOffline() {
   return <p className="episode-unavailable">Not available offline</p>
 }
 
-/** An episode's podcast (when given), date and (unless left out) duration, those it has, run together. */
+/**
+ * An episode's podcast (when given), date and duration, those it has, run
+ * together. In a list the date is a short one, and the play button has the duration.
+ */
 export function EpisodeMeta({
   episode,
   podcastTitle,
-  withDuration = true,
+  inList = false,
 }: {
   episode: Episode
   podcastTitle?: string
-  withDuration?: boolean
+  inList?: boolean
 }) {
   const parts = [
     podcastTitle && <span key="podcast">{podcastTitle}</span>,
     episode.publishedAt && (
       <time key="date" dateTime={episode.publishedAt}>
-        {formatDate(episode.publishedAt)}
+        {inList ? formatListDate(episode.publishedAt) : formatDate(episode.publishedAt)}
       </time>
     ),
-    withDuration && episode.durationSeconds !== null && <span key="duration">{formatDuration(episode.durationSeconds)}</span>,
+    !inList && episode.durationSeconds !== null && <span key="duration">{formatDuration(episode.durationSeconds)}</span>,
   ].filter(Boolean)
   if (parts.length === 0) return null
   return <p className="episode-meta">{parts.flatMap((part, i) => (i === 0 ? [part] : [' · ', part]))}</p>
-}
-
-/**
- * The episode's length, then played, or new if it is; or, part-played, how
- * far through it is. Any other never started has its length alone.
- */
-function ListeningProgress({
-  episode,
-  state,
-  isNew,
-}: {
-  episode: Episode
-  state: EpisodeState | undefined
-  isNew: boolean
-}) {
-  const duration = episode.durationSeconds
-  const length = duration !== null && <span>{formatDuration(duration)}</span>
-  if (state?.played || !state || state.positionSeconds <= 0) {
-    return (
-      <>
-        {length}
-        {state?.played ? <span className="episode-played">Played</span> : isNew && <span className="episode-new">New</span>}
-      </>
-    )
-  }
-  if (duration === null || duration <= 0) {
-    return <span>{formatDuration(state.positionSeconds)} in</span>
-  }
-  const position = Math.min(state.positionSeconds, duration)
-  return (
-    <span className="episode-progress">
-      <progress aria-label="Listened" max={duration} value={position} />
-      <span>{formatDuration(duration - position)} left</span>
-    </span>
-  )
 }

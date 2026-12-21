@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { download, playback, playTo } from './test/nativePlayback'
-import { chooseAction, openLibrary, saveOn, setIphoneVisibility } from './test/ui'
+import { chooseAction, openLibrary, plays, saveOn, setIphoneVisibility } from './test/ui'
 import { owner, first, show, second, third } from './test/shows'
 
 const feedUrl = 'https://feeds.example.com/show.xml'
@@ -64,7 +64,7 @@ function onScreen(container: HTMLElement) {
     },
     /** The button that plays the episode: its title, in the show's list. */
     playButton(title: string) {
-      return within(app.row(title)).getByRole('button', { name: title })
+      return within(app.row(title)).getByRole('button', { name: plays(title) })
     },
     async tap(title: string) {
       await user.click(app.playButton(title))

@@ -5,7 +5,7 @@ import { App } from './App'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { storedAt } from './test/fakeNativeDownloads'
 import { download as downloadWhole, startDownload as startDownloadOf } from './test/nativePlayback'
-import { chooseAction, openActions, setIphoneVisibility, signOutFromSettings } from './test/ui'
+import { chooseAction, openActions, plays, setIphoneVisibility, signOutFromSettings } from './test/ui'
 import { owner, first, second, elsewhere } from './test/shows'
 
 // Managing downloads in the iPhone app, over a fake of its native code and of
@@ -87,6 +87,9 @@ async function download(app: Running, title: string, bytes: number, showTitle = 
 const pressIn = (title: string, name: string, user: User) =>
   user.click(within(row(title)).getByRole('button', { name }))
 
+/** Plays the episode from its row on the show's page. */
+const playFrom = (title: string, user: User) => user.click(within(row(title)).getByRole('button', { name: plays(title) }))
+
 const miniPlayer = () => screen.queryByRole('region', { name: 'Mini player' })
 
 afterEach(() => {
@@ -111,7 +114,7 @@ describe('a downloaded episode whose file has gone from the phone', () => {
     expect(within(row(first.title)).getByText(/download is no longer on this device/i)).toBeInTheDocument()
     expect(within(row(first.title)).queryByText('Downloaded')).not.toBeInTheDocument()
 
-    await pressIn(first.title, first.title, app.user)
+    await playFrom(first.title, app.user)
     expect(app.audio.loaded).toMatchObject({ episode: { title: first.title } })
     expect(app.audio.localCopy).toBeNull()
   })
@@ -289,7 +292,7 @@ describe('deleting a download', () => {
     const app = await setUp()
     await download(app, first.title, 1000)
     await chooseAction(app.user, row(first.title), 'Add to queue')
-    await pressIn(second.title, second.title, app.user)
+    await playFrom(second.title, app.user)
     act(() => app.audio.playTo(100, 3723))
     const removed = app.downloads.holdRemoving()
     await openDownloads(app.user)
@@ -312,7 +315,7 @@ describe('unsubscribing from a podcast', () => {
     await download(app, first.title, 1000)
     await startDownload(app, second.title)
     act(() => app.downloads.arrive(second.title, 400, 1000))
-    await pressIn(first.title, first.title, app.user)
+    await playFrom(first.title, app.user)
 
     await app.user.click(screen.getByRole('button', { name: 'Show details' }))
     await app.user.click(screen.getByRole('button', { name: 'Unsubscribe' }))

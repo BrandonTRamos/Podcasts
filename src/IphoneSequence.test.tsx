@@ -5,7 +5,7 @@ import { App } from './App'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { download } from './test/nativePlayback'
 import { first, owner, second, show, third } from './test/shows'
-import { chooseAction, episodeRow, miniPlayer, openActions, openExampleShow, openLibrary, saveOn, setIphoneVisibility } from './test/ui'
+import { chooseAction, episodeRow, miniPlayer, openActions, openExampleShow, openLibrary, plays, saveOn, setIphoneVisibility } from './test/ui'
 
 const start = { ...first, title: '42 · The Last Transmission' }
 const next = { ...second, showNotes: '1:22 Signals', title: '43 · Into the White and back through the northern passage in winter' }
@@ -36,7 +36,7 @@ afterEach(() => {
 it('offers Play from here first and restarts even the loaded episode without dequeuing it', async () => {
   const { user, audio, other, podcast, id42 } = await launch()
   const row = episodeRow(start.title)
-  await user.click(within(row).getByRole('button', { name: start.title }))
+  await user.click(within(row).getByRole('button', { name: plays(start.title) }))
   expect(audio.loaded?.position).toBe(930)
   await saveOn(other, id42, podcast, { queueOrder: 3 })
   await openActions(user, row)
@@ -123,7 +123,7 @@ it('ignores queue edits and sync until plain Play on the same episode restores t
     audio.pauseByItself()
   })
   expect(audio.loaded).toMatchObject({ episode: { id: id42 }, sequenceNext: next.title })
-  await user.click(within(episodeRow(start.title)).getByRole('button', { name: start.title }))
+  await user.click(within(episodeRow(start.title)).getByRole('button', { name: plays(start.title) }))
   expect(audio.loaded).toMatchObject({ episode: { id: id42 }, position: 65 })
   await act(async () => audio.useControl('next'))
   expect(audio.loaded?.episode?.id).toBe(id44)
@@ -162,7 +162,7 @@ it('cannot apply a delayed Next to plain playback when the same episode is selec
   native.changes.holdReads()
   await user.click(screen.getByRole('button', { name: 'Next episode' }))
   await user.click(screen.getByRole('button', { name: 'Close now playing' }))
-  await user.click(within(episodeRow(start.title)).getByRole('button', { name: start.title }))
+  await user.click(within(episodeRow(start.title)).getByRole('button', { name: plays(start.title) }))
   await act(async () => native.changes.releaseReads())
   expect(audio.loaded?.episode?.id).toBe(id42)
 })
@@ -184,7 +184,7 @@ it('resumes 42 from its own place after regular Play on 42, then advances to 43 
     audio.playTo(930)
     audio.pauseByItself()
   })
-  await user.click(within(episodeRow(start.title)).getByRole('button', { name: start.title }))
+  await user.click(within(episodeRow(start.title)).getByRole('button', { name: plays(start.title) }))
   await act(async () => {
     audio.playTo(1250)
     audio.pauseByItself()
@@ -288,7 +288,7 @@ it('keeps both shows across a book and regular Play, even after restarting offli
   await user.click(screen.getByRole('button', { name: 'Close now playing' }))
   await user.click(screen.getByRole('tab', { name: 'Podcasts' }))
   await openExampleShow(user)
-  await user.click(within(episodeRow(start.title)).getByRole('button', { name: start.title }))
+  await user.click(within(episodeRow(start.title)).getByRole('button', { name: plays(start.title) }))
   await act(async () => {
     audio.playTo(1250)
     audio.pauseByItself()
@@ -700,7 +700,7 @@ it('plain Play on the same paused episode returns to the manual queue after clea
   await chooseAction(user, episodeRow(start.title), 'Play from here')
   await act(async () => audio.pauseByItself(930))
   await user.click(within(await askToClear(user)).getByRole('button', { name: 'Clear sequential playback' }))
-  await user.click(within(episodeRow(start.title)).getByRole('button', { name: start.title }))
+  await user.click(within(episodeRow(start.title)).getByRole('button', { name: plays(start.title) }))
   expect(audio.loaded).toMatchObject({ position: 930, status: 'waiting' })
   await act(async () => {
     audio.playTo(2699, 2700)
@@ -764,7 +764,7 @@ it('restores caught up paused after a cold launch and keeps the card hidden thro
   expect(mini).toHaveTextContent('Caught up')
   expect(fresh.loaded).toMatchObject({ episode: { id: id44 }, status: 'paused', position: 7200, sequenceNext: null })
   await openExampleShow(user)
-  await user.click(within(episodeRow(start.title)).getByRole('button', { name: start.title }))
+  await user.click(within(episodeRow(start.title)).getByRole('button', { name: plays(start.title) }))
   await act(async () => fresh.playTo(960))
   expect(mini).not.toHaveTextContent('Caught up')
   expect(screen.queryByRole('button', { name: /Continue listening/ })).toBeNull()
@@ -819,7 +819,7 @@ it.each(['dark', 'light'])('offers only the first new release at zero on repeate
 it('starts the new release at zero only on tap and continues through 52 and 53', async () => {
   const { user, audio, data, podcast } = await finish50()
   const [id53, id52, id51] = await act(async () => data.ingest(podcast, [release(53), release(52), release(51)]))
-  await user.click(within(episodeRow(release(51).title)).getByRole('button', { name: release(51).title }))
+  await user.click(within(episodeRow(release(51).title)).getByRole('button', { name: plays(release(51).title) }))
   await act(async () => {
     audio.playTo(600, 2280)
     data.recordRefresh(podcast, { lastFetchedAt: '2026-12-06T00:00:00Z', lastFetchError: null })
@@ -897,7 +897,7 @@ it.each(['dark', 'light'])('restores another phone’s saved place on a fresh %s
   const { user, audio, other, id42, id43, id44 } = phone
   await chooseAction(user, episodeRow(start.title), 'Play from here')
   await act(async () => audio.pauseByItself(930))
-  await user.click(within(episodeRow(start.title)).getByRole('button', { name: start.title }))
+  await user.click(within(episodeRow(start.title)).getByRole('button', { name: plays(start.title) }))
   await act(async () => audio.pauseByItself(1110))
   phone.native.endPage()
   phone.unmount()
@@ -1205,7 +1205,7 @@ it('cancels a pending replacement if another device clears the inactive show', a
   const { user, audio, other, podcast, id42 } = await launch('dark', data)
   await chooseAction(user, episodeRow(start.title), 'Play from here')
   await act(async () => audio.pauseByItself(930))
-  await user.click(within(episodeRow(start.title)).getByRole('button', { name: start.title }))
+  await user.click(within(episodeRow(start.title)).getByRole('button', { name: plays(start.title) }))
   delay = true
   await chooseAction(user, episodeRow(next.title), 'Play from here')
   await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Play from here' }))

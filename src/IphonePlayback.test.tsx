@@ -13,7 +13,7 @@ import {
   FakeNativeBridge,
 } from './test/fakes'
 import { failFile, playTo as playOnTo } from './test/nativePlayback'
-import { chooseAction, openExampleShow, setIphoneVisibility, signOutFromSettings } from './test/ui'
+import { chooseAction, openExampleShow, plays, setIphoneVisibility, signOutFromSettings } from './test/ui'
 import { owner, first, show, second } from './test/shows'
 
 // The iPhone app, over a fake of its native code.
@@ -51,7 +51,7 @@ async function launch(data: FakeDataApi, native = new FakeNativeBridge(), device
 /** Taps the episode in the show's list, as opposed to the mini player. */
 async function tap(user: User, title: string) {
   const list = screen.getByRole('list', { name: 'Episodes' })
-  await user.click(within(list).getByRole('button', { name: title }))
+  await user.click(within(list).getByRole('button', { name: plays(title) }))
 }
 
 const miniPlayer = () => screen.getByRole('region', { name: 'Mini player' })

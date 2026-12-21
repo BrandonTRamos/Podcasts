@@ -24,6 +24,14 @@ export function formatDate(iso: string): string {
   return dateFormat.format(new Date(iso))
 }
 
+const dayFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
+
+/** As `formatDate`, but without the year if it is the current one. */
+export function formatListDate(iso: string): string {
+  const date = new Date(iso)
+  return date.getFullYear() === new Date().getFullYear() ? dayFormat.format(date) : formatDate(iso)
+}
+
 const dateTimeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
 /** A moment in the listener's locale and time zone, to the minute. */
