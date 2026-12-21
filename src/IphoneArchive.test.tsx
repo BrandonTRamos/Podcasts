@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { owner, show } from './test/shows'
-import { chooseAction, miniPlayer, openExampleShow, setIphoneVisibility } from './test/ui'
+import { chooseAction, miniPlayer, openExampleShow, plays, setIphoneVisibility } from './test/ui'
 
 function release(n: number) {
   return {
@@ -28,7 +28,7 @@ async function launch(theme = 'dark', data = fakeDataApi()) {
   await openExampleShow(user)
   await user.type(screen.getByRole('searchbox'), 'beginning{Enter}')
   const results = await screen.findByRole('list', { name: 'More from the feed' })
-  expect(within(results).queryByRole('button', { name: 'More actions' })).toBeNull()
+  expect(within(results).queryByRole('button', { name: /^More actions/ })).toBeNull()
   await user.click(within(results).getByRole('button', { name: 'Add The beginning' }))
   const start = () => chooseAction(user, within(results).getByRole('listitem'), 'Play from here')
   return { user, data, podcast, native, audio: native.audio, id20, id21, id22, saved, device, view, mount, start }
@@ -197,7 +197,7 @@ it('resumes an unsaved episode after an offline launch and a switch, then keeps 
     data.goOnline()
     device.goOnline()
   })
-  await user.click(screen.getByText(release(401).title))
+  await user.click(screen.getByRole('button', { name: plays(release(401).title) }))
   expect(next.audio.loaded?.sequenceNext).toBeUndefined()
   await user.click(resume)
   expect(next.audio.loaded).toMatchObject({

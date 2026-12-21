@@ -5,15 +5,7 @@ import { App } from './App'
 import { download } from './test/nativePlayback'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { first, second, third, show, owner } from './test/shows'
-import {
-  chooseAction,
-  episodeRow,
-  miniPlayer,
-  openExampleShow,
-  openLibrary,
-  setIphoneVisibility,
-  signOutFromSettings,
-} from './test/ui'
+import { chooseAction, episodeRow, miniPlayer, openExampleShow, openLibrary, plays, setIphoneVisibility, signOutFromSettings } from './test/ui'
 
 afterEach(() => {
   Reflect.deleteProperty(document, 'visibilityState')
@@ -374,7 +366,7 @@ it('switches episode → book → episode with separate speeds, saved podcast po
   await download({ user, native }, first.title, episodeRow(first.title))
   await chooseAction(user, episodeRow(second.title), 'Add to queue')
   await chooseAction(user, episodeRow(third.title), 'Add to queue')
-  const playFirst = () => user.click(within(episodeRow(first.title)).getByRole('button', { name: first.title }))
+  const playFirst = () => user.click(within(episodeRow(first.title)).getByRole('button', { name: plays(first.title) }))
   await playFirst()
   await act(async () => audio.playTo(128.5, 2700))
   await user.click(within(miniPlayer()).getByRole('button', { name: /Beginning/ }))
@@ -507,7 +499,7 @@ it('targets the selected recording while commands are in flight and disconnect l
   const { audio } = native
   native.books.pages = [[book]]
   await openExampleShow(user)
-  await user.click(within(episodeRow(first.title)).getByRole('button', { name: first.title }))
+  await user.click(within(episodeRow(first.title)).getByRole('button', { name: plays(first.title) }))
   await act(async () => audio.playTo(138, 2700))
   await openLibrary(user)
   await user.click(booksTab())
@@ -529,7 +521,7 @@ it('rejoins native book playback after the page ends without cueing the last epi
   const { user, native, replacePage } = await launch(data)
   native.books.pages = [[book]]
   await openExampleShow(user)
-  await user.click(within(episodeRow(first.title)).getByRole('button', { name: first.title }))
+  await user.click(within(episodeRow(first.title)).getByRole('button', { name: plays(first.title) }))
   await openLibrary(user)
   await user.click(booksTab())
   await user.click(await button('Connect Audiobookshelf'))
@@ -807,7 +799,7 @@ it('falls back to the shelf after eviction of book playback without reviving the
   const { user, native, relaunch } = await launch(data)
   native.books.pages = [[book]]
   await openExampleShow(user)
-  await user.click(within(episodeRow(first.title)).getByRole('button', { name: first.title }))
+  await user.click(within(episodeRow(first.title)).getByRole('button', { name: plays(first.title) }))
   await openLibrary(user)
   await user.click(booksTab())
   await user.click(await button('Connect Audiobookshelf'))

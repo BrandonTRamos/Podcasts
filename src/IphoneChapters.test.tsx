@@ -5,7 +5,7 @@ import { App } from './App'
 import type { Chapter } from './services'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { playTo } from './test/nativePlayback'
-import { chooseAction, openLibrary, setIphoneVisibility } from './test/ui'
+import { chooseAction, openLibrary, plays, setIphoneVisibility } from './test/ui'
 
 // Embedded chapters: those that native code reads from the loaded file, on the iPhone app.
 
@@ -61,7 +61,7 @@ function row(title: string) {
 }
 
 async function tap(user: User, title: string) {
-  await user.click(within(row(title)).getByRole('button', { name: title }))
+  await user.click(within(row(title)).getByRole('button', { name: plays(title) }))
 }
 
 /** Plays the first episode, which native code says is 3600 seconds long, and opens now playing. */

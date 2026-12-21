@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import { type EpisodeActions, EpisodeRow } from './EpisodeRow'
 import { isInProgress } from './episodes'
 import { useEpisodeList } from './lists'
+import { Loading } from './Loading'
 import type { DataApi } from './services'
 
 /**
@@ -32,7 +33,7 @@ export function InProgressEpisodes({
   )
 
   if (started.status === 'failed') return <p role="alert">Couldn’t load the episodes in progress.</p>
-  if (started.status === 'loading' || !ready) return <p>Loading episodes…</p>
+  if (started.status === 'loading' || !ready) return <Loading>Loading episodes…</Loading>
 
   const shown = sorted.filter(({ episode }) => isInProgress(listening.get(episode.id)))
 

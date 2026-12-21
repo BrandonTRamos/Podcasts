@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { App } from './App'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { playback, playTo } from './test/nativePlayback'
-import { chooseAction, openLibrary, openShowNotes } from './test/ui'
+import { chooseAction, openLibrary, openShowNotes, plays } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 
@@ -89,7 +89,7 @@ describe('the library’s In Progress tab', () => {
     const { user, native } = await launch(data)
     await openInProgress(user)
 
-    await user.click(within(rowInProgress('Monday')).getByRole('button', { name: 'Monday' }))
+    await user.click(within(rowInProgress('Monday')).getByRole('button', { name: plays('Monday') }))
 
     expect(playback(native).address).toBe(`https://media.example.com/${monday}.mp3`)
     expect(playback(native).position).toBe(1800)
@@ -112,7 +112,7 @@ describe('the library’s In Progress tab', () => {
     await openInProgress(user)
     await user.click(podcastsTab())
     await user.click(await screen.findByRole('button', { name: /The Daily Brief/ }))
-    await user.click(await screen.findByRole('button', { name: 'Wednesday' }))
+    await user.click(await screen.findByRole('button', { name: plays('Wednesday') }))
     await playTo(native, 900)
     await user.click(within(screen.getByRole('region', { name: 'Mini player' })).getByRole('button', { name: 'Pause' }))
     await user.click(screen.getByRole('button', { name: 'Back to library' }))

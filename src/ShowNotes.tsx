@@ -1,5 +1,6 @@
 import { type ReactNode, useMemo, useState } from 'react'
 import { ExternalLink } from './ExternalLink'
+import { Loading } from './Loading'
 import { DirectionalView } from './Motion'
 import { type NoteLink, sanitiseMarkup } from './sanitiseMarkup'
 import { TimestampControlsContext } from './timestampContext'
@@ -47,7 +48,7 @@ export function ShowNotes({ notes, onSeek, seekDisabled = false, transcript = nu
           aria-label="Show notes"
           className={rendered?.keepLineBreaks ? 'show-notes show-notes-line-breaks' : 'show-notes'}
         >
-          {notes.status === 'loading' && <p>Loading show notes…</p>}
+          {notes.status === 'loading' && <Loading>Loading show notes…</Loading>}
           {notes.status === 'failed' && <p role="alert">Couldn’t load the show notes.</p>}
           {notes.status === 'loaded' &&
             (rendered?.hasText ? rendered.content : <p className="show-notes-empty">This episode has no show notes.</p>)}

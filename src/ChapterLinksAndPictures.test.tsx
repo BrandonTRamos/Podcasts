@@ -5,7 +5,7 @@ import { App } from './App'
 import type { Chapter } from './services'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { loadLength, playTo } from './test/nativePlayback'
-import { openLibrary } from './test/ui'
+import { openLibrary, plays } from './test/ui'
 import { owner, episode } from './test/shows'
 
 const show = { title: 'The Example Show', author: 'Example Media', artworkUrl: 'https://cdn.example.com/show/artwork.jpg' }
@@ -36,7 +36,7 @@ async function play(publishedChapters: Chapter[], { device = new FakeDevice() }:
   const user = userEvent.setup()
   await openLibrary(user)
   await user.click(await screen.findByRole('button', { name: /The Example Show/ }))
-  await user.click(await screen.findByRole('button', { name: episode.title }))
+  await user.click(await screen.findByRole('button', { name: plays(episode.title) }))
   await user.click(within(miniPlayer()).getByRole('button', { name: new RegExp(episode.title) }))
   await loadLength(native, 3600)
   await screen.findByRole('button', { name: /^Chapter 1 of/ })

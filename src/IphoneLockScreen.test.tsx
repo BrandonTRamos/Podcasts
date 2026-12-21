@@ -5,7 +5,7 @@ import { App } from './App'
 import { LONG_PRESS_MS } from './longPress'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { playTo as playOnTo } from './test/nativePlayback'
-import { openExampleShow, setIphoneVisibility } from './test/ui'
+import { openExampleShow, plays, setIphoneVisibility } from './test/ui'
 import { owner, first, show } from './test/shows'
 
 // The iPhone app's lock screen, Control Center, and headphone and Bluetooth
@@ -33,7 +33,7 @@ async function launch(data: FakeDataApi, native = new FakeNativeBridge(), device
 /** Plays the episode from the show's list, on to this position, and opens now playing. */
 async function playTo(app: Running, position: number) {
   const list = screen.getByRole('list', { name: 'Episodes' })
-  await app.user.click(within(list).getByRole('button', { name: first.title }))
+  await app.user.click(within(list).getByRole('button', { name: plays(first.title) }))
   await playOnTo(app, position, 2712)
   const miniPlayer = screen.getByRole('region', { name: 'Mini player' })
   await app.user.click(within(miniPlayer).getByRole('button', { name: new RegExp(first.title) }))

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { App } from './App'
 import { fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { playback } from './test/nativePlayback'
-import { chooseAction, openLibrary, openShowNotes } from './test/ui'
+import { chooseAction, openLibrary, openShowNotes, plays } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 const show = { title: 'The Example Show' }
@@ -134,7 +134,7 @@ describe('searching a podcast’s older episodes', () => {
     expect(await moreFromFeed()).toEqual([guest.title, fall.title, founding.title])
     expect(data.episodeSearches()).toEqual([{ podcastId, term: 'rome' }])
     const list = screen.getByRole('list', { name: 'More from the feed' })
-    expect(within(rowIn(list, guest.title)).getByRole('button', { name: 'More actions' })).toBeInTheDocument()
+    expect(within(rowIn(list, guest.title)).getByRole('button', { name: `More actions for ${guest.title}` })).toBeInTheDocument()
     expect(within(rowIn(list, fall.title)).getByRole('button', { name: `Add ${fall.title}` })).toBeInTheDocument()
     expect(rowIn(list, fall.title)).toHaveTextContent('Feb 1, 2019 · 1 hr 7 min')
     expect(screen.queryByRole('button', { name: 'Search older episodes' })).not.toBeInTheDocument()
@@ -157,11 +157,11 @@ describe('searching a podcast’s older episodes', () => {
     await user.click(within(list).getByRole('button', { name: `Add ${fall.title}` }))
 
     // It stays where it was found, now with an episode's actions.
-    await waitFor(() => expect(within(rowIn(list, fall.title)).getByRole('button', { name: 'More actions' })).toBeInTheDocument())
+    await waitFor(() => expect(within(rowIn(list, fall.title)).getByRole('button', { name: `More actions for ${fall.title}` })).toBeInTheDocument())
     // Its Add button now says it is added: it is in Recently Added.
     expect(within(list).getByRole('button', { name: `Add ${fall.title}` })).toHaveAttribute('aria-pressed', 'true')
 
-    await user.click(within(list).getByRole('button', { name: fall.title }))
+    await user.click(within(list).getByRole('button', { name: plays(fall.title) }))
     expect(playback(native).address).toBe(`https://media.example.com/${fallId}.mp3`)
 
     await chooseAction(user, rowIn(list, fall.title), 'Add to queue')
