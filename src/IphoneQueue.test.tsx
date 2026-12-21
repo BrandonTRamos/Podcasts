@@ -80,7 +80,7 @@ describe('the queue native code holds', () => {
 
     await user.click(screen.getByRole('button', { name: 'Queue' }))
     const list = await screen.findByRole('list', { name: 'Queued episodes' })
-    await user.click(within(within(list).getAllByRole('listitem')[0]).getByRole('button', { name: 'Remove' }))
+    await chooseAction(user, within(list).getAllByRole('listitem')[0], 'Remove')
     await waitFor(() => expect(queued(phone)).toEqual([first.title, second.title]))
   })
 

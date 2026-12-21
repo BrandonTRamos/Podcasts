@@ -22,9 +22,9 @@ export async function openExampleShow(user: User) {
   await screen.findByRole('list', { name: 'Episodes' })
 }
 
-/** Opens the "More actions" of the one episode in `row` (an episode's list item, or a list of one). */
+/** Opens the "More actions" of the one episode in `row` (an episode's list item, or a list of one). The Queue's name their episode. */
 export async function openActions(user: User, row: HTMLElement) {
-  await user.click(within(row).getByRole('button', { name: 'More actions' }))
+  await user.click(within(row).getByRole('button', { name: /^More actions/ }))
 }
 
 /** Chooses an action from the episode’s More actions menu. */

@@ -1,6 +1,6 @@
-import { memo, type MouseEvent, type ReactNode, useRef } from 'react'
+import { type ComponentProps, memo, type MouseEvent, type ReactNode, useRef } from 'react'
 import { DownloadControl, DownloadedBadge } from './DownloadControl'
-import { formatDate, formatDuration, formatListDate } from './format'
+import { formatDate, formatDuration, formatListDate, hasLength } from './format'
 import { InfoIcon, OrderIcon, PauseIcon, PlayIcon } from './Icons'
 import { Artwork } from './ScreenHeader'
 import type { ListeningStore } from './listening'
@@ -189,17 +189,17 @@ const Row = memo(function Row({
  * An episode's entry in a list. A tap anywhere on it opens the episode, as its
  * title does, unless on another control. One that closes an open menu does no more.
  */
-export function EpisodeCard({ className, onOpen, children }: { className: string; onOpen: () => void; children: ReactNode }) {
+export function EpisodeCard({ onOpen, children, ...item }: { onOpen: () => void } & Omit<ComponentProps<'li'>, 'onClick' | 'onPointerDownCapture'>) {
   const closingMenu = useRef(false)
 
   function handleClick(event: MouseEvent) {
-    if (closingMenu.current || (event.target as Element).closest('button, a, .more-actions-panel')) return
+    if (closingMenu.current || (event.target as Element).closest('button, .more-actions-panel')) return
     onOpen()
   }
 
   return (
     <li
-      className={className}
+      {...item}
       onPointerDownCapture={() => {
         closingMenu.current = document.querySelector('.more-actions > [aria-expanded="true"]') !== null
       }}
@@ -290,7 +290,7 @@ function PlayPill({
   disabled: boolean
   onClick: () => void
 }) {
-  const duration = episode.durationSeconds || null
+  const duration = hasLength(episode) ? episode.durationSeconds : null
   const position = hasStarted(state) ? Math.min(state.positionSeconds, duration ?? Infinity) : null
   let amount: string | null = null
   if (duration === null) amount = position === null ? null : `${formatDuration(position)} in`
@@ -312,7 +312,7 @@ function PlayPill({
 }
 
 /**
- * Opens an episode's show notes: the small "i" wherever an episode is shown.
+ * Opens an episode's show notes: the small "i" where tapping the episode itself plays it, as on Downloads.
  * Named for its episode, so those in a list are told apart.
  */
 export function ShowNotesButton<E extends { title: string }>({ episode, onOpen }: { episode: E; onOpen: (episode: E) => void }) {

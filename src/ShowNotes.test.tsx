@@ -297,7 +297,7 @@ describe('timestamps in show notes', () => {
     expect(playback(native)).toMatchObject({ address: episode.enclosureUrl, position: 82, playing: true })
     expect(data.savedState(otherId)).toMatchObject({ positionSeconds: 300 })
     await user.click(screen.getByRole('button', { name: 'Queue' }))
-    expect(screen.getByText('Nothing queued.')).toBeInTheDocument()
+    expect(screen.getByText(/^Nothing queued\./)).toBeInTheDocument()
   })
 
   it('disables timestamp seeking offline when the episode has no download', async () => {

@@ -8,6 +8,11 @@ export function formatDuration(totalSeconds: number): string {
   return minutes === 0 ? `${hours} hr` : `${hours} hr ${minutes} min`
 }
 
+/** Whether an episode's length is known. A feed can also give it as 0. */
+export function hasLength<E extends { durationSeconds: number | null }>(episode: E): episode is E & { durationSeconds: number } {
+  return episode.durationSeconds !== null && episode.durationSeconds > 0
+}
+
 /** A playback clock: "0:05", "12:30", "1:02:03". */
 export function formatClock(totalSeconds: number): string {
   const seconds = Math.floor(Math.max(totalSeconds, 0))

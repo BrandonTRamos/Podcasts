@@ -130,6 +130,23 @@ it('ignores queue edits and sync until plain Play on the same episode restores t
   expect(audio.queue).toHaveLength(0)
 })
 
+it('carries on in order while the listener rearranges the queue', async () => {
+  const { user, audio, id42 } = await launch()
+  await chooseAction(user, episodeRow(start.title), 'Play from here')
+  await user.click(screen.getByRole('button', { name: 'Queue' }))
+  const queue = within(await screen.findByRole('list', { name: 'Queued episodes' }))
+  const titles = () => queue.getAllByRole('heading').map((heading) => heading.textContent)
+  const row = (title: string) => queue.getByRole('heading', { name: title }).closest('li')!
+  expect(titles()).toEqual([last.title, next.title])
+
+  await chooseAction(user, row(next.title), 'Move up')
+  expect(titles()).toEqual([next.title, last.title])
+  await chooseAction(user, row(next.title), 'Remove')
+  expect(titles()).toEqual([last.title])
+
+  expect(audio.loaded).toMatchObject({ episode: { id: id42 }, sequenceNext: next.title })
+})
+
 it('starts from Latest only after the complete saved order arrives, even with an older cached list', async () => {
   const data = fakeDataApi()
   const observe = data.observeEpisodes
