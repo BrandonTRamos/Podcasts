@@ -35,7 +35,7 @@ Each ticket carries a `**Status:**` line and a `**Blocked by:**` line.
 
 - **Branch**: work on a new branch off `origin/main` named `ticket/<NN>-<slug>`. Never commit to `main`.
 - **On completion**: tick the ticket's acceptance criteria, set its status to `done`, and commit the ticket file together with the code.
-- **Pull request**: push the branch and open a pull request titled `<NN>: <ticket title>`. Do not merge it. Merging is what makes the ticket done.
+- **Pull request**: push the branch and open a pull request titled `<NN>: <ticket title>`. Merge it yourself once its checks pass and any required review is complete. Merging is what makes the ticket done.
 - **Human steps**: when a step needs the owner (credentials, console access, a physical device), stop and say exactly what is needed. Do not work around it. If it is needed to finish the ticket, push what is done and open the pull request as a draft. Once the owner has done it, record the result, finish the ticket as above and mark the pull request ready. Follow "Guiding the owner".
 - **iPhone tickets**: read `docs/iphone/README.md` before starting, and `docs/iphone/phone-checks.md` before asking for anything on the iPhone.
 
@@ -43,7 +43,7 @@ Each ticket carries a `**Status:**` line and a `**Blocked by:**` line.
 
 Only when the owner runs `/implement-spec`. Every other rule stands.
 
-- **One integration branch**, also named `ticket/*` (such as `ticket/05-15-iphone-app`). Each ticket's pull request merges into it, and not into `main`. It has one pull request to `main`, which lists its tickets and which the owner merges.
+- **One integration branch**, also named `ticket/*` (such as `ticket/05-15-iphone-app`). Each ticket's pull request merges into it, and not into `main`. It has one pull request to `main`, which lists its tickets. You merge that one too, once every ticket is in, the review's findings are dealt with and its checks pass.
 - **A blocker merged into it counts as met, for that run only.** `done` still means on `origin/main`.
 - **Already started?** GitHub deletes a ticket's branch once it has merged there. So before starting any ticket, also look for an open pull request from an integration branch that lists it. If there is one, read the ticket there, and don't start it again.
 
@@ -54,7 +54,6 @@ Only when the owner runs `/implement-spec`. Every other rule stands.
 - Give the exact text to paste, with full paths. Check for yourself what you can (files, runs, pull requests) instead of asking.
 - Never ask for a key, password or signing file in the chat.
 - When something goes wrong, find the cause before asking the owner to try again. If it is our bug, say so.
-- Say when a pull request is ready to merge. The owner merges it.
 
 ## Wayfinding operations
 
