@@ -1,4 +1,4 @@
-import { type ReactNode, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { type CSSProperties, type ReactNode, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { DownloadedBadge } from './DownloadControl'
 import { type EpisodeActions, EpisodeCard, UnavailableOffline } from './EpisodeRow'
 import { formatDuration, hasLength } from './format'
@@ -6,8 +6,12 @@ import { HandleIcon, PlayIcon } from './Icons'
 import { useListDrag, type Zone } from './listDrag'
 import { MoreActions } from './MoreActions'
 import { Artwork } from './ScreenHeader'
-import { animates } from './motion'
+import { animates, usePresence } from './motion'
 import type { Episode } from './services'
+import { type SwipedRow, useSwipeRow } from './swipeRow'
+
+/** How much of a row its Remove takes, uncovered. */
+const REMOVE_PX = 92
 
 /**
  * Where a dragged episode would land: beside these neighbors, by ID, so that
@@ -21,7 +25,8 @@ interface Place {
 /**
  * The episodes lined up to play after the current one, in order. Tapping one
  * opens its show notes, and its artwork plays it. Its handle drags it to
- * another place, and tapped, opens a menu that moves or removes it.
+ * another place, and tapped, opens a menu that moves or removes it. Swiping it
+ * left uncovers a button that removes it too.
  */
 export function QueueScreen({ actions }: { actions: EpisodeActions }) {
   const { listening, downloads, onOpen } = actions
@@ -122,6 +127,8 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
     dropOnRelease: true,
   })
 
+  const swiped = useSwipeRow(listRef, REMOVE_PX, queue.map(({ id }) => id).join(' '))
+
   /** The row of the episode being dragged, if it is still queued. */
   const heldAt = drag ? queue.findIndex((episode) => episode.id === drag.row) : -1
   const rows: ReactNode[] = queue.flatMap((episode, index) =>
@@ -133,10 +140,11 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
             data-queue-id={episode.id}
             data-drop="row"
             data-flip={episode.id}
+            data-swipe={episode.id}
+            data-swiped={swiped?.id === episode.id ? swiped.phase : undefined}
             onOpen={() => onOpen(episode)}
           >
-            <QueuedEpisode episode={episode} actions={actions} />
-            {menuOf(episode, index)}
+            {contentOf(episode, index)}
           </EpisodeCard>,
         ],
   )
@@ -154,9 +162,24 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
     // queue moves it, and the same component as its row, or React would put a new one in its place.
     rows.unshift(
       <EpisodeCard key={drag.row} hidden data-flip={drag.row} onOpen={() => onOpen(drag.item)}>
-        <QueuedEpisode episode={drag.item} actions={actions} />
-        {menuOf(drag.item, heldAt)}
+        {contentOf(drag.item, heldAt)}
       </EpisodeCard>,
+    )
+  }
+
+  /** The same for a row held as for any other, or its touch would lose what it is on. */
+  function contentOf(episode: Episode, index: number) {
+    return (
+      <>
+        <QueuedEpisode episode={episode} actions={actions}>
+          {menuOf(episode, index)}
+        </QueuedEpisode>
+        <UncoveredRemove
+          title={episode.title}
+          phase={swiped?.id === episode.id ? swiped.phase : null}
+          onRemove={() => removeEpisode(episode, index)}
+        />
+      </>
     )
   }
 
@@ -201,7 +224,12 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
             <p>Nothing queued. Add episodes from their menu with Play next or Add to queue.</p>
           ))}
         {rows.length > 0 && (
-          <ol ref={listRef} className="queued" aria-label="Queued episodes">
+          <ol
+            ref={listRef}
+            className="queued"
+            aria-label="Queued episodes"
+            style={{ '--uncovered': `${REMOVE_PX}px` } as CSSProperties}
+          >
             {rows}
           </ol>
         )}
@@ -218,8 +246,9 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
         >
           <ol className="queued">
             <li className="dragged-card">
-              <QueuedEpisode episode={drag.item} actions={actions} />
-              <MoreActions icon={<HandleIcon size={22} />}>{null}</MoreActions>
+              <QueuedEpisode episode={drag.item} actions={actions}>
+                <MoreActions icon={<HandleIcon size={22} />}>{null}</MoreActions>
+              </QueuedEpisode>
             </li>
           </ol>
         </div>
@@ -228,14 +257,37 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
   )
 }
 
-/** A queued episode as its row shows it, all but the row's handle. */
-function QueuedEpisode({ episode, actions }: { episode: Episode; actions: EpisodeActions }) {
+/**
+ * Takes an episode off the queue, from behind its row. It is there only while
+ * the row is swiped aside, and out of reach until it is left open.
+ */
+function UncoveredRemove({ title, phase, onRemove }: { title: string; phase: SwipedRow['phase'] | null; onRemove: () => void }) {
+  const { present } = usePresence(phase !== null)
+  if (!present) return null
+  const reachable = phase === 'open'
+  return (
+    <button
+      type="button"
+      className="queued-remove"
+      data-uncovered
+      aria-label={`Remove ${title}`}
+      aria-hidden={!reachable || undefined}
+      inert={!reachable || undefined}
+      onClick={onRemove}
+    >
+      Remove
+    </button>
+  )
+}
+
+/** A queued episode as its row shows it. `children` is the row's handle. */
+function QueuedEpisode({ episode, actions, children }: { episode: Episode; actions: EpisodeActions; children: ReactNode }) {
   const { downloads, online, onOpen, onPlay, podcastOf } = actions
   const podcast = podcastOf(episode.podcastId)
   const downloaded = downloads.get(episode.id).status === 'downloaded'
   const unavailable = !online && !downloaded
   return (
-    <>
+    <div className="queued-card">
       <button
         type="button"
         className="queued-play"
@@ -262,7 +314,8 @@ function QueuedEpisode({ episode, actions }: { episode: Episode; actions: Episod
         {downloaded && <DownloadedBadge />}
         {unavailable && <UnavailableOffline />}
       </div>
-    </>
+      <div data-swipe-ignore>{children}</div>
+    </div>
   )
 }
 

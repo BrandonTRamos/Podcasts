@@ -16,14 +16,20 @@ export interface DragHandlers {
 
 /** How long a press must last to pick something up. */
 export const HOLD_MS = 400
-/** How far a finger may stray in a press before it counts as moving: scrolling, or without a hold, dragging. */
-const SLOP_PX = 8
+/** How far a finger may stray in a press before it counts as moving: scrolling, swiping, or without a hold, dragging. */
+export const SLOP_PX = 8
 
-/** How many drags, or presses that can only become one, are under way: other gestures, such as pulling to refresh, leave the finger to them. */
+/** How many drags, presses that can only become one, and swipes are under way: other gestures, such as pulling to refresh, leave the finger to them. */
 let dragsUnderway = 0
 
-/** Whether something is being dragged, or a handle pressed, anywhere on the page. */
+/** Whether something is being dragged or swiped, or a handle pressed, anywhere on the page. */
 export const dragUnderway = () => dragsUnderway > 0
+
+/** Takes the finger for a drag or swipe. Call what this returns, once, to give it back. */
+export function claimFinger(): () => void {
+  dragsUnderway++
+  return () => void dragsUnderway--
+}
 
 /**
  * Press and hold to pick something up, then drag it. A press that moves first
@@ -64,7 +70,7 @@ export function usePressToDrag(handlers: DragHandlers, { hold = true, cancelWhen
   function press(id: string, element: HTMLElement, from: Point) {
     cancelPending.current?.()
     let at = from
-    let claimed = false
+    let release: (() => void) | null = null
 
     const pointOf = (event: TouchEvent): Point | null => {
       const touch = event.touches[0] ?? event.changedTouches[0]
@@ -101,9 +107,7 @@ export function usePressToDrag(handlers: DragHandlers, { hold = true, cancelWhen
     }
 
     function claim() {
-      if (claimed) return
-      claimed = true
-      dragsUnderway++
+      release ??= claimFinger()
     }
     function begin(point: Point) {
       dragging.current = true
@@ -124,8 +128,8 @@ export function usePressToDrag(handlers: DragHandlers, { hold = true, cancelWhen
       window.removeEventListener('scroll', stop, true)
       window.removeEventListener('touchstart', onNewTouch, true)
       document.removeEventListener('visibilitychange', onVisibility)
-      if (claimed) dragsUnderway--
-      claimed = false
+      release?.()
+      release = null
       cancelPending.current = null
     }
     function finish(dropped: boolean) {
