@@ -204,12 +204,22 @@ describe.each(everyList)('a row in $name', ({ name, open }) => {
 })
 
 describe.each(libraryLists)('a library row in $name', ({ name, open }) => {
+  it('names its menu for its episode', async () => {
+    const { user } = await launch()
+    await open(user)
+
+    for (const title of [started.title, startedUnmeasured.title]) {
+      await user.click(within(row(title)).getByRole('button', { name: `More actions for ${title}` }))
+      expect(screen.getByRole('group', { name: `More actions for ${title}` })).toBeInTheDocument()
+    }
+  })
+
   it('opens nothing from its menu but what is chosen there', async () => {
     const { user } = await launch()
     await open(user)
 
     await openActions(user, row(started.title))
-    await user.click(within(row(started.title)).getByRole('group', { name: 'More actions' }))
+    await user.click(within(row(started.title)).getByRole('group', { name: `More actions for ${started.title}` }))
     expect(screen.queryByRole('heading', { level: 1, name: started.title })).not.toBeInTheDocument()
 
     await user.click(within(row(started.title)).getByRole('button', { name: 'View show notes' }))
@@ -224,7 +234,7 @@ describe.each(libraryLists)('a library row in $name', ({ name, open }) => {
     await user.click(row(startedUnmeasured.title))
 
     expect(screen.queryByRole('heading', { level: 1, name: startedUnmeasured.title })).not.toBeInTheDocument()
-    expect(within(row(started.title)).getByRole('button', { name: 'More actions' })).toHaveAttribute('aria-expanded', 'false')
+    expect(within(row(started.title)).getByRole('button', { name: `More actions for ${started.title}` })).toHaveAttribute('aria-expanded', 'false')
     await user.click(row(startedUnmeasured.title))
     await notesOf(startedUnmeasured.title)
   })

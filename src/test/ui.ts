@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, within } from '@testing-library/react'
 import type userEvent from '@testing-library/user-event'
 import { type MockInstance, vi } from 'vitest'
-import { HOLD_MS } from '../holdToDrag'
+import { HOLD_MS } from '../pressToDrag'
 import type { DataApi, EpisodeStateChange } from '../services'
 import type { FakeNativeBridge } from './fakeNativeBridge'
 
@@ -22,7 +22,7 @@ export async function openExampleShow(user: User) {
   await screen.findByRole('list', { name: 'Episodes' })
 }
 
-/** Opens the "More actions" of the one episode in `row` (an episode's list item, or a list of one). The Queue's name their episode. */
+/** Opens the "More actions" of the one episode in `row` (an episode's list item, or a list of one). */
 export async function openActions(user: User, row: HTMLElement) {
   await user.click(within(row).getByRole('button', { name: /^More actions/ }))
 }
@@ -74,6 +74,15 @@ export async function setIphoneVisibility({ native }: { native: FakeNativeBridge
  */
 export async function saveOn(device: Pick<DataApi, 'saveEpisodeState'>, episodeId: string, podcastId: string, change: EpisodeStateChange) {
   await act(async () => void (await device.saveEpisodeState(episodeId, podcastId, change, new Date().toISOString())))
+}
+
+/** The phone asks for less motion, or doesn't. Undo it with `vi.unstubAllGlobals`. */
+export function stubReducedMotion(reduced: boolean) {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: reduced && query.includes('reduced-motion'),
+    addEventListener() {},
+    removeEventListener() {},
+  }))
 }
 
 /** Drags a finger down the page from near its top by `distance`, then lets go. */

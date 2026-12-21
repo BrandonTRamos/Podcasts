@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { EpisodeCard, EpisodeRowMain } from './EpisodeRow'
+import { Loading } from './Loading'
 import { BackButton, PodcastHeading } from './ScreenHeader'
 import { directorySubscribeErrors } from './podcastSearch'
 import type { PreviewEpisodeContext } from './previewSession'
@@ -131,7 +132,7 @@ export function PreviewScreen({
         </header>
         {loaded && <ShowDescription description={loaded.description} />}
       </div>
-      {load.status === 'loading' && <p role="status">Loading episodes…</p>}
+      {load.status === 'loading' && <Loading role="status">Loading episodes…</Loading>}
       {load.status === 'failed' && (
         <div className="preview-error">
           <p role="alert">{previewFailureMessages[load.reason]}</p>

@@ -35,3 +35,8 @@
 - A finger past either end of the list drops it at that end.
 - A row, held or not, is ticket 02's `EpisodeCard`: swapping it for another element mid-drag would take the touch's target out of the page.
 - The button keeps its name, "More actions for" and the title. A drag announces nothing, as only moves from the menu were asked to.
+
+**After review**
+
+- `holdToDrag.ts` is now `pressToDrag.ts`, and what every gesture shares, such as `claimFinger`, is in `finger.ts`.
+- `MoreActions` keeps its `handle` and `closed` props. The handle and the menu are one button, and a drag begun on it is the one touch that the menu's own closing on a tap elsewhere can't see. Taking the two apart would need a second component or more state, not less.

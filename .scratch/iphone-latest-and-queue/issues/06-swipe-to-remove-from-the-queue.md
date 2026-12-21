@@ -32,3 +32,7 @@
 - A swipe right on a closed row is left alone rather than claimed, which keeps it free for going back later.
 - The app being hidden, or a second finger, closes the row, as a cancelled touch does.
 - With less motion asked for, the row still follows the finger, but opens and shuts at once.
+
+**After review**
+
+- A row closed by a queue change, a scroll or the app being hidden, with a finger resting on it, opened again as that finger moved. The rest of that touch now does nothing.

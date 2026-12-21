@@ -1,5 +1,5 @@
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { claimFinger, type Point, SLOP_PX } from './holdToDrag'
+import { claimFinger, type Point, SLOP_PX } from './finger'
 
 /** A row swiped aside: following the finger, or let go and left open. */
 export interface SwipedRow {
@@ -36,6 +36,7 @@ export function useSwipeRow(container: RefObject<HTMLElement | null>, width: num
   const [swiped, setSwiped] = useState<SwipedRow | null>(null)
   /** As `swiped`, for the listeners below, which outlast a render. */
   const current = useRef<SwipedRow | null>(null)
+  const gesture = useRef<Gesture | null>(null)
   const [listBefore, setListBefore] = useState(list)
   if (list !== listBefore) {
     setListBefore(list)
@@ -47,19 +48,26 @@ export function useSwipeRow(container: RefObject<HTMLElement | null>, width: num
     setSwiped(next)
   }, [])
 
-  useLayoutEffect(() => {
-    current.current = null
-  }, [list])
+  /**
+   * Closes the open row, if there is one, for something other than the finger.
+   * A finger already down on the page then does no more: it neither moves a
+   * row nor clicks. One moving a row keeps it, so the page doesn't scroll.
+   */
+  const close = useCallback(() => {
+    if (!current.current) return
+    set(null)
+    if (gesture.current && !gesture.current.release) Object.assign(gesture.current, { row: null, quiet: true })
+  }, [set])
+
+  useLayoutEffect(close, [close, list])
 
   useEffect(() => {
-    let gesture: Gesture | null = null
-
     const within = (target: EventTarget | null, selector: string) =>
       target instanceof Element ? target.closest<HTMLElement>(selector) : null
 
     function finish() {
-      gesture?.release?.()
-      gesture = null
+      gesture.current?.release?.()
+      gesture.current = null
     }
 
     const onStart = (event: TouchEvent) => {
@@ -72,7 +80,7 @@ export function useSwipeRow(container: RefObject<HTMLElement | null>, width: num
       const row = found && container.current?.contains(found) && !within(target, '[data-swipe-ignore]') ? found : null
       const own = open !== null && row?.dataset.swipe === open.id
       if (open && !own) set(null)
-      gesture = {
+      gesture.current = {
         from: { x: event.touches[0].clientX, y: event.touches[0].clientY },
         row,
         base: own ? width : 0,
@@ -84,30 +92,31 @@ export function useSwipeRow(container: RefObject<HTMLElement | null>, width: num
 
     // Never passive: iOS decides at the touch's start whether its moves can be stopped from scrolling the page.
     const onMove = (event: TouchEvent) => {
-      if (!gesture?.row) return
-      const { row, from, base } = gesture
+      const now = gesture.current
+      if (!now?.row) return
+      const { row, from, base } = now
       const across = event.touches[0].clientX - from.x
       const down = event.touches[0].clientY - from.y
-      if (!gesture.release) {
+      if (!now.release) {
         if (Math.hypot(across, down) <= SLOP_PX) return
         if (Math.abs(across) <= Math.abs(down) || (across > 0 && base === 0)) {
           // Something else, such as a scroll.
-          gesture.row = null
-          if (base > 0) gesture.quiet = true
+          now.row = null
+          if (base > 0) now.quiet = true
           return set(null)
         }
-        gesture.quiet = true
-        gesture.release = claimFinger()
+        now.quiet = true
+        now.release = claimFinger()
         set({ id: row.dataset.swipe!, phase: 'moving' })
       }
       if (event.cancelable) event.preventDefault()
-      gesture.uncovered = Math.max(0, Math.min(width, base - across))
-      row.style.setProperty('--swipe', `${-gesture.uncovered}px`)
+      now.uncovered = Math.max(0, Math.min(width, base - across))
+      row.style.setProperty('--swipe', `${-now.uncovered}px`)
     }
 
     const onEnd = (event: TouchEvent) => {
-      if (!gesture) return
-      const { quiet, release, uncovered } = gesture
+      if (!gesture.current) return
+      const { quiet, release, uncovered } = gesture.current
       if (quiet && event.cancelable) event.preventDefault()
       const now = current.current
       if (release) {
@@ -131,10 +140,10 @@ export function useSwipeRow(container: RefObject<HTMLElement | null>, width: num
     }
     // Not of a row still moving: the page may tell late of a scroll that the touch stopped.
     const onScroll = () => {
-      if (current.current?.phase === 'open') set(null)
+      if (current.current?.phase === 'open') close()
     }
     const onVisibility = () => {
-      if (document.visibilityState === 'hidden') set(null)
+      if (document.visibilityState === 'hidden') close()
     }
 
     // Ahead of everything else that hears the finger, such as pulling to refresh.
@@ -155,7 +164,7 @@ export function useSwipeRow(container: RefObject<HTMLElement | null>, width: num
       window.removeEventListener('scroll', onScroll, true)
       document.removeEventListener('visibilitychange', onVisibility)
     }
-  }, [container, width, set])
+  }, [container, width, set, close])
 
   return swiped
 }

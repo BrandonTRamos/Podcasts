@@ -1,6 +1,7 @@
 import { type ChangeEvent, type FormEvent, Fragment, type RefObject, useEffect, useMemo, useRef, useState } from 'react'
 import { Audiobooks, BooksInProgress } from './Audiobooks'
 import type { Book } from './books'
+import { Loading } from './Loading'
 import type { Books } from './useBooks'
 import { Dialog, DialogActions } from './Dialog'
 import { Artwork } from './ScreenHeader'
@@ -198,7 +199,7 @@ export function LibraryScreen({
         ) : (
           <>
             {moveFailed && <p role="alert">Couldn’t move the podcast. Check your connection and try again.</p>}
-            {(podcasts.status === 'loading' || categories.status === 'loading') && <p>Loading…</p>}
+            {(podcasts.status === 'loading' || categories.status === 'loading') && <Loading />}
             {podcasts.status === 'failed' && <p role="alert">Couldn’t load your library.</p>}
             {podcasts.status === 'loaded' && categories.status !== 'loading' && (
               <>

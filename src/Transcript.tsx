@@ -1,6 +1,7 @@
 import { memo, type ReactNode, useDeferredValue, useMemo } from 'react'
 import { type FoldedText, foldForSearch, type WordMark, wordFinder } from '../amplify/feeds/matchWords'
 import { formatClock } from './format'
+import { Loading } from './Loading'
 import type { Cue } from './services'
 import type { TranscriptState } from './useTranscript'
 
@@ -46,7 +47,7 @@ export function TranscriptView({ transcript, search, onSearch, onRetry, onSeek, 
   const results = useMemo(() => cues && folded && searchCues(cues, folded, searched), [cues, folded, searched])
   return (
     <section aria-label="Transcript" className="transcript">
-      {(transcript.status === 'notAsked' || transcript.status === 'loading') && <p>Loading the transcript…</p>}
+      {(transcript.status === 'notAsked' || transcript.status === 'loading') && <Loading>Loading the transcript…</Loading>}
       {transcript.status === 'failed' && (
         <div className="transcript-failed">
           <p role="alert">Couldn’t load the transcript.</p>

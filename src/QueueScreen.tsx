@@ -4,6 +4,7 @@ import { type EpisodeActions, EpisodeCard, UnavailableOffline } from './EpisodeR
 import { formatDuration, hasLength } from './format'
 import { HandleIcon, PlayIcon } from './Icons'
 import { useListDrag, type Zone } from './listDrag'
+import { Loading } from './Loading'
 import { MoreActions } from './MoreActions'
 import { Artwork } from './ScreenHeader'
 import { animates, usePresence } from './motion'
@@ -21,6 +22,9 @@ interface Place {
   above?: string
   below?: string
 }
+
+/** The menu button of the episode with this ID, or the screen's heading. */
+type FocusTarget = { menuOf: string } | 'heading'
 
 /**
  * The episodes lined up to play after the current one, in order. Tapping one
@@ -40,8 +44,8 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
   const listRef = useRef<HTMLOListElement>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const menuButtons = useRef(new Map<string, HTMLButtonElement>())
-  /** Where the focus goes once a move or removal shows: the menu button of the episode with this ID, or the heading. */
-  const focusNext = useRef<string | null>(null)
+  /** Where the focus goes once a move or removal shows. */
+  const focusNext = useRef<FocusTarget | null>(null)
   const [announcement, setAnnouncement] = useState('')
   const positionsBefore = useRef<Map<string, number> | null>(null)
 
@@ -62,7 +66,7 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
     const next = focusNext.current
     focusNext.current = null
     if (next === null) return
-    const target = next === 'heading' ? headingRef.current : menuButtons.current.get(next)
+    const target = next === 'heading' ? headingRef.current : menuButtons.current.get(next.menuOf)
     target?.focus({ preventScroll: true })
     // Focus alone would leave a row under the bars.
     target?.closest('li')?.scrollIntoView?.({ block: 'nearest' })
@@ -88,7 +92,7 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
 
   function moveEpisode(episode: Episode, index: number) {
     snapshotPositions()
-    focusNext.current = episode.id
+    focusNext.current = { menuOf: episode.id }
     listening.moveInQueue(episode.id, index)
     const moved = listening.queue()
     setAnnouncement(`${episode.title}, ${moved.findIndex(({ id }) => id === episode.id) + 1} of ${moved.length}`)
@@ -96,7 +100,8 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
 
   function removeEpisode(episode: Episode, index: number) {
     snapshotPositions()
-    focusNext.current = (queue[index + 1] ?? queue[index - 1])?.id ?? 'heading'
+    const neighbor = queue[index + 1] ?? queue[index - 1]
+    focusNext.current = neighbor ? { menuOf: neighbor.id } : 'heading'
     listening.dequeue(episode.id)
     setAnnouncement('')
   }
@@ -219,7 +224,7 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
         {status === 'failed' && <p role="alert">Couldn’t load the queue.</p>}
         {queue.length === 0 &&
           (status === 'loading' ? (
-            <p>Loading…</p>
+            <Loading />
           ) : (
             <p>Nothing queued. Add episodes from their menu with Play next or Add to queue.</p>
           ))}

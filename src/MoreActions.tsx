@@ -1,13 +1,16 @@
 import { type ButtonHTMLAttributes, type ReactNode, type Ref, useEffect, useRef, useState } from 'react'
 import { MoreIcon } from './Icons'
 import { usePresence } from './motion'
+import { countOpenPanel } from './openPanels'
 
 /**
  * A button that shows the actions given, in a panel beside it. Choosing one
- * closes the panel, as do Escape and a tap anywhere else. `buttonRef` is the
- * button's, for a caller that moves the focus to it. The button can also be the
- * handle its row is dragged by: `handle` is what that takes, and `closed` keeps
- * the panel shut meanwhile.
+ * closes the panel, as do Escape and a tap anywhere else. A click in the panel
+ * goes no further, so what it sits in needn't tell it from its own.
+ *
+ * `buttonRef` is the button's, for a caller that moves the focus to it. The
+ * button can also be the handle its row is dragged by: `handle` is what that
+ * takes, and `closed` keeps the panel shut meanwhile.
  */
 export function MoreActions({ children, label = 'More actions', icon = <MoreIcon size={22} />, buttonRef, handle, closed = false }: {
   children: ReactNode
@@ -25,6 +28,7 @@ export function MoreActions({ children, label = 'More actions', icon = <MoreIcon
 
   useEffect(() => {
     if (!open) return
+    const uncount = countOpenPanel()
     // Clear of the bars at the foot of the screen, which would otherwise cover the last rows' actions.
     panel.current?.scrollIntoView?.({ block: 'nearest' })
     const closeOnOutsideTap = (event: PointerEvent) => {
@@ -36,6 +40,7 @@ export function MoreActions({ children, label = 'More actions', icon = <MoreIcon
     document.addEventListener('pointerdown', closeOnOutsideTap)
     document.addEventListener('keydown', closeOnEscape)
     return () => {
+      uncount()
       document.removeEventListener('pointerdown', closeOnOutsideTap)
       document.removeEventListener('keydown', closeOnEscape)
     }
@@ -64,6 +69,7 @@ export function MoreActions({ children, label = 'More actions', icon = <MoreIcon
           inert={!open || undefined}
           ref={panel}
           onClick={(event) => {
+            event.stopPropagation()
             if ((event.target as Element).closest('button')) setOpen(false)
           }}
         >

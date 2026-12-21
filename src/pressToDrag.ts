@@ -1,9 +1,5 @@
 import { type MouseEvent as ReactMouseEvent, type TouchEvent as ReactTouchEvent, useEffect, useRef } from 'react'
-
-export interface Point {
-  x: number
-  y: number
-}
+import { claimFinger, type Point, SLOP_PX } from './finger'
 
 /** What a drag tells its owner, as it goes. */
 export interface DragHandlers {
@@ -16,20 +12,6 @@ export interface DragHandlers {
 
 /** How long a press must last to pick something up. */
 export const HOLD_MS = 400
-/** How far a finger may stray in a press before it counts as moving: scrolling, swiping, or without a hold, dragging. */
-export const SLOP_PX = 8
-
-/** How many drags, presses that can only become one, and swipes are under way: other gestures, such as pulling to refresh, leave the finger to them. */
-let dragsUnderway = 0
-
-/** Whether something is being dragged or swiped, or a handle pressed, anywhere on the page. */
-export const dragUnderway = () => dragsUnderway > 0
-
-/** Takes the finger for a drag or swipe. Call what this returns, once, to give it back. */
-export function claimFinger(): () => void {
-  dragsUnderway++
-  return () => void dragsUnderway--
-}
 
 /**
  * Press and hold to pick something up, then drag it. A press that moves first

@@ -1,4 +1,5 @@
 import { type EpisodeActions, EpisodeRow } from './EpisodeRow'
+import { Loading } from './Loading'
 import { useNewEpisodeIds } from './newEpisodes'
 import { StarIcon } from './Icons'
 import { useEpisodeList } from './lists'
@@ -37,7 +38,7 @@ export function LatestScreen({
 
   let content
   if (episodes.status === 'failed') content = <p role="alert">Couldn’t load the latest episodes.</p>
-  else if (episodes.status === 'loading' || !ready) content = <p>Loading episodes…</p>
+  else if (episodes.status === 'loading' || !ready) content = <Loading>Loading episodes…</Loading>
   else if (episodes.items.length === 0) content = <p>No episodes yet.</p>
   else {
     const shown = episodes.items.filter(({ id, podcastId, durationSeconds }) => {

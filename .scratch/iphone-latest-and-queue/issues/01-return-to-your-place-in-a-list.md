@@ -33,3 +33,7 @@
 - Going from Now Playing to the Queue is going forward, so the Queue starts at its top even if it was the screen underneath.
 - While a list loads, a finger moving on the screen, a key or a tap on the page ends the return, as well as a scroll. Otherwise the page could move under the listener.
 - A podcast page's "Unplayed only" switch, and what a search of the feed found, are still forgotten on leaving the page, as before. With either in use, the offset comes back but the list under it is the whole one. Only the Latest filter was asked for.
+
+**After review**
+
+- A return to a list that is now shorter stayed waiting for the listener's first touch, so a row arriving later moved the page. It now ends once nothing on the screen is marked as loading (`Loading.tsx`, and Now Playing while it looks for chapters). A screen that fills in by stages still gets back to its place.

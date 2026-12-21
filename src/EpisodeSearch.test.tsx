@@ -134,7 +134,7 @@ describe('searching a podcast’s older episodes', () => {
     expect(await moreFromFeed()).toEqual([guest.title, fall.title, founding.title])
     expect(data.episodeSearches()).toEqual([{ podcastId, term: 'rome' }])
     const list = screen.getByRole('list', { name: 'More from the feed' })
-    expect(within(rowIn(list, guest.title)).getByRole('button', { name: 'More actions' })).toBeInTheDocument()
+    expect(within(rowIn(list, guest.title)).getByRole('button', { name: `More actions for ${guest.title}` })).toBeInTheDocument()
     expect(within(rowIn(list, fall.title)).getByRole('button', { name: `Add ${fall.title}` })).toBeInTheDocument()
     expect(rowIn(list, fall.title)).toHaveTextContent('Feb 1, 2019 · 1 hr 7 min')
     expect(screen.queryByRole('button', { name: 'Search older episodes' })).not.toBeInTheDocument()
@@ -157,7 +157,7 @@ describe('searching a podcast’s older episodes', () => {
     await user.click(within(list).getByRole('button', { name: `Add ${fall.title}` }))
 
     // It stays where it was found, now with an episode's actions.
-    await waitFor(() => expect(within(rowIn(list, fall.title)).getByRole('button', { name: 'More actions' })).toBeInTheDocument())
+    await waitFor(() => expect(within(rowIn(list, fall.title)).getByRole('button', { name: `More actions for ${fall.title}` })).toBeInTheDocument())
     // Its Add button now says it is added: it is in Recently Added.
     expect(within(list).getByRole('button', { name: `Add ${fall.title}` })).toHaveAttribute('aria-pressed', 'true')
 

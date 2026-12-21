@@ -75,9 +75,9 @@ async function expectNotDownloaded(user: User) {
   expect(within(row()).queryByRole('alert')).not.toBeInTheDocument()
   expect(within(row()).queryByRole('progressbar')).not.toBeInTheDocument()
   expect(within(row()).queryByText(/Download/)).not.toBeInTheDocument()
-  await user.click(within(row()).getByRole('button', { name: 'More actions' }))
+  await user.click(within(row()).getByRole('button', { name: /^More actions/ }))
   expect(within(row()).getByRole('button', { name: 'Download' })).toBeInTheDocument()
-  await user.click(within(row()).getByRole('button', { name: 'More actions' }))
+  await user.click(within(row()).getByRole('button', { name: /^More actions/ }))
 }
 
 afterEach(() => {
