@@ -32,6 +32,8 @@
   --tabbar-h: 3.875rem;
   --pill-h: 2.5rem;
   --pill-top: calc(env(safe-area-inset-top) + 0.625rem);
+  /* What the floating settings gear takes of the page's right side, with a gap before it. */
+  --gear-room: calc(1rem + var(--pill-h) + 0.5rem);
   --tabbar-gap: max(0.75rem, calc(env(safe-area-inset-bottom) - 0.375rem));
   /* The page's side gutter, and how wide a screen gets on a big display. */
   --gutter: 0.75rem;
@@ -1943,6 +1945,39 @@ button.transcript-time {
   padding-bottom: var(--bar-clearance);
 }
 
+/* The title shares the settings gear's line, and wraps before reaching it. */
+.with-tab-bar :is(.latest, .queue) {
+  padding-top: calc(var(--pill-top) - 0.625rem);
+}
+
+:is(.latest, .queue) .tray > h1 {
+  margin-right: calc(var(--gear-room) - var(--gutter));
+}
+
+/* Notices start on the gear's line, beside it, and the screen follows straight after them. */
+.with-tab-bar .notices:not(:empty) {
+  display: grid;
+  gap: 0.5rem;
+  box-sizing: border-box;
+  max-width: var(--page);
+  min-height: calc(var(--pill-top) + var(--pill-h));
+  margin: 0 auto;
+  padding: var(--pill-top) var(--gutter) 0;
+}
+
+.with-tab-bar:has(> .top-bars) .notices:not(:empty) {
+  padding-right: var(--gear-room);
+}
+
+.with-tab-bar .notices .connection-notice {
+  border-radius: 1rem;
+  text-align: start;
+}
+
+.with-tab-bar .notices:not(:empty) + .screen-stage main {
+  padding-top: 0.5rem;
+}
+
 .mini-player {
   display: flex;
   align-items: center;
@@ -2024,7 +2059,7 @@ button.mini-player-open {
 }
 
 .tab-bar,
-.settings-pill,
+.settings-gear,
 .now-playing-close,
 .now-playing-notes {
   border: 1px solid var(--tabbar-border);
@@ -2103,11 +2138,11 @@ button.mini-player-open {
 }
 
 .tab-bar button:active,
-.settings-pill:active {
+.settings-gear:active {
   transform: scale(0.95);
 }
 
-/* The settings pill: floats at the top right of the page, frosted like the tab bar. Only the pill takes taps. */
+/* The settings gear: floats at the top right of the page, frosted like the tab bar. Only the gear takes taps. */
 .top-bars {
   top: var(--pill-top);
   display: flex;
@@ -2123,30 +2158,39 @@ button.mini-player-open {
   }
 }
 
-.settings-pill,
+.settings-gear,
 .now-playing-close,
 .now-playing-notes {
   min-height: 0;
   height: var(--pill-h);
 }
 
-.settings-pill,
 .now-playing-notes {
   gap: 0.375rem;
   padding: 0 0.875rem 0 0.75rem;
   font-size: 0.8125rem;
 }
 
-.settings-pill {
+.settings-gear {
+  position: relative;
+  width: var(--pill-h);
+  padding: 0;
   color: var(--muted);
   pointer-events: auto;
   transition: color 200ms ease, transform 120ms ease;
 }
 
-.settings-pill[aria-current='page'] {
+/* Drawn small; a thumb gets at least 44 points. */
+.settings-gear::after {
+  content: '';
+  position: absolute;
+  inset: -0.25rem;
+  border-radius: 50%;
+}
+
+.settings-gear[aria-current='page'] {
   background-image: linear-gradient(var(--tab-pill), var(--tab-pill));
   color: var(--ink);
-  font-weight: 800;
 }
 
 /* Settings */
@@ -2200,7 +2244,7 @@ button.mini-player-open {
   flex-shrink: 0;
 }
 
-/* Frosted pills at the top, matching the floating settings pill on the other tabs. */
+/* Frosted pills at the top, matching the floating settings gear on the other tabs. */
 .now-playing > nav {
   display: flex;
   align-items: center;
@@ -3217,7 +3261,7 @@ button.book-chapter:active {
   .quick-filters button,
   .genres button,
   .show-notes-sections button,
-  .settings-pill,
+  .settings-gear,
   .collapsible,
   .collapsible-inner,
   .more-actions-panel,

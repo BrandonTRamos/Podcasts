@@ -60,7 +60,7 @@ export function screenTransition(prev: ScreenSnapshot | null, next: ScreenSnapsh
   // Opening an episode screen from anywhere drills forward.
   if (next.screenName === 'episode') return 'push'
 
-  // Settings floats from the top-right pill.
+  // Settings floats from the gear at the top right.
   if (next.screenName === 'settings') return prev.screenName === 'settings' ? 'none' : 'drop-in'
   if (prev.screenName === 'settings') return 'fade'
 
