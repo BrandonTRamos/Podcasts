@@ -137,7 +137,13 @@ export function readJson<T>(storage: DeviceStorage, key: string): T | undefined 
 /** Stores the value, if there is room: without it, the copy is just older. */
 export function writeJson(storage: DeviceStorage, key: string, value: unknown) {
   try {
-    storage.set(key, JSON.stringify(value))
+    const serialized = JSON.stringify(value)
+    try {
+      if (storage.get(key) === serialized) return
+    } catch {
+      // Proceed to write even if reading the previous value failed.
+    }
+    storage.set(key, serialized)
   } catch {
     // Out of space, or storage is unavailable.
   }

@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import { DownloadedBadge } from './DownloadControl'
-import { useDownloadUpdates } from './downloads'
 import { type EpisodeActions, ShowNotesButton, UnavailableOffline } from './EpisodeRow'
 import { formatDuration } from './format'
 import { ArrowDownIcon, ArrowUpIcon } from './Icons'
@@ -11,8 +10,11 @@ import { animates } from './motion'
 export function QueueScreen({ actions }: { actions: EpisodeActions }) {
   const { listening, downloads, online, onOpen, onPlay, podcastOf } = actions
   useSyncExternalStore(listening.subscribe, listening.getVersion)
-  useDownloadUpdates(downloads)
   const queue = listening.queue()
+  // Only re-render when a queued episode's downloaded status flips, not on every download byte tick.
+  useSyncExternalStore(downloads.subscribe, () =>
+    queue.map((episode) => (downloads.get(episode.id).status === 'downloaded' ? '1' : '0')).join(''),
+  )
   const status = listening.queueStatus()
   const listRef = useRef<HTMLOListElement>(null)
   const positionsBefore = useRef<Map<string, number> | null>(null)

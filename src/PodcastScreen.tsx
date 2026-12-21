@@ -264,16 +264,18 @@ function EpisodeList({
   const { inLibrary, all } = useMemo(() => {
     const inLibrary = new Map<string, Episode>()
     for (const episode of [...kept, ...episodes]) if (episode.podcastId === podcastId) inLibrary.set(episode.id, episode)
-    return { inLibrary, all: [...inLibrary.values()] }
+    return { inLibrary, all: newestFirst([...inLibrary.values()]) }
   }, [kept, episodes, podcastId])
 
   // A download or a play-state change doesn't affect title matches or publication order.
+  // `all` is already sorted newest-first, so filtering preserves exact order without re-sorting on every keystroke.
   const titled = useMemo(() => {
     if (recent) return []
     // Keep newly saved feed results under the list until the search changes.
     const keptIds = new Set(kept.map(({ id }) => id))
     const below = new Set(found?.filter(({ id }) => keptIds.has(id)).map(({ id }) => id))
-    return newestFirst(all.filter(({ title, id }) => (!matches || matches(title)) && !below.has(id)))
+    if (!matches && below.size === 0) return all
+    return all.filter(({ title, id }) => (!matches || matches(title)) && !below.has(id))
   }, [recent, all, matches, found, kept])
 
   const fresh = useNewEpisodeIds(all, actions)

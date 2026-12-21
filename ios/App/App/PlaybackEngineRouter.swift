@@ -304,6 +304,10 @@ final class DualEngineCoordinator {
         return stretchStats.takeSummary()
     }
 
+    var supportsPrefetch: Bool {
+        activeEngine.supportsPrefetch
+    }
+
     func prefetchNext(source: PlaybackEngineSource, at position: Double, token: Int) -> Bool {
         activeEngine.prefetchNext(source: source, at: position, token: token)
     }

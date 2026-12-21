@@ -1,5 +1,5 @@
 import { useBookDownloads } from './useBookDownloads'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Player } from './services'
 import type { BookService, BookState, Shelf } from './books'
 
@@ -8,14 +8,20 @@ export function useBooks(service: BookService | undefined, online: boolean, play
   const [savedCatalog, setCatalog] = useState<Shelf>()
   const catalog = service ? savedCatalog : undefined
   const [busy, setBusy] = useState(true)
-  const [places, setPlaces] = useState(new Map<string, BookState>())
-  function bookChanged(change: BookState) {
+  const [places, setPlaces] = useState(() => new Map<string, BookState>())
+  const bookChanged = useCallback((change: BookState) => {
     setPlaces((current) => {
       const previous = current.get(change.bookId)
-      if (previous && previous.at > change.at) return current
+      if (
+        previous &&
+        (previous.at > change.at ||
+          (previous.at === change.at && previous.position === change.position && previous.finished === change.finished))
+      ) {
+        return current
+      }
       return new Map(current).set(change.bookId, change)
     })
-  }
+  }, [])
   const generation = useRef(0)
   const changingConnection = useRef(false)
   async function run(action: 'refresh' | 'connect' | 'disconnect'): Promise<Shelf | undefined> {

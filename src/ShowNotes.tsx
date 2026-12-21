@@ -2,6 +2,7 @@ import { type ReactNode, useMemo, useState } from 'react'
 import { ExternalLink } from './ExternalLink'
 import { DirectionalView } from './Motion'
 import { type NoteLink, sanitiseMarkup } from './sanitiseMarkup'
+import { TimestampControlsContext } from './timestampContext'
 import { safeHref, shortAddress } from './webAddresses'
 
 const SECTION_ORDER: readonly Section[] = ['notes', 'links', 'transcript']
@@ -26,10 +27,8 @@ export function ShowNotes({ notes, onSeek, seekDisabled = false, transcript = nu
 }) {
   const [chosen, setChosen] = useState<Section>('notes')
   const text = notes.status === 'loaded' ? notes.notes : null
-  const rendered = useMemo(
-    () => text === null ? null : sanitiseMarkup(text, { onSeek, disabled: seekDisabled }),
-    [text, onSeek, seekDisabled],
-  )
+  const rendered = useMemo(() => (text === null ? null : sanitiseMarkup(text, 'context')), [text])
+  const timestampControls = useMemo(() => ({ onSeek, disabled: seekDisabled }), [onSeek, seekDisabled])
   const links = rendered?.links ?? []
   const hasTranscript = transcript !== null
   const showing = sectionShown(chosen, { hasLinks: links.length > 0, hasTranscript })
@@ -85,9 +84,11 @@ export function ShowNotes({ notes, onSeek, seekDisabled = false, transcript = nu
         </div>
       )}
       <div className="show-notes-card">
-        <DirectionalView value={showing} order={SECTION_ORDER}>
-          {card}
-        </DirectionalView>
+        <TimestampControlsContext.Provider value={timestampControls}>
+          <DirectionalView value={showing} order={SECTION_ORDER}>
+            {card}
+          </DirectionalView>
+        </TimestampControlsContext.Provider>
       </div>
     </div>
   )

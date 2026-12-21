@@ -193,6 +193,7 @@ protocol PlaybackEngine: AnyObject {
     func takeStretchSummary(at date: Date) -> PlaybackEngineStretchSummary?
 
     // Optional next-episode prefetching (implemented by `AVQueuePlaybackEngine`; no-op by default).
+    var supportsPrefetch: Bool { get }
     func prefetchNext(source: PlaybackEngineSource, at position: Double, token: Int) -> Bool
     func clearPrefetchedNext()
     func promotePrefetchedNext(token: Int, generation: Int) -> PlaybackEnginePromotedPrefetch?
@@ -203,6 +204,7 @@ extension PlaybackEngine {
     var loadedURL: URL? { nil }
     func prepareForReplacement() { pause() }
     func takeStretchSummary(at date: Date) -> PlaybackEngineStretchSummary? { nil }
+    var supportsPrefetch: Bool { true }
     func prefetchNext(source: PlaybackEngineSource, at position: Double, token: Int) -> Bool { false }
     func clearPrefetchedNext() {}
     func promotePrefetchedNext(token: Int, generation: Int) -> PlaybackEnginePromotedPrefetch? { nil }

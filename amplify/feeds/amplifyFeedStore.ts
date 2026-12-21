@@ -28,12 +28,18 @@ export async function amplifyFeedStore(): Promise<FeedStore> {
     ...episodeStateStore(client),
 
     async findPodcastByFeedUrl(feedUrl, listenerId) {
-      const [podcast] = await listAll(
-        (nextToken) => Podcast.listPodcastByFeedUrl({ feedUrl }, { filter: { listenerId: { eq: listenerId } }, nextToken }),
-        (item) => item,
-        throwIfErrors,
-      )
-      return podcast ? toPodcast(podcast) : null
+      let nextToken: string | null = null
+      do {
+        const page: { data: Schema['Podcast']['type'][]; nextToken?: string | null; errors?: GraphQLErrors } =
+          await Podcast.listPodcastByFeedUrl(
+            { feedUrl },
+            { filter: { listenerId: { eq: listenerId } }, limit: 1000, nextToken },
+          )
+        throwIfErrors(page.errors)
+        if (page.data.length > 0) return toPodcast(page.data[0])
+        nextToken = page.nextToken ?? null
+      } while (nextToken)
+      return null
     },
 
     async listPodcasts(listenerId) {

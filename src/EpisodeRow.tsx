@@ -29,9 +29,29 @@ export interface EpisodeActions {
   setAdded: (episode: Episode, added: boolean) => void
 }
 
-export function EpisodeRow(props: RowProps) {
-  const { actions, episode } = props
-  return <Row {...props} state={actions.listening.get(episode.id)} download={actions.downloads.get(episode.id)} />
+export function EpisodeRow({ episode, actions, isNew = false, showPodcast = false, canAdd = false }: RowProps) {
+  const podcast = showPodcast ? actions.podcastOf(episode.podcastId) : undefined
+  return (
+    <Row
+      episode={episode}
+      state={actions.listening.get(episode.id)}
+      download={actions.downloads.get(episode.id)}
+      playing={actions.playingId === episode.id}
+      online={actions.online}
+      podcastTitle={podcast?.title}
+      artworkUrl={podcast?.artworkUrl ?? null}
+      showPodcast={showPodcast}
+      isNew={isNew}
+      canAdd={canAdd}
+      listening={actions.listening}
+      downloads={actions.downloads}
+      player={actions.player}
+      onPlay={actions.onPlay}
+      onPlayFromHere={actions.onPlayFromHere}
+      onOpen={actions.onOpen}
+      setAdded={actions.setAdded}
+    />
+  )
 }
 
 /**
@@ -44,14 +64,45 @@ export function EpisodeRow(props: RowProps) {
  * On its podcast's own screen it has an Add button as well, which puts it in
  * the podcast's Recently Added, or, once added, takes it back out.
  */
-const Row = memo(function Row({ episode, state, actions, download, showPodcast, isNew = false, canAdd }: RowProps & {
+const Row = memo(function Row({
+  episode,
+  state,
+  download,
+  playing,
+  online,
+  podcastTitle,
+  artworkUrl,
+  showPodcast,
+  isNew,
+  canAdd,
+  listening,
+  downloads,
+  player,
+  onPlay,
+  onPlayFromHere,
+  onOpen,
+  setAdded,
+}: {
+  episode: Episode
   state: EpisodeState | undefined
   download: DownloadState
+  playing: boolean
+  online: boolean
+  podcastTitle: string | undefined
+  artworkUrl: string | null
+  showPodcast: boolean
+  isNew: boolean
+  canAdd: boolean
+  listening: ListeningStore
+  downloads: Downloads
+  player: Pick<Player, 'pause' | 'subscribe'>
+  onPlay: (episode: Episode) => void
+  onPlayFromHere: (episode: Episode) => void
+  onOpen: (episode: Episode) => void
+  setAdded: (episode: Episode, added: boolean) => void
 }) {
-  const { listening, onPlay, player, onOpen, downloads, setAdded } = actions
-  const podcast = showPodcast ? actions.podcastOf(episode.podcastId) : undefined
   const played = state?.played ?? false
-  const unavailable = !actions.online && download.status !== 'downloaded'
+  const unavailable = !online && download.status !== 'downloaded'
   const added = state?.addedAt != null
   const togglePlayed = () =>
     listening.update(episode.id, episode.podcastId, played ? { played: false, positionSeconds: 0 } : { played: true })
@@ -65,11 +116,11 @@ const Row = memo(function Row({ episode, state, actions, download, showPodcast, 
     .join(' ')
   return (
     <li className={className}>
-      {showPodcast && <Artwork url={podcast?.artworkUrl ?? null} />}
+      {showPodcast && <Artwork url={artworkUrl} />}
       <EpisodeRowMain
         episode={episode}
-        podcastTitle={podcast?.title}
-        playing={actions.playingId === episode.id}
+        podcastTitle={podcastTitle}
+        playing={playing}
         unavailable={unavailable}
         onTitleClick={() => onPlay(episode)}
         onPause={player.pause}
@@ -100,7 +151,7 @@ const Row = memo(function Row({ episode, state, actions, download, showPodcast, 
       )}
       <MoreActions>
         {!unavailable && (
-          <button type="button" className="play-from-here" onClick={() => actions.onPlayFromHere(episode)}>
+          <button type="button" className="play-from-here" onClick={() => onPlayFromHere(episode)}>
             <OrderIcon />
             Play from here
           </button>

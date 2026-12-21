@@ -141,6 +141,7 @@ export function createIphonePlayer(
   const discarded = new Set<string>()
   let selectedShow: string | undefined
   let readNumber = 0
+  let activeReads = 0
   let placesRead = 0
   /** Those of the changes, and of any app's before it, that the backend has answered: they are to be removed from the phone. */
   const answered = new Set<string>()
@@ -286,6 +287,7 @@ export function createIphonePlayer(
     const owner = books.owner()
     if (!to || !owner) return
     let stored: StoredChanges
+    activeReads++
     try {
       stored = await changes.read({ owner })
       readingFails = false
@@ -293,10 +295,19 @@ export function createIphonePlayer(
       if (!readingFails) log.record(`stored changes not read: ${refusal(error)}`)
       readingFails = true
       return
+    } finally {
+      activeReads--
     }
     if (app !== to || owner !== books.owner()) return
     // The page can still be hidden once JavaScript runs again, so being shown again isn't the only sign.
     if (readingsOutdated !== outdated || Date.now() - askedAt > READING_LATE_MS) return takeChanges()
+    // Once no other read is in flight and this is the latest read, prune IDs that native storage has already removed.
+    if (reading === readNumber && activeReads === 0 && (answered.size > 0 || given.size > 0 || knownTaken.size > 0)) {
+      const present = new Set(stored.changes.map(({ id }) => id))
+      for (const id of answered) if (!present.has(id)) answered.delete(id)
+      for (const id of given) if (!present.has(id)) given.delete(id)
+      for (const id of knownTaken) if (!present.has(id)) knownTaken.delete(id)
+    }
     removeChanges(stored.changes.map(({ id }) => id).filter((id) => answered.has(id)))
     // In the order they were made. Sent after a later one to the same episode, even one to another field, a change
     // would lose to it. Native code never stores one as made before another that it has stored for that episode.
@@ -318,13 +329,15 @@ export function createIphonePlayer(
       for (const change of available) {
         if (change.kind === 'sequence' && change.owner === owner) latest.set(change.podcastId, change)
       }
+      let placesChanged = false
       for (const change of latest.values()) {
         if (places.get(change.podcastId)?.id === change.id) continue
         if (change.sequenceState === 'cleared') {
           if (!places.delete(change.podcastId)) continue
         } else places.set(change.podcastId, change)
-        listeners.forEach((listener) => listener())
+        placesChanged = true
       }
+      if (placesChanged) listeners.forEach((listener) => listener())
     }
     books.sendPending(ordered)
     adopt()
@@ -808,6 +821,9 @@ export function createIphonePlayer(
       if (!owner) {
         app = null
         places.clear()
+        answered.clear()
+        given.clear()
+        knownTaken.clear()
         selectedShow = undefined
         waiting = null
         upcoming = []

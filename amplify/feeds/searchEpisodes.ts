@@ -54,10 +54,14 @@ export function createSearchEpisodesHandler({ store }: { store: FeedStore }) {
       if (!matches) return { outcome: 'found', episodes: [], more: false }
 
       const podcast = await store.getPodcast(podcastId)
-      const fetched = podcast?.listenerId === listenerId ? await readArchive(store, podcast, { match: e => matches(searchedText(e)) }) : null
+      const matchesEpisode = (episode: ParsedEpisode) => {
+        if (matches(episode.title)) return true
+        return episode.showNotes ? matches(searchedText(episode)) : false
+      }
+      const fetched = podcast?.listenerId === listenerId ? await readArchive(store, podcast, { match: matchesEpisode }) : null
       if (!fetched) return { outcome: 'feedUnavailable', episodes: [], more: false }
 
-      const found = newestFirst(fetched.filter((episode) => matches(searchedText(episode))))
+      const found = newestFirst(fetched)
       return {
         outcome: 'found',
         episodes: found.slice(0, EPISODE_SEARCH_LIMIT).map(({ guid, title, publishedAt, durationSeconds, enclosureUrl }) => ({
@@ -76,5 +80,7 @@ export function createSearchEpisodesHandler({ store }: { store: FeedStore }) {
 
 /** What a search looks through: the title, and the show notes as read, without their markup (tag names, link addresses). */
 function searchedText({ title, showNotes }: ParsedEpisode): string {
-  return showNotes ? `${title}\n${showNotes.replace(/<[^>]*>/g, ' ')}` : title
+  if (!showNotes) return title
+  const notes = showNotes.includes('<') ? showNotes.replace(/<[^>]*>/g, ' ') : showNotes
+  return `${title}\n${notes}`
 }

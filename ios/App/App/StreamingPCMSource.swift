@@ -74,6 +74,7 @@ final class StreamingPCMSource: PCMAudioSource {
     private var streamReadyToProducePackets: Bool = false
     private var inputASBD = AudioStreamBasicDescription()
     private var magicCookie = Data()
+    private var didProbeMagicCookie: Bool = false
     private var dataOffset: Int64 = 0
     private var audioDataByteCount: UInt64 = 0
     private var audioDataPacketCount: UInt64 = 0
@@ -395,6 +396,7 @@ final class StreamingPCMSource: PCMAudioSource {
         streamReadyToProducePackets = false
         inputASBD = AudioStreamBasicDescription()
         magicCookie = Data()
+        didProbeMagicCookie = false
         dataOffset = 0
         audioDataByteCount = 0
         audioDataPacketCount = 0
@@ -1009,6 +1011,8 @@ final class StreamingPCMSource: PCMAudioSource {
         }
 
         let packet = packetQueue[packetReadIndex]
+        // Release the consumed batch slice immediately instead of pinning it until compaction.
+        packetQueue[packetReadIndex] = QueuedPacket(data: Data(), framesPerPacket: 0)
         packetReadIndex += 1
         queuedFrames -= UInt64(packet.framesPerPacket)
         if packetReadIndex > 64 && packetReadIndex * 2 >= packetQueue.count {
@@ -1101,7 +1105,9 @@ final class StreamingPCMSource: PCMAudioSource {
             handleStreamProperty(streamID: streamID, propertyID: property)
         }
         if inputASBD.mSampleRate == 0 { read(kAudioFileStreamProperty_DataFormat) }
-        if magicCookie.isEmpty { read(kAudioFileStreamProperty_MagicCookieData) }
+        if magicCookie.isEmpty && !(didProbeMagicCookie && streamReadyToProducePackets) {
+            read(kAudioFileStreamProperty_MagicCookieData)
+        }
         if dataOffset == 0 { read(kAudioFileStreamProperty_DataOffset) }
         if audioDataByteCount == 0 { read(kAudioFileStreamProperty_AudioDataByteCount) }
         if audioDataPacketCount == 0 { read(kAudioFileStreamProperty_AudioDataPacketCount) }
@@ -1109,6 +1115,7 @@ final class StreamingPCMSource: PCMAudioSource {
     }
 
     private func readMagicCookie(from streamID: AudioFileStreamID) {
+        if streamReadyToProducePackets { didProbeMagicCookie = true }
         var size: UInt32 = 0
         var writable: DarwinBoolean = false
         let infoStatus = AudioFileStreamGetPropertyInfo(

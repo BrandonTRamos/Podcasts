@@ -48,6 +48,8 @@ export function migrate(start: ReturnType<typeof inventory>, live: Identity, row
   const requeue: string[] = []
   const writes: { before: Row; after: Row }[] = []
   const categories = new Set(rows.filter((row) => row.model === 'Category').map((row) => row.id))
+  const podcastsById = new Map<string, Row>()
+  for (const row of rows) if (row.model === 'Podcast') podcastsById.set(row.id, row)
   const owned = new Map<string, Row>()
   for (const model of models) {
     const baseline = start.records.filter((entry) => entry.model === model)
@@ -80,9 +82,9 @@ export function migrate(start: ReturnType<typeof inventory>, live: Identity, row
       if ('listenerId' in row && owner !== listenerId) { count('conflict'); continue }
       if (model === 'SubscribeRequest') {
         if (typeof row.expiresAt !== 'number' || row.expiresAt <= now) { count('expired'); continue }
+        const settledPodcast = typeof row.podcastId === 'string' ? podcastsById.get(row.podcastId) : undefined
         if (owner === listenerId && ['subscribed', 'alreadySubscribed'].includes(String(row.status)) &&
-            rows.some((podcast) => podcast.model === 'Podcast' && podcast.id === row.podcastId &&
-              podcast.listenerId === listenerId && podcast.feedUrl === row.feedUrl)) {
+            settledPodcast && settledPodcast.listenerId === listenerId && settledPodcast.feedUrl === row.feedUrl) {
           count('settled')
           continue
         }

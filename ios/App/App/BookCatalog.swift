@@ -40,10 +40,12 @@ struct BookCatalog: Codable {
         struct Batch: Decodable { let libraryItems: [ExpandedBook] }
         var catalog = Self()
         var page = 0
+        let decoder = JSONDecoder()
+        let encoder = JSONEncoder()
         guard validID(library) else { throw BookProblem.invalid }
         while true {
             let request = try origin.request("/api/libraries/\(library)/items?limit=50&page=\(page)")
-            let result = try JSONDecoder().decode(Page.self, from: await fetch(request))
+            let result = try decoder.decode(Page.self, from: await fetch(request))
             if result.total == 0 && result.results.isEmpty && page == 0 { return catalog }
             guard !result.results.isEmpty, result.results.allSatisfy({ $0.libraryId == library && validID($0.id) })
             else { throw BookProblem.unreachable }
@@ -51,8 +53,8 @@ struct BookCatalog: Codable {
             var batch = try origin.request("/api/items/batch/get")
             batch.httpMethod = "POST"
             batch.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            batch.httpBody = try JSONEncoder().encode(["libraryItemIds": result.results.map(\.id)])
-            let details = try JSONDecoder().decode(Batch.self, from: await fetch(batch))
+            batch.httpBody = try encoder.encode(["libraryItemIds": result.results.map(\.id)])
+            let details = try decoder.decode(Batch.self, from: await fetch(batch))
             var byID: [String: ExpandedBook] = [:]
             for item in details.libraryItems where item.libraryId == library && item.mediaType == "book" {
                 byID[item.id] = item
@@ -128,7 +130,7 @@ private struct ExpandedBook: Decodable {
     func recording(origin: BookOrigin) -> CatalogBook {
         // Item IDs are unique across libraries on the same server.
         let key = Data(("audiobookshelf\n" + origin.address + "\n" + id).utf8)
-        let bookID = SHA256.hash(data: key).map { String(format: "%02x", $0) }.joined()
+        let bookID = hexLowercase(SHA256.hash(data: key))
         let files = (media.audioFiles ?? []).filter { $0.exclude != true }
         let ext = files.first?.metadata?.ext?.trimmingCharacters(in: CharacterSet(charactersIn: ".")).uppercased() ?? ""
         let codec = files.first?.codec?.lowercased()
@@ -147,4 +149,16 @@ private struct ExpandedBook: Decodable {
 
 private extension String {
     var nonBlank: String? { trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : self }
+}
+
+private let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
+
+private func hexLowercase<S: Sequence>(_ bytes: S) -> String where S.Element == UInt8 {
+    var out: [UInt8] = []
+    out.reserveCapacity(64)
+    for byte in bytes {
+        out.append(hexDigits[Int(byte >> 4)])
+        out.append(hexDigits[Int(byte & 0x0F)])
+    }
+    return String(decoding: out, as: UTF8.self)
 }

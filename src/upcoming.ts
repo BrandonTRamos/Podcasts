@@ -16,9 +16,9 @@ export function tellUpcoming(
   listening: Pick<ListeningStore, 'queue' | 'get' | 'subscribe'>,
   downloads: Pick<Downloads, 'localCopy' | 'subscribe'>,
   toPlayable: (episode: Episode) => PlayableEpisode,
-): () => void {
+): { stop: () => void; refresh: () => void } {
   /** The queue as last told. Most changes to either store leave it as it was. */
-  let told: string | null = null
+  let told: UpcomingEpisode[] | null = null
   function tell() {
     const upcoming = listening.queue().map(
       (episode): UpcomingEpisode => ({
@@ -27,12 +27,39 @@ export function tellUpcoming(
         localCopy: downloads.localCopy(episode.id),
       }),
     )
-    const telling = JSON.stringify(upcoming)
-    if (telling === told) return
-    told = telling
+    if (told !== null && sameUpcoming(told, upcoming)) return
+    told = upcoming
     player.setUpcoming(upcoming)
   }
   tell()
   const stopFollowing = [listening.subscribe(tell), downloads.subscribe(tell)]
-  return () => stopFollowing.forEach((stop) => stop())
+  return {
+    stop: () => stopFollowing.forEach((stop) => stop()),
+    refresh: tell,
+  }
+}
+
+function sameRecord(a: object, b: object): boolean {
+  if (a === b) return true
+  const keysA = Object.keys(a)
+  const keysB = Object.keys(b)
+  if (keysA.length !== keysB.length) return false
+  const recA = a as Record<string, unknown>
+  const recB = b as Record<string, unknown>
+  for (let i = 0; i < keysA.length; i++) {
+    const key = keysA[i]
+    if (!Object.hasOwn(recB, key) || recA[key] !== recB[key]) return false
+  }
+  return true
+}
+
+function sameUpcoming(a: UpcomingEpisode[], b: UpcomingEpisode[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    const left = a[i]
+    const right = b[i]
+    if (left.startAt !== right.startAt || left.localCopy !== right.localCopy) return false
+    if (!sameRecord(left.episode, right.episode)) return false
+  }
+  return true
 }

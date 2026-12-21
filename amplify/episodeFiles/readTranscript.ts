@@ -13,47 +13,32 @@ export interface Cue {
 /** A passage as a format reads it from the file, before passages are joined into cues. */
 export type Passage = Cue
 
-/** A transcript format TinCan reads. */
-interface TranscriptFormat {
-  /** The file's passages, in order; null when the file isn't in this format. */
-  read: (file: string) => Passage[] | null
-  /**
-   * Whether its passages are joined into cues of a few sentences. They are
-   * where a format gives a caption line, or a word, at a time.
-   */
-  joined: boolean
-}
-
-/**
- * The formats read, tried in order: the file is read as the first that
- * recognises it, whatever the feed called it, as servers mislabel. What none
- * recognises is plain text.
- */
-const FORMATS: TranscriptFormat[] = [
-  { read: readWebVtt, joined: true },
-  { read: readJson, joined: true },
-  { read: readMarkupPage, joined: false },
-  { read: readSrt, joined: true },
-]
-
 /**
  * The cues in a transcript file, in its order. Passages with no text are
  * dropped, so a file that holds none, or is plainly not a transcript, has no
  * cues.
  */
 export function readTranscript(file: string): Cue[] {
-  for (const format of FORMATS) {
-    const passages = format.read(file)
-    if (passages !== null) return cuesOf(passages, format.joined)
-  }
-  return cuesOf(readPlainText(file), false)
+  const webVtt = readWebVtt(file)
+  if (webVtt !== null) return cuesOf(webVtt, true)
+  const json = readJson(file)
+  if (json !== null) return cuesOf(json, true)
+  const markup = readMarkupPage(file)
+  if (markup !== null) return cuesOf(markup, false)
+  // Scan blocks once and share them between SRT detection and plain-text fallback.
+  const withoutBom = file.charCodeAt(0) === 0xfeff ? file.slice(1) : file
+  const blocks = blocksOf(withoutBom)
+  const srt = readSrtBlocks(blocks)
+  if (srt !== null) return cuesOf(srt, true)
+  return cuesOf(readPlainTextBlocks(blocks), false)
 }
 
 function cuesOf(passages: Passage[], join: boolean): Cue[] {
-  const withText = passages.flatMap((passage) => {
+  const withText: Passage[] = []
+  for (const passage of passages) {
     const text = collapseSpaces(passage.text)
-    return text ? [{ ...passage, text }] : []
-  })
+    if (text) withText.push({ ...passage, text })
+  }
   return join ? joined(withText) : withText
 }
 
@@ -150,16 +135,32 @@ function readWebVtt(file: string): Passage[] | null {
 
 /** The file's blocks, each its lines: blocks are separated by blank lines. */
 function blocksOf(file: string): string[][] {
-  // Line by line, not by a pattern, which runs out of stack on a long run of blank lines.
+  // Scan line boundaries directly without allocating empty lines or a full split array.
   const blocks: string[][] = []
   let block: string[] = []
-  for (const line of file.split(/\r\n?|\n/)) {
-    if (line.trim()) {
-      block.push(line)
+  const len = file.length
+  let start = 0
+  while (start <= len) {
+    let end = start
+    while (end < len) {
+      const code = file.charCodeAt(end)
+      if (code === 10 || code === 13) break
+      end++
+    }
+    if (end > start) {
+      const line = file.slice(start, end)
+      if (line.trim()) {
+        block.push(line)
+      } else if (block.length > 0) {
+        blocks.push(block)
+        block = []
+      }
     } else if (block.length > 0) {
       blocks.push(block)
       block = []
     }
+    if (end >= len) break
+    start = file.charCodeAt(end) === 13 && file.charCodeAt(end + 1) === 10 ? end + 2 : end + 1
   }
   if (block.length > 0) blocks.push(block)
   return blocks
@@ -199,23 +200,33 @@ const SRT_POSITION = /\{\\[^{}]*\}/g
  * first line or its second. Text in a block with no timing line goes on the
  * passage before it, as a blank line in a cue's text makes such a block.
  */
-function readSrt(file: string): Passage[] | null {
-  const blocks = blocksOf(file)
-  const timingOf = (lines: string[]) => lines.slice(0, 2).findIndex((line) => SRT_TIMING.test(line))
-  if (!blocks.some((lines) => timingOf(lines) >= 0)) return null
+function readSrtBlocks(blocks: string[][]): Passage[] | null {
   const passages: Passage[] = []
+  let foundTiming = false
   for (const lines of blocks) {
-    const timing = timingOf(lines)
-    const text = (timing < 0 ? lines : lines.slice(timing + 1)).join('\n').replace(SRT_TAG, '').replace(SRT_POSITION, '')
-    if (timing >= 0) passages.push({ startSeconds: srtSeconds(lines[timing]), text })
-    else if (passages.length > 0) passages[passages.length - 1].text += `\n${text}`
+    let timing = -1
+    let match = SRT_TIMING.exec(lines[0])
+    if (match) {
+      timing = 0
+    } else if (lines.length > 1) {
+      match = SRT_TIMING.exec(lines[1])
+      if (match) timing = 1
+    }
+    if (timing >= 0 && match) {
+      foundTiming = true
+      const text = lines.slice(timing + 1).join('\n').replace(SRT_TAG, '').replace(SRT_POSITION, '')
+      passages.push({ startSeconds: srtSecondsFromMatch(match), text })
+    } else if (passages.length > 0) {
+      const text = lines.join('\n').replace(SRT_TAG, '').replace(SRT_POSITION, '')
+      passages[passages.length - 1].text += `\n${text}`
+    }
   }
-  return passages
+  return foundTiming ? passages : null
 }
 
-/** An SRT timing line's start, as seconds. */
-function srtSeconds(timing: string): number | null {
-  const [, hours, minutes, seconds, fraction] = SRT_TIMING.exec(timing)!
+/** An SRT timing match's start, as seconds. */
+function srtSecondsFromMatch(match: RegExpExecArray): number | null {
+  const [, hours, minutes, seconds, fraction] = match
   if (Number(minutes) > 59 || Number(seconds) > 59) return null
   return clockSeconds(hours, minutes, seconds, fraction.padEnd(3, '0'))
 }
@@ -233,9 +244,11 @@ function readMarkupPage(file: string): Passage[] | null {
 }
 
 /** Plain text: one passage for each paragraph, with no time and no speaker. */
-function readPlainText(file: string): Passage[] {
-  return blocksOf(file.replace(/^\uFEFF/, '')).map((lines) => ({ startSeconds: null, text: lines.join('\n') }))
+function readPlainTextBlocks(blocks: string[][]): Passage[] {
+  return blocks.map((lines) => ({ startSeconds: null, text: lines.join('\n') }))
 }
+
+const LOOKS_LIKE_JSON = /^[ \t\r\n]*[{[]/
 
 /**
  * The Podcasting 2.0 JSON transcript format: an object whose `segments` are
@@ -244,6 +257,7 @@ function readPlainText(file: string): Passage[] {
  * and has no passages.
  */
 function readJson(file: string): Passage[] | null {
+  if (!LOOKS_LIKE_JSON.test(file)) return null
   let parsed: unknown
   try {
     parsed = JSON.parse(file)
@@ -253,14 +267,19 @@ function readJson(file: string): Passage[] | null {
   if (Array.isArray(parsed)) return []
   if (!isObject(parsed)) return null
   if (!Array.isArray(parsed.segments)) return []
-  return parsed.segments.filter(isObject).map((segment) => {
+  const passages: Passage[] = []
+  for (const segment of parsed.segments) {
+    if (!isObject(segment)) continue
+    const text = typeof segment.body === 'string' ? segment.body.trim() : ''
+    if (!text) continue
     const speaker = typeof segment.speaker === 'string' ? segment.speaker.trim() : ''
-    return {
+    passages.push({
       startSeconds: seconds(segment.startTime),
       ...(speaker ? { speaker } : {}),
-      text: typeof segment.body === 'string' ? segment.body.trim() : '',
-    }
-  }).filter((passage) => passage.text)
+      text,
+    })
+  }
+  return passages
 }
 
 /** A number of seconds, zero or more, or a number written as such in a string, as some hosts write them. */

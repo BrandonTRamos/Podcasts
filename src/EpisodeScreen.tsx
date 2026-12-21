@@ -1,10 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { DownloadControl } from './DownloadControl'
-import { useDownloadUpdates } from './downloads'
 import { type EpisodeActions, EpisodeMeta, UnavailableOffline } from './EpisodeRow'
 import { Artwork, BackButton } from './ScreenHeader'
 import { PlayIcon } from './Icons'
-import { useEpisodeStates } from './listening'
 import type { DataApi, Episode } from './services'
 import { ShowNotes, type ShowNotesState } from './ShowNotes'
 import { TranscriptView } from './Transcript'
@@ -35,14 +33,16 @@ export function EpisodeScreen({
   preview?: { showNotes: string | null }
 }) {
   const { listening, downloads, online, onPlay } = actions
-  useDownloadUpdates(downloads)
   const isPreview = preview !== undefined
-  const download = isPreview ? undefined : downloads.get(episode.id)
+  const download = useSyncExternalStore(downloads.subscribe, () => (isPreview ? undefined : downloads.get(episode.id)))
   const unavailable = !online && download?.status !== 'downloaded'
   const [notes, setNotes] = useState<ShowNotesState>({ status: 'loading' })
   // Wait for the listening state on library episodes, so playing from here still resumes.
-  const observedStates = useEpisodeStates(listening, isPreview ? null : episode.podcastId)
-  const statesStatus = isPreview ? 'loaded' : observedStates
+  const watchedPodcastId = isPreview ? null : episode.podcastId
+  useEffect(() => (watchedPodcastId === null ? undefined : listening.watch(watchedPodcastId)), [listening, watchedPodcastId])
+  const statesStatus = useSyncExternalStore(listening.subscribe, () =>
+    watchedPodcastId === null ? 'loaded' : listening.status(watchedPodcastId),
+  )
   const transcript = useTranscript(data, episode.id)
   // Kept here, not in the transcript's card, which goes when another pill is chosen.
   const [transcriptSearch, setTranscriptSearch] = useState('')

@@ -4,6 +4,50 @@ import type { Episode, EpisodeState } from './services'
 /** How long after it is published a podcast's most recent episode, not yet started, still counts as new. */
 export const NEW_FOR_MS = 3 * 24 * 60 * 60 * 1000
 
+export interface NewEpisodeCandidate {
+  id: string
+  expires: number
+}
+
+/** Each podcast's most recent episode(s) with their three-day expiry timestamp. */
+export function newEpisodeCandidates(episodes: Episode[]): NewEpisodeCandidate[] {
+  const mostRecent = new Map<string, number>()
+  const times = episodes.map(({ podcastId, publishedAt }) => {
+    const time = timestamp(publishedAt)
+    mostRecent.set(podcastId, Math.max(time, mostRecent.get(podcastId) ?? -Infinity))
+    return time
+  })
+  const candidates: NewEpisodeCandidate[] = []
+  episodes.forEach(({ id, podcastId }, i) => {
+    if (times[i] === mostRecent.get(podcastId)) {
+      candidates.push({ id, expires: times[i] + NEW_FOR_MS })
+    }
+  })
+  return candidates
+}
+
+/** Evaluates precomputed candidates against listening state and the current clock. */
+export function newEpisodeIdsFromCandidates(
+  candidates: readonly NewEpisodeCandidate[],
+  stateOf: (episodeId: string) => EpisodeState | undefined,
+  now = Date.now(),
+) {
+  const ids = new Set<string>()
+  let lastExpiry = -Infinity
+  let nextExpiry = Infinity
+  for (const { id, expires } of candidates) {
+    if (expires <= now) {
+      lastExpiry = Math.max(lastExpiry, expires)
+      continue
+    }
+    const state = stateOf(id)
+    if (state?.played || (state && state.positionSeconds > 0)) continue
+    ids.add(id)
+    nextExpiry = Math.min(nextExpiry, expires)
+  }
+  return { ids, lastExpiry, nextExpiry }
+}
+
 /**
  * Which of the episodes to call new, by ID: a podcast's most recent one, if
  * it was published within the last three days and is not started or played.
@@ -17,28 +61,7 @@ export function newEpisodeIds(
   stateOf: (episodeId: string) => EpisodeState | undefined,
   now = Date.now(),
 ) {
-  const mostRecent = new Map<string, number>()
-  const times = episodes.map(({ podcastId, publishedAt }) => {
-    const time = timestamp(publishedAt)
-    mostRecent.set(podcastId, Math.max(time, mostRecent.get(podcastId) ?? -Infinity))
-    return time
-  })
-  const ids = new Set<string>()
-  let lastExpiry = -Infinity
-  let nextExpiry = Infinity
-  episodes.forEach(({ id, podcastId }, i) => {
-    if (times[i] !== mostRecent.get(podcastId)) return
-    const expires = times[i] + NEW_FOR_MS
-    if (expires <= now) {
-      lastExpiry = Math.max(lastExpiry, expires)
-      return
-    }
-    const state = stateOf(id)
-    if (state?.played || (state && state.positionSeconds > 0)) return
-    ids.add(id)
-    nextExpiry = Math.min(nextExpiry, expires)
-  })
-  return { ids, lastExpiry, nextExpiry }
+  return newEpisodeIdsFromCandidates(newEpisodeCandidates(episodes), stateOf, now)
 }
 
 /**

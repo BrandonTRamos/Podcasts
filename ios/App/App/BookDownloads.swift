@@ -50,6 +50,17 @@ final class BookDownloads: @unchecked Sendable {
     private let changed: () -> Void
     private var stores: [UUID: DownloadStore] = [:]
     private var reporting = false
+    private let decoder = JSONDecoder()
+    private let encoder = JSONEncoder()
+    private var openRead: (key: UUID, id: String, url: URL, handle: FileHandle)?
+
+    private func closeOpenRead(ifMatches key: UUID? = nil, id: String? = nil) {
+        guard let active = openRead else { return }
+        if let key, active.key != key { return }
+        if let id, active.id != id { return }
+        try? active.handle.close()
+        openRead = nil
+    }
 
     init(root: URL, protect: @escaping (URL) -> Void = { _ in },
          session: @escaping () -> URLSession, changed: @escaping () -> Void = {},
@@ -109,7 +120,7 @@ final class BookDownloads: @unchecked Sendable {
     }
 
     private func recording(_ download: Download) throws -> BookRecording {
-        try JSONDecoder().decode(BookRecording.self, from: download.wanted.details)
+        try decoder.decode(BookRecording.self, from: download.wanted.details)
     }
 
     func failed(_ transfer: DownloadTransfer) -> Bool {
@@ -126,9 +137,16 @@ final class BookDownloads: @unchecked Sendable {
     func states(_ key: UUID, catalog: BookCatalog) throws -> [BookDownloadState] {
         try queue.sync {
             guard let store = try store(key) else { return [] }
+            let booksById = Dictionary(catalog.books.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             return try store.downloads().map { download in
                 let info = try recording(download)
-                let current = catalog.recording(info.book.id).map(info.matches) ?? false
+                let current: Bool
+                if let book = booksById[info.book.id], book.supported,
+                   let item = catalog.items[info.book.id], let track = catalog.tracks?[info.book.id] {
+                    current = info.matches(BookRecording(book: book, item: item, track: track))
+                } else {
+                    current = false
+                }
                 return BookDownloadState(book: info.book, current: current,
                                          status: store.isLost(download) ? "lost" : download.state.rawValue,
                                          bytes: resumable[key]?[info.book.id]?.bytes ?? download.bytes,
@@ -140,7 +158,7 @@ final class BookDownloads: @unchecked Sendable {
     func start(_ key: UUID, _ info: BookRecording, request: URLRequest) throws {
         try queue.sync {
             guard let store = try store(key, create: true), let url = request.url else { throw BookProblem.storage }
-            let wanted = Download.Wanted(episode: info.book.id, details: try JSONEncoder().encode(info),
+            let wanted = Download.Wanted(episode: info.book.id, details: try encoder.encode(info),
                                          address: url, artwork: nil)
             guard let (name, _) = try store.start(wanted) else { return }
             var data: Data?
@@ -158,6 +176,7 @@ final class BookDownloads: @unchecked Sendable {
 
     func remove(_ key: UUID, id: String) throws {
         try queue.sync {
+            closeOpenRead(ifMatches: key, id: id)
             guard let store = try store(key),
                   let download = try store.downloads().first(where: { $0.wanted.episode == id }) else { return }
             _ = try store.remove(id)
@@ -169,6 +188,7 @@ final class BookDownloads: @unchecked Sendable {
 
     func clear(_ key: UUID) throws {
         try queue.sync {
+            closeOpenRead(ifMatches: key)
             let folder = root.appending(path: key.uuidString)
             stores[key] = nil
             resumable[key] = nil
@@ -204,6 +224,7 @@ final class BookDownloads: @unchecked Sendable {
     /// A late report after deletion must never substitute an earlier edition.
     func finished(_ transfer: DownloadTransfer, file: URL, response: HTTPURLResponse) {
         queue.sync {
+            closeOpenRead(ifMatches: transfer.library, id: transfer.task.episode)
             let task = transfer.task
             guard let store = try? store(transfer.library), store.isWanted(task),
                   let download = try? store.downloads().first(where: { $0.task == task }),
@@ -243,11 +264,25 @@ final class BookDownloads: @unchecked Sendable {
         queue.sync {
             guard let store = try? store(key),
                   let saved = try? store.downloads().first(where: { $0.wanted.episode == id }),
-                  saved.wanted.address == address, saved.bytes == length, let url = store.copy(of: id),
-                  let file = try? FileHandle(forReadingFrom: url) else { return nil }
-            defer { try? file.close() }
+                  saved.wanted.address == address, saved.bytes == length,
+                  let url = store.verifiedFile(of: saved) else {
+                closeOpenRead(ifMatches: key, id: id)
+                return nil
+            }
+            let file: FileHandle
+            if let active = openRead, active.key == key, active.id == id, active.url == url {
+                file = active.handle
+            } else {
+                closeOpenRead()
+                guard let opened = try? FileHandle(forReadingFrom: url) else { return nil }
+                openRead = (key, id, url, opened)
+                file = opened
+            }
             guard (try? file.seek(toOffset: UInt64(range.lowerBound))) != nil,
-                  let bytes = try? file.read(upToCount: range.count), bytes.count == range.count else { return nil }
+                  let bytes = try? file.read(upToCount: range.count), bytes.count == range.count else {
+                closeOpenRead()
+                return nil
+            }
             return bytes
         }
     }

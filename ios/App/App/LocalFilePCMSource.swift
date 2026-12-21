@@ -159,6 +159,49 @@ final class LocalFilePCMSource: PCMAudioSource {
         guard !isAtEOF else { return .eof }
         let requestedFrames = max(maxFrames, 1)
         let channels = Int(format.channelCount)
+        let byteCount = UInt32(requestedFrames * MemoryLayout<Float>.size)
+
+        if channels == 1, let abl = scratch.ensureBufferList(channels: 1) {
+            var readStatus: OSStatus = noErr
+            var ioFrames = UInt32(requestedFrames)
+            let ch0 = [Float](unsafeUninitializedCapacity: requestedFrames) { buf, initializedCount in
+                abl[0] = AudioBuffer(mNumberChannels: 1, mDataByteSize: byteCount, mData: buf.baseAddress)
+                readStatus = ExtAudioFileRead(fileRef, &ioFrames, abl.unsafeMutablePointer)
+                initializedCount = readStatus == noErr ? Int(ioFrames) : 0
+            }
+            guard readStatus == noErr else { return .failure(Self.osStatusError(readStatus)) }
+            guard ioFrames > 0 else {
+                isAtEOF = true
+                return .eof
+            }
+            let startFrame = currentMediaFrame
+            currentMediaFrame += Int64(ioFrames)
+            return .frames(PCMChunk(channels: [ch0], mediaStartFrame: startFrame, format: format))
+        }
+
+        if channels == 2, let abl = scratch.ensureBufferList(channels: 2) {
+            var readStatus: OSStatus = noErr
+            var ioFrames = UInt32(requestedFrames)
+            var ch1: [Float] = []
+            let ch0 = [Float](unsafeUninitializedCapacity: requestedFrames) { buf0, count0 in
+                ch1 = [Float](unsafeUninitializedCapacity: requestedFrames) { buf1, count1 in
+                    abl[0] = AudioBuffer(mNumberChannels: 1, mDataByteSize: byteCount, mData: buf0.baseAddress)
+                    abl[1] = AudioBuffer(mNumberChannels: 1, mDataByteSize: byteCount, mData: buf1.baseAddress)
+                    readStatus = ExtAudioFileRead(fileRef, &ioFrames, abl.unsafeMutablePointer)
+                    let written = readStatus == noErr ? Int(ioFrames) : 0
+                    count0 = written
+                    count1 = written
+                }
+            }
+            guard readStatus == noErr else { return .failure(Self.osStatusError(readStatus)) }
+            guard ioFrames > 0 else {
+                isAtEOF = true
+                return .eof
+            }
+            let startFrame = currentMediaFrame
+            currentMediaFrame += Int64(ioFrames)
+            return .frames(PCMChunk(channels: [ch0, ch1], mediaStartFrame: startFrame, format: format))
+        }
 
         guard let bufferList = scratch.prepareBufferList(frames: requestedFrames, channels: channels) else {
             return .failure(Self.osStatusError(kAudio_ParamError))

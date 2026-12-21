@@ -20,6 +20,8 @@ final class DownloadRecords {
 
     private let folder: URL
     private let protect: (URL) -> Void
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
     /// Those in the file that can't be made out, as they are there.
     private var unknown: [Data] = []
     /// How many were recovered, if the file had to be replaced.
@@ -54,6 +56,10 @@ final class DownloadRecords {
             }
             return isInUse ? try recover() : []
         }
+        if let decoded = try? decoder.decode([Download].self, from: contents) {
+            unknown = []
+            return decoded
+        }
         guard let records = (try? JSONSerialization.jsonObject(with: contents)) as? [Any] else {
             return try recover()
         }
@@ -61,7 +67,7 @@ final class DownloadRecords {
         unknown = []
         for record in records {
             let data = try JSONSerialization.data(withJSONObject: record, options: .fragmentsAllowed)
-            if let download = try? JSONDecoder().decode(Download.self, from: data) {
+            if let download = try? decoder.decode(Download.self, from: data) {
                 found.append(download)
             } else {
                 unknown.append(data)
@@ -71,13 +77,22 @@ final class DownloadRecords {
     }
 
     func write(_ downloads: [Download]) throws {
-        let records = try downloads.map { try JSONEncoder().encode($0) } + unknown
-        var contents = Data("[".utf8)
-        for (index, record) in records.enumerated() {
-            if index > 0 { contents.append(Data(",".utf8)) }
-            contents.append(record)
+        let contents: Data
+        if unknown.isEmpty {
+            contents = try encoder.encode(downloads)
+        } else {
+            let records = try downloads.map { try encoder.encode($0) } + unknown
+            let totalBytes = records.reduce(2 + max(0, records.count - 1)) { $0 + $1.count }
+            var buffer = Data()
+            buffer.reserveCapacity(totalBytes)
+            buffer.append(0x5B) // '['
+            for (index, record) in records.enumerated() {
+                if index > 0 { buffer.append(0x2C) } // ','
+                buffer.append(record)
+            }
+            buffer.append(0x5D) // ']'
+            contents = buffer
         }
-        contents.append(Data("]".utf8))
         try contents.write(to: file, options: .atomic)
         protect(file)
     }
@@ -98,14 +113,14 @@ final class DownloadRecords {
         let file = copyFile(of: name)
         guard FileManager.default.fileExists(atPath: file.path) else { return nil }
         let contents = try Data(contentsOf: file)
-        guard let download = try? JSONDecoder().decode(Download.self, from: contents) else { return nil }
+        guard let download = try? decoder.decode(Download.self, from: contents) else { return nil }
         return download.name == name ? download : nil
     }
 
     /// If it can't be written now, the check at the next launch writes it.
     func writeCopy(of download: Download) {
         let file = copyFile(of: download.name)
-        guard let contents = try? JSONEncoder().encode(download),
+        guard let contents = try? encoder.encode(download),
               (try? contents.write(to: file, options: .atomic)) != nil else { return }
         protect(file)
     }

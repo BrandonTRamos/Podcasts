@@ -1,5 +1,6 @@
 import { BookCover, BookDownloadControl } from './Audiobooks'
 import type { Book } from './books'
+import { useBookDownloadState } from './useBookDownloads'
 import type { Books } from './useBooks'
 import { DownloadControl } from './DownloadControl'
 import { useDownloadUpdates } from './downloads'
@@ -22,11 +23,12 @@ export function DownloadsScreen({ actions, onRemove, shelf, onOpenBook }: {
   onRemove: (episodeId: string) => void
 }) {
   useDownloadUpdates(actions.downloads)
+  const { files: bookFiles, downloadProblem } = useBookDownloadState(shelf)
   const downloads = actions.downloads.list()
   const downloading: StoredDownload[] = []
   const downloaded: StoredDownload[] = []
   const lost: StoredDownload[] = []
-  const books = [...shelf.files.values()]
+  const books = [...bookFiles.values()]
   let used = 0
   for (const file of books) {
     if (file.status !== 'lost' && file.status !== 'failed') used += file.bytes
@@ -74,7 +76,7 @@ export function DownloadsScreen({ actions, onRemove, shelf, onOpenBook }: {
         )}
       </div>
 
-      {shelf.downloadProblem && <p role="alert">{shelf.downloadProblem}</p>}
+      {downloadProblem && <p role="alert">{downloadProblem}</p>}
       {books.length > 0 && (
         <section className="tray">
           <h2>Audiobooks</h2>

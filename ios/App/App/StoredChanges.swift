@@ -79,6 +79,9 @@ final class StoredChanges {
     private var hasRemoved = false
     private var handle: FileHandle?
     private var size = 0
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
+    private var batchDepth = 0
     private let report: (StaticString, Failure?) -> Void
     /// The latest try failed, and that has been reported. Those after it are not, as there is one every few seconds.
     private var isFailing = false
@@ -87,6 +90,16 @@ final class StoredChanges {
     init(file: URL, report: @escaping (StaticString, Failure?) -> Void) {
         self.file = file
         self.report = report
+    }
+
+    /// Groups adjacent additions (e.g. episode position + sequence checkpoint) into a single write and fsync.
+    func performBatch(_ body: () -> Void) {
+        batchDepth += 1
+        defer {
+            batchDepth -= 1
+            if batchDepth == 0 && isRead { write() }
+        }
+        body()
     }
 
     /// Earlier builds require both episode fields to preserve an unknown kind when rewriting the file.
@@ -147,7 +160,14 @@ final class StoredChanges {
     /// run of the app can have stored some. If they can't be read, only those taken in this run are known.
     func taken(except known: Set<String>) -> Set<String> {
         try? orReport("listening changes not read") { try readFile() }
-        return Set(entries.map(\.change).filter { $0.owner == episodeOwner && $0.kind == Change.taken && !known.contains($0.id) }.map(\.episodeId))
+        var result = Set<String>()
+        for entry in entries {
+            let change = entry.change
+            if change.owner == episodeOwner && change.kind == Change.taken && !known.contains(change.id) {
+                result.insert(change.episodeId)
+            }
+        }
+        return result
     }
 
     /// Read at load time, even if the page has not heard about the outgoing item's last save yet.
@@ -190,7 +210,7 @@ final class StoredChanges {
                                 episodeId: state.episodeId, podcastId: state.podcastId,
                                 position: state.position, owner: owner, synced: true, sequenceState: state.sequenceState,
                                 subscription: state.subscription)
-            let line = try JSONEncoder().encode(change)
+            let line = try encoder.encode(change)
             let original = entries
             insert(Entry(change: change, line: line, isWritten: false))
             do { try writeAfresh() } catch {
@@ -239,7 +259,7 @@ final class StoredChanges {
                 let change = Change(id: UUID().uuidString, at: state.at, kind: Change.book, episodeId: "",
                                     podcastId: "", position: state.position, owner: owner, bookId: state.bookId,
                                     finished: state.finished, synced: true)
-                next.append(Entry(change: change, line: try JSONEncoder().encode(change), isWritten: false))
+                next.append(Entry(change: change, line: try encoder.encode(change), isWritten: false))
             }
             guard id != nil || !applied.isEmpty else { return }
             let original = entries
@@ -327,11 +347,11 @@ final class StoredChanges {
             change.at = max(at, kind == Change.sequence ? previous + 1 : previous)
         }
         do {
-            insert(Entry(change: change, line: try JSONEncoder().encode(change), isWritten: false))
+            insert(Entry(change: change, line: try encoder.encode(change), isWritten: false))
         } catch {
             failed("listening change not made", error)
         }
-        if isRead { write() }
+        if isRead && batchDepth == 0 { write() }
     }
 
     private func orReport(_ what: StaticString, _ action: () throws -> Void) throws {
@@ -397,15 +417,14 @@ final class StoredChanges {
         let made = entries
         var ids = Set<String>()
         entries = []
-        for line in contents.split(separator: 0x0A) {
-            let line = Data(line)
-            guard let change = try? JSONDecoder().decode(Change.self, from: line) else {
+        for slice in contents.split(separator: 0x0A) {
+            guard let change = try? decoder.decode(Change.self, from: slice) else {
                 report("listening change cut short", nil)
                 continue
             }
             // Written again, as it wasn't certain that it had been the first time.
             guard ids.insert(change.id).inserted else { continue }
-            insert(Entry(change: change, line: line, isWritten: true))
+            insert(Entry(change: change, line: Data(slice), isWritten: true))
         }
         for entry in made { insert(entry) }
         isRead = true
@@ -429,6 +448,7 @@ final class StoredChanges {
         guard !new.isEmpty else { return }
         let handle = try openFile()
         var bytes = Data()
+        bytes.reserveCapacity(new.reduce(1) { $0 + 1 + entries[$1].line.count })
         for index in new {
             // First, to end a line that was cut short.
             bytes.append(0x0A)
@@ -464,6 +484,7 @@ final class StoredChanges {
         try makeFolder()
         let new = file.appendingPathExtension("new")
         var bytes = Data()
+        bytes.reserveCapacity(entries.reduce(0) { $0 + $1.line.count + 1 })
         for entry in entries {
             bytes.append(entry.line)
             bytes.append(0x0A)

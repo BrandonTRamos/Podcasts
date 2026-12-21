@@ -32,7 +32,16 @@ export function createTranscriptHandler({ store }: { store: FeedStore }) {
     maxBytes: TRANSCRIPT_FILE_LIMIT_BYTES,
     accept: TRANSCRIPT_ACCEPT,
     read: readTranscript,
-    fitsAnAnswer: (cues) => Buffer.byteLength(JSON.stringify(cues)) <= TRANSCRIPT_CUES_LIMIT_BYTES,
+    fitsAnAnswer: cuesFitLimit,
     answer: (outcome, cues): TranscriptResult => ({ outcome, cues }),
   })
+}
+
+function cuesFitLimit(cues: Cue[]): boolean {
+  let bytes = 2 // "[]"
+  for (let i = 0; i < cues.length; i++) {
+    bytes += (i > 0 ? 1 : 0) + Buffer.byteLength(JSON.stringify(cues[i]))
+    if (bytes > TRANSCRIPT_CUES_LIMIT_BYTES) return false
+  }
+  return true
 }

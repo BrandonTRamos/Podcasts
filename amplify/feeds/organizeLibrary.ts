@@ -39,12 +39,12 @@ export function createOrganizePodcastHandler(store: Pick<FeedStore, 'getCategory
   return withUrlsRedactedFromErrors('organizePodcast', async (event: OrganizePodcastEvent) => {
     const listenerId = listenerIdOf(event)
     const { podcastId, categoryId, libraryOrder, favoriteOrder } = event.arguments
-    const podcast = await store.getPodcast(podcastId)
+    const [podcast, category] = await Promise.all([
+      store.getPodcast(podcastId),
+      categoryId != null ? store.getCategory(categoryId) : null,
+    ])
     if (podcast?.listenerId !== listenerId) throw new Error('Podcast unavailable')
-    if (categoryId != null) {
-      const category = await store.getCategory(categoryId)
-      if (category?.listenerId !== listenerId) throw new Error('Category unavailable')
-    }
+    if (categoryId != null && category?.listenerId !== listenerId) throw new Error('Category unavailable')
     // Omit untouched fields. A deliberate null clears a placement.
     await store.updatePodcast(podcastId, {
       ...(categoryId !== undefined && { categoryId }),

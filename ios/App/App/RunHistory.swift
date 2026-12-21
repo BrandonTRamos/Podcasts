@@ -72,6 +72,8 @@ final class RunHistory {
 
     private let file: URL
     private let protect: (URL) -> Void
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
     private(set) var current: Run
     /// Oldest first. Nil until they have been read.
     private(set) var earlier: [Run]?
@@ -91,7 +93,7 @@ final class RunHistory {
             return true
         }
         guard let data = try? Data(contentsOf: file) else { return false }
-        earlier = ((try? JSONDecoder().decode([Run].self, from: data)) ?? []).suffix(Self.mostEarlier)
+        earlier = ((try? decoder.decode([Run].self, from: data)) ?? []).suffix(Self.mostEarlier)
         return true
     }
 
@@ -99,7 +101,7 @@ final class RunHistory {
     func update(at date: Date = Date(), _ change: (inout Run) -> Void) {
         change(&current)
         current.lastSeen = date
-        guard let earlier, let data = try? JSONEncoder().encode(earlier + [current]) else { return }
+        guard let earlier, let data = try? encoder.encode(earlier + [current]) else { return }
         guard (try? data.write(to: file, options: .atomic)) != nil else { return }
         protect(file)
     }

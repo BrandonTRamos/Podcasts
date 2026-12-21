@@ -1,7 +1,7 @@
 import { sequenceOf } from '../amplify/feeds/sequence'
 import { generateClient } from 'aws-amplify/data'
 import { confirmResetPassword, fetchAuthSession, getCurrentUser, resetPassword, signIn, signOut, updatePassword } from 'aws-amplify/auth'
-import { newestFirst } from '../amplify/data/latestEpisodes'
+import { newestFirst, timestamp } from '../amplify/data/latestEpisodes'
 import { listAll, type GraphQLErrors, type Page } from '../amplify/data/pages'
 import { beginSignIn, finishSignInStep, newPasswordChallenge } from './amplifyFirstLogin'
 import { isInProgress } from './episodes'
@@ -215,6 +215,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
         const latest = new Map<string, Episode>()
         let synced = false
         let closed = false
+        let oldestAt = -Infinity
         const failIn = (call: Parameters<LatestFailed>[0]) => (reason: unknown) => {
           if (closed) return
           onLatestFailed?.(call, reason)
@@ -225,11 +226,21 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
           const dated = newestFirst([...latest.values()].filter((episode) => episode.publishedAt !== null))
           // Those that fall off the end are forgotten, so the map stays small.
           for (const episode of dated.slice(LATEST_EPISODES_LIMIT)) latest.delete(episode.id)
-          observer.next(dated.slice(0, LATEST_EPISODES_LIMIT))
+          const shown = dated.slice(0, LATEST_EPISODES_LIMIT)
+          oldestAt = shown.length >= LATEST_EPISODES_LIMIT ? timestamp(shown[shown.length - 1].publishedAt) : -Infinity
+          observer.next(shown)
         }
         const take = (record: EpisodeFields | null) => {
           if (closed || !record) return
-          latest.set(record.id, toEpisode(record))
+          const episode = toEpisode(record)
+          if (episode.publishedAt === null) {
+            if (latest.delete(episode.id)) deliver()
+            return
+          }
+          if (synced && !latest.has(episode.id) && latest.size >= LATEST_EPISODES_LIMIT && timestamp(episode.publishedAt) < oldestAt) {
+            return
+          }
+          latest.set(episode.id, episode)
           deliver()
         }
         const selectionSet = [...episodeFields]

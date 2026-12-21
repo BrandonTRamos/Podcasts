@@ -23,7 +23,13 @@ struct NowPlaying {
     ) {
         self.title = title
         self.podcast = podcast
-        duration = [fileDuration, feedDuration].compactMap { $0 }.first { $0.isFinite && $0 > 0 }
+        if let fileDuration, fileDuration.isFinite, fileDuration > 0 {
+            duration = fileDuration
+        } else if let feedDuration, feedDuration.isFinite, feedDuration > 0 {
+            duration = feedDuration
+        } else {
+            duration = nil
+        }
         self.position = Place.within(position, length: duration)
         self.speed = speed
         self.rate = rate

@@ -25,6 +25,8 @@ final class LockScreen {
     private var nowPlaying: NowPlaying?
     private var toldAt = Date()
     private var artwork = Artwork<MPMediaItemArtwork>()
+    private var fetchingArtwork: Task<Void, Never>?
+    private var fetchingArtworkAddress: URL?
     private var bookId: String?
     private var cover: MPMediaItemArtwork?
     private var fetchingCover: Task<Void, Never>?
@@ -44,6 +46,9 @@ final class LockScreen {
     /// queue when accounts change, even if both listeners play the same item.
     func resetControls() {
         generation += 1
+        fetchingArtwork?.cancel()
+        fetchingArtwork = nil
+        fetchingArtworkAddress = nil
         artwork = Artwork()
         for (command, target) in handlers { command.removeTarget(target) }
         handlers.removeAll()
@@ -96,6 +101,11 @@ final class LockScreen {
         }
         self.nowPlaying = nowPlaying
         turn(on: nowPlaying != nil)
+        if address != fetchingArtworkAddress {
+            fetchingArtwork?.cancel()
+            fetchingArtwork = nil
+            fetchingArtworkAddress = nil
+        }
         fetch(artwork.show(address))
         tell()
     }
@@ -118,9 +128,16 @@ final class LockScreen {
         guard let bookId, cover == nil, fetchingCover == nil else { return }
         fetchingCover = Task { [weak self] in
             let bytes = await BooksPlugin.books.cover(id: bookId)
+            guard !Task.isCancelled else { return }
+            let image: CGImage?
+            if let bytes {
+                image = await ArtworkFile.decode(bytes)
+            } else {
+                image = nil
+            }
             guard !Task.isCancelled, let self, self.bookId == bookId else { return }
             self.fetchingCover = nil
-            if let bytes, let image = ArtworkFile.picture(from: bytes) {
+            if let image {
                 self.cover = itemArtwork(image)
                 self.tell()
             }
@@ -162,12 +179,18 @@ final class LockScreen {
 
     private func fetch(_ address: URL?) {
         guard let address else { return }
+        fetchingArtwork?.cancel()
+        fetchingArtworkAddress = address
         let installed = generation
         let kept = keptArtwork(address)
-        Task {
+        fetchingArtwork = Task { [weak self] in
             let picture = await ArtworkFile.load(address, kept: kept)
-            guard installed == generation else { return }
-            if artwork.fetched(picture.map(itemArtwork), from: address), nowPlaying != nil { tell() }
+            guard !Task.isCancelled, let self, installed == self.generation else { return }
+            if self.fetchingArtworkAddress == address {
+                self.fetchingArtwork = nil
+                self.fetchingArtworkAddress = nil
+            }
+            if self.artwork.fetched(picture.map(itemArtwork), from: address), self.nowPlaying != nil { self.tell() }
         }
     }
 

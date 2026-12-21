@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { type EpisodeActions, EpisodeRow } from './EpisodeRow'
 import { isInProgress } from './episodes'
 import { useEpisodeList } from './lists'
@@ -19,13 +20,21 @@ export function InProgressEpisodes({
 }) {
   const { listening } = actions
   const { list: started, statesStatus, ready } = useEpisodeList(data, data.observeInProgress, actions)
+  const sorted = useMemo(
+    () =>
+      started.status === 'loaded'
+        ? started.items
+            .map((entry) => ({ entry, at: Date.parse(entry.state.updatedAt) }))
+            .sort((a, b) => b.at - a.at)
+            .map(({ entry }) => entry)
+        : [],
+    [started],
+  )
 
   if (started.status === 'failed') return <p role="alert">Couldn’t load the episodes in progress.</p>
   if (started.status === 'loading' || !ready) return <p>Loading episodes…</p>
 
-  const shown = started.items
-    .filter(({ episode }) => isInProgress(listening.get(episode.id)))
-    .sort((a, b) => Date.parse(b.state.updatedAt) - Date.parse(a.state.updatedAt))
+  const shown = sorted.filter(({ episode }) => isInProgress(listening.get(episode.id)))
 
   return (
     <>

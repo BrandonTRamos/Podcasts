@@ -155,9 +155,27 @@ final class PCMScratchBuffer {
     private var capacityFrames: Int = 0
     private var channelCount: Int = 0
     private var bufferList: UnsafeMutableAudioBufferListPointer?
+    private var bufferListChannelCount: Int = 0
 
     deinit {
         release()
+    }
+
+    /// Ensures a reusable `AudioBufferList` header for `channels` without allocating float storage.
+    func ensureBufferList(channels: Int) -> UnsafeMutableAudioBufferListPointer? {
+        guard channels > 0 else { return nil }
+        if let bufferList, bufferListChannelCount == channels {
+            return bufferList
+        }
+        if storage != nil && channelCount != channels {
+            release()
+        } else if let existing = bufferList {
+            free(existing.unsafeMutablePointer)
+        }
+        let allocated = AudioBufferList.allocate(maximumBuffers: channels)
+        bufferList = allocated
+        bufferListChannelCount = channels
+        return allocated
     }
 
     func ensureCapacity(frames: Int, channels: Int) {
@@ -173,6 +191,7 @@ final class PCMScratchBuffer {
         capacityFrames = frames
         channelCount = channels
         bufferList = AudioBufferList.allocate(maximumBuffers: channels)
+        bufferListChannelCount = channels
     }
 
     /// Configures `bufferList` pointers for `frames` samples across `channels` non-interleaved channels.
@@ -241,5 +260,6 @@ final class PCMScratchBuffer {
         }
         capacityFrames = 0
         channelCount = 0
+        bufferListChannelCount = 0
     }
 }

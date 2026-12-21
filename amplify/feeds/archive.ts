@@ -9,9 +9,21 @@ import { episodeId } from './storeEpisodes'
 
 /** Only follow links supplied by the publisher of this listener's subscription. */
 export async function readArchive(
-  store: FeedStore, podcast: PodcastRecord, partial?: { match: (episode: ParsedEpisode) => boolean; firstOnly?: boolean },
-) {
-  const episodes = new Map<string, ParsedEpisode>()
+  store: FeedStore,
+  podcast: PodcastRecord,
+  partial?: { match: (episode: ParsedEpisode) => boolean; firstOnly?: boolean },
+): Promise<ParsedEpisode[] | null> {
+  return walkArchive(store, podcast, (episode) => episode, partial)
+}
+
+async function walkArchive<T>(
+  store: FeedStore,
+  podcast: PodcastRecord,
+  project: (episode: ParsedEpisode) => T,
+  partial?: { match: (episode: ParsedEpisode) => boolean; firstOnly?: boolean },
+): Promise<T[] | null> {
+  const kept: T[] = []
+  const seen = new Set<string>()
   const visited = new Set<string>()
   let url = normaliseFeedUrl(podcast.feedUrl)
   while (url) {
@@ -23,17 +35,23 @@ export async function readArchive(
         current.sourceRequestId !== podcast.sourceRequestId) return null
     if (!result.ok) break
     for (const episode of result.feed.episodes) {
-      if (!episodes.has(episode.guid)) episodes.set(episode.guid, episode)
+      if (seen.has(episode.guid)) continue
+      seen.add(episode.guid)
+      if (!partial) {
+        kept.push(project(episode))
+      } else if (partial.match(episode)) {
+        kept.push(project(episode))
+        // A single Add can finish as soon as it finds the requested episode.
+        if (partial.firstOnly) return kept
+      }
     }
-    // A single Add can finish as soon as it finds the requested episode.
-    if (partial?.firstOnly && result.feed.episodes.some(partial.match)) return [...episodes.values()]
     const link = result.feed.nextPage
-    if (link === undefined) return [...episodes.values()]
+    if (link === undefined) return kept
     url = link
   }
   // A failed continuation does not invalidate a match on a verified page.
   // A complete order (no predicate) must always fail closed.
-  return partial && [...episodes.values()].some(partial.match) ? [...episodes.values()] : null
+  return partial && kept.length > 0 ? kept : null
 }
 
 export interface ArchiveEvent extends ListenerEvent {
@@ -45,23 +63,41 @@ interface ArchivePage {
   token: string | null
 }
 
+const ARCHIVE_PAGE_SIZE = 250
+
 export function createArchiveHandler({ store }: { store: FeedStore }) {
   return withUrlsRedactedFromErrors('episodeArchive', async (event: ArchiveEvent): Promise<ArchivePage> => {
     const listener = listenerIdOf(event)
     const { podcastId, token } = event.arguments
+    const offset = token == null ? 0 : Number(token.split(':')[0])
+    if (token != null && (!Number.isSafeInteger(offset) || offset <= 0)) throw new Error('Archive unavailable')
     const podcast = await store.getPodcast(podcastId)
     if (podcast?.listenerId !== listener) throw new Error('Archive unavailable')
-    const archive = await readArchive(store, podcast)
-    if (!archive) throw new Error('Archive unavailable')
-    const all = archive.map(({ guid, title, publishedAt, durationSeconds, enclosureUrl }) => ({
+    // Project each page immediately so multi-KB showNotes are not retained across pages.
+    const all = await walkArchive(store, podcast, ({ guid, title, publishedAt, durationSeconds, enclosureUrl }) => ({
       id: episodeId(podcastId, guid), podcastId, title, publishedAt, durationSeconds, enclosureUrl,
     }))
+    if (!all) throw new Error('Archive unavailable')
+    if (token != null && offset >= all.length) throw new Error('Archive unavailable')
+    const end = offset + ARCHIVE_PAGE_SIZE
+    const needsVersion = token != null || end < all.length
+    const version = needsVersion ? hashArchiveVersion(podcast.sourceRequestId, all) : ''
     // Stateless pages. A publisher edit between requests must never silently drop a successor.
-    const version = createHash('sha256').update(JSON.stringify([podcast.sourceRequestId, all])).digest('hex')
-    const offset = token == null ? 0 : Number(token.split(':')[0])
-    if (token != null && (!Number.isSafeInteger(offset) || offset <= 0 || offset >= all.length ||
-        token !== `${offset}:${version}`)) throw new Error('Archive unavailable')
-    const end = offset + 250
+    if (token != null && token !== `${offset}:${version}`) throw new Error('Archive unavailable')
     return { episodes: all.slice(offset, end), token: end < all.length ? `${end}:${version}` : null }
   })
+}
+
+/** Streams the exact JSON representation of `[sourceRequestId, all]` into SHA-256 without allocating one huge string. */
+function hashArchiveVersion(sourceRequestId: string | null | undefined, all: FeedEpisode[]): string {
+  const hash = createHash('sha256')
+  hash.update('[')
+  hash.update(JSON.stringify(sourceRequestId ?? null))
+  hash.update(',[')
+  for (let i = 0; i < all.length; i++) {
+    if (i > 0) hash.update(',')
+    hash.update(JSON.stringify(all[i]))
+  }
+  hash.update(']]')
+  return hash.digest('hex')
 }

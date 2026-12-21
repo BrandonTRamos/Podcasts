@@ -171,48 +171,63 @@ export function useSlidingPill<T extends HTMLElement>(
   activeKey: string | number | null,
 ): RefObject<T | null> {
   const container = useRef<T>(null)
+  const selectorRef = useRef(activeSelector)
+  const frameRef = useRef(0)
+  const lastGeometryRef = useRef<{ left: number; width: number } | null>(null)
+
+  const sync = useRef((allowAnimate: boolean) => {
+    const el = container.current
+    if (!el) return
+    const active = el.querySelector<HTMLElement>(selectorRef.current)
+    if (!active) {
+      el.dataset.pillHidden = 'true'
+      return
+    }
+    const width = active.offsetWidth
+    if (width <= 0) return
+    const left = active.offsetLeft
+    const wasReady = el.dataset.pill === 'ready'
+    const last = lastGeometryRef.current
+    if (wasReady && !allowAnimate && !el.dataset.pillHidden && last?.left === left && last?.width === width) {
+      return
+    }
+    lastGeometryRef.current = { left, width }
+    if (!allowAnimate) {
+      delete el.dataset.pillAnimate
+    }
+    el.style.setProperty('--pill-x', `${left}px`)
+    el.style.setProperty('--pill-w', `${width}px`)
+    delete el.dataset.pillHidden
+    if (!wasReady) {
+      el.dataset.pill = 'ready'
+    }
+    if ((!wasReady || !allowAnimate) && animates()) {
+      cancelAnimationFrame(frameRef.current)
+      frameRef.current = requestAnimationFrame(() => {
+        el.dataset.pillAnimate = 'true'
+      })
+    }
+  })
+
+  useLayoutEffect(() => {
+    selectorRef.current = activeSelector
+    sync.current(true)
+  }, [activeSelector, activeKey])
 
   useLayoutEffect(() => {
     const el = container.current
-    if (!el) return
-    let frame = 0
-
-    const sync = (allowAnimate: boolean) => {
-      const active = el.querySelector<HTMLElement>(activeSelector)
-      if (!active) {
-        el.dataset.pillHidden = 'true'
-        return
-      }
-      const width = active.offsetWidth
-      if (width <= 0) return
-      const left = active.offsetLeft
-      const wasReady = el.dataset.pill === 'ready'
-      if (!allowAnimate) {
-        delete el.dataset.pillAnimate
-      }
-      el.style.setProperty('--pill-x', `${left}px`)
-      el.style.setProperty('--pill-w', `${width}px`)
-      delete el.dataset.pillHidden
-      if (!wasReady) {
-        el.dataset.pill = 'ready'
-      }
-      if ((!wasReady || !allowAnimate) && animates()) {
-        cancelAnimationFrame(frame)
-        frame = requestAnimationFrame(() => {
-          el.dataset.pillAnimate = 'true'
-        })
-      }
+    if (!el || typeof ResizeObserver === 'undefined') {
+      return () => cancelAnimationFrame(frameRef.current)
     }
-
-    sync(true)
-    if (typeof ResizeObserver === 'undefined') return () => cancelAnimationFrame(frame)
-    const observer = new ResizeObserver(() => sync(false))
+    const observer = new ResizeObserver(() => {
+      sync.current(false)
+    })
     observer.observe(el)
     return () => {
-      cancelAnimationFrame(frame)
+      cancelAnimationFrame(frameRef.current)
       observer.disconnect()
     }
-  }, [activeSelector, activeKey])
+  }, [])
 
   return container
 }

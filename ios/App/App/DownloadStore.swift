@@ -296,6 +296,11 @@ final class DownloadStore {
         return lost.map(\.wanted.episode)
     }
 
+    /// The download's verified audio file, if it is downloaded and whole on disk.
+    func verifiedFile(of download: Download) -> URL? {
+        storedFile(of: download)
+    }
+
     /// It was downloaded, but its file has gone, or isn't whole any more.
     func isLost(_ download: Download) -> Bool {
         download.state == .downloaded && storedFile(of: download) == nil
@@ -555,10 +560,12 @@ final class DownloadStore {
 
     /// Every file in the folder that is named as TinCan names a download's. Any other is none of its business.
     private func storedFiles() throws -> [StoredFile] {
-        try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted().compactMap { name in
-            guard let download = DownloadRecords.download(ofFile: name) else { return nil }
-            let url = folder.appending(path: name)
-            let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
+        let urls = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys))
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        return try urls.compactMap { url in
+            guard let download = DownloadRecords.download(ofFile: url.lastPathComponent) else { return nil }
+            let values = try url.resourceValues(forKeys: keys)
             guard values.isRegularFile == true else { return nil }
             return StoredFile(url: url, download: download, size: Int64(values.fileSize ?? 0))
         }
@@ -571,10 +578,15 @@ final class DownloadStore {
     private func storedFile(of download: Download) -> URL? {
         guard download.state == .downloaded, let name = download.file else { return nil }
         let file = folder.appending(path: name)
-        guard exists(file) else { return nil }
-        // If its size can't be told, nothing says that it isn't whole.
-        let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize
-        return size == nil || size == Int(clamping: download.bytes) ? file : nil
+        do {
+            // Single stat syscall for existence and size; if size is absent, nothing says it isn't whole.
+            let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize
+            return size == nil || size == Int(clamping: download.bytes) ? file : nil
+        } catch CocoaError.fileReadNoSuchFile {
+            return nil
+        } catch {
+            return exists(file) ? file : nil
+        }
     }
 
     private func resumeFile(of download: Download) -> URL { folder.appending(path: "\(download.name).resume") }
@@ -607,6 +619,7 @@ final class DownloadLibraries {
     private let protect: (URL) -> Void
     private(set) var active: DownloadStore?
     private(set) var library: UUID?
+    private var cachedAdopted: UUID?
 
     init(in root: URL, protect: @escaping (URL) -> Void = { _ in }) {
         self.root = root
@@ -649,8 +662,10 @@ final class DownloadLibraries {
 
     func transfer(_ description: String?) -> DownloadTransfer? {
         if let tagged = DownloadTransfer(description) { return tagged }
-        guard let task = DownloadTask(description), UUID(uuidString: task.attempt) != nil,
-              let id = try? JSONDecoder().decode(UUID.self, from: Data(contentsOf: adopted)) else { return nil }
+        guard let task = DownloadTask(description), UUID(uuidString: task.attempt) != nil else { return nil }
+        if let id = cachedAdopted { return DownloadTransfer(id, task) }
+        guard let id = try? JSONDecoder().decode(UUID.self, from: Data(contentsOf: adopted)) else { return nil }
+        cachedAdopted = id
         return DownloadTransfer(id, task)
     }
 
@@ -658,11 +673,13 @@ final class DownloadLibraries {
         guard let library, let active else { throw CocoaError(.fileWriteUnknown) }
         do {
             let previous = try JSONDecoder().decode(UUID.self, from: Data(contentsOf: adopted))
+            cachedAdopted = previous
             guard previous == library else { return }
         } catch CocoaError.fileReadNoSuchFile {
             try active.importDownloads(from: legacy)
             try JSONEncoder().encode(library).write(to: adopted, options: .atomic)
             protect(adopted)
+            cachedAdopted = library
         }
         try legacy.retireImportedDownloads()
     }

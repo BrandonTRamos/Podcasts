@@ -46,8 +46,12 @@ final class Downloader: NSObject, @unchecked Sendable {
     /// Only saves making a state that wouldn't be sent: it can be out of date (`isAway`).
     private var isInBackground = true
     private var willTell = false
+    private static let maxConcurrentArtworkFetches = 3
     /// The episodes whose artwork is being fetched.
     private var fetching: [String: Task<Void, Never>] = [:]
+    private var pendingArtwork: [(episode: String, address: URL)] = []
+    /// Cached JSON objects for `download.wanted.details` so 250ms progress updates don't re-parse unchanged episodes.
+    private var parsedDetails: [String: (details: Data, object: Any)] = [:]
     private var onChange: (@MainActor ([String: Any]) -> Void)?
     /// The app is in the background. Unlike the rest, this is the main queue's, and changes there as the app leaves or
     /// comes back. So what is about to be sent from there can't be sent in the background.
@@ -146,6 +150,8 @@ final class Downloader: NSObject, @unchecked Sendable {
         binding = nil
         for task in fetching.values { task.cancel() }
         fetching.removeAll()
+        pendingArtwork.removeAll()
+        parsedDetails.removeAll()
         reports = ReportWait()
         hasChecked = false
         checkHasFailed = false
@@ -387,17 +393,34 @@ final class Downloader: NSObject, @unchecked Sendable {
     /// As JavaScript is given it (`NativeDownloadsState`).
     private func state(_ id: String) throws -> [String: Any] {
         let store = try current(id)
-        let downloads = try store.downloads().map { download in
+        let list = try store.downloads()
+        var activeIds = Set<String>(minimumCapacity: list.count)
+        let downloads = try list.map { download -> [String: Any] in
+            let episodeId = download.wanted.episode
+            activeIds.insert(episodeId)
+            let episode: Any
+            if let cached = parsedDetails[episodeId], cached.details == download.wanted.details {
+                episode = cached.object
+            } else {
+                let parsed = try JSONSerialization.jsonObject(with: download.wanted.details)
+                parsedDetails[episodeId] = (download.wanted.details, parsed)
+                episode = parsed
+            }
+            let copy = store.verifiedFile(of: download)
+            let isLost = download.state == .downloaded && copy == nil
             var state: [String: Any] = [
-                "episode": try JSONSerialization.jsonObject(with: download.wanted.details),
-                "status": store.isLost(download) ? "lost" : download.state.rawValue,
+                "episode": episode,
+                "status": isLost ? "lost" : download.state.rawValue,
                 "bytes": Int(clamping: download.bytes)
             ]
             if download.state == .interrupted, download.startsAgain == true { state["startAgain"] = true }
             if let total = download.total { state["total"] = Int(clamping: total) }
             if let reason = download.reason { state["reason"] = reason.rawValue }
-            if let copy = store.copy(of: download.wanted.episode) { state["url"] = copy.absoluteString }
+            if let copy { state["url"] = copy.absoluteString }
             return state
+        }
+        if parsedDetails.count > activeIds.count {
+            parsedDetails = parsedDetails.filter { activeIds.contains($0.key) }
         }
         return ["binding": id, "version": version, "settled": reports.isSettled, "downloads": downloads]
     }
@@ -405,9 +428,19 @@ final class Downloader: NSObject, @unchecked Sendable {
     /// Keeps each download's picture beside it, for the lock screen to show with no network. One that can't be fetched
     /// is tried again as the app is next opened, and takes nothing away from its download.
     private func fetchMissingArtwork(_ store: DownloadStore) {
+        let queued = Set(pendingArtwork.map(\.episode))
+        for (episode, address) in store.missingArtwork() where fetching[episode] == nil && !queued.contains(episode) {
+            pendingArtwork.append((episode, address))
+        }
+        drainArtworkFetches(store)
+    }
+
+    private func drainArtworkFetches(_ store: DownloadStore) {
         // Met here on `queue`, and next inside `queue.async`: never from the task between them.
         nonisolated(unsafe) let store = store
-        for (episode, address) in store.missingArtwork() where fetching[episode] == nil {
+        while fetching.count < Self.maxConcurrentArtworkFetches, !pendingArtwork.isEmpty {
+            let (episode, address) = pendingArtwork.removeFirst()
+            guard fetching[episode] == nil else { continue }
             let id = binding
             fetching[episode] = Task {
                 let picture = await ArtworkFile.fetch(address).flatMap(ArtworkFile.jpeg)
@@ -415,6 +448,7 @@ final class Downloader: NSObject, @unchecked Sendable {
                     guard let current = try? self.current(id), current === store else { return }
                     self.fetching[episode] = nil
                     if let picture { store.keepArtwork(picture, for: episode) }
+                    self.drainArtworkFetches(store)
                 }
             }
         }

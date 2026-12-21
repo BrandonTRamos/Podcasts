@@ -34,14 +34,16 @@ export async function fetchFile(url: string, { maxBytes, accept }: { maxBytes: n
     if (statedLength > maxBytes) return UNAVAILABLE
 
     const reader = response.body.getReader()
-    const chunks: Uint8Array[] = []
+    const decoder = new TextDecoder()
+    let text = ''
     let length = 0
     for (let read = await reader.read(); !read.done; read = await reader.read()) {
       length += read.value.byteLength
       if (length > maxBytes) return UNAVAILABLE
-      chunks.push(read.value)
+      text += decoder.decode(read.value, { stream: true })
     }
-    return { ok: true, text: new TextDecoder().decode(Buffer.concat(chunks)) }
+    text += decoder.decode()
+    return { ok: true, text }
   } catch {
     return UNAVAILABLE
   } finally {
