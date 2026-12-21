@@ -7,7 +7,7 @@ export interface Point {
 
 /** What a drag tells its owner, as it goes. */
 export interface DragHandlers {
-  /** The hold was long enough: the drag starts on the element held. */
+  /** The hold was long enough, or the finger moved far enough: the drag starts on the element pressed. */
   start(id: string, element: HTMLElement, point: Point): void
   move(point: Point): void
   /** The finger lifted, or the system took the touch away (`dropped` false). */
@@ -16,13 +16,13 @@ export interface DragHandlers {
 
 /** How long a press must last to pick something up. */
 export const HOLD_MS = 400
-/** How far a finger may stray while holding before it counts as scrolling instead. */
+/** How far a finger may stray in a press before it counts as moving: scrolling, or without a hold, dragging. */
 const SLOP_PX = 8
 
-/** How many drags are under way on the page: other gestures, such as pulling to refresh, leave the finger to them. */
+/** How many drags, or presses that can only become one, are under way: other gestures, such as pulling to refresh, leave the finger to them. */
 let dragsUnderway = 0
 
-/** Whether something held is being dragged, anywhere on the page. */
+/** Whether something is being dragged, or a handle pressed, anywhere on the page. */
 export const dragUnderway = () => dragsUnderway > 0
 
 /**
@@ -31,9 +31,15 @@ export const dragUnderway = () => dragsUnderway > 0
  * page stops scrolling under the finger, and the click that would follow
  * letting go is swallowed.
  *
+ * With `hold` false, for a handle that has no other use for movement, moving
+ * starts the drag at once instead, and only a press that doesn't move is left
+ * to click. Such a handle needs `touch-action: none`, so that it never scrolls
+ * the page. With `cancelWhenHidden`, the app going out of sight ends a drag as
+ * a touch the system takes away does.
+ *
  * Returns the props to spread on each draggable element, given its ID.
  */
-export function useHoldToDrag(handlers: DragHandlers) {
+export function usePressToDrag(handlers: DragHandlers, { hold = true, cancelWhenHidden = false } = {}) {
   const latest = useRef(handlers)
   const dragging = useRef(false)
   const cancelPending = useRef<(() => void) | null>(null)
@@ -58,6 +64,7 @@ export function useHoldToDrag(handlers: DragHandlers) {
   function press(id: string, element: HTMLElement, from: Point) {
     cancelPending.current?.()
     let at = from
+    let claimed = false
 
     const pointOf = (event: TouchEvent): Point | null => {
       const touch = event.touches[0] ?? event.changedTouches[0]
@@ -68,8 +75,13 @@ export function useHoldToDrag(handlers: DragHandlers) {
       const point = pointOf(event)
       if (!point) return
       at = point
-      if (dragging.current) latest.current.move(point)
-      else if (Math.hypot(point.x - from.x, point.y - from.y) > SLOP_PX) stop()
+      if (!dragging.current) {
+        if (Math.hypot(point.x - from.x, point.y - from.y) <= SLOP_PX) return
+        if (hold) return stop()
+        if (event.cancelable) event.preventDefault()
+        begin(from)
+      }
+      latest.current.move(point)
     }
     const onEnd = (event: TouchEvent) => {
       if (dragging.current) {
@@ -80,14 +92,28 @@ export function useHoldToDrag(handlers: DragHandlers) {
       } else stop()
     }
     const onCancel = () => (dragging.current ? finish(false) : stop())
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') onCancel()
+    }
+    // A first finger coming down means this one's end was never heard, as when what it was on left the page.
+    const onNewTouch = (event: TouchEvent) => {
+      if (event.touches.length === 1) onCancel()
+    }
 
-    const timer = window.setTimeout(() => {
-      dragging.current = true
+    function claim() {
+      if (claimed) return
+      claimed = true
       dragsUnderway++
+    }
+    function begin(point: Point) {
+      dragging.current = true
+      claim()
       window.removeEventListener('scroll', stop, true)
       navigator.vibrate?.(10)
-      latest.current.start(id, element, at)
-    }, HOLD_MS)
+      latest.current.start(id, element, point)
+    }
+
+    const timer = hold ? window.setTimeout(() => begin(at), HOLD_MS) : undefined
 
     function stop() {
       window.clearTimeout(timer)
@@ -96,12 +122,15 @@ export function useHoldToDrag(handlers: DragHandlers) {
       window.removeEventListener('touchcancel', onCancel)
       window.removeEventListener('blur', onCancel)
       window.removeEventListener('scroll', stop, true)
+      window.removeEventListener('touchstart', onNewTouch, true)
+      document.removeEventListener('visibilitychange', onVisibility)
+      if (claimed) dragsUnderway--
+      claimed = false
       cancelPending.current = null
     }
     function finish(dropped: boolean) {
       stop()
       dragging.current = false
-      dragsUnderway--
       latest.current.end(dropped)
     }
 
@@ -109,9 +138,12 @@ export function useHoldToDrag(handlers: DragHandlers) {
     window.addEventListener('touchend', onEnd)
     window.addEventListener('touchcancel', onCancel)
     window.addEventListener('blur', onCancel)
+    window.addEventListener('touchstart', onNewTouch, true)
+    if (cancelWhenHidden) document.addEventListener('visibilitychange', onVisibility)
     // The page scrolling while held means the press was a scroll.
-    window.addEventListener('scroll', stop, true)
-    cancelPending.current = () => (dragging.current ? finish(false) : stop())
+    if (hold) window.addEventListener('scroll', stop, true)
+    else claim()
+    cancelPending.current = onCancel
   }
 
   return (id: string) => ({

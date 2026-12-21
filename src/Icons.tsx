@@ -111,6 +111,9 @@ export const MoreIcon = memo(icon(
   </>,
 ))
 
+/** The handle of a row that can be dragged. */
+export const HandleIcon = memo(icon(<path d="M4 8h16M4 12h16M4 16h16" />))
+
 /** The number of seconds a skip moves by, set inside its arrow. */
 function SkipSeconds({ seconds }: { seconds: number }) {
   return (
