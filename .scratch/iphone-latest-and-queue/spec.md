@@ -14,7 +14,7 @@ On Latest, almost everything in an episode's row can be tapped, and the largest 
 
 In the Queue, each episode takes two lines of controls. I move one by tapping an arrow once for every place, so moving the tenth episode to the top takes nine taps. Few episodes fit on the screen, and nothing says how much listening I have lined up.
 
-On both screens the Settings pill takes a line of its own above the title. When I open an episode from far down a list and come back, my place in the list can be lost.
+On both screens the Settings pill takes a line of its own above the title. When I open an episode from far down a list and come back, my place in the list is lost.
 
 ## Solution
 
@@ -122,7 +122,7 @@ Settings becomes a gear on the title's line. Coming back to a list returns me to
 ### Settings and place in a list
 
 - **Gear**: the floating Settings pill becomes a round gear button, still named Settings, on every screen that has the pill. It keeps its place at the top right and still floats. On Latest and Queue the title moves up onto its line, with room kept so that they never overlap. The other screens keep their layout.
-- **Place in a list**: every screen shares the page's one scroll, and nothing saves or resets it today. The app shell will do both. Going forward to a screen, or tapping a tab, starts at the top. Going back, or closing Now Playing, returns to the offset the screen was left at.
+- **Place in a list**: every screen shares the page's one scroll, and nothing saves or resets it today. So a list always comes back at its top, as the page is too short for the old offset while a screen loads or shows Now Playing. A screen that is tall at once opens at the last one's offset instead, such as the Queue after the Library. The app shell will do both. Going forward to a screen, or tapping a tab, starts at the top. Going back, or closing Now Playing, returns to the offset the screen was left at.
 - Kept in memory only, for the screens still underneath the current one. It is applied once the list has rendered, before it is painted if possible. A list that is now shorter goes as far as it can. If the listener scrolls first, their scroll wins.
 - This belongs in this spec because opening show notes becomes the most common tap in a list.
 
@@ -157,4 +157,4 @@ Settings becomes a gear on the title's line. Coming back to a list returns me to
 - The largest change of habit is that a title no longer plays. The play button beside it is meant to make up for that.
 - The mockups first showed the Queue without a way to play an episode. The mark on the artwork was added for this spec.
 - A sensible order of work: the place in a list first, as the new row tap depends on it; then rows and Latest; then the Queue's compact row, menu and total; then its drag and swipe. The gear can go with Latest.
-- The scrolling fault was found by reading the code. Reproduce it before fixing it.
+- The scrolling fault was found by reading the code, then reproduced in WebKit in ticket 01, which corrected this text.

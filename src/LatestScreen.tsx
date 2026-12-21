@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { type EpisodeActions, EpisodeRow } from './EpisodeRow'
 import { useNewEpisodeIds } from './newEpisodes'
 import { StarIcon } from './Icons'
@@ -7,7 +6,7 @@ import { DirectionalView } from './Motion'
 import type { DataApi } from './services'
 
 const LATEST_FILTER_ORDER = ['all', 'unplayed', 'favorites', 'short'] as const
-type LatestFilter = (typeof LATEST_FILTER_ORDER)[number]
+export type LatestFilter = (typeof LATEST_FILTER_ORDER)[number]
 
 const emptyMessages: Record<Exclude<LatestFilter, 'all'>, string> = {
   unplayed: 'No unplayed episodes.',
@@ -23,14 +22,18 @@ const emptyMessages: Record<Exclude<LatestFilter, 'all'>, string> = {
 export function LatestScreen({
   data,
   actions,
+  filter,
+  onSelectFilter,
 }: {
   data: Pick<DataApi, 'observeLatestEpisodes'>
   actions: EpisodeActions
+  /** Kept by the app, so it outlasts a visit to another screen. */
+  filter: LatestFilter
+  onSelectFilter: (filter: LatestFilter) => void
 }) {
   const { listening, podcastOf } = actions
   const { list: episodes, statesStatus, ready } = useEpisodeList(data, data.observeLatestEpisodes, actions)
   const fresh = useNewEpisodeIds(episodes.status === 'loaded' ? episodes.items : [], actions)
-  const [filter, setFilter] = useState<LatestFilter>('all')
 
   let content
   if (episodes.status === 'failed') content = <p role="alert">Couldn’t load the latest episodes.</p>
@@ -58,7 +61,7 @@ export function LatestScreen({
       <>
         <div className="quick-filters" role="group" aria-label="Quick filters">
           {LATEST_FILTER_ORDER.map((key) => (
-            <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}>
+            <button key={key} type="button" aria-pressed={filter === key} onClick={() => onSelectFilter(key)}>
               {labels[key]}
             </button>
           ))}

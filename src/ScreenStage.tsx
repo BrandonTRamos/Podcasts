@@ -1,0 +1,78 @@
+import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
+import type { ScreenTransition } from './motion'
+
+/** How far down each screen was when the listener left it, by the screen's key. */
+export type LeftOffsets = Map<string, number>
+
+/**
+ * Holds the current screen, and gives it a place of its own on the page, whose
+ * one scroll every screen shares. A screen starts at its top, unless the
+ * listener is `returning` to it: then it goes back to where they left it.
+ *
+ * Must be keyed by the screen, so that each has its own.
+ */
+export function ScreenStage({
+  name,
+  returning,
+  leftAt,
+  transition,
+  children,
+}: {
+  /** The screen's key. */
+  name: string
+  returning: boolean
+  leftAt: LeftOffsets
+  transition: ScreenTransition
+  children: ReactNode
+}) {
+  const stage = useRef<HTMLDivElement>(null)
+  const [offset] = useState(() => (returning && leftAt.get(name)) || 0)
+  useLayoutEffect(() => {
+    const stop = scrollPage(offset, stage.current!)
+    // React runs this before it takes the screen off the page, so the page is still as the listener left it.
+    return () => {
+      stop()
+      leftAt.set(name, window.scrollY)
+    }
+  }, [name, offset, leftAt])
+  return (
+    <div ref={stage} className="screen-stage" data-transition={transition}>
+      {children}
+    </div>
+  )
+}
+
+/**
+ * Scrolls the page to `offset`. A list still loading leaves the page too short
+ * for that, so it tries again as the screen fills in, before each change is
+ * painted, and meanwhile goes as far as it can. The listener scrolling or using
+ * the screen puts an end to it, as does the function returned.
+ */
+function scrollPage(offset: number, stage: HTMLElement): () => void {
+  if (window.scrollY !== offset) window.scrollTo(0, offset)
+  let reached = window.scrollY
+  // A page's furthest offset can be a fraction of a pixel short.
+  const arrived = () => reached >= offset - 1
+  if (arrived()) return () => {}
+
+  const watch = new MutationObserver(() => {
+    window.scrollTo(0, offset)
+    reached = window.scrollY
+    if (arrived()) stop()
+  })
+  // The browser's own scroll event, for the last screen's offset not fitting this one, moves nothing further.
+  const onScroll = () => {
+    if (Math.abs(window.scrollY - reached) > 1) stop()
+  }
+  const uses = ['touchmove', 'wheel', 'keydown', 'click'] as const
+  function stop() {
+    watch.disconnect()
+    window.removeEventListener('scroll', onScroll)
+    for (const use of uses) window.removeEventListener(use, stop, true)
+  }
+  watch.observe(stage, { childList: true, subtree: true })
+  window.addEventListener('scroll', onScroll, { passive: true })
+  // Capturing, as the click that led here is still on its way up to the window.
+  for (const use of uses) window.addEventListener(use, stop, { capture: true, passive: true })
+  return stop
+}
