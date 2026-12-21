@@ -50,3 +50,4 @@ amplifyconfiguration*
 *.dSYM.zip
 ExportOptions.plist
 published
+/graphify-out/
