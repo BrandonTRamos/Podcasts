@@ -31,13 +31,23 @@ afterEach(() => {
 })
 
 describe('settings', () => {
-  it('opens from the pill at the top, which shows as current there, and no tab does', async () => {
+  it('opens from the gear at the top, which shows as current there, and no tab does', async () => {
     const { user } = await launch()
 
     await openSettings(user)
 
     expect(screen.getByRole('button', { name: 'Settings' })).toHaveAttribute('aria-current', 'page')
     expect(screen.getByRole('navigation', { name: 'Sections' }).querySelector('[aria-current]')).toBeNull()
+  })
+
+  it('is a gear, named but not spelled out, on every tab', async () => {
+    const { user } = await launch()
+
+    for (const tab of ['Library', 'Latest', 'Queue', 'Downloads', 'Search']) {
+      await user.click(within(screen.getByRole('navigation', { name: 'Sections' })).getByRole('button', { name: tab }))
+      expect(screen.getByRole('button', { name: 'Settings' })).toBeVisible()
+      expect(screen.queryByText('Settings')).toBeNull()
+    }
   })
 
   it('is left by choosing a tab', async () => {

@@ -99,7 +99,7 @@ describe('UI transitions in the app', () => {
     await user.click(screen.getByRole('button', { name: 'Back to library' }))
     expect(stage()).toHaveAttribute('data-transition', 'pop')
 
-    // Settings drops in from the top pill.
+    // Settings drops in from the gear at the top.
     await user.click(screen.getByRole('button', { name: 'Settings' }))
     expect(stage()).toHaveAttribute('data-transition', 'drop-in')
   })

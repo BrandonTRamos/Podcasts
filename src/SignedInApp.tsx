@@ -32,7 +32,7 @@ import { PullToRefresh } from './PullToRefresh'
 import { QueueScreen } from './QueueScreen'
 import { SearchScreen } from './SearchScreen'
 import { withSessionMemory } from './sessionMemory'
-import { type AccountSettings, SettingsPill, SettingsScreen } from './SettingsScreen'
+import { type AccountSettings, SettingsGear, SettingsScreen } from './SettingsScreen'
 import { type Tab, TabBar } from './TabBar'
 import {
   isPreviewEpisode,
@@ -883,40 +883,42 @@ export function SignedInApp({
         />
       )}
       <PullToRefresh enabled={!showingNowPlaying && PULL_TO_REFRESH.has(screen.name)} onRefresh={refreshAll}>
-        {restorePlace && restoring !== showId && !startFrom && (!online || unavailable?.after === restorePlace) && (
-          <section className="now-playing-card sequence-error" role="alert">
-            <h2>Couldn’t load the episodes in order</h2>
-            <p>Your place is saved at {formatClock(restorePlace.position)}.</p>
-            <button type="button" className="primary" onClick={() => setRetryOrder(n => n + 1)}>Retry</button>
-          </section>
-        )}
-        {startFrom && (orderFailed ? (
-          <section className="now-playing-card sequence-error" role="alert">
-            <h2>Couldn’t load the episodes in order</h2>
-            <p>Your place hasn’t changed. Try again to start from {startFrom.episode.title}.</p>
-            <button type="button" className="primary" autoFocus onClick={() => setOrderFailed(false)}>Retry</button>
-          </section>
-        ) : <p role="status">Finding episodes…</p>)}
-        {!online && !showingSequenceError && (
-          <p className="connection-notice" role="status">
-            You’re offline. Downloaded episodes and audiobooks still play, and what you play syncs when you’re back online.
-          </p>
-        )}
-        {online && sessionExpired && (
-          <section className="connection-notice" role="status" aria-label="Session expired">
-            <p>Sign in again to sync what you play on this device.</p>
-            <button type="button" onClick={onSignIn}>
-              Sign in
-            </button>
-          </section>
-        )}
+        <div className="notices">
+          {restorePlace && restoring !== showId && !startFrom && (!online || unavailable?.after === restorePlace) && (
+            <section className="now-playing-card sequence-error" role="alert">
+              <h2>Couldn’t load the episodes in order</h2>
+              <p>Your place is saved at {formatClock(restorePlace.position)}.</p>
+              <button type="button" className="primary" onClick={() => setRetryOrder(n => n + 1)}>Retry</button>
+            </section>
+          )}
+          {startFrom && (orderFailed ? (
+            <section className="now-playing-card sequence-error" role="alert">
+              <h2>Couldn’t load the episodes in order</h2>
+              <p>Your place hasn’t changed. Try again to start from {startFrom.episode.title}.</p>
+              <button type="button" className="primary" autoFocus onClick={() => setOrderFailed(false)}>Retry</button>
+            </section>
+          ) : <p role="status">Finding episodes…</p>)}
+          {!online && !showingSequenceError && (
+            <p className="connection-notice" role="status">
+              You’re offline. Downloaded episodes and audiobooks still play, and what you play syncs when you’re back online.
+            </p>
+          )}
+          {online && sessionExpired && (
+            <section className="connection-notice" role="status" aria-label="Session expired">
+              <p>Sign in again to sync what you play on this device.</p>
+              <button type="button" onClick={onSignIn}>
+                Sign in
+              </button>
+            </section>
+          )}
+        </div>
         <div key={screenKey} className="screen-stage" data-transition={nav.transition}>
           {content}
         </div>
       </PullToRefresh>
       {/* Subscribed shows have their own Settings button in the navigation row. */}
       {!showingNowPlaying && screen.name !== 'podcast' && (
-        <SettingsPill
+        <SettingsGear
           current={screen.name === 'settings'}
           returning={returningFromNowPlaying}
           onOpen={() => setScreen({ name: 'settings' })}
