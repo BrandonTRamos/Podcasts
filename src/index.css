@@ -697,13 +697,13 @@ button.category-toggle {
   transition: transform 0.35s ease-out 0.08s;
 }
 
-.library.dragging,
-.library.dragging * {
+main.dragging,
+main.dragging * {
   cursor: grabbing;
 }
 
 /* What slides as the gap moves is drawn on its own layer, so sliding stays smooth. */
-.library.dragging [data-flip] {
+main.dragging [data-flip] {
   will-change: transform;
 }
 
