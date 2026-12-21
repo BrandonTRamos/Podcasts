@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import type { EpisodeStateChange } from './services'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
-import { chooseAction, openExampleShow, openLibrary, setIphoneVisibility, signOutFromSettings } from './test/ui'
+import { chooseAction, openExampleShow, openLibrary, plays, setIphoneVisibility, signOutFromSettings } from './test/ui'
 import { owner, first, show, third } from './test/shows'
 
 // The iPhone app's queue. Native code holds it, and moves on through it
@@ -80,7 +80,7 @@ describe('the queue native code holds', () => {
 
     await user.click(screen.getByRole('button', { name: 'Queue' }))
     const list = await screen.findByRole('list', { name: 'Queued episodes' })
-    await user.click(within(within(list).getAllByRole('listitem')[0]).getByRole('button', { name: 'Remove' }))
+    await chooseAction(user, within(list).getAllByRole('listitem')[0], 'Remove')
     await waitFor(() => expect(queued(phone)).toEqual([first.title, second.title]))
   })
 
@@ -152,7 +152,7 @@ async function launchAndPlay(phone: Phone) {
   const app = await launch(phone)
   await addToQueue(app.user, second.title)
   await addToQueue(app.user, third.title)
-  await app.user.click(within(screen.getByRole('list', { name: 'Episodes' })).getByRole('button', { name: first.title }))
+  await app.user.click(within(screen.getByRole('list', { name: 'Episodes' })).getByRole('button', { name: plays(first.title) }))
   await act(async () => app.audio.playTo(100, 2700))
   return app
 }
@@ -591,7 +591,7 @@ describe('a command given before the app has heard that native code moved on', (
     phone.native.changes.holdReads()
     await setIphoneVisibility(phone, 'visible')
 
-    await app.user.click(within(screen.getByRole('list', { name: 'Episodes' })).getByRole('button', { name: second.title }))
+    await app.user.click(within(screen.getByRole('list', { name: 'Episodes' })).getByRole('button', { name: plays(second.title) }))
 
     expect(app.audio.loaded).toMatchObject({ episode: { id: phone.secondId }, status: 'waiting', position: 1800 })
     expect(miniPlayer()).toHaveTextContent(second.title)

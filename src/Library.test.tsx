@@ -187,7 +187,7 @@ describe('an episode’s other actions', () => {
     const { user } = await renderSignedIn(data)
     await user.click(await screen.findByRole('button', { name: /The Example Show/ }))
     const [row] = await episodeItems()
-    const more = within(row).getByRole('button', { name: 'More actions' })
+    const more = within(row).getByRole('button', { name: 'More actions for Episode 1' })
     expect(within(row).queryByRole('button', { name: 'Add to queue' })).not.toBeInTheDocument()
 
     await user.click(more)

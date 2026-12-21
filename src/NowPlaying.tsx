@@ -106,7 +106,7 @@ export function NowPlayingScreen({
   const [choosingSkip, setChoosingSkip] = useState<SkipDirection | null>(null)
   const holdBack = useLongPress(() => setChoosingSkip('back'))
   const holdForward = useLongPress(() => setChoosingSkip('forward'))
-  const chapters = useChapters(data, episode?.id, duration, state.embeddedChapters, preview)
+  const { chapters, finding } = useChapters(data, episode?.id, duration, state.embeddedChapters, preview)
   const chapter = useSyncExternalStore(player.subscribe, () => chapterIndexAt(chapters, position()))
   // The chapter's title opens the list of chapters, and has focus back once it closes.
   const [chapterListOpen, setChapterListOpen] = useState(false)
@@ -136,7 +136,7 @@ export function NowPlayingScreen({
   const activeEffects = audioEffects.filter((effect) => effect.enabled).map((effect) => effect.name)
   const hasActiveEffects = activeEffects.length > 0
   return (
-    <main className="now-playing">
+    <main className="now-playing" data-loading={finding || undefined}>
       <nav>
         <button
           type="button"

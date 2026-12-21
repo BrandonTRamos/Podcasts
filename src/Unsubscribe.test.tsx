@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { App } from './App'
 import { fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { loadLength, playback, playTo } from './test/nativePlayback'
-import { chooseAction, openLibrary } from './test/ui'
+import { chooseAction, openLibrary, plays } from './test/ui'
 import { owner, elsewhere } from './test/shows'
 
 // Unsubscribing: a show leaves the library, with its episodes and the listener's place in them.
@@ -42,7 +42,7 @@ async function openShow(user: ReturnType<typeof userEvent.setup>, title: string)
 }
 
 async function play(user: ReturnType<typeof userEvent.setup>, title: string) {
-  await user.click(within(screen.getByRole('list', { name: 'Episodes' })).getByRole('button', { name: title }))
+  await user.click(within(screen.getByRole('list', { name: 'Episodes' })).getByRole('button', { name: plays(title) }))
 }
 
 /** Asks to unsubscribe from the open show and confirms. */

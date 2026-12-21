@@ -6,7 +6,7 @@ import type { Chapter } from './services'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { loadLength, playback } from './test/nativePlayback'
 import { withSessionMemory } from './sessionMemory'
-import { openLibrary, signOutFromSettings } from './test/ui'
+import { openLibrary, plays, signOutFromSettings } from './test/ui'
 import { owner, episode } from './test/shows'
 
 const show = { title: 'The Example Show', author: 'Example Media' }
@@ -44,7 +44,7 @@ async function play({
   const user = userEvent.setup()
   await openLibrary(user)
   await user.click(await screen.findByRole('button', { name: /The Example Show/ }))
-  await user.click(await screen.findByRole('button', { name: episode.title }))
+  await user.click(await screen.findByRole('button', { name: plays(episode.title) }))
   const miniPlayer = screen.getByRole('region', { name: 'Mini player' })
   if (offline) data.goOffline()
   await user.click(within(miniPlayer).getByRole('button', { name: new RegExp(episode.title) }))
@@ -200,7 +200,7 @@ describe('published chapters are asked for once a session', () => {
     await user.click(screen.getByRole('button', { name: 'Sign in' }))
     await openLibrary(user)
     await user.click(await screen.findByRole('button', { name: /The Example Show/ }))
-    await user.click(await screen.findByRole('button', { name: episode.title }))
+    await user.click(await screen.findByRole('button', { name: plays(episode.title) }))
     await user.click(within(screen.getByRole('region', { name: 'Mini player' })).getByRole('button', { name: new RegExp(episode.title) }))
 
     expect(await screen.findByRole('button', { name: /^Chapter 1 of 3: Cold open/ })).toBeInTheDocument()

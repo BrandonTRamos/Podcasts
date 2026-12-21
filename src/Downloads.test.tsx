@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { download, playback } from './test/nativePlayback'
-import { chooseAction, openLibrary, openShowNotes } from './test/ui'
+import { chooseAction, openLibrary, openShowNotes, plays } from './test/ui'
 import { owner, first, show, second } from './test/shows'
 
 /** The same backend, with the owner signed in to the app on an iPhone at the show's page. Native code downloads. */
@@ -30,7 +30,7 @@ function row(title: string) {
 }
 
 function tap(user: ReturnType<typeof userEvent.setup>, title: string) {
-  return user.click(within(row(title)).getByRole('button', { name: title }))
+  return user.click(within(row(title)).getByRole('button', { name: plays(title) }))
 }
 
 async function startDownload(user: ReturnType<typeof userEvent.setup>, title: string) {

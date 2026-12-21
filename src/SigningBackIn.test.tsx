@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { App } from './App'
 import { fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { download, startDownload } from './test/nativePlayback'
-import { openLibrary, signOutFromSettings } from './test/ui'
+import { openLibrary, plays, signOutFromSettings } from './test/ui'
 import { owner, first, second } from './test/shows'
 
 // Signing out clears downloads and playback even when the page stays open.
@@ -75,9 +75,9 @@ async function expectNotDownloaded(user: User) {
   expect(within(row()).queryByRole('alert')).not.toBeInTheDocument()
   expect(within(row()).queryByRole('progressbar')).not.toBeInTheDocument()
   expect(within(row()).queryByText(/Download/)).not.toBeInTheDocument()
-  await user.click(within(row()).getByRole('button', { name: 'More actions' }))
+  await user.click(within(row()).getByRole('button', { name: /^More actions/ }))
   expect(within(row()).getByRole('button', { name: 'Download' })).toBeInTheDocument()
-  await user.click(within(row()).getByRole('button', { name: 'More actions' }))
+  await user.click(within(row()).getByRole('button', { name: /^More actions/ }))
 }
 
 afterEach(() => {
@@ -118,7 +118,7 @@ describe('a download, after signing out and back in', () => {
 
 describe('playback, after signing out and back in', () => {
   async function playAndOpenNowPlaying(user: User) {
-    await user.click(within(row()).getByRole('button', { name: first.title }))
+    await user.click(within(row()).getByRole('button', { name: plays(first.title) }))
     await user.click(
       within(screen.getByRole('region', { name: 'Mini player' })).getByRole('button', { name: new RegExp(first.title) }),
     )

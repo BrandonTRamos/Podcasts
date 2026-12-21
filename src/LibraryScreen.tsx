@@ -1,6 +1,7 @@
 import { type ChangeEvent, type FormEvent, Fragment, type RefObject, useEffect, useMemo, useRef, useState } from 'react'
 import { Audiobooks, BooksInProgress } from './Audiobooks'
 import type { Book } from './books'
+import { Loading } from './Loading'
 import type { Books } from './useBooks'
 import { Dialog, DialogActions } from './Dialog'
 import { Artwork } from './ScreenHeader'
@@ -198,7 +199,7 @@ export function LibraryScreen({
         ) : (
           <>
             {moveFailed && <p role="alert">Couldn’t move the podcast. Check your connection and try again.</p>}
-            {(podcasts.status === 'loading' || categories.status === 'loading') && <p>Loading…</p>}
+            {(podcasts.status === 'loading' || categories.status === 'loading') && <Loading />}
             {podcasts.status === 'failed' && <p role="alert">Couldn’t load your library.</p>}
             {podcasts.status === 'loaded' && categories.status !== 'loading' && (
               <>
@@ -227,7 +228,7 @@ export function LibraryScreen({
           </>
         )}
       </DirectionalView>
-      {drag && <DraggedPodcast drag={drag} card={ghost} newCount={newCounts.get(drag.podcast.id) ?? 0} />}
+      {drag && <DraggedPodcast drag={drag} card={ghost} newCount={newCounts.get(drag.item.id) ?? 0} />}
     </main>
   )
 }
@@ -412,7 +413,7 @@ function PodcastList({ label, section, newCounts, drag, bind, onOpen }: PodcastL
     />
   )
   // The podcast held leaves the list it was picked up from, not a copy of it in another.
-  const lifted = drag?.origin.section === key ? podcasts.findIndex((p) => p.id === drag.podcast.id) : -1
+  const lifted = drag?.origin.section === key ? podcasts.findIndex((p) => p.id === drag.item.id) : -1
   const count = podcasts.length - (lifted === -1 ? 0 : 1)
   return (
     <ul className="podcasts" aria-label={label}>
@@ -486,7 +487,7 @@ function DraggedPodcast({
   return (
     <div ref={card} className="dragged-podcast" aria-hidden="true" style={{ width: drag.width }}>
       <div className="podcasts dragged-card">
-        <PodcastRow podcast={drag.podcast} newCount={newCount} />
+        <PodcastRow podcast={drag.item} newCount={newCount} />
       </div>
     </div>
   )

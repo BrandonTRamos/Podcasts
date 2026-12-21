@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, within } from '@testing-library/react'
 import type userEvent from '@testing-library/user-event'
 import { type MockInstance, vi } from 'vitest'
-import { HOLD_MS } from '../holdToDrag'
+import { HOLD_MS } from '../pressToDrag'
 import type { DataApi, EpisodeStateChange } from '../services'
 import type { FakeNativeBridge } from './fakeNativeBridge'
 
@@ -24,7 +24,7 @@ export async function openExampleShow(user: User) {
 
 /** Opens the "More actions" of the one episode in `row` (an episode's list item, or a list of one). */
 export async function openActions(user: User, row: HTMLElement) {
-  await user.click(within(row).getByRole('button', { name: 'More actions' }))
+  await user.click(within(row).getByRole('button', { name: /^More actions/ }))
 }
 
 /** Chooses an action from the episode’s More actions menu. */
@@ -33,10 +33,17 @@ export async function chooseAction(user: User, row: HTMLElement, name: string) {
   await user.click(within(row).getByRole('button', { name }))
 }
 
-/** Opens the show notes of the one episode in `row`, by the "i" beside it. */
+/** Opens the show notes of the one episode in `row`: by the "i" beside it where there is one, or else by its title. */
 export async function openShowNotes(user: User, row: HTMLElement) {
-  await user.click(within(row).getByRole('button', { name: /^Show notes for / }))
+  const info = within(row).queryByRole('button', { name: /^Show notes for / })
+  await user.click(info ?? within(within(row).getByRole('heading')).getByRole('button'))
 }
+
+/** Names the button that plays the episode titled `title`, in a list: "Play", the title, then its length or the time left, if known. */
+export const plays = (title: string) => (name: string) => name === `Play ${title}` || name.startsWith(`Play ${title}, `)
+
+/** As `plays`, for the button that pauses it while it plays. */
+export const pauses = (title: string) => (name: string) => name === `Pause ${title}` || name.startsWith(`Pause ${title}, `)
 
 /** Chooses one of the library's own actions (New category, Import OPML file) from its "More actions". */
 export async function chooseLibraryAction(user: User, name: string) {
@@ -67,6 +74,15 @@ export async function setIphoneVisibility({ native }: { native: FakeNativeBridge
  */
 export async function saveOn(device: Pick<DataApi, 'saveEpisodeState'>, episodeId: string, podcastId: string, change: EpisodeStateChange) {
   await act(async () => void (await device.saveEpisodeState(episodeId, podcastId, change, new Date().toISOString())))
+}
+
+/** The phone asks for less motion, or doesn't. Undo it with `vi.unstubAllGlobals`. */
+export function stubReducedMotion(reduced: boolean) {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: reduced && query.includes('reduced-motion'),
+    addEventListener() {},
+    removeEventListener() {},
+  }))
 }
 
 /** Drags a finger down the page from near its top by `distance`, then lets go. */

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { App } from './App'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { failFile, loadLength, playback, playTo } from './test/nativePlayback'
-import { openLibrary, signOutFromSettings } from './test/ui'
+import { openLibrary, plays, signOutFromSettings } from './test/ui'
 import { owner, first, show } from './test/shows'
 
 type User = ReturnType<typeof userEvent.setup>
@@ -46,7 +46,7 @@ function showsLoading(region: HTMLElement) {
 async function playThenCloseOnIphone(data: FakeDataApi, device: FakeDevice) {
   const { native, user, unmount } = await launchOnIphone(data, device)
   await openShow(user)
-  await user.click(within(screen.getByRole('list', { name: 'Episodes' })).getByRole('button', { name: first.title }))
+  await user.click(within(screen.getByRole('list', { name: 'Episodes' })).getByRole('button', { name: plays(first.title) }))
   await playTo(native, 750, 2712)
   await user.click(within(miniPlayer()).getByRole('button', { name: 'Pause' }))
   unmount()
@@ -93,7 +93,7 @@ describe('the episode last played', () => {
     expect(within(miniPlayer()).queryByRole('button', { name: 'Play' })).not.toBeInTheDocument()
     expect(data.stateWrites()).toHaveLength(writes)
     await openShow(user)
-    await user.click(within(screen.getByRole('list', { name: 'Episodes' })).getByRole('button', { name: first.title }))
+    await user.click(within(screen.getByRole('list', { name: 'Episodes' })).getByRole('button', { name: plays(first.title) }))
     // Native code deals with a failed file afresh when asked to play it.
     expect(playback(native)).toMatchObject({ address: first.enclosureUrl, position: 750, playing: true })
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()

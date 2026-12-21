@@ -37,8 +37,9 @@ export function chaptersInUse(found: FoundChapters, duration: number | null): Ch
  * The chapters to use for this episode (see `chaptersInUse`). Each source is
  * asked for by itself, and none waits for another: whatever has answered is
  * used, and a better source takes over when it arrives. None while nothing
- * has, or if nothing can be had (offline, say). The embedded chapters are the
- * player's, which has them once it has read them from the file.
+ * has, or if nothing can be had (offline, say); `finding` says whether any has
+ * still to answer. The embedded chapters are the player's, which has them once
+ * it has read them from the file.
  */
 export function useChapters(
   data: Pick<DataApi, 'getShowNotes' | 'getPublishedChapters'>,
@@ -46,7 +47,7 @@ export function useChapters(
   duration: number | null,
   embedded: Chapter[],
   preview?: { showNotes: string | null },
-): Chapter[] {
+): { chapters: Chapter[]; finding: boolean } {
   const isPreview = preview !== undefined
   const previewShowNotes = preview?.showNotes ?? null
   const previewChapters = useMemo(
@@ -77,8 +78,10 @@ export function useChapters(
     }
   }, [data, episodeId, isPreview])
   const fetched = found && found.episodeId === episodeId ? found.chapters : undefined
-  return useMemo(() => {
+  const chapters = useMemo(() => {
     const answered: FoundChapters = isPreview ? { showNotes: previewChapters } : (fetched ?? {})
     return chaptersInUse({ ...answered, embedded }, duration)
   }, [isPreview, previewChapters, fetched, embedded, duration])
+  const finding = !isPreview && episodeId !== undefined && !(fetched?.published && fetched.showNotes)
+  return { chapters, finding }
 }

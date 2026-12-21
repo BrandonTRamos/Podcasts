@@ -6,6 +6,7 @@ import { CategoryPicker } from './CategoryPicker'
 import { type EpisodeActions, EpisodeRow } from './EpisodeRow'
 import { isStored, useDownloadUpdates } from './downloads'
 import { recentlyAdded } from './episodes'
+import { Loading } from './Loading'
 import { useNewEpisodeIds } from './newEpisodes'
 import { formatClock, formatDateTime } from './format'
 import { ChevronRightIcon, CloseIcon, PlayIcon, RefreshIcon, SearchIcon, SettingsIcon, StarIcon } from './Icons'
@@ -109,7 +110,7 @@ export function PodcastScreen({
           </PodcastHeading>
         </header>
       ) : (
-        <p>Loading…</p>
+        <Loading />
       )}
       {podcast && sequence && (
         <section className="sequence-resume">
@@ -151,7 +152,7 @@ export function PodcastScreen({
         </section>
       )}
       {/* Wait for the listening state too, so an episode tapped at once still resumes. */}
-      {(episodes.status === 'loading' || statesStatus === 'loading') && podcast && <p>Loading episodes…</p>}
+      {(episodes.status === 'loading' || statesStatus === 'loading') && podcast && <Loading>Loading episodes…</Loading>}
       {episodes.status === 'failed' && <p role="alert">Couldn’t load the episodes.</p>}
       {statesStatus === 'failed' && <p role="alert">Couldn’t load what you’ve played.</p>}
       {episodes.status === 'loaded' &&
