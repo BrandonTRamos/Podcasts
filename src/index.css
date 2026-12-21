@@ -3115,10 +3115,16 @@ button.book-chapter:active {
   }
 }
 
+/* No scroll anchoring meanwhile: WebKit takes the scaling for the list moving, and scrolls some px after it. */
 @keyframes sheet-down {
   from {
     opacity: 0.35;
+    overflow-anchor: none;
     transform: scale(0.985);
+  }
+
+  to {
+    overflow-anchor: none;
   }
 }
 

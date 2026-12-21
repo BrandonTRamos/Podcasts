@@ -6,7 +6,7 @@ import { formatClock } from './format'
 import { SequenceConfirmation } from './SequenceConfirmation'
 import { cachedEpisodeOrder, copiedSequence, forgetEpisodeOrder, loadEpisodeOrder, type OrderedEpisode, watchNewReleases } from './episodeOrder'
 import { EpisodeScreen } from './EpisodeScreen'
-import { LatestScreen } from './LatestScreen'
+import { type LatestFilter, LatestScreen } from './LatestScreen'
 import type { Book } from './books'
 import { useBooks } from './useBooks'
 import { FAVORITES_SECTION, LibraryScreen, type LibraryView, type OpenSections } from './LibraryScreen'
@@ -30,6 +30,7 @@ import {
 } from './previewSession'
 import { PullToRefresh } from './PullToRefresh'
 import { QueueScreen } from './QueueScreen'
+import { type LeftOffsets, ScreenStage } from './ScreenStage'
 import { SearchScreen } from './SearchScreen'
 import { withSessionMemory } from './sessionMemory'
 import { type AccountSettings, SettingsPill, SettingsScreen } from './SettingsScreen'
@@ -219,6 +220,11 @@ export function SignedInApp({
     device.playbackLog.record(restored ? 'screens restored as they were left' : 'screens not restored')
   }, [device.playbackLog, restored])
   const [screen, setScreen] = useState<Screen>(restored?.screen ?? tabScreens.latest)
+  /** The next screen to show is one the listener is going back to, rather than opening. */
+  const [goingBack, setGoingBack] = useState(false)
+  // In memory only, here and in the Latest filter below: a launch starts afresh, and signing out forgets both.
+  const [leftAt] = useState<LeftOffsets>(() => new Map())
+  const [latestFilter, setLatestFilter] = useState<LatestFilter>('all')
   /** Now playing takes the place of the current screen; closing it goes back there. */
   const [nowPlayingOpen, setNowPlayingOpen] = useState<boolean | 'book'>(
     restored?.nowPlayingOpen && restored.bookLoaded ? 'book' : restored?.nowPlayingOpen ?? false,
@@ -659,6 +665,18 @@ export function SignedInApp({
     openEpisode(rest, fromNowPlaying, { showNotes, ...context })
   }
 
+  /** Goes back to a screen under this one, where the listener left it. `setScreen` alone opens one at its top. */
+  function goBackTo(screen: Screen) {
+    setGoingBack(true)
+    setScreen(screen)
+  }
+
+  function openTab(name: Tab) {
+    // Already showing, it is no new screen, to start at its top by itself.
+    if (screen.name === name && window.scrollY !== 0) window.scrollTo(0, 0)
+    setScreen(tabScreens[name])
+  }
+
   function openQueue() {
     setNowPlayingOpen(false)
     setScreen({ name: 'queue' })
@@ -696,18 +714,35 @@ export function SignedInApp({
     tab,
     fromNowPlaying: screen.name === 'episode' ? screen.fromNowPlaying : undefined,
   }
-  const [nav, setNav] = useState<{ key: string; snapshot: ScreenSnapshot; transition: ScreenTransition }>({
+  const [nav, setNav] = useState<{
+    key: string
+    screen: Screen
+    snapshot: ScreenSnapshot
+    transition: ScreenTransition
+    returning: boolean
+  }>({
     key: screenKey,
+    screen,
     snapshot,
     transition: 'none',
+    returning: false,
   })
   if (screenKey !== nav.key) {
+    // Now playing also closes by itself, when nothing is left to play.
+    const closedNowPlaying = nav.snapshot.nowPlayingOpen && !showingNowPlaying && nav.screen === screen
     setNav({
       key: screenKey,
+      screen,
       snapshot,
       transition: screenTransition(nav.snapshot, snapshot),
+      returning: goingBack || closedNowPlaying,
     })
+    setGoingBack(false)
   }
+  useLayoutEffect(() => {
+    // A tab's own screen, or Settings, has none under it to go back to.
+    if (Object.hasOwn(BACK_LABELS, screenKey)) leftAt.clear()
+  }, [screenKey, leftAt])
   const returningFromNowPlaying = nav.transition === 'sheet-down'
 
   let content
@@ -760,7 +795,7 @@ export function SignedInApp({
                 : BACK_LABELS[from.name]
         }
         onBack={() => {
-          setScreen(from)
+          goBackTo(from)
           if (fromNowPlaying) setNowPlayingOpen(true)
         }}
         onSeek={seekEpisode}
@@ -768,7 +803,7 @@ export function SignedInApp({
       />
     )
   } else if (screen.name === 'latest') {
-    content = <LatestScreen data={data} actions={episodeActions} />
+    content = <LatestScreen data={data} actions={episodeActions} filter={latestFilter} onSelectFilter={setLatestFilter} />
   } else if (screen.name === 'downloads') {
     content = <DownloadsScreen actions={episodeActions} onRemove={removeDownload} shelf={shelf} onOpenBook={openBook} />
   } else if (screen.name === 'settings') {
@@ -799,7 +834,7 @@ export function SignedInApp({
         data={data}
         podcast={screen.podcast}
         online={online}
-        onBack={() => setScreen({ name: 'search' })}
+        onBack={() => goBackTo({ name: 'search' })}
         onSubscribed={handleSubscribedFromPreview}
         onOpenEpisode={openPreviewEpisode}
         onPlayEpisode={playPreviewEpisode}
@@ -819,7 +854,7 @@ export function SignedInApp({
         searchTerm={episodeSearch}
         onSearchTermChange={setEpisodeSearch}
         backLabel={screen.from === 'search' ? 'Search' : 'Library'}
-        onBack={() => setScreen(screen.from === 'search' ? { name: 'search' } : { name: 'library' })}
+        onBack={() => goBackTo(screen.from === 'search' ? { name: 'search' } : { name: 'library' })}
         onSettings={() => setScreen({ name: 'settings' })}
         onUnsubscribe={() => unsubscribe(screen.podcastId)}
         sequence={sequence ?? unavailablePlace}
@@ -910,9 +945,9 @@ export function SignedInApp({
             </button>
           </section>
         )}
-        <div key={screenKey} className="screen-stage" data-transition={nav.transition}>
+        <ScreenStage key={screenKey} name={screenKey} returning={nav.returning} leftAt={leftAt} transition={nav.transition}>
           {content}
-        </div>
+        </ScreenStage>
       </PullToRefresh>
       {/* Subscribed shows have their own Settings button in the navigation row. */}
       {!showingNowPlaying && screen.name !== 'podcast' && (
@@ -927,7 +962,7 @@ export function SignedInApp({
           {(playerState.episode || playerState.book) && (
             <MiniPlayer shelf={shelf} position={position} state={playerState} player={player} onOpen={() => setNowPlayingOpen(true)} />
           )}
-          <TabBar current={tab} onSelect={(name) => setScreen(tabScreens[name])} />
+          <TabBar current={tab} onSelect={openTab} />
         </div>
       )}
     </div>
