@@ -1528,7 +1528,8 @@ button.show-notes-button::after {
   box-shadow:
     var(--shadow),
     0 0 0 1px var(--line);
-  scroll-margin-bottom: var(--bar-clearance);
+  /* It is scrolled to while still small and raised, so a little further than the bars need. */
+  scroll-margin-bottom: calc(var(--bar-clearance) + 1rem);
   transform-origin: top right;
   opacity: 0;
   transform: translate3d(0, -6px, 0) scale(0.94);
@@ -1539,11 +1540,11 @@ button.show-notes-button::after {
 
 /* An absolute panel can extend past main's padding. Give its last action
    real scrollable space above the floating bars, even on the final row. */
-.episode-row .more-actions-panel::after {
+:is(.episode-row, .queued) .more-actions-panel::after {
   content: '';
   position: absolute;
   top: 100%;
-  height: var(--bar-clearance);
+  height: calc(var(--bar-clearance) + 1rem);
   width: 1px;
   pointer-events: none;
 }
@@ -1568,13 +1569,13 @@ button.show-notes-button::after {
 }
 
 /* Let the episode menu wrap at large text sizes without extending past the screen. */
-.episode-row .more-actions-panel {
+:is(.episode-row, .queued) .more-actions-panel {
   min-width: 0;
   width: min(13.125rem, calc(100vw - 3.5rem));
   box-sizing: border-box;
 }
 
-.episode-row .more-actions-panel button {
+:is(.episode-row, .queued) .more-actions-panel button {
   white-space: normal;
   overflow-wrap: anywhere;
   text-align: left;
@@ -1602,15 +1603,58 @@ button.show-notes-button::after {
 }
 
 /* Queue */
+/* Under the screen's title: how many episodes are queued, and how long they are. */
+.tray > .queue-total {
+  margin: -0.375rem 0.375rem 0.75rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.queue h1:focus {
+  outline: none;
+}
+
 .queued li {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 0.5rem 0.75rem;
-  padding: 0.875rem 0.875rem 0.5rem;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 0.75rem;
+  padding: 0.625rem 0.25rem 0.625rem 0.75rem;
+  scroll-margin-block: calc(var(--pill-top) + var(--pill-h) + 0.5rem) var(--bar-clearance);
+}
+
+/* The artwork is the button, with a play mark drawn on it. */
+button.queued-play {
+  position: relative;
+  min-height: 0;
+  padding: 0;
+  border-radius: 0.6875rem;
+  background: none;
+}
+
+.queued-play-mark {
+  position: absolute;
+  right: 0.25rem;
+  bottom: 0.25rem;
+  display: grid;
+  place-items: center;
+  width: 1.625rem;
+  height: 1.625rem;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 .queued-episode {
   overflow-wrap: anywhere;
+}
+
+.queued .episode-meta > span {
+  white-space: nowrap;
+}
+
+.queued .episode-meta:empty {
+  display: none;
 }
 
 .queued .episode-downloaded {
@@ -1618,14 +1662,8 @@ button.show-notes-button::after {
   font-size: 0.8125rem;
 }
 
-.queued-actions {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-}
-
-.queued-actions .show-notes-button {
-  margin-right: auto;
+.queued .more-actions > .icon-button {
+  color: var(--muted);
 }
 
 /* Downloads */

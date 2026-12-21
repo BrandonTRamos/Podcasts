@@ -22,9 +22,9 @@ export async function openExampleShow(user: User) {
   await screen.findByRole('list', { name: 'Episodes' })
 }
 
-/** Opens the "More actions" of the one episode in `row` (an episode's list item, or a list of one). */
+/** Opens the "More actions" of the one episode in `row` (an episode's list item, or a list of one). The Queue's name their episode. */
 export async function openActions(user: User, row: HTMLElement) {
-  await user.click(within(row).getByRole('button', { name: 'More actions' }))
+  await user.click(within(row).getByRole('button', { name: /^More actions/ }))
 }
 
 /** Chooses an action from the episode’s More actions menu. */
@@ -33,9 +33,10 @@ export async function chooseAction(user: User, row: HTMLElement, name: string) {
   await user.click(within(row).getByRole('button', { name }))
 }
 
-/** Opens the show notes of the one episode in `row`, by the "i" beside it. */
+/** Opens the show notes of the one episode in `row`, by the "i" beside it, or in the Queue, which has none, by its title. */
 export async function openShowNotes(user: User, row: HTMLElement) {
-  await user.click(within(row).getByRole('button', { name: /^Show notes for / }))
+  const info = within(row).queryByRole('button', { name: /^Show notes for / })
+  await user.click(info ?? within(within(row).getByRole('heading')).getByRole('button'))
 }
 
 /** Chooses one of the library's own actions (New category, Import OPML file) from its "More actions". */
