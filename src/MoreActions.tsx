@@ -1,18 +1,24 @@
-import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react'
+import { type ButtonHTMLAttributes, type ReactNode, type Ref, useEffect, useRef, useState } from 'react'
 import { MoreIcon } from './Icons'
 import { usePresence } from './motion'
 
 /**
  * A button that shows the actions given, in a panel beside it. Choosing one
  * closes the panel, as do Escape and a tap anywhere else. `buttonRef` is the
- * button's, for a caller that moves the focus to it.
+ * button's, for a caller that moves the focus to it. The button can also be the
+ * handle its row is dragged by: `handle` is what that takes, and `closed` keeps
+ * the panel shut meanwhile.
  */
-export function MoreActions({ children, label = 'More actions', buttonRef }: {
+export function MoreActions({ children, label = 'More actions', icon = <MoreIcon size={22} />, buttonRef, handle, closed = false }: {
   children: ReactNode
   label?: string
+  icon?: ReactNode
   buttonRef?: Ref<HTMLButtonElement>
+  handle?: Pick<ButtonHTMLAttributes<HTMLButtonElement>, 'onTouchStart' | 'onContextMenu'>
+  closed?: boolean
 }) {
   const [open, setOpen] = useState(false)
+  if (closed && open) setOpen(false)
   const { present, phase } = usePresence(open, 160)
   const container = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLDivElement>(null)
@@ -44,8 +50,9 @@ export function MoreActions({ children, label = 'More actions', buttonRef }: {
         aria-label={label}
         aria-expanded={open}
         onClick={() => setOpen(!open)}
+        {...handle}
       >
-        <MoreIcon size={22} />
+        {icon}
       </button>
       {present && (
         <div

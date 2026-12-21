@@ -722,7 +722,8 @@ main.dragging [data-flip] {
   box-shadow: 0 0 0 1.5px var(--accent);
 }
 
-.dragged-podcast {
+.dragged-podcast,
+.dragged-episode {
   position: fixed;
   top: 0;
   left: 0;
@@ -1623,6 +1624,21 @@ button.show-notes-button::after {
   scroll-margin-block: calc(var(--pill-top) + var(--pill-h) + 0.5rem) var(--bar-clearance);
 }
 
+/* Its row holds the place of the one dragged, out of sight, for the touch on it. */
+.queued li[hidden] {
+  display: none;
+}
+
+.queued > li[hidden] + li {
+  margin-top: 0;
+}
+
+/* Where the dragged episode would land: room left open under the lifted card. */
+.queued li.drop-gap {
+  padding: 0;
+  background: none;
+}
+
 /* The artwork is the button, with a play mark drawn on it. */
 button.queued-play {
   position: relative;
@@ -1662,8 +1678,13 @@ button.queued-play {
   font-size: 0.8125rem;
 }
 
+/* The handle: moving it drags the row, so it never scrolls the page. */
 .queued .more-actions > .icon-button {
   color: var(--muted);
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 /* Downloads */
