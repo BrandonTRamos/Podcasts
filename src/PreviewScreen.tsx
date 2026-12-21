@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { EpisodeRowMain } from './EpisodeRow'
-import { formatDuration } from './format'
+import { EpisodeCard, EpisodeRowMain } from './EpisodeRow'
 import { BackButton, PodcastHeading } from './ScreenHeader'
 import { directorySubscribeErrors } from './podcastSearch'
 import type { PreviewEpisodeContext } from './previewSession'
@@ -110,7 +109,6 @@ export function PreviewScreen({
   const author = loaded?.author?.trim() || podcast.author
   const artworkUrl = loaded?.artworkUrl || podcast.artworkUrl
   const episodes = loaded?.episodes ?? null
-  const unavailable = !online
 
   return (
     <main className="podcast preview">
@@ -149,21 +147,19 @@ export function PreviewScreen({
           <div className="tray">
             <ol className="episodes" aria-label="Episodes">
               {episodes.map((episode) => {
-                const playing = isPlaying(episode.id)
                 const context: PreviewEpisodeContext = { podcastTitle: title, artworkUrl }
+                const open = () => onOpenEpisode(episode, context)
                 return (
-                  <li key={episode.id} className="episode-row preview-episode-row">
+                  <EpisodeCard key={episode.id} className="episode-row preview-episode-row" onOpen={open}>
                     <EpisodeRowMain
                       episode={episode}
-                      playing={playing}
-                      unavailable={unavailable}
-                      onTitleClick={() => (playing ? onPause() : onPlayEpisode(episode, context))}
-                      titleDisabled={!playing && unavailable}
+                      playing={isPlaying(episode.id)}
+                      unavailable={!online}
+                      onPlay={() => onPlayEpisode(episode, context)}
                       onPause={onPause}
-                      onOpen={(ep) => onOpenEpisode(ep, context)}
-                      lineDetails={episode.durationSeconds !== null && <span>{formatDuration(episode.durationSeconds)}</span>}
+                      onOpen={open}
                     />
-                  </li>
+                  </EpisodeCard>
                 )
               })}
             </ol>

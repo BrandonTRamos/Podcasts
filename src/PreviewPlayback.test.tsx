@@ -6,7 +6,7 @@ import { SAVE_INTERVAL_MS } from './playerSettings'
 import { previewEpisodeId, previewPodcastId } from './services'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { loadLength, playback, playTo } from './test/nativePlayback'
-import { episodeRow, miniPlayer, openLibrary, openPreview, setIphoneVisibility } from './test/ui'
+import { episodeRow, miniPlayer, openLibrary, openPreview, pauses, plays, setIphoneVisibility } from './test/ui'
 import { owner, rome } from './test/shows'
 
 const ep1 = {
@@ -43,7 +43,7 @@ afterEach(() => {
 })
 
 describe('ephemeral playback from PreviewScreen', () => {
-  it('stream-plays and pauses a preview episode via title and circle button, through MiniPlayer, NowPlayingScreen, and lock-screen controls', async () => {
+  it('stream-plays and pauses a preview episode via its play button, through MiniPlayer, NowPlayingScreen, and lock-screen controls', async () => {
     const data = fakeDataApi()
     data.listInDirectory(rome)
     data.publishPreview(rome.feedUrl, {
@@ -57,11 +57,8 @@ describe('ephemeral playback from PreviewScreen', () => {
     await openPreview(user, rome.title)
 
     const row1 = episodeRow(ep1.title)
-    // Play circle button exists beside the title.
-    expect(row1.querySelector('button.play-circle')).not.toBeNull()
-
-    // Tapping the episode title starts streaming.
-    await user.click(within(row1).getByRole('button', { name: ep1.title }))
+    // Its play button starts streaming.
+    await user.click(within(row1).getByRole('button', { name: plays(ep1.title) }))
 
     expect(playback(native)).toMatchObject({ address: ep1.enclosureUrl, playing: true })
     expect(miniPlayer()).toHaveTextContent(ep1.title)
@@ -73,12 +70,12 @@ describe('ephemeral playback from PreviewScreen', () => {
     expect(native.audio.loaded?.episode?.podcastTitle).toBe(rome.title)
 
     // The playing row offers a Pause button that pauses playback.
-    await user.click(within(row1).getByRole('button', { name: `Pause ${ep1.title}` }))
+    await user.click(within(row1).getByRole('button', { name: pauses(ep1.title) }))
     expect(playback(native).playing).toBe(false)
     expect(within(miniPlayer()).getByRole('button', { name: 'Play' })).toBeInTheDocument()
 
-    // Tapping the Play circle button resumes playback.
-    await user.click(row1.querySelector('button.play-circle') as HTMLElement)
+    // Tapping it again resumes playback.
+    await user.click(within(row1).getByRole('button', { name: plays(ep1.title) }))
     expect(playback(native).playing).toBe(true)
 
     // Open Now Playing and exercise seek, skip, speed, and lock-screen controls.
@@ -110,7 +107,7 @@ describe('ephemeral playback from PreviewScreen', () => {
     expect(playback(native).playing).toBe(true)
   })
 
-  it('pauses a playing preview episode when its title is tapped, and resumes when tapped again', async () => {
+  it('pauses a playing preview episode from its button, and resumes when tapped again', async () => {
     const data = fakeDataApi()
     data.listInDirectory(rome)
     data.publishPreview(rome.feedUrl, {
@@ -122,19 +119,17 @@ describe('ephemeral playback from PreviewScreen', () => {
     const { native, user } = await renderSignedInOnIphone(data)
     await openPreview(user, rome.title)
 
-    const titleButton = () => within(episodeRow(ep1.title)).getByRole('button', { name: ep1.title })
-
-    await user.click(titleButton())
+    await user.click(within(episodeRow(ep1.title)).getByRole('button', { name: plays(ep1.title) }))
     expect(playback(native).playing).toBe(true)
     expect(within(miniPlayer()).getByRole('button', { name: 'Pause' })).toBeInTheDocument()
 
-    // Tapping the playing episode's title pauses playback.
-    await user.click(titleButton())
+    // The playing episode's button pauses playback.
+    await user.click(within(episodeRow(ep1.title)).getByRole('button', { name: pauses(ep1.title) }))
     expect(playback(native).playing).toBe(false)
     expect(within(miniPlayer()).getByRole('button', { name: 'Play' })).toBeInTheDocument()
 
-    // Tapping the title again resumes playback.
-    await user.click(titleButton())
+    // The same button then resumes playback.
+    await user.click(within(episodeRow(ep1.title)).getByRole('button', { name: plays(ep1.title) }))
     expect(playback(native).playing).toBe(true)
     expect(within(miniPlayer()).getByRole('button', { name: 'Pause' })).toBeInTheDocument()
   })
@@ -154,7 +149,7 @@ describe('preview EpisodeScreen Play button and timestamp seeks', () => {
     await openPreview(user, rome.title)
 
     // Open preview episode 1's show notes directly (not yet playing).
-    await user.click(screen.getByRole('button', { name: `Show notes for ${ep1.title}` }))
+    await user.click(screen.getByRole('button', { name: ep1.title }))
     expect(await screen.findByRole('heading', { level: 1, name: ep1.title })).toBeInTheDocument()
 
     // Tapping a timestamp starts ephemeral playback directly at that time.
@@ -170,7 +165,7 @@ describe('preview EpisodeScreen Play button and timestamp seeks', () => {
 
     // Go back, open episode 2's show notes, and use its Play button.
     await user.click(screen.getByRole('button', { name: `Back to ${rome.title}` }))
-    await user.click(screen.getByRole('button', { name: `Show notes for ${ep2.title}` }))
+    await user.click(screen.getByRole('button', { name: ep2.title }))
     await user.click(within(screen.getByRole('main')).getByRole('button', { name: 'Play' }))
 
     expect(playback(native)).toMatchObject({ address: ep2.enclosureUrl, playing: true })
@@ -196,7 +191,7 @@ describe('NowPlayingScreen chapters and Info for preview episodes', () => {
     const { native, user } = await renderSignedInOnIphone(data)
     await openPreview(user, rome.title)
 
-    await user.click(within(episodeRow(ep1.title)).getByRole('button', { name: ep1.title }))
+    await user.click(within(episodeRow(ep1.title)).getByRole('button', { name: plays(ep1.title) }))
     await playTo(native, 10, 1800)
     await user.click(within(miniPlayer()).getByRole('button', { name: new RegExp(ep1.title) }))
 
@@ -242,7 +237,7 @@ describe('ephemeral guarantees (no persistence, no listening state, no relaunch 
     const { native, user, unmount } = await renderSignedInOnIphone(data, { device })
     await openPreview(user, rome.title)
 
-    await user.click(within(episodeRow(ep1.title)).getByRole('button', { name: ep1.title }))
+    await user.click(within(episodeRow(ep1.title)).getByRole('button', { name: plays(ep1.title) }))
     await playTo(native, 300, 1800)
     // Long enough for the player to send what it has while playing.
     await act(async () => void vi.advanceTimersByTime(SAVE_INTERVAL_MS))
@@ -268,7 +263,7 @@ describe('ephemeral guarantees (no persistence, no listening state, no relaunch 
 
     // Hiding while Now Playing is open on a preview episode stores nowPlayingOpen: false.
     await openPreview(user, rome.title)
-    await user.click(within(episodeRow(ep1.title)).getByRole('button', { name: ep1.title }))
+    await user.click(within(episodeRow(ep1.title)).getByRole('button', { name: plays(ep1.title) }))
     await user.click(within(miniPlayer()).getByRole('button', { name: new RegExp(ep1.title) }))
     await setIphoneVisibility({ native }, 'hidden')
     const storedView = JSON.parse(device.library(owner).get('view')!)
@@ -335,14 +330,13 @@ describe('offline preview playback', () => {
     // Cached show description remains readable on PreviewScreen.
     expect(screen.getByText('Cached show description stays readable offline.')).toBeInTheDocument()
 
-    // Play button and tappable title are disabled with "Not available offline".
+    // The play button is disabled, with "Not available offline".
     const row1 = episodeRow(ep1.title)
-    expect(within(row1).getByRole('button', { name: ep1.title })).toBeDisabled()
-    expect(row1.querySelector('button.play-circle')).toBeDisabled()
+    expect(within(row1).getByRole('button', { name: plays(ep1.title) })).toBeDisabled()
     expect(within(row1).getByText('Not available offline')).toBeInTheDocument()
 
     // Cached show notes remain readable on preview EpisodeScreen, with Play and timestamps disabled.
-    await user.click(within(row1).getByRole('button', { name: `Show notes for ${ep1.title}` }))
+    await user.click(within(row1).getByRole('button', { name: ep1.title }))
     expect(await screen.findByRole('heading', { level: 1, name: ep1.title })).toBeInTheDocument()
     expect(screen.getByText('We begin with Romulus.')).toBeInTheDocument()
     expect(within(screen.getByRole('main')).getByRole('button', { name: 'Play' })).toBeDisabled()
@@ -365,7 +359,7 @@ describe('subscribing mid-play and queue advance after a preview episode', () =>
     const { native, user } = await renderSignedInOnIphone(data)
     await openPreview(user, rome.title)
 
-    await user.click(within(episodeRow(ep1.title)).getByRole('button', { name: ep1.title }))
+    await user.click(within(episodeRow(ep1.title)).getByRole('button', { name: plays(ep1.title) }))
     await playTo(native, 240, 1800)
 
     // Subscribe while the preview episode is playing.

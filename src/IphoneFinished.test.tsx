@@ -12,7 +12,7 @@ import {
   FakeNativeBridge,
 } from './test/fakes'
 import type { FakeNativeAudio } from './test/fakeNativeAudio'
-import { chooseAction, openExampleShow, openLibrary, setIphoneVisibility, signOutFromSettings } from './test/ui'
+import { chooseAction, openExampleShow, openLibrary, plays, setIphoneVisibility, signOutFromSettings } from './test/ui'
 
 // Episodes that end, or are taken from the queue, while the iPhone's
 // JavaScript is stopped. Native code stores each as it happens, so it outlasts
@@ -80,7 +80,7 @@ function row(title: string, list = 'Episodes') {
   return items.find((item) => within(item).queryByRole('heading', { name: title }))!
 }
 
-const tap = (user: User, title: string) => user.click(within(row(title)).getByRole('button', { name: title }))
+const tap = (user: User, title: string) => user.click(within(row(title)).getByRole('button', { name: plays(title) }))
 const addToQueue = (user: User, title: string) => chooseAction(user, row(title), 'Add to queue')
 
 /** Launches the app with the other episodes queued, and the first playing at 1:40. */

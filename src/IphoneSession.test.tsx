@@ -9,7 +9,7 @@ import { FakeCognito, fakeOutputs } from './test/fakeCognito'
 import { type FakeDataApi, fakeDataApi, FakeNativeBridge } from './test/fakes'
 import { download, playback, playTo } from './test/nativePlayback'
 import { first, second } from './test/shows'
-import { chooseAction, episodeRow, openExampleShow, openLibrary, setIphoneVisibility, signOutFromSettings } from './test/ui'
+import { chooseAction, episodeRow, openExampleShow, openLibrary, plays, setIphoneVisibility, signOutFromSettings } from './test/ui'
 
 // Staying signed in on the iPhone. The services are the iPhone app's own, with
 // Amplify's own sign-in, as it is Amplify that reads, renews and clears the
@@ -816,7 +816,7 @@ describe('first sign-in', () => {
     await openExampleShow(original.user)
     await download({ user: original.user, native }, first.title, episodeRow(first.title))
     await within(episodeRow(first.title)).findByText('Downloaded')
-    await original.user.click(within(episodeRow(first.title)).getByRole('button', { name: first.title }))
+    await original.user.click(within(episodeRow(first.title)).getByRole('button', { name: plays(first.title) }))
     data.holdSaves()
     await playTo(native, 137, first.durationSeconds)
     expect(native.changes.stored.length).toBeGreaterThan(0)
@@ -1494,7 +1494,7 @@ describe('changing a password', () => {
     await openExampleShow(user)
     await download({ user, native }, first.title, episodeRow(first.title))
     await within(episodeRow(first.title)).findByText('Downloaded')
-    await user.click(within(episodeRow(first.title)).getByRole('button', { name: first.title }))
+    await user.click(within(episodeRow(first.title)).getByRole('button', { name: plays(first.title) }))
     await playTo(native, 137, first.durationSeconds)
     data.holdSaves()
     await chooseAction(user, episodeRow(second.title), 'Add to queue')

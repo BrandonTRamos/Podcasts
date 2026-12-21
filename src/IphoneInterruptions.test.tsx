@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
 import { App } from './App'
 import { fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
-import { openLibrary, setIphoneVisibility } from './test/ui'
+import { openLibrary, plays, setIphoneVisibility } from './test/ui'
 import { owner, first, show } from './test/shows'
 
 // The iPhone app when a call, an alarm or another app takes the audio, or the
@@ -23,7 +23,7 @@ async function renderPlaying(position: number) {
   const podcasts = await screen.findByRole('list', { name: 'Podcasts' })
   await user.click(within(podcasts).getByRole('button', { name: /The Example Show/ }))
   const episodes = await screen.findByRole('list', { name: 'Episodes' })
-  await user.click(within(episodes).getByRole('button', { name: first.title }))
+  await user.click(within(episodes).getByRole('button', { name: plays(first.title) }))
   await act(async () => native.audio.playTo(position, 2712))
   const miniPlayer = screen.getByRole('region', { name: 'Mini player' })
   await user.click(within(miniPlayer).getByRole('button', { name: new RegExp(first.title) }))

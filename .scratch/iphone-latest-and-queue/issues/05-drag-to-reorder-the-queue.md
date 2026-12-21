@@ -33,4 +33,5 @@
 - If another device moves the dragged episode, dropping it in the gap at its new place changes nothing.
 - When the dragged episode leaves the queue, its card goes at once, and the rest of the touch does nothing.
 - A finger past either end of the list drops it at that end.
+- A row, held or not, is ticket 02's `EpisodeCard`: swapping it for another element mid-drag would take the touch's target out of the page.
 - The button keeps its name, "More actions for" and the title. A drag announces nothing, as only moves from the menu were asked to.

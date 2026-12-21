@@ -5,7 +5,7 @@ import { App } from './App'
 import type { Services } from './services'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { playback, playTo } from './test/nativePlayback'
-import { openLibrary, saveOn, setIphoneVisibility } from './test/ui'
+import { openLibrary, plays, saveOn, setIphoneVisibility } from './test/ui'
 import { owner, first, show, second } from './test/shows'
 
 // What the app does while it is in the background (another app in front, or
@@ -64,7 +64,7 @@ async function open(services: Services, device: FakeDevice) {
 async function launchAndPlayOnIphone(data: FakeDataApi, device: FakeDevice) {
   const app = await launchOnIphone(data, device)
   await app.openShow()
-  await app.user.click(within(app.ui.getByRole('list', { name: 'Episodes' })).getByRole('button', { name: first.title }))
+  await app.user.click(within(app.ui.getByRole('list', { name: 'Episodes' })).getByRole('button', { name: plays(first.title) }))
   await playTo(app.native, 600, 2712)
   return app
 }

@@ -5,7 +5,7 @@ import { App } from './App'
 import type { DataApi } from './services'
 import { fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { loadLength, playback, playTo } from './test/nativePlayback'
-import { chooseAction, openLibrary, saveOn, setIphoneVisibility } from './test/ui'
+import { chooseAction, openLibrary, plays, saveOn, setIphoneVisibility } from './test/ui'
 import { owner, first, show, second, third } from './test/shows'
 
 const feedUrl = 'https://feeds.example.com/show.xml'
@@ -48,7 +48,7 @@ async function atShow(container: HTMLElement) {
     },
     /** Taps the episode in the show's list. */
     async tap(title: string) {
-      await user.click(within(ui.getByRole('list', { name: 'Episodes' })).getByRole('button', { name: title }))
+      await user.click(within(ui.getByRole('list', { name: 'Episodes' })).getByRole('button', { name: plays(title) }))
     },
     miniPlayer: () => ui.getByRole('region', { name: 'Mini player' }),
   }
@@ -199,13 +199,13 @@ describe('played state', () => {
     const device = await openShowOnIphone(data)
 
     const partPlayed = device.row(first.title)
-    expect(within(partPlayed).getByRole('progressbar', { name: 'Listened' })).toHaveAttribute('value', '900')
-    expect(within(partPlayed).getByRole('progressbar', { name: 'Listened' })).toHaveAttribute('max', '2700')
+    expect(within(partPlayed).getByRole('progressbar', { hidden: true })).toHaveAttribute('value', '900')
+    expect(within(partPlayed).getByRole('progressbar', { hidden: true })).toHaveAttribute('max', '2700')
     expect(partPlayed).toHaveTextContent('30 min left')
     expect(within(device.row(second.title)).getByText('Played')).toBeInTheDocument()
-    expect(within(device.row(second.title)).queryByRole('progressbar')).not.toBeInTheDocument()
+    expect(within(device.row(second.title)).queryByRole('progressbar', { hidden: true })).not.toBeInTheDocument()
     expect(within(device.row(third.title)).getByText('New')).toBeInTheDocument()
-    expect(within(device.row(third.title)).queryByRole('progressbar')).not.toBeInTheDocument()
+    expect(within(device.row(third.title)).queryByRole('progressbar', { hidden: true })).not.toBeInTheDocument()
   })
 
   it('calls only the podcast’s most recent episode new', async () => {

@@ -8,6 +8,11 @@ export function formatDuration(totalSeconds: number): string {
   return minutes === 0 ? `${hours} hr` : `${hours} hr ${minutes} min`
 }
 
+/** Whether an episode's length is known. A feed can also give it as 0. */
+export function hasLength<E extends { durationSeconds: number | null }>(episode: E): episode is E & { durationSeconds: number } {
+  return episode.durationSeconds !== null && episode.durationSeconds > 0
+}
+
 /** A playback clock: "0:05", "12:30", "1:02:03". */
 export function formatClock(totalSeconds: number): string {
   const seconds = Math.floor(Math.max(totalSeconds, 0))
@@ -22,6 +27,14 @@ const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
 /** A publish date in the listener's locale and time zone. */
 export function formatDate(iso: string): string {
   return dateFormat.format(new Date(iso))
+}
+
+const dayFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
+
+/** As `formatDate`, but without the year if it is the current one. */
+export function formatListDate(iso: string): string {
+  const date = new Date(iso)
+  return date.getFullYear() === new Date().getFullYear() ? dayFormat.format(date) : formatDate(iso)
 }
 
 const dateTimeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })

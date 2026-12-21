@@ -11,7 +11,7 @@ import {
   FakeNativeBridge,
 } from './fakes'
 import { playTo as playOnTo } from './nativePlayback'
-import { episodeRow, miniPlayer, openExampleShow, openPreview, setIphoneVisibility } from './ui'
+import { episodeRow, miniPlayer, openExampleShow, openPreview, plays, setIphoneVisibility } from './ui'
 import { owner, first, show, rome as previewShow } from './shows'
 
 const previewEpisode = {
@@ -38,7 +38,7 @@ export async function renderShow() {
 
 export async function playFirst(app: Awaited<ReturnType<typeof renderShow>>, position = 120) {
   const list = screen.getByRole('list', { name: 'Episodes' })
-  await app.user.click(within(list).getByRole('button', { name: first.title }))
+  await app.user.click(within(list).getByRole('button', { name: plays(first.title) }))
   await playOnTo(app, position, 2700)
   await app.user.click(within(miniPlayer()).getByRole('button', { name: new RegExp(first.title) }))
 }
@@ -125,7 +125,7 @@ export function audioEffectChecks(name: 'Voice Boost' | 'Smart Speed') {
     await openExampleShow(user)
 
     const list = screen.getByRole('list', { name: 'Episodes' })
-    await user.click(within(list).getByRole('button', { name: first.title }))
+    await user.click(within(list).getByRole('button', { name: plays(first.title) }))
     await user.click(within(miniPlayer()).getByRole('button', { name: new RegExp(first.title) }))
     await user.click(screen.getByRole('button', { name: /Change speed/ }))
     const toggle = screen.getByRole('switch', { name })
@@ -155,7 +155,7 @@ export function audioEffectChecks(name: 'Voice Boost' | 'Smart Speed') {
     await screen.findByRole('navigation', { name: 'Sections' })
 
     await openPreview(user, previewShow.title)
-    await user.click(within(episodeRow(previewEpisode.title)).getByRole('button', { name: previewEpisode.title }))
+    await user.click(within(episodeRow(previewEpisode.title)).getByRole('button', { name: plays(previewEpisode.title) }))
     await waitFor(() => expect(native.audio.loaded?.episode?.id).toBe(previewEp.id))
     act(() => native.audio.playTo(45, 1800))
 

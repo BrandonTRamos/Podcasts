@@ -1,7 +1,7 @@
-import { type MouseEvent, type ReactNode, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { type ReactNode, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { DownloadedBadge } from './DownloadControl'
-import { type EpisodeActions, UnavailableOffline } from './EpisodeRow'
-import { formatDuration } from './format'
+import { type EpisodeActions, EpisodeCard, UnavailableOffline } from './EpisodeRow'
+import { formatDuration, hasLength } from './format'
 import { HandleIcon, PlayIcon } from './Icons'
 import { useListDrag, type Zone } from './listDrag'
 import { MoreActions } from './MoreActions'
@@ -37,8 +37,6 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
   const menuButtons = useRef(new Map<string, HTMLButtonElement>())
   /** Where the focus goes once a move or removal shows: the menu button of the episode with this ID, or the heading. */
   const focusNext = useRef<string | null>(null)
-  /** Whether the tap under way began with a menu open, which it closes. */
-  const closingMenu = useRef(false)
   const [announcement, setAnnouncement] = useState('')
   const positionsBefore = useRef<Map<string, number> | null>(null)
 
@@ -82,12 +80,6 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
       })
     }
   }, [queue])
-
-  /** A tap on the row that isn't on one of its controls. One that closes an open menu does no more. */
-  function openFromCard(event: MouseEvent<HTMLLIElement>, episode: Episode) {
-    if (closingMenu.current || (event.target as Element).closest('button, .more-actions-panel')) return
-    onOpen(episode)
-  }
 
   function moveEpisode(episode: Episode, index: number) {
     snapshotPositions()
@@ -136,16 +128,16 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
     index === heldAt
       ? []
       : [
-          <li
+          <EpisodeCard
             key={episode.id}
             data-queue-id={episode.id}
             data-drop="row"
             data-flip={episode.id}
-            onClick={(event) => openFromCard(event, episode)}
+            onOpen={() => onOpen(episode)}
           >
             <QueuedEpisode episode={episode} actions={actions} />
             {menuOf(episode, index)}
-          </li>,
+          </EpisodeCard>,
         ],
   )
   if (drag) {
@@ -158,12 +150,13 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
         <li key="drop-gap" className="drop-gap" data-drop="gap" data-flip="gap" style={{ height: drag.height }} aria-hidden="true" />,
       )
     }
-    // Kept in the page for the touch that holds it, even once off the queue. First, where no change to the queue moves it.
+    // Kept in the page for the touch that holds it, even once off the queue. First, where no change to the
+    // queue moves it, and the same component as its row, or React would put a new one in its place.
     rows.unshift(
-      <li key={drag.row} hidden data-flip={drag.row}>
+      <EpisodeCard key={drag.row} hidden data-flip={drag.row} onOpen={() => onOpen(drag.item)}>
         <QueuedEpisode episode={drag.item} actions={actions} />
         {menuOf(drag.item, heldAt)}
-      </li>,
+      </EpisodeCard>,
     )
   }
 
@@ -208,14 +201,7 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
             <p>Nothing queued. Add episodes from their menu with Play next or Add to queue.</p>
           ))}
         {rows.length > 0 && (
-          <ol
-            ref={listRef}
-            className="queued"
-            aria-label="Queued episodes"
-            onPointerDownCapture={() => {
-              closingMenu.current = listRef.current?.querySelector('.more-actions > [aria-expanded="true"]') != null
-            }}
-          >
+          <ol ref={listRef} className="queued" aria-label="Queued episodes">
             {rows}
           </ol>
         )}
@@ -299,11 +285,6 @@ function indexOf({ above, below }: Place, queue: Episode[], dragged: string): nu
   if (after !== -1) return after + 1
   const before = others.findIndex(({ id }) => id === below)
   return before === -1 ? null : before
-}
-
-/** Whether the episode's length is known. A feed can also give it as 0. */
-function hasLength(episode: Episode): episode is Episode & { durationSeconds: number } {
-  return episode.durationSeconds !== null && episode.durationSeconds > 0
 }
 
 /** How many episodes are queued and, if every length is known, how long they are in all. */

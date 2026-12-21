@@ -11,7 +11,7 @@ import {
   fakeIphoneServices,
   FakeNativeBridge,
 } from './test/fakes'
-import { chooseAction, episodeRow, miniPlayer, openLibrary, openPreview, setIphoneVisibility } from './test/ui'
+import { chooseAction, episodeRow, miniPlayer, openLibrary, openPreview, plays, setIphoneVisibility } from './test/ui'
 import { owner, rome } from './test/shows'
 
 const ep1 = {
@@ -59,7 +59,7 @@ describe('iPhone ephemeral preview playback', () => {
     const { audio, device, user } = await launchIphone(data)
     await openPreview(user, rome.title)
 
-    await user.click(within(episodeRow(ep1.title)).getByRole('button', { name: ep1.title }))
+    await user.click(within(episodeRow(ep1.title)).getByRole('button', { name: plays(ep1.title) }))
     await waitFor(() => expect(audio.loaded?.episode?.id).toBe(previewEp1.id))
     expect(audio.loaded?.episode?.enclosureUrl).toBe(ep1.enclosureUrl)
     expect(audio.loaded?.episode?.podcastId).toBe(previewEp1.podcastId)
@@ -99,7 +99,7 @@ describe('iPhone ephemeral preview playback', () => {
     const app = await launchIphone(data)
     await openPreview(app.user, rome.title)
 
-    await app.user.click(within(episodeRow(ep1.title)).getByRole('button', { name: ep1.title }))
+    await app.user.click(within(episodeRow(ep1.title)).getByRole('button', { name: plays(ep1.title) }))
     await waitFor(() => expect(app.audio.loaded?.episode?.id).toBe(previewEp1.id))
     act(() => app.audio.playTo(420, 1800))
 
@@ -173,7 +173,7 @@ describe('iPhone ephemeral preview playback', () => {
 
     // Play the preview episode and let native audio finish it.
     await openPreview(user, rome.title)
-    await user.click(within(episodeRow(ep1.title)).getByRole('button', { name: ep1.title }))
+    await user.click(within(episodeRow(ep1.title)).getByRole('button', { name: plays(ep1.title) }))
     await waitFor(() => expect(audio.loaded?.episode?.id).toBe(previewEp1.id))
     act(() => audio.playTo(60, 1800))
 
@@ -201,7 +201,7 @@ describe('iPhone ephemeral preview playback', () => {
     const device = new FakeDevice()
     const firstPage = await launchIphone(data, native, device)
     await openPreview(firstPage.user, rome.title)
-    await firstPage.user.click(within(episodeRow(ep1.title)).getByRole('button', { name: ep1.title }))
+    await firstPage.user.click(within(episodeRow(ep1.title)).getByRole('button', { name: plays(ep1.title) }))
     await waitFor(() => expect(native.audio.loaded?.episode?.id).toBe(previewEp1.id))
     act(() => native.audio.playTo(90, 1800))
 

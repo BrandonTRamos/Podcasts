@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { App } from './App'
 import { fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { playback } from './test/nativePlayback'
-import { chooseAction, openLibrary, openShowNotes } from './test/ui'
+import { chooseAction, openLibrary, openShowNotes, plays } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 const show = { title: 'The Example Show' }
@@ -161,7 +161,7 @@ describe('searching a podcast’s older episodes', () => {
     // Its Add button now says it is added: it is in Recently Added.
     expect(within(list).getByRole('button', { name: `Add ${fall.title}` })).toHaveAttribute('aria-pressed', 'true')
 
-    await user.click(within(list).getByRole('button', { name: fall.title }))
+    await user.click(within(list).getByRole('button', { name: plays(fall.title) }))
     expect(playback(native).address).toBe(`https://media.example.com/${fallId}.mp3`)
 
     await chooseAction(user, rowIn(list, fall.title), 'Add to queue')
