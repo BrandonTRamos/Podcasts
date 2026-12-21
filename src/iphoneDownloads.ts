@@ -103,7 +103,7 @@ function libraryDownloads(
     const download = starting.get(episodeId) ?? reported.get(episodeId)
     if (download) return download.state
     const reason = refused.get(episodeId)
-    return reason ? { status: 'failed', reason } : none
+    return reason ? (FAILED_STATES[reason] ?? FAILED_STATES.other) : none
   }
 
   /** Takes up what native code reports, unless it is from before what it last reported. */
@@ -115,7 +115,9 @@ function libraryDownloads(
     reported = new Map()
     for (const download of state.downloads) {
       const { episode, url } = download
-      reported.set(episode.id, { episode, url, state: stateOf(download) })
+      const nextState = stateOf(download)
+      const prev = before.get(episode.id)?.state
+      reported.set(episode.id, { episode, url, state: prev && sameDownloadState(prev, nextState) ? prev : nextState })
     }
     changed()
     if (canStart() && device.isOnline()) {
@@ -294,9 +296,34 @@ function libraryDownloads(
   }
 }
 
+const FAILED_STATES: Record<DownloadFailure, DownloadState> = {
+  unavailable: { status: 'failed', reason: 'unavailable' },
+  noSpace: { status: 'failed', reason: 'noSpace' },
+  other: { status: 'failed', reason: 'other' },
+}
+
+const LOST_STATE: DownloadState = { status: 'lost' }
+
+function sameDownloadState(a: DownloadState, b: DownloadState): boolean {
+  if (a === b) return true
+  if (a.status !== b.status) return false
+  switch (a.status) {
+    case 'none':
+    case 'lost':
+      return true
+    case 'downloaded':
+      return a.bytes === (b as typeof a).bytes
+    case 'failed':
+      return a.reason === (b as typeof a).reason
+    case 'downloading':
+    case 'interrupted':
+      return a.bytes === (b as typeof a).bytes && a.total === (b as typeof a).total
+  }
+}
+
 function stateOf({ status, bytes, total, reason = 'other' }: NativeDownload): DownloadState {
   if (status === 'downloaded') return { status, bytes }
-  if (status === 'lost') return { status }
-  if (status === 'failed') return { status, reason }
+  if (status === 'lost') return LOST_STATE
+  if (status === 'failed') return FAILED_STATES[reason] ?? FAILED_STATES.other
   return { status, bytes, total: total ?? null }
 }

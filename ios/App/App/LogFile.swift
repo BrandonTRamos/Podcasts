@@ -33,6 +33,8 @@ final class LogFile {
     private let file: URL
     private let limit: Int
     private let protect: (URL) -> Void
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
     private var handle: FileHandle?
     /// Nil until the file has been read, or found not to be there.
     private var head: Head?
@@ -95,7 +97,6 @@ final class LogFile {
         // This throws if the file can't be read yet.
         let data = try Data(contentsOf: file)
         let parts = data.split(separator: 0x0A)
-        let decoder = JSONDecoder()
         let found = parts.first.flatMap { try? decoder.decode(Head.self, from: $0) }
         // Neither the head nor a line that the last run was stopped in the middle of can be read as a line.
         lines = parts.compactMap { try? decoder.decode(Line.self, from: $0) }
@@ -111,7 +112,7 @@ final class LogFile {
         for var line in waiting {
             line.number = lastNumber + 1
             lines.append(line)
-            new.append(Self.encode(line))
+            new.append(encode(line))
         }
         waiting = []
         size += new.count
@@ -129,7 +130,7 @@ final class LogFile {
         size = 0
         while first > 0, size < limit / 2 {
             first -= 1
-            size += Self.encode(lines[first]).count
+            size += encode(lines[first]).count
         }
         lines.removeFirst(first)
         isWhole = false
@@ -152,8 +153,8 @@ final class LogFile {
 
     private func replaceFile() throws {
         guard let head else { return }
-        var data = Self.encode(head)
-        for line in lines { data.append(Self.encode(line)) }
+        var data = encode(head)
+        for line in lines { data.append(encode(line)) }
         let new = file.appendingPathExtension("new")
         try data.write(to: new)
         protect(new)
@@ -168,9 +169,9 @@ final class LogFile {
         isWhole = true
     }
 
-    private static func encode(_ value: some Encodable) -> Data {
+    private func encode(_ value: some Encodable) -> Data {
         // Neither of the two things encoded here can fail to be.
-        var data = (try? JSONEncoder().encode(value)) ?? Data()
+        var data = (try? encoder.encode(value)) ?? Data()
         data.append(0x0A)
         return data
     }

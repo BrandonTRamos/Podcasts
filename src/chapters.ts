@@ -66,14 +66,21 @@ export function chapterIndexAt(chapters: Chapter[], position: number): number {
  * Where going back a chapter leads: this chapter's start, or the one before's
  * when only just into it. Null when there is nowhere to go.
  */
-export function previousChapterStart(chapters: Chapter[], position: number): number | null {
-  const index = chapterIndexAt(chapters, position)
+export function previousChapterStart(
+  chapters: Chapter[],
+  position: number,
+  index = chapterIndexAt(chapters, position),
+): number | null {
   if (index < 0) return null
   if (position - chapters[index].start > RESTART_CHAPTER_SECONDS) return chapters[index].start
   return index > 0 ? chapters[index - 1].start : null
 }
 
 /** Where the next chapter starts, or null in the last. */
-export function nextChapterStart(chapters: Chapter[], position: number): number | null {
-  return chapters[chapterIndexAt(chapters, position) + 1]?.start ?? null
+export function nextChapterStart(
+  chapters: Chapter[],
+  position: number,
+  index = chapterIndexAt(chapters, position),
+): number | null {
+  return chapters[index + 1]?.start ?? null
 }

@@ -16,10 +16,13 @@ export function wordMatcher(term: string): ((text: string) => boolean) | null {
   const words = searchWords(term)
   if (words.length === 0) return null
   // Letters and digits only, so nothing in a word needs escaping.
-  const patterns = words.map((word) => new RegExp(`(?:^|${BETWEEN_WORDS})${word}`, 'u'))
+  const checks = words.map((word) => ({ word, pattern: new RegExp(`(?:^|${BETWEEN_WORDS})${word}`, 'u') }))
   return (text) => {
     const folded = fold(text)
-    return patterns.every((pattern) => pattern.test(folded))
+    for (const { word, pattern } of checks) {
+      if (!folded.includes(word) || !pattern.test(folded)) return false
+    }
+    return true
   }
 }
 
@@ -46,12 +49,22 @@ export function wordFinder(term: string): ((texts: FoldedText[]) => WordMark[][]
   const words = searchWords(term)
   if (words.length === 0) return null
   // Starts of words only: after the start of the text, or after anything between words.
-  const patterns = words.map((word) => new RegExp(`(?<=^|${BETWEEN_WORDS})${word}`, 'gu'))
+  const checks = words.map((word) => ({ word, pattern: new RegExp(`(?<=^|${BETWEEN_WORDS})${word}`, 'gu') }))
   return (texts) => {
-    if (!patterns.every((pattern) => texts.some(({ folded }) => folded.search(pattern) !== -1))) return null
+    for (const { word, pattern } of checks) {
+      let matched = false
+      for (const { folded } of texts) {
+        if (folded.includes(word) && folded.search(pattern) !== -1) {
+          matched = true
+          break
+        }
+      }
+      if (!matched) return null
+    }
     return texts.map(({ folded, starts, ends }) => {
       const spans: WordMark[] = []
-      for (const pattern of patterns) {
+      for (const { word, pattern } of checks) {
+        if (!folded.includes(word)) continue
         for (const match of folded.matchAll(pattern)) {
           const end = match.index + match[0].length
           spans.push({ start: starts?.[match.index] ?? match.index, end: ends?.[end - 1] ?? end })
@@ -63,7 +76,8 @@ export function wordFinder(term: string): ((texts: FoldedText[]) => WordMark[][]
 }
 
 function searchWords(term: string): string[] {
-  return fold(term).match(/[\p{L}\p{N}]+/gu) ?? []
+  const matches = fold(term).match(/[\p{L}\p{N}]+/gu)
+  return matches ? [...new Set(matches)] : []
 }
 
 function merged(spans: WordMark[]): WordMark[] {
@@ -111,16 +125,22 @@ export function foldForSearch(text: string): FoldedText {
   return { folded, starts: Uint32Array.from(starts), ends: Uint32Array.from(ends) }
 }
 
+const NON_ASCII = /[\u0080-\uffff]/
+
 /**
  * Case, accents and apostrophes dropped. Gives the same text whether folded
  * whole or one character at a time (a final sigma is folded as any other), so
  * `foldForSearch` agrees with `wordMatcher`.
  */
 function fold(text: string): string {
-  return text
+  if (!NON_ASCII.test(text)) {
+    const lower = text.toLowerCase()
+    return lower.includes("'") ? lower.replace(/'/g, '') : lower
+  }
+  const folded = text
     .normalize('NFD')
     .replace(/\p{M}/gu, '')
     .replace(/['‘’]/g, '')
     .toLowerCase()
-    .replace(/ς/g, 'σ')
+  return folded.includes('ς') ? folded.replace(/ς/g, 'σ') : folded
 }

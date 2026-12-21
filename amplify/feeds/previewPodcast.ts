@@ -57,7 +57,7 @@ function buildPreview({ podcast, titled, episodes }: ParsedFeed): PreviewPodcast
     title: titled ? podcast.title : '',
     author: podcast.author,
     artworkUrl: podcast.artworkUrl,
-    description: podcast.description !== null ? capText(podcast.description, PREVIEW_DESCRIPTION_LIMIT_BYTES) : null,
+    description: podcast.description !== null ? capText(podcast.description, PREVIEW_DESCRIPTION_LIMIT_BYTES).text : null,
     episodes: newest.map(({ guid, title, publishedAt, durationSeconds, enclosureUrl }) => ({
       guid, title, publishedAt, durationSeconds, enclosureUrl, showNotes: null,
     })),
@@ -68,9 +68,9 @@ function buildPreview({ podcast, titled, episodes }: ParsedFeed): PreviewPodcast
     if (remaining <= 0) break
     if (!showNotes) continue
     const capped = capText(showNotes, PREVIEW_SHOW_NOTES_LIMIT_BYTES, remaining + NULL_JSON_BYTES)
-    if (!capped) continue
-    preview.episodes[i].showNotes = capped
-    remaining -= Math.max(0, jsonBytes(capped) - NULL_JSON_BYTES)
+    if (!capped.text) continue
+    preview.episodes[i].showNotes = capped.text
+    remaining -= Math.max(0, capped.bytes - NULL_JSON_BYTES)
   }
   return preview
 }
@@ -79,21 +79,34 @@ function jsonBytes(value: unknown): number {
   return Buffer.byteLength(JSON.stringify(value), 'utf8')
 }
 
-function capText(text: string, maxUtf8Bytes: number, maxJsonBytes = Infinity): string {
-  const fits = (value: string) =>
-    Buffer.byteLength(value, 'utf8') <= maxUtf8Bytes && (maxJsonBytes === Infinity || jsonBytes(value) <= maxJsonBytes)
-  if (fits(text)) return text
+function capText(text: string, maxUtf8Bytes: number, maxJsonBytes = Infinity): { text: string; bytes: number } {
+  const measure = (value: string): number | null => {
+    if (Buffer.byteLength(value, 'utf8') > maxUtf8Bytes) return null
+    if (maxJsonBytes === Infinity) return 0
+    const bytes = jsonBytes(value)
+    return bytes <= maxJsonBytes ? bytes : null
+  }
+  const direct = measure(text)
+  if (direct !== null) return { text, bytes: direct }
 
   let low = 0
+  let bestText = ''
+  let bestBytes = 2 // ""
   // A UTF-16 prefix cannot have more code units than its UTF-8 bytes.
   let high = Math.min(text.length, maxUtf8Bytes + 1, maxJsonBytes + 1)
   while (low < high) {
     const mid = (low + high + 1) >> 1
     const candidate = stripTrailingHighSurrogate(text.slice(0, mid))
-    if (fits(candidate)) low = mid
-    else high = mid - 1
+    const bytes = measure(candidate)
+    if (bytes !== null) {
+      low = mid
+      bestText = candidate
+      bestBytes = bytes
+    } else {
+      high = mid - 1
+    }
   }
-  return stripTrailingHighSurrogate(text.slice(0, low))
+  return { text: bestText, bytes: bestBytes }
 }
 
 function stripTrailingHighSurrogate(text: string): string {

@@ -1,6 +1,8 @@
 import { createElement, Fragment, type ReactNode } from 'react'
 import { ExternalLink } from './ExternalLink'
 import { decodeEntities, looksLikeHtml, TIMESTAMP, timestampSeconds } from './notesText'
+import { TimestampButton } from './TimestampButton'
+import type { TimestampControls } from './timestampContext'
 import { safeHref } from './webAddresses'
 
 /** A link found in sanitised markup: where it leads, and what the text calls it (the address itself, when it only wrote that). */
@@ -9,10 +11,7 @@ export interface NoteLink {
   label: string
 }
 
-export interface TimestampControls {
-  onSeek: (seconds: number) => void
-  disabled: boolean
-}
+export type TimestampOption = TimestampControls | 'context'
 
 export interface RenderedMarkup {
   content: ReactNode
@@ -44,7 +43,7 @@ export interface RenderedMarkup {
  * `timestamps` is given, timestamps become app-owned seek buttons in either
  * format.
  */
-export function sanitiseMarkup(source: string, timestamps?: TimestampControls): RenderedMarkup {
+export function sanitiseMarkup(source: string, timestamps?: TimestampOption): RenderedMarkup {
   const links = new Map<string, NoteLink>()
   const rendered = looksLikeHtml(source)
     ? fromHtml(source, timestamps, links)
@@ -84,7 +83,7 @@ const STRUCTURAL = new Set(['p', 'br', 'div', 'pre', 'blockquote', 'ul', 'ol', '
 
 const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml'
 
-function fromHtml(html: string, timestamps: TimestampControls | undefined, links: Map<string, NoteLink>): Omit<RenderedMarkup, 'links'> {
+function fromHtml(html: string, timestamps: TimestampOption | undefined, links: Map<string, NoteLink>): Omit<RenderedMarkup, 'links'> {
   const body = new DOMParser().parseFromString(html, 'text/html').body
   const result = { hasText: false, structured: false }
   const textParts: string[] = []
@@ -143,7 +142,7 @@ function fromHtml(html: string, timestamps: TimestampControls | undefined, links
 
 function fromPlainText(
   notes: string,
-  timestamps: TimestampControls | undefined,
+  timestamps: TimestampOption | undefined,
   links: Map<string, NoteLink>,
 ): Omit<RenderedMarkup, 'links'> {
   const paragraphs = decodeEntities(notes)
@@ -182,7 +181,7 @@ function trimTrailingPunctuation(url: string): string {
   return trimmed
 }
 
-function linkify(text: string, timestamps: TimestampControls | undefined, links: Map<string, NoteLink>): ReactNode {
+function linkify(text: string, timestamps: TimestampOption | undefined, links: Map<string, NoteLink>): ReactNode {
   const formatText = (slice: string) => (timestamps ? timestampify(slice, timestamps) : slice)
   const parts: ReactNode[] = []
   let last = 0
@@ -207,7 +206,7 @@ function linkify(text: string, timestamps: TimestampControls | undefined, links:
 /** Don't turn a fragment of a malformed time, word, or decimal into a seek. */
 const TIMESTAMP_IN_TEXT = new RegExp(String.raw`(?<![\w:.])(?:${TIMESTAMP})(?![\w:]|\.\d)`, 'g')
 
-function timestampify(text: string, controls: TimestampControls): ReactNode {
+function timestampify(text: string, controls: TimestampOption): ReactNode {
   const parts: ReactNode[] = []
   let last = 0
   for (const match of text.matchAll(TIMESTAMP_IN_TEXT)) {
@@ -227,10 +226,17 @@ function timestampify(text: string, controls: TimestampControls): ReactNode {
 function renderTimestampButton(
   seconds: number,
   label: string,
-  controls: TimestampControls,
+  controls: TimestampOption,
   children: ReactNode,
   key?: number,
 ) {
+  if (controls === 'context') {
+    return (
+      <TimestampButton key={key} seconds={seconds} label={label}>
+        {children}
+      </TimestampButton>
+    )
+  }
   return (
     <button
       key={key}

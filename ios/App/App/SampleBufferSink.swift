@@ -119,6 +119,46 @@ enum PCMSampleBufferBuilder {
         let abl = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: bufferList))
         guard abl.count == channelCount else { throw BuildError.invalidInput }
         let requiredBytes = frameCount * MemoryLayout<Float>.size
+
+        if channelCount == 1 {
+            guard let raw = abl[0].mData, Int(abl[0].mDataByteSize) >= requiredBytes else {
+                throw BuildError.invalidInput
+            }
+            let src = raw.assumingMemoryBound(to: Float.self)
+            let desc = try formatDescription ?? makeFormatDescription(for: format)
+            let blockBuffer = try makeInterleavedBlockBuffer(frameCount: frameCount, channelCount: 1) { dst in
+                memcpy(dst, src, requiredBytes)
+            }
+            return try createAudioSampleBuffer(
+                blockBuffer: blockBuffer,
+                formatDescription: desc,
+                frameCount: frameCount,
+                presentationTimeStamp: presentationTimeStamp
+            )
+        }
+
+        if channelCount == 2 {
+            guard let rawL = abl[0].mData, Int(abl[0].mDataByteSize) >= requiredBytes,
+                  let rawR = abl[1].mData, Int(abl[1].mDataByteSize) >= requiredBytes else {
+                throw BuildError.invalidInput
+            }
+            let l = rawL.assumingMemoryBound(to: Float.self)
+            let r = rawR.assumingMemoryBound(to: Float.self)
+            let desc = try formatDescription ?? makeFormatDescription(for: format)
+            let blockBuffer = try makeInterleavedBlockBuffer(frameCount: frameCount, channelCount: 2) { dst in
+                for i in 0..<frameCount {
+                    dst[i * 2] = l[i]
+                    dst[i * 2 + 1] = r[i]
+                }
+            }
+            return try createAudioSampleBuffer(
+                blockBuffer: blockBuffer,
+                formatDescription: desc,
+                frameCount: frameCount,
+                presentationTimeStamp: presentationTimeStamp
+            )
+        }
+
         var channelPointers: [UnsafePointer<Float>] = []
         channelPointers.reserveCapacity(channelCount)
         for ch in 0..<channelCount {

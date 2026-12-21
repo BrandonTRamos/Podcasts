@@ -67,11 +67,15 @@ function named(text: unknown): string[] {
   return [NAMES.find((name) => text === name || text.startsWith(`${name}:`)) ?? 'other']
 }
 
+const NAME_PATTERNS = NAMES.filter((name) => name !== 'Unknown').map(
+  (name) => [name, new RegExp(`\\b${name}\\b`)] as const,
+)
+
 /** What is known of an error's message, which can hold the type of one that it was made from. */
 function codesIn(message: unknown): string[] {
   if (typeof message !== 'string') return []
   return [
-    ...NAMES.filter((name) => name !== 'Unknown' && new RegExp(`\\b${name}\\b`).test(message)),
+    ...NAME_PATTERNS.filter(([, pattern]) => pattern.test(message)).map(([name]) => name),
     ...CODES.filter(([says]) => says.test(message)).map(([, code]) => code),
   ]
 }

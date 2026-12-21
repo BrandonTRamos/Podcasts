@@ -25,7 +25,24 @@ export function TranscriptView({ transcript, search, onSearch, onRetry, onSeek, 
   // Typing goes on at once; the results follow when there is time for them.
   const searched = useDeferredValue(search)
   // Folded once a transcript, when first searched, so each word typed only looks through them.
-  const folded = useMemo(() => cues && lazily(() => cues.map((cue) => [foldForSearch(cue.speaker ?? ''), foldForSearch(cue.text)])), [cues])
+  // Memoize per speaker string so repeated speakers reuse the same folded offset tables.
+  const folded = useMemo(
+    () =>
+      cues &&
+      lazily(() => {
+        const foldedSpeakers = new Map<string, FoldedText>()
+        const speakerOf = (name: string) => {
+          let cached = foldedSpeakers.get(name)
+          if (!cached) {
+            cached = foldForSearch(name)
+            foldedSpeakers.set(name, cached)
+          }
+          return cached
+        }
+        return cues.map((cue) => [speakerOf(cue.speaker ?? ''), foldForSearch(cue.text)])
+      }),
+    [cues],
+  )
   const results = useMemo(() => cues && folded && searchCues(cues, folded, searched), [cues, folded, searched])
   return (
     <section aria-label="Transcript" className="transcript">

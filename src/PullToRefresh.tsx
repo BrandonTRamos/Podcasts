@@ -1,4 +1,4 @@
-import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { dragUnderway } from './holdToDrag'
 import { RefreshIcon } from './Icons'
 
@@ -15,10 +15,17 @@ const MIN_SPIN_MS = 600
 /** How long a failed refresh's message stays up. */
 const FAILURE_MS = 4000
 
-type Phase = { name: 'idle' } | { name: 'pulling'; distance: number } | { name: 'refreshing' } | { name: 'failed' }
+type Phase = 'idle' | 'pulling' | 'refreshing' | 'failed'
 
 /** How far the screen comes down for the finger's travel: as a rubber band, giving less the further it is pulled. */
 const stretched = (travel: number) => STRETCH_PX * (1 - 1 / ((travel * 0.8) / STRETCH_PX + 1))
+
+function setPullVars(element: HTMLDivElement | null, distance: number) {
+  if (!element) return
+  element.style.setProperty('--pull', `${distance}px`)
+  element.style.setProperty('--pull-shown', String(Math.min(1, distance / PULL_THRESHOLD_PX)))
+  element.style.setProperty('--pull-turn', `${(distance / PULL_THRESHOLD_PX) * 270}deg`)
+}
 
 /**
  * Pulling down from the top of the page, then letting go, refreshes, as in
@@ -37,7 +44,8 @@ export function PullToRefresh({
   onRefresh: () => Promise<void>
   children: ReactNode
 }) {
-  const [phase, setPhase] = useState<Phase>({ name: 'idle' })
+  const [phase, setPhase] = useState<Phase>('idle')
+  const container = useRef<HTMLDivElement>(null)
   const latest = useRef({ enabled, onRefresh, phase })
   useEffect(() => {
     latest.current = { enabled, onRefresh, phase }
@@ -48,7 +56,7 @@ export function PullToRefresh({
 
     const atTop = () => window.scrollY <= 0
     const dialogOpen = () => document.querySelector('[aria-modal="true"]') !== null
-    const busy = () => latest.current.phase.name === 'refreshing'
+    const busy = () => latest.current.phase === 'refreshing'
 
     const onStart = (event: TouchEvent) => {
       touch = null
@@ -75,34 +83,48 @@ export function PullToRefresh({
         }
         if (down < START_PX || !atTop()) return
         touch.pulling = true
+        container.current?.classList.add('following')
+        setPhase('pulling')
       }
       if (event.cancelable) event.preventDefault()
       touch.distance = stretched(Math.max(0, down - START_PX))
-      setPhase({ name: 'pulling', distance: touch.distance })
+      setPullVars(container.current, touch.distance)
     }
 
     const onEnd = () => {
       const pulled = touch?.pulling ? touch.distance : 0
       touch = null
       if (pulled >= PULL_THRESHOLD_PX) void refresh()
-      else if (pulled > 0) setPhase({ name: 'idle' })
+      else if (pulled > 0) {
+        container.current?.classList.remove('following')
+        setPullVars(container.current, 0)
+        setPhase('idle')
+      }
     }
 
     function cancel() {
       const wasPulling = touch?.pulling
       touch = null
-      if (wasPulling) setPhase({ name: 'idle' })
+      if (wasPulling) {
+        container.current?.classList.remove('following')
+        setPullVars(container.current, 0)
+        setPhase('idle')
+      }
     }
 
     async function refresh() {
-      setPhase({ name: 'refreshing' })
+      container.current?.classList.remove('following')
+      setPullVars(container.current, REFRESHING_PX)
+      setPhase('refreshing')
       const spun = new Promise((resolve) => setTimeout(resolve, MIN_SPIN_MS))
       try {
         await Promise.all([latest.current.onRefresh(), spun])
-        setPhase({ name: 'idle' })
+        setPullVars(container.current, 0)
+        setPhase('idle')
       } catch {
         await spun
-        setPhase({ name: 'failed' })
+        setPullVars(container.current, 0)
+        setPhase('failed')
       }
     }
 
@@ -119,30 +141,29 @@ export function PullToRefresh({
   }, [])
 
   useEffect(() => {
-    if (phase.name !== 'failed') return
-    const timer = setTimeout(() => setPhase({ name: 'idle' }), FAILURE_MS)
+    if (phase !== 'failed') return
+    const timer = setTimeout(() => setPhase('idle'), FAILURE_MS)
     return () => clearTimeout(timer)
-  }, [phase.name])
+  }, [phase])
 
-  const distance = phase.name === 'pulling' ? phase.distance : phase.name === 'refreshing' ? REFRESHING_PX : 0
-  const style = {
-    '--pull': `${distance}px`,
-    '--pull-shown': Math.min(1, distance / PULL_THRESHOLD_PX),
-    '--pull-turn': `${(distance / PULL_THRESHOLD_PX) * 270}deg`,
-  } as CSSProperties
-  const classes = ['pull-refresh', phase.name === 'pulling' && 'following', phase.name === 'refreshing' && 'refreshing']
+  useLayoutEffect(() => {
+    if (phase === 'pulling') return
+    setPullVars(container.current, phase === 'refreshing' ? REFRESHING_PX : 0)
+  }, [phase])
+
+  const classes = ['pull-refresh', phase === 'pulling' && 'following', phase === 'refreshing' && 'refreshing']
 
   return (
-    <div className={classes.filter(Boolean).join(' ')} style={style}>
+    <div ref={container} className={classes.filter(Boolean).join(' ')}>
       <div className="pull-refresh-spinner" aria-hidden="true">
         <RefreshIcon size={22} />
       </div>
-      {phase.name === 'refreshing' && (
+      {phase === 'refreshing' && (
         <span className="visually-hidden" role="status">
           Refreshing…
         </span>
       )}
-      {phase.name === 'failed' && (
+      {phase === 'failed' && (
         <p className="pull-refresh-failed" role="alert">
           Couldn’t refresh. Check your connection and try again.
         </p>

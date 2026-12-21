@@ -72,10 +72,12 @@ export function createRefreshFeedsHandler({
 
   /** Refreshes each podcast, a few at a time. Resolves once all are done; rejects then if any failed unexpectedly. */
   async function refreshEach(podcasts: PodcastRecord[]) {
-    const waiting = [...podcasts]
+    if (podcasts.length === 0) return
+    let next = 0
     let failures = 0
     async function worker() {
-      for (let podcast = waiting.shift(); podcast; podcast = waiting.shift()) {
+      while (next < podcasts.length) {
+        const podcast = podcasts[next++]
         try {
           await refresh(podcast)
         } catch (error) {
@@ -85,7 +87,7 @@ export function createRefreshFeedsHandler({
         }
       }
     }
-    await Promise.all(Array.from({ length: CONCURRENCY }, worker))
+    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, podcasts.length) }, worker))
     if (failures) throw new Error(`${failures} of ${podcasts.length} podcasts could not be refreshed`)
   }
 

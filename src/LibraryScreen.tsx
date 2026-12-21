@@ -270,20 +270,23 @@ const moveKey = (move: Move) => ('favoriteOrder' in move ? `${FAVORITES_SECTION}
  * it there. A move that fails puts it back, and says so.
  */
 function useMoves(podcasts: LoadState<Podcast>, data: Pick<DataApi, 'placePodcast' | 'placeFavorite'>) {
-  const [moves, setMoves] = useState<ReadonlyMap<string, Move>>(new Map())
+  const [moves, setMoves] = useState<ReadonlyMap<string, Move>>(() => new Map())
   const [moveFailed, setMoveFailed] = useState(false)
 
-  const moved: LoadState<Podcast> =
-    podcasts.status === 'loaded' && moves.size > 0
-      ? {
-          ...podcasts,
-          items: podcasts.items.map((podcast) => {
-            const placed = moves.get(podcast.id)
-            const favorite = moves.get(`${FAVORITES_SECTION}:${podcast.id}`)
-            return placed || favorite ? { ...podcast, ...changesOf(placed), ...changesOf(favorite) } : podcast
-          }),
-        }
-      : podcasts
+  const moved: LoadState<Podcast> = useMemo(
+    () =>
+      podcasts.status === 'loaded' && moves.size > 0
+        ? {
+            ...podcasts,
+            items: podcasts.items.map((podcast) => {
+              const placed = moves.get(podcast.id)
+              const favorite = moves.get(`${FAVORITES_SECTION}:${podcast.id}`)
+              return placed || favorite ? { ...podcast, ...changesOf(placed), ...changesOf(favorite) } : podcast
+            }),
+          }
+        : podcasts,
+    [podcasts, moves],
+  )
 
   function forget(made: Move[]) {
     setMoves((pending) => {

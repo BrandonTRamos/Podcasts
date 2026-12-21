@@ -2,6 +2,7 @@ import AVFoundation
 import CoreAudioTypes
 import CoreMedia
 import Foundation
+import Synchronization
 
 /// Apple-frameworks-only sample-buffer PCM playback engine conforming to `PlaybackEngine`.
 ///
@@ -19,6 +20,7 @@ final class SampleBufferPlaybackEngine: PlaybackEngine {
     nonisolated static let readChunkFrames: Int = 4096
 
     let kind: PlaybackEngineKind = .sampleBuffer
+    var supportsPrefetch: Bool { false }
     var callbacks = PlaybackEngineCallbacks()
 
     private let decodeQueue = DispatchQueue(label: "com.tincan.audio.sample-buffer.decode", qos: .userInitiated)
@@ -317,6 +319,22 @@ private final class SharedState: @unchecked Sendable {
     private var activeSource: (any PCMAudioSource)?
 
     private var stats = SmartSpeedStats()
+    private let dataAvailablePending = Atomic<Bool>(false)
+    private let wantsDataAvailable = Atomic<Bool>(true)
+
+    func setWantsDataAvailable(_ wants: Bool) {
+        wantsDataAvailable.store(wants, ordering: .releasing)
+    }
+
+    /// Returns true if a decode-queue wakeup should be dispatched (coalesced to at most one in-flight).
+    func shouldScheduleDataAvailable() -> Bool {
+        guard wantsDataAvailable.load(ordering: .acquiring) else { return false }
+        return !dataAvailablePending.exchange(true, ordering: .acquiringAndReleasing)
+    }
+
+    func clearDataAvailablePending() {
+        dataAvailablePending.store(false, ordering: .releasing)
+    }
 
     var bufferedSeconds: Double? {
         lock.withLock { _bufferedSeconds }
@@ -550,6 +568,7 @@ private final class DecodeWorker: @unchecked Sendable {
     private func openSource(
         _ engineSource: PlaybackEngineSource, at start: Double, generation: Int, epoch: UInt64, replay: Bool
     ) -> Bool {
+        shared.setWantsDataAvailable(true)
         let newSource = sourceFactory(engineSource)
         source = newSource
         shared.setActiveSource(newSource)
@@ -686,6 +705,7 @@ private final class DecodeWorker: @unchecked Sendable {
     ) -> Bool {
         activeEpoch = epoch
         flushOutput()
+        shared.setWantsDataAvailable(true)
         switch source.seek(to: target) {
         case .ready(let actual):
             resetClock(at: actual, epoch: epoch)
@@ -773,9 +793,11 @@ private final class DecodeWorker: @unchecked Sendable {
 
     private func attachSourceCallbacks(to audioSource: any PCMAudioSource, generation: Int) {
         audioSource.onDataAvailable = { [weak self] in
-            guard let self else { return }
+            guard let self, self.shared.shouldScheduleDataAvailable() else { return }
             self.queue.async { [weak self] in
-                guard let self, self.activeGeneration == generation else { return }
+                guard let self else { return }
+                self.shared.clearDataAvailablePending()
+                guard self.activeGeneration == generation else { return }
                 self.handleSourceDataAvailable(generation: generation)
             }
         }
@@ -918,6 +940,7 @@ private final class DecodeWorker: @unchecked Sendable {
             return
         }
 
+        shared.setWantsDataAvailable(true)
         var iterations = 0
         while sink.isReadyForMoreMediaData,
               enqueuedAheadSeconds() < targetBufferDepthSeconds,
@@ -936,6 +959,7 @@ private final class DecodeWorker: @unchecked Sendable {
             case .eof:
                 reachedSourceEOF = true
                 isWaitingForSource = false
+                shared.setWantsDataAvailable(false)
                 let tailBlocks = smartSpeedEnabled ? trimmer.flush() : []
                 for block in tailBlocks {
                     guard generation == activeGeneration, epoch == activeEpoch else { return }
@@ -977,8 +1001,12 @@ private final class DecodeWorker: @unchecked Sendable {
                 queue.async { [weak self] in
                     self?.pumpBuffers(generation: generation, epoch: epoch)
                 }
-            } else if enqueuedAheadSeconds() >= targetBufferDepthSeconds && isSynchronizerPlaying {
-                armRefillTimerIfNeeded(generation: generation, epoch: epoch)
+            } else {
+                // Buffer is full or renderer isn't requesting more right now; suppress redundant network wakeups.
+                shared.setWantsDataAvailable(false)
+                if enqueuedAheadSeconds() >= targetBufferDepthSeconds && isSynchronizerPlaying {
+                    armRefillTimerIfNeeded(generation: generation, epoch: epoch)
+                }
             }
         }
 
@@ -1004,25 +1032,31 @@ private final class DecodeWorker: @unchecked Sendable {
         let frameCount = block.frameCount
         guard frameCount > 0 else { return }
 
-        guard let bufferList = scratch.load(channels: block.channels, frameCount: frameCount) else { return }
-
-        if voiceBoostEnabled && isVoiceBoostPrepared {
-            voiceBoost.process(
-                bufferList: bufferList,
-                frameCount: UInt32(frameCount),
-                enabled: true
-            )
-        }
-
         let pts = CMTime(value: nextRenderFrame, timescale: renderTimescale)
         do {
-            let sampleBuffer = try PCMSampleBufferBuilder.makeSampleBuffer(
-                bufferList: UnsafePointer(bufferList),
-                frameCount: frameCount,
-                format: format,
-                formatDescription: formatDescription,
-                presentationTimeStamp: pts
-            )
+            let sampleBuffer: CMSampleBuffer
+            if voiceBoostEnabled && isVoiceBoostPrepared {
+                guard let bufferList = scratch.load(channels: block.channels, frameCount: frameCount) else { return }
+                voiceBoost.process(
+                    bufferList: bufferList,
+                    frameCount: UInt32(frameCount),
+                    enabled: true
+                )
+                sampleBuffer = try PCMSampleBufferBuilder.makeSampleBuffer(
+                    bufferList: UnsafePointer(bufferList),
+                    frameCount: frameCount,
+                    format: format,
+                    formatDescription: formatDescription,
+                    presentationTimeStamp: pts
+                )
+            } else {
+                sampleBuffer = try PCMSampleBufferBuilder.makeSampleBuffer(
+                    channels: block.channels,
+                    format: format,
+                    formatDescription: formatDescription,
+                    presentationTimeStamp: pts
+                )
+            }
             shared.appendTimeline(
                 renderStartFrame: nextRenderFrame,
                 frameCount: Int64(frameCount),

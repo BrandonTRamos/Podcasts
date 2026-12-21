@@ -98,6 +98,7 @@ private final class RangeDelegate: BookRedirects, URLSessionDataDelegate, @unche
             reject(dataTask, BookStreamError.range)
             return completionHandler(.cancel)
         }
+        read.data.reserveCapacity(Int(range.count))
         completionHandler(.allow)
     }
 

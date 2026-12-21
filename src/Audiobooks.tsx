@@ -3,6 +3,7 @@ import { DownloadControl } from './DownloadControl'
 import { Dialog, DialogActions } from './Dialog'
 import { formatDuration } from './format'
 import type { Book, BookService } from './books'
+import { useBookDownloadState } from './useBookDownloads'
 import type { Books } from './useBooks'
 
 const problems = {
@@ -16,6 +17,7 @@ const problems = {
 
 export function BookConnection({ shelf }: { shelf: Books }) {
   const { catalog, busy } = shelf
+  const { downloadProblem } = useBookDownloadState(shelf)
   const problem = catalog?.problem ?? (catalog?.library && !shelf.online ? 'unreachable' : undefined)
   const connected = !!catalog?.library
   const reconnect = problem === 'expired' || problem === 'denied' || problem === 'noLibraries' || problem === 'invalid'
@@ -24,7 +26,7 @@ export function BookConnection({ shelf }: { shelf: Books }) {
       <h2 id="book-connection">Audiobookshelf</h2>
       {connected && <p>{catalog.library}</p>}
       {problem && <p role="alert">{problems[problem]}</p>}
-      {shelf.downloadProblem && <p role="alert">{shelf.downloadProblem}</p>}
+      {downloadProblem && <p role="alert">{downloadProblem}</p>}
       {busy && <p role="status">Loading audiobooks…</p>}
       {!busy && !problem && connected && !catalog.books.length && (
         <p>No audiobooks yet. Add a book in Audiobookshelf, then refresh.</p>
@@ -48,24 +50,46 @@ export function BookConnection({ shelf }: { shelf: Books }) {
   )
 }
 
+const coverLoads = new WeakMap<BookService, WeakMap<Book, Promise<string | undefined>>>()
+
+function loadCover(service: BookService, book: Book): Promise<string | undefined> {
+  let loads = coverLoads.get(service)
+  if (!loads) {
+    loads = new WeakMap()
+    coverLoads.set(service, loads)
+  }
+  const existing = loads.get(book)
+  if (existing) return existing
+  const pending = service.cover({ id: book.id }).then(
+    (result) => {
+      if (loads?.get(book) === pending) loads.delete(book)
+      return result.image
+    },
+    () => {
+      if (loads?.get(book) === pending) loads.delete(book)
+      return undefined
+    },
+  )
+  loads.set(book, pending)
+  return pending
+}
+
 export function BookCover({ book, service, size }: { book: Book; service?: BookService; size?: 'mini' | 'hero' }) {
   const [cover, setCover] = useState<{ book: Book; image?: string }>()
-  const image = cover?.book === book ? cover.image : undefined
   useEffect(() => {
+    if (!service) return
     let current = true
-    void service?.cover({ id: book.id }).then(
-      (result) => {
-        if (current) setCover({ book, image: result.image })
-      },
-      () => {},
-    )
+    void loadCover(service, book).then((loaded) => {
+      if (current) setCover({ book, image: loaded })
+    })
     return () => {
       current = false
     }
   }, [book, service])
+  const image = cover?.book === book ? cover.image : undefined
   const artwork = size ? `artwork artwork-${size}` : ''
   return image ? (
-    <img className={artwork} alt={book.title + ' cover'} src={image} onError={() => setCover(undefined)} />
+    <img className={artwork} alt={book.title + ' cover'} src={image} onError={() => setCover({ book, image: undefined })} />
   ) : (
     <span className={`cover-fallback ${artwork}`} aria-hidden="true">
       {book.title}
@@ -76,7 +100,8 @@ export function BookCover({ book, service, size }: { book: Book; service?: BookS
 type OpenBook = (book: Book, play?: boolean) => void
 
 export function BookDownloadControl({ shelf, book, manage = false }: { shelf: Books; book: Book; manage?: boolean }) {
-  const file = shelf.files.get(book.id)
+  const { files } = useBookDownloadState(shelf)
+  const file = files.get(book.id)
   if (!file && (!book.supported || book.downloadable === false)) return null
   const canRemove = file && (manage || file.status === 'downloading' || file.status === 'interrupted' || !file.current)
   return (
@@ -166,6 +191,7 @@ export function Audiobooks({ shelf, onOpen }: { shelf: Books; onOpen: OpenBook }
 }
 
 export function BookDetails({ recording, shelf, close }: { recording: Book; shelf: Books; close: () => void }) {
+  const { downloadProblem } = useBookDownloadState(shelf)
   return (
     <Dialog id="recording" title={recording.title} onClose={close}>
       <div className="cover-heading">
@@ -182,7 +208,7 @@ export function BookDetails({ recording, shelf, close }: { recording: Book; shel
         {recording.duration > 0 && ' · ' + formatDuration(recording.duration)}
       </p>
       <BookDownloadControl shelf={shelf} book={recording} />
-      {shelf.downloadProblem && <p role="alert">{shelf.downloadProblem}</p>}
+      {downloadProblem && <p role="alert">{downloadProblem}</p>}
       <DialogActions onClose={close} cancel="Close" />
     </Dialog>
   )

@@ -28,6 +28,8 @@ enum LogValue: ExpressibleByStringLiteral {
 
     init(stringLiteral value: StaticString) { self = .word(value) }
 
+    private static let isoStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+
     var text: String {
         switch self {
         case .word(let word): return "\(word)"
@@ -37,11 +39,11 @@ enum LogValue: ExpressibleByStringLiteral {
         case .seconds(let seconds): return seconds.isFinite ? String(format: "%.1f", seconds) : "unknown"
         // As JavaScript stamps a line: month, day and time (UTC).
         case .time(let date):
-            return String(date.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)).dropFirst(5).dropLast())
+            return String(date.formatted(Self.isoStyle).dropFirst(5).dropLast())
         case .failure(let failure): return failure.summary
-        case .name(let name): return matches(name, "[A-Za-z0-9_+-]{1,80}") ? name : "other"
-        case .version(let version): return matches(version, "[0-9]{1,9}([.][0-9]{1,9}){0,2}") ? version : "other"
-        case .run(let id): return matches(id, "[A-Za-z0-9]{1,8}") ? id : "other"
+        case .name(let name): return isValidLogName(name) ? name : "other"
+        case .version(let version): return isValidLogVersion(version) ? version : "other"
+        case .run(let id): return isValidRunId(id) ? id : "other"
         }
     }
 }
@@ -67,7 +69,7 @@ struct LogDetails: ExpressibleByDictionaryLiteral {
 /// `storeEpisodes.ts`). A feed's ID for one can be its address.
 enum EpisodeName {
     static func inLog(_ id: String?) -> String? {
-        id.map { matches($0, "[A-Za-z0-9_-]{1,64}(:[0-9a-f]{32})?") ? $0 : "unrecognised" }
+        id.map { isValidEpisodeId($0) ? $0 : "unrecognised" }
     }
 }
 
@@ -91,6 +93,78 @@ struct LoadedEpisodes {
     }
 }
 
-private func matches(_ text: String, _ pattern: String) -> Bool {
-    text.range(of: "\\A(?:\(pattern))\\z", options: .regularExpression) != nil
+private func isAsciiLetter(_ byte: UInt8) -> Bool {
+    (byte >= 0x41 && byte <= 0x5A) || (byte >= 0x61 && byte <= 0x7A)
+}
+
+private func isAsciiDigit(_ byte: UInt8) -> Bool {
+    byte >= 0x30 && byte <= 0x39
+}
+
+private func isLowerHex(_ byte: UInt8) -> Bool {
+    isAsciiDigit(byte) || (byte >= 0x61 && byte <= 0x66)
+}
+
+/// Exact equivalent of `\A[A-Za-z0-9_+-]{1,80}\z`.
+private func isValidLogName(_ text: String) -> Bool {
+    let utf8 = text.utf8
+    guard !utf8.isEmpty && utf8.count <= 80 else { return false }
+    return utf8.allSatisfy { byte in
+        isAsciiLetter(byte) || isAsciiDigit(byte) || byte == 0x5F || byte == 0x2B || byte == 0x2D
+    }
+}
+
+/// Exact equivalent of `\A[0-9]{1,9}([.][0-9]{1,9}){0,2}\z`.
+private func isValidLogVersion(_ text: String) -> Bool {
+    let utf8 = text.utf8
+    guard !utf8.isEmpty else { return false }
+    var segments = 1
+    var digits = 0
+    for byte in utf8 {
+        if byte == 0x2E { // '.'
+            guard digits >= 1 && segments < 3 else { return false }
+            segments += 1
+            digits = 0
+        } else if isAsciiDigit(byte) {
+            digits += 1
+            guard digits <= 9 else { return false }
+        } else {
+            return false
+        }
+    }
+    return digits >= 1
+}
+
+/// Exact equivalent of `\A[A-Za-z0-9]{1,8}\z`.
+private func isValidRunId(_ text: String) -> Bool {
+    let utf8 = text.utf8
+    guard !utf8.isEmpty && utf8.count <= 8 else { return false }
+    return utf8.allSatisfy { isAsciiLetter($0) || isAsciiDigit($0) }
+}
+
+/// Exact equivalent of `\A[A-Za-z0-9_-]{1,64}(:[0-9a-f]{32})?\z`.
+private func isValidEpisodeId(_ text: String) -> Bool {
+    let utf8 = text.utf8
+    guard !utf8.isEmpty else { return false }
+    var prefixCount = 0
+    var suffixCount = 0
+    var seenColon = false
+    for byte in utf8 {
+        if !seenColon {
+            if byte == 0x3A { // ':'
+                guard prefixCount >= 1 else { return false }
+                seenColon = true
+            } else if isAsciiLetter(byte) || isAsciiDigit(byte) || byte == 0x5F || byte == 0x2D {
+                prefixCount += 1
+                guard prefixCount <= 64 else { return false }
+            } else {
+                return false
+            }
+        } else {
+            guard isLowerHex(byte) else { return false }
+            suffixCount += 1
+            guard suffixCount <= 32 else { return false }
+        }
+    }
+    return seenColon ? suffixCount == 32 : prefixCount >= 1
 }

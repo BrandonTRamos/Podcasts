@@ -22,8 +22,16 @@ const CONCURRENCY = 10
  */
 export function createUnsubscribeHandler({ store }: { store: FeedStore }) {
   async function removeEpisodesAndStates(podcastId: string, listenerId: string) {
-    await deleteEach(await store.listEpisodeStateIds(podcastId, listenerId), (id) => store.deleteEpisodeState(id, listenerId, podcastId))
-    await deleteEach(await store.listEpisodeIds(podcastId, listenerId), (id) => store.deleteEpisode(id))
+    const [stateIds, episodeIds] = await Promise.all([
+      store.listEpisodeStateIds(podcastId, listenerId),
+      store.listEpisodeIds(podcastId, listenerId),
+    ])
+    const results = await Promise.allSettled([
+      deleteEach(stateIds, (id) => store.deleteEpisodeState(id, listenerId, podcastId)),
+      deleteEach(episodeIds, (id) => store.deleteEpisode(id)),
+    ])
+    const failed = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
+    if (failed) throw failed.reason
   }
 
   return withUrlsRedactedFromErrors('unsubscribe', async (event: UnsubscribeEvent) => {
@@ -47,13 +55,15 @@ export function createUnsubscribeHandler({ store }: { store: FeedStore }) {
 
 /** Deletes each, a few at a time. Rejects, once those under way have finished, if any failed. */
 async function deleteEach(ids: string[], remove: (id: string) => Promise<void>) {
-  const waiting = [...ids]
+  if (ids.length === 0) return
+  let next = 0
   const failures: unknown[] = []
   async function worker() {
-    for (let id = waiting.shift(); id !== undefined && !failures.length; id = waiting.shift()) {
+    while (next < ids.length && !failures.length) {
+      const id = ids[next++]
       await remove(id).catch((error: unknown) => failures.push(error))
     }
   }
-  await Promise.all(Array.from({ length: CONCURRENCY }, worker))
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, ids.length) }, worker))
   if (failures.length) throw failures[0]
 }

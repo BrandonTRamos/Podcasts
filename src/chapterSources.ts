@@ -24,7 +24,10 @@ export type FoundChapters = Partial<Record<ChapterSource, Chapter[]>>
 export function chaptersInUse(found: FoundChapters, duration: number | null): Chapter[] {
   for (const source of BEST_FIRST) {
     const chapters = found[source] ?? NO_CHAPTERS
-    const playable = duration === null ? chapters : chapters.filter((chapter) => chapter.start < duration)
+    const playable =
+      duration === null || chapters.every((chapter) => chapter.start < duration)
+        ? chapters
+        : chapters.filter((chapter) => chapter.start < duration)
     if (playable.length >= 2) return playable
   }
   return NO_CHAPTERS
@@ -73,10 +76,9 @@ export function useChapters(
       cancelled = true
     }
   }, [data, episodeId, isPreview])
-  const answered: FoundChapters = isPreview
-    ? { showNotes: previewChapters }
-    : found && found.episodeId === episodeId
-      ? found.chapters
-      : {}
-  return chaptersInUse({ ...answered, embedded }, duration)
+  const fetched = found && found.episodeId === episodeId ? found.chapters : undefined
+  return useMemo(() => {
+    const answered: FoundChapters = isPreview ? { showNotes: previewChapters } : (fetched ?? {})
+    return chaptersInUse({ ...answered, embedded }, duration)
+  }, [isPreview, previewChapters, fetched, embedded, duration])
 }

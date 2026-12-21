@@ -119,6 +119,8 @@ export function createListeningStore(
   const saved = new Map<string, { state: EpisodeState; at: number }>()
   /** Changes made here, oldest first, laid over what was saved. */
   const local = new Map<string, LocalChange[]>()
+  /** Cached merged state for episodes with pending local changes, preserving reference identity across reads. */
+  const merged = new Map<string, EpisodeState>()
   const watches = new Map<string, { watchers: number; status: ListeningStatus; stop: () => void }>()
   /** Details of every episode that has been queued, here or elsewhere, to show and play it. */
   const episodes = new Map<string, Episode>()
@@ -166,29 +168,50 @@ export function createListeningStore(
     else storage.remove(UNSYNCED_KEY)
   }
 
-  /** Keeps whichever of the two saves is later. */
-  function keepLatest({ updatedAt, ...state }: SavedEpisodeState) {
-    if (forgotten.has(state.podcastId)) return
+  /** Keeps whichever of the two saves is later. Returns whether `saved` changed. */
+  function keepLatest({ updatedAt, ...state }: SavedEpisodeState): boolean {
+    if (forgotten.has(state.podcastId)) return false
     const current = saved.get(state.episodeId)
     const at = Date.parse(updatedAt)
-    if (current && current.at > at) return
+    if (current && current.at > at) return false
     // Older local copies predate Recently Added.
     state.addedAt ??= null
+    if (
+      current &&
+      current.at === at &&
+      current.state.podcastId === state.podcastId &&
+      current.state.positionSeconds === state.positionSeconds &&
+      current.state.played === state.played &&
+      current.state.queueOrder === state.queueOrder &&
+      current.state.addedAt === state.addedAt
+    ) {
+      return false
+    }
     saved.set(state.episodeId, { state, at })
+    merged.delete(state.episodeId)
+    return true
   }
 
   function observe(podcastId: string) {
     return data.observeEpisodeStates(podcastId, {
       next(states) {
-        states.forEach(keepLatest)
+        let didChange = false
+        for (const state of states) {
+          if (keepLatest(state)) didChange = true
+        }
         const watch = watches.get(podcastId)
-        if (watch) watch.status = 'loaded'
-        changed()
+        if (watch && watch.status !== 'loaded') {
+          watch.status = 'loaded'
+          didChange = true
+        }
+        if (didChange) changed()
       },
       error() {
         const watch = watches.get(podcastId)
-        if (watch && watch.status === 'loading') watch.status = 'failed'
-        changed()
+        if (watch && watch.status === 'loading') {
+          watch.status = 'failed'
+          changed()
+        }
       },
     })
   }
@@ -205,6 +228,7 @@ export function createListeningStore(
         for (const [episodeId, { state, at }] of saved) {
           if (state.queueOrder !== null && !queued.has(episodeId) && at <= before) {
             saved.set(episodeId, { at, state: { ...state, queueOrder: null } })
+            merged.delete(episodeId)
           }
         }
         for (const { episode, state } of entries) {
@@ -222,9 +246,11 @@ export function createListeningStore(
   }
 
   function get(episodeId: string): EpisodeState | undefined {
-    const base = saved.get(episodeId)?.state
     const changes = local.get(episodeId)
-    if (!changes) return base
+    if (!changes) return saved.get(episodeId)?.state
+    const cached = merged.get(episodeId)
+    if (cached) return cached
+    const base = saved.get(episodeId)?.state
     let state = base ?? {
       episodeId,
       podcastId: changes[0].podcastId,
@@ -234,6 +260,7 @@ export function createListeningStore(
       addedAt: null,
     }
     for (const { change } of changes) state = { ...state, ...change }
+    merged.set(episodeId, state)
     return state
   }
 
@@ -255,6 +282,7 @@ export function createListeningStore(
     if (later.some((other) => outdone(entry, other))) return
     const earlier = entries.slice(0, place).filter((other) => other.sending || !outdone(other, entry))
     local.set(episodeId, [...earlier, entry, ...later])
+    merged.delete(episodeId)
     storeUnsynced()
     changed()
     sendNext(episodeId)
@@ -278,6 +306,7 @@ export function createListeningStore(
         const rest = local.get(episodeId)?.filter((other) => other !== entry)
         if (rest?.length) local.set(episodeId, rest)
         else local.delete(episodeId)
+        merged.delete(episodeId)
         keepLatest(result)
         storeUnsynced()
         changed()
@@ -404,8 +433,18 @@ export function createListeningStore(
 
     forgetPodcast(podcastId) {
       forgotten.add(podcastId)
-      for (const [episodeId, { state }] of saved) if (state.podcastId === podcastId) saved.delete(episodeId)
-      for (const [episodeId, changes] of local) if (changes[0].podcastId === podcastId) local.delete(episodeId)
+      for (const [episodeId, { state }] of saved) {
+        if (state.podcastId === podcastId) {
+          saved.delete(episodeId)
+          merged.delete(episodeId)
+        }
+      }
+      for (const [episodeId, changes] of local) {
+        if (changes[0].podcastId === podcastId) {
+          local.delete(episodeId)
+          merged.delete(episodeId)
+        }
+      }
       for (const [episodeId, episode] of episodes) if (episode.podcastId === podcastId) episodes.delete(episodeId)
       storeUnsynced()
       changed()

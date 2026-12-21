@@ -1,12 +1,13 @@
-import { useEffect, useReducer, useState } from 'react'
+import { useEffect, useMemo, useReducer, useState } from 'react'
 import type { EpisodeActions } from './EpisodeRow'
-import { newEpisodeIds } from './episodes'
+import { newEpisodeCandidates, newEpisodeIdsFromCandidates } from './episodes'
 import { useEpisodeStatesOfEach } from './listening'
 import type { DataApi, Episode } from './services'
 
 /** Redraw only when the clock crosses a three-day cutoff, even if the time was set back. */
 export function useNewEpisodeIds(episodes: Episode[], { listening, player }: EpisodeActions) {
-  const { ids, lastExpiry, nextExpiry } = newEpisodeIds(episodes, listening.get)
+  const candidates = useMemo(() => newEpisodeCandidates(episodes), [episodes])
+  const { ids, lastExpiry, nextExpiry } = newEpisodeIdsFromCandidates(candidates, listening.get)
   const [, refresh] = useReducer((version: number) => version + 1, 0)
   useEffect(() => {
     if (lastExpiry === -Infinity && nextExpiry === Infinity) return

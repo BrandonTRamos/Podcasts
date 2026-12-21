@@ -135,10 +135,16 @@ export function parseDate(value: string | null): string | null {
   // V8's Date.parse turns almost any text into some date, so first insist on
   // the shape of an RFC 822 ("6 Nov 2026") or ISO 8601 ("2026-11-06") date.
   if (!value || !/\d{1,2}\s+[A-Za-z]{3,}\.?\s+\d{4}|^\d{4}-\d{2}-\d{2}/.test(value)) return null
+  const direct = Date.parse(value)
+  if (!Number.isNaN(direct)) return new Date(direct).toISOString()
   const withoutWeekday = value.replace(/^[A-Za-z]+\.?,?\s+(?=\d)/, '')
+  if (withoutWeekday !== value) {
+    const time = Date.parse(withoutWeekday)
+    if (!Number.isNaN(time)) return new Date(time).toISOString()
+  }
   const withoutZoneName = withoutWeekday.replace(/\s+[A-Za-z]{2,5}$/, ' +0000')
-  for (const candidate of [value, withoutWeekday, withoutZoneName]) {
-    const time = Date.parse(candidate)
+  if (withoutZoneName !== withoutWeekday) {
+    const time = Date.parse(withoutZoneName)
     if (!Number.isNaN(time)) return new Date(time).toISOString()
   }
   return null
@@ -181,24 +187,31 @@ function transcriptKind(declared: string | null, url: string): TranscriptKind | 
 }
 
 /** Best first: the kinds that carry times and speakers before those that don't. */
-const PREFERENCE: TranscriptKind[] = ['json', 'webvtt', 'srt', 'text']
+const PREFERENCE_RANK: Record<TranscriptKind, number> = { json: 0, webvtt: 1, srt: 2, text: 3 }
+const NO_TRANSCRIPT: Pick<ParsedEpisode, 'transcriptUrl' | 'transcriptKind'> = { transcriptUrl: null, transcriptKind: null }
 
 /**
  * The transcript kept of an item's `podcast:transcript` tags: the best kind by
- * `PREFERENCE`, whatever order the feed lists them in, and of two of one kind
+ * `PREFERENCE_RANK`, whatever order the feed lists them in, and of two of one kind
  * the first. Language is ignored.
  */
 function transcriptOf(tags: unknown): Pick<ParsedEpisode, 'transcriptUrl' | 'transcriptKind'> {
+  if (tags == null) return NO_TRANSCRIPT
   let best: { transcriptUrl: string; transcriptKind: TranscriptKind } | null = null
-  for (const tag of [tags].flat()) {
+  let bestRank = Infinity
+  const list = Array.isArray(tags) ? tags : [tags]
+  for (const tag of list) {
     const url = address(attribute(tag, 'url'))
     const kind = url && transcriptKind(attribute(tag, 'type'), url)
     if (!url || !kind) continue
-    if (!best || PREFERENCE.indexOf(kind) < PREFERENCE.indexOf(best.transcriptKind)) {
+    const rank = PREFERENCE_RANK[kind]
+    if (rank < bestRank) {
       best = { transcriptUrl: url, transcriptKind: kind }
+      bestRank = rank
+      if (bestRank === 0) break
     }
   }
-  return best ?? { transcriptUrl: null, transcriptKind: null }
+  return best ?? NO_TRANSCRIPT
 }
 
 /** An absolute http or https address, by the rule that feed addresses pass; null for anything else. */

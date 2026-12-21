@@ -3,6 +3,9 @@ import { newestFirst } from '../data/latestEpisodes'
 import type { EpisodeRecord, FeedStore, PodcastRecord } from './feedStore'
 import type { ParsedEpisode } from './parseFeed'
 
+/** Episodes fetched/written at once for one podcast. */
+const CONCURRENCY = 5
+
 /**
  * Stores the newest `limit` of a feed's episodes for a podcast: adds those not
  * yet stored and updates those the feed has changed (a new audio URL, say),
@@ -18,13 +21,34 @@ export async function storeEpisodes(
   { andOlderStored = false } = {},
 ) {
   const sorted = newestFirst(episodes)
-  for (const parsed of sorted.slice(0, limit)) await storeEpisode(store, podcast, parsed)
-  if (!andOlderStored) return
+  await storeEach(sorted.slice(0, limit), (parsed) => storeEpisode(store, podcast, parsed))
+  if (!andOlderStored || sorted.length <= limit) return
   // Episodes kept from further back (see `keepEpisode.ts`), brought up to date too.
   const stored = new Set(await store.listEpisodeIds(podcast.id, podcast.listenerId))
-  for (const parsed of sorted.slice(limit)) {
-    if (stored.has(episodeId(podcast.id, parsed.guid))) await storeEpisode(store, podcast, parsed)
+  const older = sorted.slice(limit).filter((parsed) => stored.has(episodeId(podcast.id, parsed.guid)))
+  await storeEach(older, (parsed) => storeEpisode(store, podcast, parsed))
+}
+
+async function storeEach<T>(items: T[], run: (item: T) => Promise<void>) {
+  if (items.length === 0) return
+  let next = 0
+  let firstError: unknown
+  let failed = false
+  async function worker() {
+    while (!failed && next < items.length) {
+      const item = items[next++]
+      try {
+        await run(item)
+      } catch (error) {
+        if (!failed) {
+          failed = true
+          firstError = error
+        }
+      }
+    }
   }
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, items.length) }, worker))
+  if (failed) throw firstError
 }
 
 /** Stores one of a feed's episodes: adds it if it is not yet stored, or updates it if the feed has changed it. */
@@ -64,6 +88,8 @@ const compared: Record<Exclude<keyof EpisodeRecord, 'id'>, true> = {
   transcriptKind: true,
 }
 
+const COMPARED_FIELDS = Object.keys(compared) as (keyof typeof compared)[]
+
 function sameEpisode(a: EpisodeRecord, b: EpisodeRecord): boolean {
-  return (Object.keys(compared) as (keyof typeof compared)[]).every((field) => a[field] === b[field])
+  return COMPARED_FIELDS.every((field) => a[field] === b[field])
 }

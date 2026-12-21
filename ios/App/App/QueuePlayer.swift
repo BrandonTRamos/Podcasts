@@ -151,7 +151,11 @@ final class QueuePlayer {
         /// What stopped it last, for the log.
         var stoppedBy: StaticString = "listener"
         /// Chapters reported to the app. Keep the book's raw fallback markers for duration corrections.
-        var chapters: [EmbeddedChapter] = []
+        var chapters: [EmbeddedChapter] = [] {
+            didSet { chaptersForJavaScript = chapters.map(\.forJavaScript) }
+        }
+        /// Cached JavaScript bridge projection of `chapters` so 500ms position ticks avoid re-mapping.
+        private(set) var chaptersForJavaScript: [[String: Any]] = []
         /// The file whose chapters were last asked for. Each is read once, but again if that failed.
         var chaptersFrom: URL?
     }
@@ -662,7 +666,7 @@ final class QueuePlayer {
         }
         if let duration = loaded.duration { state["duration"] = duration }
         if let failure = loaded.failure { state["error"] = failure.summary }
-        if !loaded.chapters.isEmpty { state["chapters"] = loaded.chapters.map(\.forJavaScript) }
+        if !loaded.chaptersForJavaScript.isEmpty { state["chapters"] = loaded.chaptersForJavaScript }
         all["loaded"] = state
         return all
     }
@@ -782,7 +786,7 @@ final class QueuePlayer {
     /// Has the active engine fetch the next episode's file as the loaded one nears its end. It doesn't change what plays.
     private func fetchAhead() {
         // While it moves on, the next one has left the queue, but has yet to be loaded. Its file is still wanted.
-        guard !isMovingOn, let id = loadedId else { return }
+        guard coordinator.supportsPrefetch, !isMovingOn, let id = loadedId else { return }
         guard let loaded, loaded.hasMedia, loaded.isTold, loaded.hasBeenReady, coordinator.hasLoadedMedia else {
             return
         }
@@ -1738,8 +1742,10 @@ final class QueuePlayer {
               !queue.playingInOrder || loaded?.place.isMoving == false,
               let place = loaded?.place.takeChange() else { return }
         if let item = loaded?.recording.episode {
-            changes.addPosition(place.seconds, episodeId: item.id, podcastId: item.podcastId, at: place.at)
-            checkpoint(item, position: place.seconds, at: place.at)
+            changes.performBatch {
+                changes.addPosition(place.seconds, episodeId: item.id, podcastId: item.podcastId, at: place.at)
+                checkpoint(item, position: place.seconds, at: place.at)
+            }
         } else {
             storeBook(position: place.seconds, at: place.at)
         }

@@ -334,7 +334,7 @@ export function NowPlayingScreen({
 function Cover({ chapter, artworkUrl, online }: { chapter: Chapter | undefined; artworkUrl: string | null; online: boolean }) {
   const picture = pictureAddress(chapter?.picture)
   // Pictures that failed to load this time on the screen, so returning to their chapter doesn't try them again.
-  const [failed, setFailed] = useState<ReadonlySet<string>>(new Set())
+  const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set())
   if (!picture || !online || failed.has(picture)) return <Artwork url={artworkUrl} size="hero" />
   return (
     <img
@@ -424,8 +424,8 @@ function ChapterSteps({ chapters, book, position, disabled, onSeek, onOpenList, 
 }) {
   const index = chapterIndexAt(chapters, position)
   const beforeFirst = book && index === 0 && chapters[0].start > 0
-  const previous = previousChapterStart(chapters, position) ?? (beforeFirst ? 0 : null)
-  const next = nextChapterStart(chapters, position)
+  const previous = previousChapterStart(chapters, position, index) ?? (beforeFirst ? 0 : null)
+  const next = nextChapterStart(chapters, position, index)
   return (
     <div className="chapter">
       <button type="button" ref={listButton} className="plain chapter-title" onClick={onOpenList}>

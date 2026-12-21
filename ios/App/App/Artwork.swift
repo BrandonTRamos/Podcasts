@@ -46,36 +46,34 @@ enum ArtworkFile {
 
     /// A shared HTTP cache could replay a signed-out listener's picture.
     /// Offline pictures live alongside the listener's audio.
+    private static let fetchDelegate = ArtworkFetchDelegate(maxBytes: maxBytes)
     private static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForResource = 60
         configuration.urlCache = nil
         configuration.httpCookieStorage = nil
         configuration.urlCredentialStorage = nil
-        return URLSession(configuration: configuration)
+        return URLSession(configuration: configuration, delegate: fetchDelegate, delegateQueue: nil)
     }()
 
     /// Fetches and decodes it off the main thread. Nil if it can't be shown, for any reason.
     static func fetch(_ address: URL) async -> CGImage? {
-        guard address.scheme?.lowercased() == "https",
-              let (bytes, response) = try? await session.bytes(from: address) else { return nil }
-        guard (response as? HTTPURLResponse)?.statusCode == 200, response.expectedContentLength <= maxBytes else {
-            bytes.task.cancel()
-            return nil
-        }
-        var data = Data()
-        do {
-            for try await byte in bytes {
-                guard data.count < maxBytes else {
-                    bytes.task.cancel()
-                    return nil
-                }
-                data.append(byte)
+        guard address.scheme?.lowercased() == "https" else { return nil }
+        let task = session.dataTask(with: address)
+        let data = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                fetchDelegate.start(task, continuation: continuation)
             }
-        } catch {
-            return nil
+        } onCancel: {
+            task.cancel()
         }
+        guard let data else { return nil }
         return picture(from: data)
+    }
+
+    /// Decodes an already-fetched image off the main actor.
+    @concurrent static func decode(_ data: Data) async -> CGImage? {
+        picture(from: data)
     }
 
     /// The picture that was kept in this file, if any, or else fetched from its address.
@@ -110,5 +108,75 @@ enum ArtworkFile {
             kCGImageSourceThumbnailMaxPixelSize: longestSide
         ]
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+}
+
+/// Chunked delegate-backed fetcher enforcing `maxBytes` without byte-by-byte async iteration.
+private final class ArtworkFetchDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private final class Transfer {
+        let continuation: CheckedContinuation<Data?, Never>
+        var data = Data()
+
+        init(_ continuation: CheckedContinuation<Data?, Never>) {
+            self.continuation = continuation
+        }
+    }
+
+    private let maxBytes: Int
+    private let lock = NSLock()
+    private var transfers: [Int: Transfer] = [:]
+
+    init(maxBytes: Int) {
+        self.maxBytes = maxBytes
+    }
+
+    func start(_ task: URLSessionDataTask, continuation: CheckedContinuation<Data?, Never>) {
+        let shouldResume = lock.withLock { () -> Bool in
+            if Task.isCancelled {
+                continuation.resume(returning: nil)
+                return false
+            }
+            transfers[task.taskIdentifier] = Transfer(continuation)
+            return true
+        }
+        if shouldResume { task.resume() }
+    }
+
+    private func fail(_ task: URLSessionTask) {
+        let transfer = lock.withLock { transfers.removeValue(forKey: task.taskIdentifier) }
+        task.cancel()
+        transfer?.continuation.resume(returning: nil)
+    }
+
+    func urlSession(
+        _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        let expected = response.expectedContentLength
+        guard (response as? HTTPURLResponse)?.statusCode == 200, expected <= Int64(maxBytes) else {
+            fail(dataTask)
+            return completionHandler(.cancel)
+        }
+        if expected > 0 {
+            lock.withLock {
+                transfers[dataTask.taskIdentifier]?.data.reserveCapacity(Int(expected))
+            }
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        let overflow = lock.withLock { () -> Bool in
+            guard let transfer = transfers[dataTask.taskIdentifier] else { return false }
+            if transfer.data.count + data.count > maxBytes { return true }
+            transfer.data.append(data)
+            return false
+        }
+        if overflow { fail(dataTask) }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard let transfer = lock.withLock({ transfers.removeValue(forKey: task.taskIdentifier) }) else { return }
+        transfer.continuation.resume(returning: error == nil ? transfer.data : nil)
     }
 }
