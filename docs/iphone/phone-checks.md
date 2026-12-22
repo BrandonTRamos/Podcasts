@@ -19,6 +19,7 @@ Never ask the owner to delete TinCan: that deletes what the app has stored. In T
 - **About two minutes locked is the most to ask for.** An hour locked was planned for ticket 02, and the owner turned it down. Don't plan it again. Longer listening and long pauses are tried in normal use, with the phone free to use, and a problem found there is dealt with then.
 - Face ID can unlock the phone at a glance, even while it is being locked. Ask the owner to point the screen away while locking it, then leave it face down. Face ID can stay on.
 - Do Not Disturb doesn't silence alarms.
+- What Apple says of Face ID, passcode and TestFlight settings is in [native-audio-history.md](native-audio-history.md#iphone-and-testflight-settings-for-a-locked-test-apples-pages-read-2026-11-28). If a check pauses unexpectedly, look at [what others reported](native-audio-history.md#reported-by-others-not-verified-read-only-as-search-summaries-apples-forum-blocks-automated-reading) first.
 - With the phone in airplane mode, the owner may not be able to reach you. Give those steps all together, and the timed ones too.
 - Ask what they heard and saw, and for the app's own records where there are any. Copied records can be long and may hold show titles. Don't commit them: this repo is public. Record only what they show. The same goes for screenshots, which can hold personal things.
 - Go by the records' times, not by a summary of them. Say what a check did **not** show, and how long it really lasted.

@@ -21,7 +21,7 @@ Measured on npm 10.9.9.
 - In 9.0.0-rc.0, sync broke plugins' Package.swift when the app's target was iOS 18 or later. Fixed in rc.1. Check this before moving to 9: https://github.com/ionic-team/capacitor/issues/8730
 
 ## Capacitor plugins from npm
-**There are none.** Ticket 13 wrote its own Swift instead: see [downloads.md](downloads.md). A later ticket that wants one has this to do:
+**There are none.** Ticket 13 wrote its own Swift instead: see [downloads-history.md](downloads-history.md#our-own-swift-not-a-plugin). A later ticket that wants one has this to do:
 
 Sync adds an npm plugin to Package.swift as a path into `node_modules`. **The macOS jobs don't run npm, so that path won't exist and the build will fail.** Add a step to both macOS jobs, before any step that has secrets, with no secrets in its `env`. The signing job runs no npm today, by the rule in [signed-builds.md](signed-builds.md) and `iphone-release.yml`, so change both with it, for the owner to review:
 
@@ -42,7 +42,7 @@ Docs: https://capacitorjs.com/docs/ios/custom-code and https://capacitorjs.com/d
 
        node -e "console.log(require('./node_modules/@capacitor/cli/dist/util/xcode.js').addSwiftFileToAppTarget('ios/App/App.xcodeproj/project.pbxproj','App','AudioPlugin.swift'))"
 
-   This is the CLI's own code, not a public API. It also rewrites two harmless numbers (`0920` to `920`). It compiles, but leaves junk to tidy: see "Adding a Swift file" in [native-audio.md](native-audio.md).
+   This is the CLI's own code, not a public API. It also rewrites two harmless numbers (`0920` to `920`). It compiles, but leaves junk to tidy: see "Adding a Swift file" in [native-audio.md](native-audio.md#adding-a-swift-file-to-projectpbxproj).
 
 `Info.plist` has `UIBackgroundModes` = `[audio]`, which ticket 02 added. Native audio needs it to play in the background. The project uses Swift 5 mode (`SWIFT_VERSION = 5.0`), so Swift 6 strict concurrency is not enforced in the app target.
 
