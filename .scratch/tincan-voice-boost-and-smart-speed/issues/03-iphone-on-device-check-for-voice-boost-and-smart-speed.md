@@ -4,7 +4,7 @@
 
 **Blocked by:** 01: Voice Boost end-to-end, 02: Smart Speed end-to-end
 
-**Status:** ready-for-human
+**Status:** done
 
 **Read first:** `docs/iphone/phone-checks.md` and "Guiding the owner" in `docs/agents/issue-tracker.md` (one step per message).
 
@@ -31,3 +31,9 @@ Playback log and recording:
 - [ ] Copying the **Playback log** from Settings shows concise effect toggle lines, no episode URLs, and no per-buffer or per-silence-transition log spam
 - [ ] Results (build number, episodes tested, audible impressions, and any follow-up tuning notes) are recorded under a `## Comments` heading in this file
 - [ ] Any defect or tuning follow-up discovered is written up as a new ticket
+
+## Comments
+
+### 2026-12-21 · Closed without the check
+
+Closed at the owner's request on 2026-12-21, without the checks that are still unticked. That says nothing about whether they would pass: no record of them on a phone exists. A fault found in normal use becomes a new ticket.

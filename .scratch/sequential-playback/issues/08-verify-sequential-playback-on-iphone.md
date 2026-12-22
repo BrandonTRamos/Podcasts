@@ -4,7 +4,7 @@
 
 **Blocked by:** 05, 07
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Spec stories:** 1–41
 
@@ -54,3 +54,7 @@ Two local RSS feeds and 494 synthetic MP3s remain outside Git and unpublished. A
 - Archive Lab (`archive.xml`) initially saves 401–500. Search the feed for Beacon and add only 20. Expect 21 then 22, each 15 seconds apart, with 23 still unsaved.
 
 Wait for the compatible backend on `main` and verify the matching commit and TestFlight build before involving the owner. Preserve the installation and pending data. Build, iOS version, actual locked duration, audible transitions, hardware controls, interruptions, device layout, offline recovery and account checks all remain unverified on a phone.
+
+### 2026-12-21 · Closed without the physical checks
+
+Closed at the owner's request on 2026-12-21, without the checks that are still unticked. That says nothing about whether they would pass: no record of them on a phone exists. A fault found in normal use becomes a new ticket. The episode menu covered by the tabs and mini player, marked "Needs retest" above, wasn't retested here either.

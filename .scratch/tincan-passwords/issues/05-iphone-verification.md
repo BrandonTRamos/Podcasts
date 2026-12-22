@@ -4,7 +4,7 @@
 
 **Blocked by:** 04: Live Cognito verification
 
-**Status:** ready-for-human
+**Status:** done
 
 **Spec stories:** 1, 4, 5, 6, 7, 9, 10, 13, 14, 18, 19, 20, 23, 24, 25, 26, 27, 28, 29, 30
 
@@ -30,3 +30,7 @@ At `6bac6fb` (integration `71b40ec` plus this ticket), Node 24 clean install, al
 In Chromium with a simulated bridge and live Cognito and AppSync, both synthetic listeners completed setup. Superseded and consumed temporary passwords failed as expected. Settings rejected an incorrect current password, accepted the correction and kept the session open. Fresh sign-ins rejected the old password and accepted the new one. Switching both ways preserved separate subscriptions and played or queued state. The first feed request stayed pending. Retrying through the app succeeded. No tested passwords appeared in browser storage or copied playback logs.
 
 Invitations were suppressed. No email or code was requested. Verified deletion of all 13 sandbox stacks and associated log groups. Removed private run files. **All physical checks remain open.** No signing, distribution or installed build verification occurred.
+
+### 2026-12-21 · Closed without the physical checks
+
+Closed at the owner's request on 2026-12-21, without the checks that are still unticked. That says nothing about whether they would pass: no record of them on a phone exists. A fault found in normal use becomes a new ticket.
