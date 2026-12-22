@@ -388,10 +388,9 @@ export function createIphonePlayer(
     switch (change.kind) {
       case 'position':
       case 'finished': {
-        const { position: positionSeconds } = change
-        const playedTo = change.kind === 'finished' ? { positionSeconds, played: true as const } : { positionSeconds }
+        const playedTo = { positionSeconds: change.position, ...(change.kind === 'finished' && { played: true as const }) }
         given.add(id)
-        if (episodeId === state.episode?.id) knownPlace = positionSeconds
+        if (episodeId === state.episode?.id) knownPlace = change.position
         to.saveListeningState(episode, playedTo, changedAt)
         break
       }
@@ -400,7 +399,8 @@ export function createIphonePlayer(
         knownTaken.add(id)
         to.takenFromQueue(episode, changedAt)
         break
-      default:
+      case 'reached': case 'selection': case 'sequence': // Taken care of in `takeChanges`.
+      default: // Of a later version.
         return
     }
     void to.whenSaved(episodeId).then(() => {
@@ -554,8 +554,7 @@ export function createIphonePlayer(
 
   /** Native code skips by these from the lock screen, while JavaScript is stopped. */
   function sendSkip() {
-    const { skip } = state
-    void send('setSkip', (command) => audio.setSkip({ ...command, ...skip }))
+    void send('setSkip', (command) => audio.setSkip({ ...command, ...state.skip }))
   }
 
   function sendAudioEffects() {
@@ -569,23 +568,24 @@ export function createIphonePlayer(
    * in between, or in the background if iOS lets JavaScript run there.
    */
   function watchPage() {
+    const takeStored = () => void takeChanges()
     const visibilityChanged = () => {
       if (document.visibilityState !== 'hidden') readingsOutdated++
       void takeChanges()
       if (document.visibilityState !== 'hidden') audio.getState().then(heard, () => {})
     }
-    const timer = setInterval(takeChanges, SAVE_INTERVAL_MS)
+    const timer = setInterval(takeStored, SAVE_INTERVAL_MS)
     document.addEventListener('visibilitychange', visibilityChanged)
-    window.addEventListener('pagehide', takeChanges)
+    window.addEventListener('pagehide', takeStored)
     return () => {
       clearInterval(timer)
       document.removeEventListener('visibilitychange', visibilityChanged)
-      window.removeEventListener('pagehide', takeChanges)
+      window.removeEventListener('pagehide', takeStored)
     }
   }
 
   return {
-    refreshBookStates: books.refresh,
+    refreshBookStates: () => void books.refresh(),
     connect(newApp) {
       app = newApp
       const reread = () => {

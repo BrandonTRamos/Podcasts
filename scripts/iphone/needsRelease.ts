@@ -20,6 +20,7 @@ const tooling = new Set([
   'scripts/iphone/distribute.ts',
   'scripts/iphone/testFlight.fake.ts',
   'scripts/setup-graphify.sh',
+  'scripts/setup-graphify.test.ts',
   'scripts/sourceCeilings.ts',
   'scripts/sourceSize.test.ts',
   'scripts/sourceSize.ts',
