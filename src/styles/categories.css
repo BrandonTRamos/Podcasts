@@ -1,0 +1,84 @@
+/*
+ * A category is a tray: its heading opens and closes it. Closed, the tray is
+ * the heading alone; open, its podcasts sit under the heading.
+ */
+.category {
+  padding-block: 0;
+  transition: box-shadow 0.15s;
+}
+
+.category-body > .collapsible-inner {
+  padding-bottom: 0.625rem;
+}
+
+/* The gap under a tray's last podcast is the tray's own padding. */
+.tray > .podcasts:last-child,
+.category-body .podcasts {
+  margin-bottom: -0.5rem;
+}
+
+.category-heading {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding-inline: 0.375rem;
+}
+
+.category-heading h2 {
+  flex: 1;
+  min-width: 0;
+}
+
+button.category-toggle {
+  justify-content: flex-start;
+  gap: 0.5rem;
+  width: 100%;
+  min-height: 3rem;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--ink);
+  font-size: 1.0625rem;
+}
+
+.category-toggle .icon {
+  color: var(--muted);
+  transition: transform 220ms var(--ease-out);
+}
+
+.category-toggle[aria-expanded='false'] > .icon {
+  transform: rotate(-90deg);
+}
+
+.category-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.category-toggle .favorites-star {
+  display: flex;
+  margin-inline-start: -0.125rem;
+}
+
+.category-toggle .favorites-star .icon {
+  color: var(--star);
+}
+
+.category-count {
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+
+.category-heading .more-actions .icon-button,
+.episode-row .more-actions .icon-button {
+  margin-right: -0.75rem;
+  color: var(--muted);
+}
+
+.category-body .category-empty {
+  margin: 0 0.375rem 0.25rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+}

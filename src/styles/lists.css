@@ -1,0 +1,120 @@
+.in-progress-empty,
+.recently-added-empty {
+  color: var(--muted);
+}
+
+.add-podcast p {
+  margin: 0.625rem 0 0;
+  font-size: 0.875rem;
+}
+
+.opml-import {
+  font-size: 0.875rem;
+}
+
+.opml-import p,
+.opml-import ul {
+  margin-block: 0 0.5rem;
+}
+
+.podcasts,
+.episodes,
+.queued,
+.downloads-list,
+.search-results,
+.show-notes-links ul,
+.transcript-cues {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.tray {
+  margin: 0 0 0.5rem;
+  padding: 0.625rem 0;
+}
+
+.settings section,
+.book-connection,
+.continue-book,
+.with-tab-bar main > p,
+.with-tab-bar main > .directional-view > p,
+.opml-import:has([role]) {
+  margin-bottom: 0.75rem;
+  padding: 0.875rem;
+  border-radius: 1rem;
+  background: var(--card);
+}
+
+.with-tab-bar main > p,
+.with-tab-bar main > .directional-view > p {
+  padding: 0.75rem 1rem;
+}
+
+.opml-import:has([role]) {
+  padding: 0.75rem 1rem 0.25rem;
+}
+
+/* Text in a tray stands a little in from where its cards and controls start. */
+.tray > h1 {
+  margin: 0.125rem 0.375rem 0.625rem;
+}
+
+.tray > h1:last-child {
+  margin-bottom: 0.125rem;
+}
+
+.tray > p {
+  margin: 0.5rem 0.375rem;
+}
+
+.tray > p:last-child {
+  margin-bottom: 0.25rem;
+}
+
+.tray > .segmented:last-child {
+  margin-bottom: 0;
+}
+
+.podcasts button,
+.episode-row,
+.queued li,
+.downloads-list li,
+.search-results li,
+.show-notes-card,
+.now-playing-card,
+.speed-controls {
+  border-radius: 1rem;
+  background: var(--card);
+}
+
+.podcasts button,
+.episode-row,
+.queued li,
+.downloads-list li,
+.search-results li {
+  box-sizing: border-box;
+}
+
+.episodes > li + li,
+.queued > li + li,
+.downloads-list > li + li,
+.search-results > li + li {
+  margin-top: 0.5rem;
+}
+
+.podcasts button,
+.search-results li {
+  display: grid;
+  grid-template-rows: auto auto;
+  overflow-wrap: anywhere;
+  column-gap: 0.75rem;
+  align-items: center;
+  padding: 0.625rem 0.75rem;
+}
+
+.podcasts button {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: center;
+  width: 100%;
+}

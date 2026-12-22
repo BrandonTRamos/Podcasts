@@ -13,7 +13,5 @@ export const ceilings: Record<string, number> = {
 
   'src/SignedInApp.tsx': 972,
 
-  'src/index.css': 3710,
-
   'src/iphonePlayer.ts': 839,
 }

@@ -1,0 +1,113 @@
+/* The Library segments share one row, including on a narrow phone. */
+.library .segmented button {
+  min-width: 0;
+  padding-inline: 0.125rem;
+  font-size: clamp(0.75rem, 3.7vw, 0.875rem);
+}
+
+.book-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem 0.75rem;
+  list-style: none;
+}
+
+.book-grid li {
+  padding: 0.5625rem;
+  border-radius: 1rem;
+  background: var(--card);
+}
+
+.book-grid:empty {
+  display: none;
+}
+
+.continue-book {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.continue-book h2 {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.continue-book .book-download {
+  grid-column: 1 / -1;
+  grid-row: 3;
+}
+
+.continue-book .book-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 0.75rem;
+  text-align: left;
+}
+
+.continue-book .artwork {
+  width: var(--row-cover);
+  height: var(--row-cover);
+  grid-row: 1 / 4;
+  align-self: center;
+}
+
+button.plain.book-card {
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.book-grid img,
+.book-grid .cover-fallback {
+  display: grid;
+  box-sizing: border-box;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 0.625rem;
+  margin-bottom: 0.5rem;
+}
+
+.artwork.cover-fallback {
+  display: grid;
+  place-items: center;
+  overflow-wrap: anywhere;
+}
+
+.artwork-mini.cover-fallback {
+  font-size: 0.625rem;
+  padding: 0.125rem;
+}
+
+.cover-fallback {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 700;
+  text-align: center;
+  overflow: hidden;
+  padding: 0.75rem;
+}
+
+.book-card strong,
+.book-card strong ~ span {
+  display: block;
+}
+
+.book-card strong ~ span {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.book-connection h2 {
+  margin: 0.25rem 0.375rem 0.625rem;
+}
+
+.book-connection button {
+  max-width: calc(100% - 0.75rem);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  margin: 0.25rem 0.375rem;
+  min-height: 2.75rem;
+}

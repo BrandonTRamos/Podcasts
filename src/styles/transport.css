@@ -1,0 +1,85 @@
+/* How far a skip moves: a grid of choices, the current one filled. */
+.skip-choices {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.5rem;
+}
+
+.skip-choices button {
+  min-height: 2.75rem;
+  padding: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.transport .play-pause {
+  width: 4rem;
+  height: 4rem;
+  min-height: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: var(--play-shadow);
+}
+
+/* Optical centering for the play triangle inside the filled circle. */
+.transport .play-pause[aria-label='Play'] .icon {
+  transform: translateX(1.5px);
+}
+
+/* Pressed play, not playing yet: a ring turns round the Pause button. */
+.play-pause.loading {
+  position: relative;
+}
+
+.play-pause.loading::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border: 2px solid transparent;
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: play-pause-loading 0.9s linear infinite;
+}
+
+/* On the filled play/pause circle, the loading ring matches the circle's colour against the card. */
+.transport .play-pause.loading::after {
+  inset: -4px;
+  border-top-color: var(--accent);
+}
+
+@keyframes play-pause-loading {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .play-pause.loading::after {
+    animation: none;
+    border-style: dashed;
+    border-color: currentColor;
+  }
+
+  .transport .play-pause.loading::after {
+    border-color: var(--accent);
+  }
+}
+
+.now-playing-extras {
+  display: flex;
+  flex-direction: column;
+  margin-top: 0.5rem;
+}
+
+.now-playing-extras-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.now-playing-extras-row > button {
+  min-height: 2.375rem;
+  background: var(--card);
+}
