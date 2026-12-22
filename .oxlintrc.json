@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
+  "plugins": ["react", "typescript", "oxc", "import"],
   "categories": {
     "correctness": "error",
     "suspicious": "error"
@@ -9,10 +9,25 @@
     "react/rules-of-hooks": "error",
     "react/only-export-components": ["warn", { "allowConstantExport": true }],
     "typescript/no-explicit-any": "error",
+    // Counts only what is there at run time: a cycle made by an `import type` is left alone.
+    "import/no-cycle": "error",
+    // An override below replaces this whole, so each one that opens a seam restates the other.
+    "no-restricted-imports": ["error", { "patterns": [
+      {
+        "group": ["aws-amplify", "aws-amplify/**"],
+        "message": "Only the modules that adapt Amplify import it. In the client, use the services interface (`src/services.ts`). In the backend, use the feed store (`amplify/feeds/feedStore.ts`)."
+      },
+      {
+        "group": ["@capacitor/**"],
+        "message": "Only the native adapters (`src/native/capacitor*.ts`) import Capacitor. Elsewhere, use the native bridge (`src/native/bridge.ts`), or the services interface (`src/services.ts`) from a screen."
+      }
+    ] }],
 
     // The rest of this list is what `suspicious` gets wrong here.
     // The JSX transform imports React by itself (`jsx: react-jsx`).
     "react/react-in-jsx-scope": "off",
+    // Styles and test setup are imported for what they do.
+    "import/no-unassigned-import": "off",
     // An effect here often names a value only so that a change to it runs the effect again.
     "react/exhaustive-effect-dependencies": "off",
     // Short names of the domain are reused on purpose, as in `books.find((book) => ...)`.
@@ -20,5 +35,43 @@
     // CDK constructs attach themselves to their scope as they are made.
     "no-new": "off",
     "no-underscore-dangle": ["error", { "allow": ["_cfnProperties"] }]
-  }
+  },
+  "overrides": [
+    {
+      // What adapts Amplify. Adding to this list opens the seam: prefer the interface.
+      "files": [
+        "src/amplifyServices.ts",
+        "src/amplifyFirstLogin.ts",
+        "src/configureAmplify.ts",
+        "src/iphoneServices.ts",
+        "src/iphoneSession.ts",
+        "amplify/feeds/amplifyFeedStore.ts",
+        "amplify/functions/save-book-state/handler.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": ["error", { "patterns": [
+          {
+            "group": ["@capacitor/**"],
+            "message": "Only the native adapters (`src/native/capacitor*.ts`) import Capacitor. Elsewhere, use the native bridge (`src/native/bridge.ts`)."
+          }
+        ] }]
+      }
+    },
+    {
+      // What adapts Capacitor.
+      "files": ["src/native/capacitor*.ts"],
+      "rules": {
+        "no-restricted-imports": ["error", { "patterns": [
+          {
+            "group": ["aws-amplify", "aws-amplify/**"],
+            "message": "Only the modules that adapt Amplify import it. A native adapter has no need of it."
+          }
+        ] }]
+      }
+    },
+    {
+      "files": ["**/*.test.{ts,tsx}", "src/test/**", "amplify/test/**"],
+      "rules": { "no-restricted-imports": "off" }
+    }
+  ]
 }
