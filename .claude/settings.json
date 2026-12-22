@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "enabledPlugins": {
+    "mobbin@synced": false,
+    "pstack@cursor-plugins": false
+  },
+  "deniedMcpServers": [
+    { "serverName": "claude-artifacts" },
+    { "serverName": "claude.ai Claude Docs" },
+    { "serverName": "claude.ai Gmail" },
+    { "serverName": "claude.ai Mobbin" },
+    { "serverName": "claude.ai T3Code-Pop_os" }
+  ],
+  "permissions": {
+    "deny": ["Artifact"]
+  }
+}
