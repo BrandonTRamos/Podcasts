@@ -1,7 +1,7 @@
 import Foundation
 
 /// Decides what to do when the loaded recording fails, or goes nowhere.
-/// `QueuePlayer` does it. Nothing here waits for JavaScript, which may be stopped.
+/// `RecordingFile` waits, and `QueuePlayer` does it. Nothing here waits for JavaScript, which may be stopped.
 struct Recovery {
     enum Step: Equatable {
         /// Load the file afresh, where it had got to, after this many seconds.

@@ -23,6 +23,7 @@
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
 		9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9582B6822FE993A50072D4E8 /* SceneDelegate.swift */; };
 		DEDBA9CE51C84260867BC7CC /* QueuePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 262870D930D64DCD9D9C72E6 /* QueuePlayer.swift */; };
+		7A4C1E0B52D94F3680A1C7D2 /* RecordingFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A4C1E0B52D94F3680A1C7D1 /* RecordingFile.swift */; };
 		0DC82E168AA041B4B8110086 /* AudioPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5042292547924297ABB9D288 /* AudioPlugin.swift */; };
 		9ED8E0009FF24D5EB849801B /* TinCanViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8325A8CA4088476A8F571638 /* TinCanViewController.swift */; };
 		02AA0FC86E0A72303F9F9194 /* AudioSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6911DC3F67D4A54D6FF21276 /* AudioSession.swift */; };
@@ -138,6 +139,7 @@
 		E1A710049C4B4D208F1A0024 /* DualEngineRoutingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A710049C4B4D208F1A0004 /* DualEngineRoutingTests.swift */; };
 		D3D94B258401437198330024 /* QueuePlayerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3D94B258401437198330004 /* QueuePlayerTests.swift */; };
 		D3D94B258401437198330025 /* QueuePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 262870D930D64DCD9D9C72E6 /* QueuePlayer.swift */; };
+		7A4C1E0B52D94F3680A1C7D3 /* RecordingFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A4C1E0B52D94F3680A1C7D1 /* RecordingFile.swift */; };
 		E2B820019C4B4D208F2B0011 /* PCMAudioSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2B820019C4B4D208F2B0001 /* PCMAudioSource.swift */; };
 		E2B820019C4B4D208F2B0021 /* PCMAudioSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2B820019C4B4D208F2B0001 /* PCMAudioSource.swift */; };
 		E2B820029C4B4D208F2B0012 /* LookaheadSilenceTrimmer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2B820029C4B4D208F2B0002 /* LookaheadSilenceTrimmer.swift */; };
@@ -182,6 +184,7 @@
 		9582B6822FE993A50072D4E8 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
 		262870D930D64DCD9D9C72E6 /* QueuePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueuePlayer.swift; sourceTree = "<group>"; };
+		7A4C1E0B52D94F3680A1C7D1 /* RecordingFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingFile.swift; sourceTree = "<group>"; };
 		5042292547924297ABB9D288 /* AudioPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioPlugin.swift; sourceTree = "<group>"; };
 		8325A8CA4088476A8F571638 /* TinCanViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TinCanViewController.swift; sourceTree = "<group>"; };
 		6911DC3F67D4A54D6FF21276 /* AudioSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioSession.swift; sourceTree = "<group>"; };
@@ -321,6 +324,7 @@
 				2FAD9762203C412B000D30F8 /* config.xml */,
 				50B271D01FEDC1A000F3C39B /* public */,
 				262870D930D64DCD9D9C72E6 /* QueuePlayer.swift */,
+				7A4C1E0B52D94F3680A1C7D1 /* RecordingFile.swift */,
 				5042292547924297ABB9D288 /* AudioPlugin.swift */,
 				8325A8CA4088476A8F571638 /* TinCanViewController.swift */,
 				6911DC3F67D4A54D6FF21276 /* AudioSession.swift */,
@@ -538,6 +542,7 @@
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
 				DEDBA9CE51C84260867BC7CC /* QueuePlayer.swift in Sources */,
+				7A4C1E0B52D94F3680A1C7D2 /* RecordingFile.swift in Sources */,
 				0DC82E168AA041B4B8110086 /* AudioPlugin.swift in Sources */,
 				9ED8E0009FF24D5EB849801B /* TinCanViewController.swift in Sources */,
 				02AA0FC86E0A72303F9F9194 /* AudioSession.swift in Sources */,
@@ -675,6 +680,7 @@
 				E1A710049C4B4D208F1A0024 /* DualEngineRoutingTests.swift in Sources */,
 				D3D94B258401437198330024 /* QueuePlayerTests.swift in Sources */,
 				D3D94B258401437198330025 /* QueuePlayer.swift in Sources */,
+				7A4C1E0B52D94F3680A1C7D3 /* RecordingFile.swift in Sources */,
 				E2B820019C4B4D208F2B0021 /* PCMAudioSource.swift in Sources */,
 				E2B820029C4B4D208F2B0022 /* LookaheadSilenceTrimmer.swift in Sources */,
 				E2B820039C4B4D208F2B0023 /* RenderTimelineMap.swift in Sources */,
