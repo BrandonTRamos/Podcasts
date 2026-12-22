@@ -5,7 +5,7 @@
 export const ceilings: Record<string, number> = {
   // One entry a line, with a blank line between, so that branches changing different entries merge.
 
-  'ios/App/App/QueuePlayer.swift': 1881,
+  'ios/App/App/QueuePlayer.swift': 1683,
 
   'ios/App/App/SampleBufferPlaybackEngine.swift': 1302,
 

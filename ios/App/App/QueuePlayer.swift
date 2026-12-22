@@ -18,16 +18,17 @@ import UIKit
 /// behind `PlaybackEngine` (`AVQueuePlaybackEngine` for the standard path);
 /// `QueuePlayer` changes its episode only once playback is stopped and the
 /// place of the episode left is settled. `startIfAble` starts the next one only
-/// once its media is where it is to start. On the standard engine, the next
-/// file is fetched ahead to be quicker to start. With nothing queued, an
-/// episode stays loaded at its end.
+/// once its media is where it is to start. With nothing queued, an episode
+/// stays loaded at its end.
+///
+/// `RecordingFile` chooses each file and loads it, fetches the next one ahead,
+/// and says what to do about one that fails or stops.
 ///
 /// What can be told without Apple's audio classes is decided elsewhere, where
 /// it is unit tested: which episode is next, and what follows an end
-/// (`UpcomingQueue`), where the episode is (`Place`), what to do when its file
-/// fails (`Recovery`, `Failure`), whether to carry on after something else has
-/// stopped it (`Interruptions`), which changes are worth a line in the log
-/// (`PlaybackEvents`), which playback engine runs and how live toggles or
+/// (`UpcomingQueue`), where the episode is (`Place`), whether to carry on after
+/// something else has stopped it (`Interruptions`), which changes are worth a
+/// line in the log (`PlaybackEvents`), which playback engine runs and how live toggles or
 /// fallbacks hand off (`DualEngineRoutingPolicy`, `DualEngineCoordinator`), and
 /// how Voice Boost and Smart Speed shape audio (`VoiceBoostProcessor`,
 /// `LookaheadSilenceTrimmer`, `RenderTimelineMap`, `SmartSpeedController`, `SmartSpeedStats`).
@@ -102,37 +103,15 @@ final class QueuePlayer {
         var duration: Double? { episode["durationSeconds"] as? Double }
     }
 
-    private enum Recording {
-        case episode(Item)
-        case book(BookPlayback)
-
-        var episode: Item? {
-            if case .episode(let item) = self { return item }
-            return nil
-        }
-        var book: BookPlayback? {
-            if case .book(let book) = self { return book }
-            return nil
-        }
-    }
-
     private struct Loaded {
-        var recording: Recording
+        var recording: PlayedRecording
         /// Tells this load of it from any other, even of the same episode.
         let number: Int
         let since: Date
-        /// Whether an engine currently holds loaded media for this episode (false after failure before retry).
-        var hasMedia = false
-        /// Monotonic generation token from `DualEngineCoordinator` for the currently active engine load.
-        var loadGeneration = 0
         /// The file was moved to where the episode was to start before the player had it.
         var wasMovedAhead = false
         /// The file may start: it is where the episode is.
         var isInPlace = false
-        /// Which of its files that is.
-        var source: EpisodeSource
-        /// That file has been ready to play.
-        var hasBeenReady = false
         /// It has been asked to play and not to pause since, whether or not it can yet.
         var isWanted = false
         /// The engine has been told to play the file. If it stops after that, nobody here asked it to.
@@ -141,7 +120,6 @@ final class QueuePlayer {
         var hasFailed = false
         var place: Place
         var lastSequenceSeek = Date.distantPast
-        var recovery = Recovery()
         var duration: Double?
         var failure: Failure?
         /// The last that its line in the log gave.
@@ -158,17 +136,6 @@ final class QueuePlayer {
         private(set) var chaptersForJavaScript: [[String: Any]] = []
         /// The file whose chapters were last asked for. Each is read once, but again if that failed.
         var chaptersFrom: URL?
-    }
-
-    /// The next episode's file, prefetched by the active engine after the loaded one.
-    private struct Ahead {
-        let item: Item
-        /// Which of the episode's files it is.
-        let source: EpisodeSource
-        /// Token matching the engine's prefetched item.
-        let token: Int
-        /// Where the file was moved to, in seconds.
-        let position: Double
     }
 
     /// What was loaded before, in case it is only now heard that it had already ended.
@@ -201,7 +168,6 @@ final class QueuePlayer {
     private let coordinator: DualEngineCoordinator
     private let clock: () -> ContinuousClock.Instant
     private let bookStream: (String, String) async throws -> BookStream
-    private var resolving: Task<Void, Never>?
     private let log: PlaybackLog
     private let changes: StoredChanges
     private let downloads: Downloader
@@ -225,17 +191,31 @@ final class QueuePlayer {
         keptArtwork: { [weak self] address in self?.downloads.artwork(at: address) },
         use: { [weak self] control in self?.use(control) }
     )
+    private lazy var file = RecordingFile(
+        coordinator: coordinator, downloads: downloads, log: log, bookStream: bookStream,
+        owner: RecordingFile.Owner(
+            position: { [weak self] in self?.position ?? 0 },
+            isWaiting: { [weak self] in self?.status == .waiting },
+            isInOrder: { [weak self] in self?.queue.playingInOrder == true },
+            onLoad: { [weak self] start in self?.fileLoaded(from: start) },
+            onOpen: { [weak self] in
+                self?.startIfAble()
+                self?.changed()
+            },
+            onFail: { [weak self] error in self?.fileFailed(error, at: Date()) },
+            onLoadAgain: { [weak self] line in self?.loadAgain(saying: line) },
+            onLeftStopped: { [weak self] in self?.changed() }
+        )
+    )
     private var loaded: Loaded?
     /// How many episodes have been loaded, for each to have a number of its own.
     private var loads = 0
-    private var nextAheadToken = 0
     private var queue = UpcomingQueue<Item>()
     /// How many finished and taken episodes have been stored since the app started, for JavaScript to tell that there
     /// is a new one.
     private var finishedOrTaken = 0
     private var bookChanges = 0
     private var sequenceSeeks = 0
-    private var ahead: Ahead?
     private var left: Left?
     /// Between one episode and the next, when there is no sound, and nothing is wanted yet.
     private var isMovingOn = false
@@ -245,14 +225,9 @@ final class QueuePlayer {
     private var podcastEffects = PlaybackEngineEffects()
     /// How many seconds the lock screen's skip buttons move by. JavaScript gives the listener's own as it starts.
     private var skips = (back: 15.0, forward: 30.0)
-    private var isOnline = true
     private var lastTransportStatus = PlaybackEngineTransportStatus.paused
     private var ticks: DispatchSourceTimer?
     private var storing: DispatchSourceTimer?
-    /// Loads a failed file afresh when its wait runs out.
-    private var retry: DispatchWorkItem?
-    /// Loads a file afresh that has stopped for too long.
-    private var stuck: DispatchWorkItem?
     private var willTellOfChange = false
 
     #if os(iOS)
@@ -283,10 +258,6 @@ final class QueuePlayer {
         self.log = log
         self.changes = changes
         self.downloads = downloads
-        downloads.onRemoval = { [weak self] id in
-            guard let self, let ahead = self.ahead, ahead.item.id == id, ahead.source.isCopy else { return }
-            self.removeFileAhead()
-        }
         setUpSession()
         observeCoordinator()
         observeApp()
@@ -379,13 +350,12 @@ final class QueuePlayer {
 
     /// Puts this episode in place of the one loaded, paused, and with no file yet. The place of the one loaded is
     /// stored first, while the engine still has its file.
-    private func replaceLoaded(with recording: Recording, at position: Double) {
+    private func replaceLoaded(with recording: PlayedRecording, at position: Double) {
         storePlace()
         coordinator.pause()
         // Any wait is for that one's file.
-        cancelRetry()
-        stuck?.cancel()
-        stuck = nil
+        file.cancelRetry()
+        file.cancelStuck()
         let place = self.position
         if let loaded {
             if let item = loaded.recording.episode, !loaded.isAtEnd, !loaded.hasFailed { queue.left(item.id, at: place) }
@@ -399,9 +369,9 @@ final class QueuePlayer {
         // Once the listener has skipped or switched away from a sequence, its old
         // file must never turn a position checkpoint into a completion.
         if !queue.playingInOrder, let loaded, let item = loaded.recording.episode,
-           recording.book == nil, loaded.hasMedia, !loaded.isAtEnd {
+           recording.book == nil, file.hasMedia, let generation = file.generation, !loaded.isAtEnd {
             left = Left(
-                generation: loaded.loadGeneration,
+                generation: generation,
                 item: item,
                 position: place,
                 place: loaded.place,
@@ -415,13 +385,14 @@ final class QueuePlayer {
         coordinator.prepareForReplacement()
         lastTransportStatus = .paused
         loaded = Loaded(
-            recording: recording, number: loads, since: now, source: EpisodeSource(stream: recording.episode?.url),
+            recording: recording, number: loads, since: now,
             place: Place(at: position.isFinite ? max(position, 0) : 0)
         )
+        file.replace(with: recording)
     }
 
     private func loadNewFile() {
-        record("loading", ["from": storedCopy == nil ? "stream" : "stored"])
+        record("loading", ["from": file.storedCopy == nil ? "stream" : "stored"])
         loadFile(resetFallback: true)
     }
 
@@ -463,12 +434,12 @@ final class QueuePlayer {
             loaded?.hasFailed = false
             loaded?.failure = nil
             activeBook?.problem = nil
-            loaded?.recovery = Recovery()
+            file.forgetFailures()
             guard restoreBookPlace() else { return }
         }
         let replayBook = activeBook != nil && loaded?.isAtEnd == true
         if !replayBook && loaded?.isAtEnd == true { move(to: 0) }
-        if resolving == nil && (loaded?.hasMedia != true || coordinator.hasFailedLoad) { loadFile(resetFallback: false) }
+        if file.needsLoading { loadFile(resetFallback: false) }
         if replayBook {
             // Treat Replay like a deliberate seek. The finished place stands until the engine confirms it.
             seek(to: 0)
@@ -495,7 +466,7 @@ final class QueuePlayer {
     /// Pauses it, if it isn't already, whoever or whatever has stopped it, and calls off anything that would have
     /// started it again.
     private func halt(by what: StaticString, at: Date = Date()) {
-        cancelRetry()
+        file.cancelRetry()
         // Known to have been stopped, so a failure just after it is not one while it played.
         loaded?.pausedItself = nil
         // By the rate too, in case the player has started by itself.
@@ -625,12 +596,13 @@ final class QueuePlayer {
         if deselect, queue.playingInOrder { changes.selectSequence(nil) }
         events.stopped()
         interruptions.forget()
-        cancelRetry()
+        file.cancelRetry()
         removeFile()
         recordEngineSummary()
         let leavingBook = activeBook != nil
         selection += 1
         loaded = nil
+        file.replace(with: nil)
         queue.follow(nil)
         if leavingBook { restorePodcastSettings() }
         // Nothing more is to be stored for it: what is stored may be about to be forgotten.
@@ -686,7 +658,7 @@ final class QueuePlayer {
     /// Where the active engine says that the loaded episode's file is. Not a number if it has another file, or none,
     /// so that another episode's position is never taken for this one's: `Place` then keeps to what it last had.
     private var playerSeconds: Double {
-        guard loaded?.hasMedia == true else { return .nan }
+        guard file.hasMedia else { return .nan }
         return coordinator.currentTime
     }
 
@@ -702,8 +674,7 @@ final class QueuePlayer {
         if after != before || after != entries.count {
             record("queue changed", ["episodes": .whole(after), "left-out": .whole(entries.count - after)])
         }
-        // Its copy has been removed, and may take up its space for as long as it is open.
-        if let ahead, ahead.source.isCopy, storedCopy(of: ahead.item) == nil { removeFileAhead() }
+        file.removeAheadIfCopyIsGone()
         changed()
     }
 
@@ -722,7 +693,7 @@ final class QueuePlayer {
         changes.selectSequence(nil)
         selection += 1
         queue.stopAfterCurrent()
-        removeFileAhead()
+        file.removeAhead()
         // A listener's Retry may still be loading. Only audio already playing should carry on.
         if status == .waiting { pause(by: "listener") } else { changed() }
     }
@@ -750,10 +721,9 @@ final class QueuePlayer {
         for item in taken { wasTaken(item, at: now) }
         guard let next else { return false }
         keepIfNeeded(next.item, at: now)
-        let ahead = ahead
         replaceLoaded(with: .episode(next.item), at: next.position)
         checkpoint(next.item, position: next.position, at: now)
-        let isFetched = takeFile(from: ahead)
+        let isFetched = takeFileAhead()
         record("moved on", ["after": .word(what), "fetched-ahead": .flag(isFetched)])
         if !isFetched { loadNewFile() }
         return true
@@ -783,170 +753,51 @@ final class QueuePlayer {
         queue.left(item.id, at: 0)
     }
 
-    /// Has the active engine fetch the next episode's file as the loaded one nears its end. It doesn't change what plays.
+    /// Has the next episode's file fetched as the loaded one nears its end.
     private func fetchAhead() {
         // While it moves on, the next one has left the queue, but has yet to be loaded. Its file is still wanted.
-        guard coordinator.supportsPrefetch, !isMovingOn, let id = loadedId else { return }
-        guard let loaded, loaded.hasMedia, loaded.isTold, loaded.hasBeenReady, coordinator.hasLoadedMedia else {
-            return
-        }
-        let next = queue.next(after: id)
-        // Something else is next now. If only its place or its copy has changed, that is seen to when its turn comes.
-        if let ahead, !isSame(ahead.item, as: next?.item) { removeFileAhead() }
-        guard ahead == nil, let entry = queue.ahead(
-            of: id, position: position, length: loaded.duration, speed: Double(speed)
-        ) else { return }
-        fetch(entry, from: EpisodeSource(stream: entry.item.url))
+        guard !isMovingOn, let loaded, loaded.isTold, let id = loadedId else { return }
+        let due = queue.ahead(of: id, position: position, length: loaded.duration, speed: Double(speed))
+        if let failed = file.fetchAhead(due, next: queue.next(after: id)?.item) { queue.failedAhead(failed) }
     }
 
-    private func fetch(_ entry: UpcomingQueue<Item>.Entry, from source: EpisodeSource) {
-        var source = source
-        guard let url = source.choose(copy: storedCopy(of: entry.item)) else {
-            // It fails when its turn comes, as any other does.
-            queue.failedAhead(entry.item.id)
-            return
-        }
-        guard !queue.playingInOrder || isOnline || source.isCopy else { return }
-        let start = entry.position.isFinite ? max(entry.position, 0) : 0
-        nextAheadToken += 1
-        let token = nextAheadToken
-        let engineSource = PlaybackEngineSource(url: url, isCopy: source.isCopy)
-        guard coordinator.prefetchNext(source: engineSource, at: start, token: token) else { return }
-        ahead = Ahead(item: entry.item, source: source, token: token, position: start)
-        log.record("fetching ahead", about: .episode(entry.item.id), [
-            "from": source.isCopy ? "stored" : "stream", "at": .seconds(start)
-        ])
-    }
-
-    private func isSame(_ item: Item, as other: Item?) -> Bool {
-        item.id == other?.id && item.url == other?.url
-    }
-
-    private func removeFileAhead() {
-        guard ahead != nil else { return }
-        ahead = nil
-        coordinator.clearPrefetchedNext()
-    }
-
-    /// Makes the file fetched ahead the loaded episode's, if it is the one to play and hasn't failed. If not, it is to
-    /// be loaded afresh. The player is paused, and stays so as it moves on: only `startIfAble` starts it.
-    private func takeFile(from fetched: Ahead?) -> Bool {
-        // A stored copy can have come, or gone, since it was fetched.
-        let copy = storedCopy
-        guard let fetched, ahead?.token == fetched.token, isSame(fetched.item, as: loaded?.recording.episode),
-              !queue.playingInOrder || isOnline || fetched.source.isCopy,
-              let url = fetched.source.current, !fetched.source.shouldChange(to: copy),
-              copy != nil || !fetched.source.isCopy else { return false }
-        let engineSource = PlaybackEngineSource(url: url, isCopy: fetched.source.isCopy)
-        let currentPosition = position
-        guard let promoted = coordinator.promotePrefetchedNext(
-            token: fetched.token,
-            source: engineSource,
-            at: currentPosition
-        ) else {
-            return false
-        }
-        ahead = nil
-        let isAtStart = currentPosition == 0 && fetched.position == 0
-        loaded?.source = fetched.source
-        loaded?.hasMedia = true
-        loaded?.loadGeneration = promoted.generation
+    /// Makes the file fetched ahead the loaded episode's, if it can be. The player is paused, and stays so as it moves
+    /// on: only `startIfAble` starts it.
+    private func takeFileAhead() -> Bool {
+        guard let taken = file.takeAhead() else { return false }
         loaded?.wasMovedAhead = true
-        loaded?.isInPlace = isAtStart
+        loaded?.isInPlace = taken.isAtStart
         lastTransportStatus = .paused
-        // It may have been ready for some time.
-        if promoted.promoted.isReady, let info = promoted.promoted.readyInfo {
-            engineReady(generation: promoted.generation, info: info, at: Date())
-        }
+        if let info = taken.ready { engineReady(generation: taken.generation, info: info, at: Date()) }
         return true
     }
 
-    /// The next episode's file failed before its turn. It hasn't been played, so it is neither finished nor passed
-    /// over: its file is loaded afresh once it is its turn. It is fetched ahead again if its stream is still to be
-    /// tried, or once the network is back.
     private func fileAheadFailed(token: Int, error: Error?, at: Date) {
-        guard let failed = ahead, failed.token == token else { return }
-        log.record("failed ahead", at: at, about: .episode(failed.item.id), [
-            "error": .failure(Failure(error)), "online": .flag(isOnline)
-        ])
-        removeFileAhead()
-        var source = failed.source
-        if source.neverBecameReady(), loaded?.hasMedia == true, coordinator.hasLoadedMedia,
-           let next = queue.next(after: loadedId), isSame(failed.item, as: next.item) {
-            fetch(next, from: source)
-        } else {
-            queue.failedAhead(failed.item.id)
-        }
+        let next = queue.next(after: loadedId)
+        if let failed = file.aheadFailed(token: token, error: error, at: at, next: next) { queue.failedAhead(failed) }
     }
 
     // MARK: - The file
 
-    /// Only the active native store can supply a file, including the next
-    /// episode while the page is asleep. A stale page may still know its URL.
-    private var storedCopy: URL? { loaded?.recording.episode.flatMap { storedCopy(of: $0) } }
-
-    private func storedCopy(of item: Item) -> URL? {
-        downloads.copy(of: item.id).map { URL(filePath: $0.path) }
-    }
-
     /// Loads the stored copy in place of the stream, if there is now one to play. Returns whether it has.
     @discardableResult
     private func changeToCopy() -> Bool {
-        let copy = storedCopy
-        guard loaded?.hasMedia == true, loaded?.source.shouldChange(to: copy) == true else { return false }
+        guard file.shouldChangeToCopy else { return false }
         record("changing to the stored copy")
         loadFile(resetFallback: true)
         return true
     }
 
-    /// Loads the episode's file afresh, to start from where the episode is: its stored copy if it has one, and its
-    /// stream otherwise.
+    /// Loads the recording's file afresh, to start from where the recording is.
     private func loadFile(resetFallback: Bool) {
-        cancelRetry()
+        file.cancelRetry()
         removeFile(loading: true)
-        guard loaded != nil else { return }
-        loaded?.hasBeenReady = false
-        if let book = activeBook {
-            let id = book.metadata.id, owner = book.owner
-            resolving = Task { [weak self, bookStream] in
-                do {
-                    let stream = try await bookStream(id, owner)
-                    guard !Task.isCancelled, let self else { return }
-                    self.resolving = nil
-                    self.install(PlaybackEngineSource(book: stream), resetFallback: resetFallback)
-                    self.startIfAble()
-                    self.changed()
-                } catch {
-                    guard !Task.isCancelled else { return }
-                    self?.resolving = nil
-                    self?.fileFailed(error, at: Date())
-                }
-            }
-            return
-        }
-        let copy = storedCopy
-        guard let url = loaded?.source.choose(copy: copy) else {
-            fileFailed(URLError(.badURL), at: Date())
-            return
-        }
-        let isCopy = loaded?.source.isCopy == true
-        if queue.playingInOrder && !isOnline && !isCopy {
-            fileFailed(URLError(.notConnectedToInternet), at: Date())
-            return
-        }
-        install(PlaybackEngineSource(url: url, isCopy: isCopy), resetFallback: resetFallback)
+        file.load(resetFallback: resetFallback)
     }
 
-    private func install(_ source: PlaybackEngineSource, resetFallback: Bool) {
-        let start = position
-        let result = coordinator.load(
-            source: source,
-            at: start,
-            resetFallback: resetFallback
-        )
+    /// The engine has the file, to start from here.
+    private func fileLoaded(from start: Double) {
         // At the start, there is nowhere to move to first.
-        loaded?.hasMedia = true
-        loaded?.loadGeneration = result.generation
         let inPlace = start == 0 && activeBook?.seeking != true && loaded?.place.isMoving != true
         loaded?.isInPlace = inPlace
         lastTransportStatus = .paused
@@ -954,12 +805,9 @@ final class QueuePlayer {
 
     /// Stops the active engine and releases its media, keeping the place. Told of nothing more, it can't fail later.
     private func removeFile(loading: Bool = false) {
-        resolving?.cancel()
-        resolving = nil
-        ahead = nil
         // A seek made with no file (including Replay) is still pending on Retry.
         // Keep its origin until the engine confirms it or this load fails.
-        let pending = loading && queue.playingInOrder && loaded?.hasMedia == false && loaded?.place.isMoving == true
+        let pending = loading && queue.playingInOrder && !file.hasMedia && loaded?.place.isMoving == true
         if queue.playingInOrder && !pending { loaded?.place.cancelMove() }
         if let book = activeBook {
             loaded?.place.cancelMove()
@@ -971,8 +819,7 @@ final class QueuePlayer {
         loaded?.isTold = false
         loaded?.wasMovedAhead = false
         loaded?.isInPlace = false
-        loaded?.hasMedia = false
-        coordinator.unload()
+        file.remove()
         lastTransportStatus = .paused
     }
 
@@ -987,7 +834,7 @@ final class QueuePlayer {
 
     /// Starts the active engine if it is wanted, can start from the right place, and hasn't lost its output.
     private func startIfAble() {
-        guard let loaded, loaded.isWanted, loaded.hasMedia, loaded.isInPlace, !loaded.place.isMoving,
+        guard let loaded, loaded.isWanted, file.hasMedia, loaded.isInPlace, !loaded.place.isMoving,
               !loaded.isTold else { return }
         // This can be some time after it was asked for, as when its file has failed and been loaded again.
         guard interruptions.mayStart(isOnPhone: session.isOnPhone) else {
@@ -1004,7 +851,7 @@ final class QueuePlayer {
     private func move(to seconds: Double, fit: Place.Fit = .unknown) {
         if activeBook == nil { loaded?.isAtEnd = false }
         guard let move = loaded?.place.move(to: seconds, fit: fit) else { return }
-        guard loaded?.hasMedia == true, coordinator.isReady else {
+        guard file.hasMedia, coordinator.isReady else {
             // Whatever it was about to play is not from here.
             if loaded?.isTold == true {
                 loaded?.isTold = false
@@ -1013,7 +860,7 @@ final class QueuePlayer {
             loaded?.isInPlace = false
             return
         }
-        let generation = loaded?.loadGeneration
+        let generation = file.generation
         coordinator.seek(to: seconds) { [weak self] finished in
             self?.moved(generation: generation, move, finished: finished)
         }
@@ -1023,7 +870,7 @@ final class QueuePlayer {
     /// past this one's end. It is kept as it is until it is played: it is still the listener's place in the other,
     /// and moving it would be a listening change that nobody made.
     private func putInPlace(isPositionedAtStart: Bool = false) {
-        guard let loaded, loaded.hasMedia, coordinator.isReady else { return }
+        guard let loaded, file.hasMedia, coordinator.isReady else { return }
         // A restored end stays put until an explicit seek or replay, even if the file changed.
         if queue.playingInOrder && loaded.isAtEnd { return }
         let place = position
@@ -1044,7 +891,7 @@ final class QueuePlayer {
             }
         } else if loaded.isWanted {
             record("past the end, so moved back", [
-                "to": .seconds(fitting), "from": loaded.source.isCopy ? "stored" : "stream"
+                "to": .seconds(fitting), "from": file.isCopy ? "stored" : "stream"
             ])
             events.moved()
             move(to: fitting)
@@ -1054,7 +901,7 @@ final class QueuePlayer {
     private func moved(generation: Int?, _ move: Int, finished: Bool) {
         // The file has been replaced, or another move is still to be made.
         let arrived = finished || (activeBook == nil && !queue.playingInOrder)
-        guard generation == loaded?.loadGeneration, loaded?.place.arrived(move, finished: arrived) == true else { return }
+        guard generation == file.generation, loaded?.place.arrived(move, finished: arrived) == true else { return }
         if let book = activeBook, book.seeking {
             book.seeking = false
             if finished {
@@ -1088,9 +935,7 @@ final class QueuePlayer {
     }
 
     private func engineReady(generation: Int, info: PlaybackEngineReadyInfo, at: Date) {
-        guard generation == loaded?.loadGeneration, loaded?.hasBeenReady == false else { return }
-        loaded?.recovery.becameReady()
-        loaded?.hasBeenReady = true
+        guard file.becameReady(generation: generation) else { return }
         // Without these, Apple promises only 1x to 2x.
         record("ready", at: at, [
             "above2x": .flag(info.canPlayFastForward), "below1x": .flag(info.canPlaySlowForward)
@@ -1106,15 +951,12 @@ final class QueuePlayer {
     /// Updates `loaded` transport tracking after a live Smart Speed toggle handoff or automatic engine fallback.
     private func engineSwitched(_ handoff: PlaybackEngineHandoff, at: Date) {
         guard loaded != nil else { return }
-        ahead = nil
         // The old engine can no longer confirm its seek. The replacement
         // repositions to the last heard time when it becomes ready.
         if queue.playingInOrder { loaded?.place.cancelMove() }
         loaded?.place.stay(at: handoff.position)
         loaded?.place.lostFile()
-        loaded?.hasMedia = true
-        loaded?.loadGeneration = handoff.generation
-        loaded?.hasBeenReady = false
+        file.switchedEngine(to: handoff.generation)
         loaded?.isTold = false
         loaded?.wasMovedAhead = false
         let atStart = handoff.position == 0 && position == 0
@@ -1129,7 +971,7 @@ final class QueuePlayer {
 
     /// The asset duration can arrive after ready, even while a fallback read is in flight.
     private func selectBookChapters() {
-        guard let loaded, let book = loaded.recording.book, loaded.hasBeenReady else { return }
+        guard let loaded, let book = loaded.recording.book, file.hasBeenReady else { return }
         let chapters = book.chapters(catalog: coordinator.activeSource?.book?.chapters ?? [], duration: loaded.duration)
         self.loaded?.chapters = chapters.selected
         if chapters.needsEmbedded { readChapters() }
@@ -1144,7 +986,7 @@ final class QueuePlayer {
               url != loaded.chaptersFrom else { return }
         self.loaded?.chaptersFrom = url
         let number = loaded.number
-        let from: LogValue = loaded.source.isCopy ? "stored" : "stream"
+        let from: LogValue = file.isCopy ? "stored" : "stream"
         Task { [weak self] in
             let result: Result<[FoundChapter], Error>
             do {
@@ -1183,7 +1025,7 @@ final class QueuePlayer {
     }
 
     private func durationChanged(generation: Int, duration: Double) {
-        guard generation == loaded?.loadGeneration, duration.isFinite, duration > 0, duration != loaded?.duration else {
+        guard generation == file.generation, duration.isFinite, duration > 0, duration != loaded?.duration else {
             return
         }
         loaded?.duration = duration
@@ -1201,7 +1043,7 @@ final class QueuePlayer {
             return
         }
         // It isn't told of twice.
-        guard let loaded, generation == loaded.loadGeneration, loaded.hasMedia, !loaded.isAtEnd else { return }
+        guard let loaded, generation == file.generation, file.hasMedia, !loaded.isAtEnd else { return }
         // A paused scrub to the end can produce the same notification as playback.
         // A completed rewind can also overtake a notification from before the seek.
         if let book = loaded.recording.book {
@@ -1311,14 +1153,14 @@ final class QueuePlayer {
             changed()
             return
         }
-        loaded?.recovery.isMovedOnTo = true
+        file.wasMovedOnTo()
         // This isn't the listener's play, so what is known of interruptions and of the output stands. If it is left
         // paused, an interruption that is open may still carry on with it, and a lost output can't.
         if playsNext && status != .failed { start() } else { changed() }
     }
 
     private func engineFailed(generation: Int, error: Error?, at: Date) {
-        guard generation == loaded?.loadGeneration else { return }
+        guard generation == file.generation else { return }
         fileFailed(error, at: at)
     }
 
@@ -1332,14 +1174,12 @@ final class QueuePlayer {
             return
         }
         let failure = Failure(error)
-        let isNetwork = loaded.source.isNetworkAtFault(for: failure, isOnline: isOnline)
         let hadJustPaused = loaded.pausedItself.map { abs(at.timeIntervalSince($0)) < Self.pauseBeforeFailure } ?? false
         // `halt` forgets when it paused, so this is never a pause whose cause is known.
         let isWanted = (loaded.isWanted || hadJustPaused) && !failure.isRestart
         // iOS may say that it restarted what plays audio only after this.
         if failure.isRestart { interruptions.forget() }
-        // A host can send something that can't be played as a file. Its stream may still play.
-        if !failure.isRestart, !loaded.hasBeenReady, self.loaded?.source.neverBecameReady() == true {
+        if file.gaveUpOnCopy(after: failure) {
             record("stored copy can't be played, so streaming", at: at, ["error": .failure(failure)])
             self.loaded?.isWanted = isWanted
             loadFile(resetFallback: true)
@@ -1350,34 +1190,24 @@ final class QueuePlayer {
         // This takes the file away, so that a second report of the same failure is not another one.
         removeFile()
         storePlace()
-        let step: Recovery.Step?
-        if let book = loaded.recording.book {
-            let problem = error as? BookStreamError
-            step = self.loaded?.recovery.bookFailed(problem, wanted: isWanted)
-            if step == .giveUp {
-                book.problem = BookPlaybackProblem(problem)
-            }
-        } else if queue.playingInOrder {
-            // Keep the checkpoint and wait for an explicit Retry or Next, even after reconnect.
-            step = .giveUp
-        } else {
-            step = self.loaded?.recovery.failed(wanted: isWanted, network: isNetwork)
+        let step = file.failed(error, isWanted: isWanted)
+        if step == .giveUp, let book = loaded.recording.book {
+            book.problem = BookPlaybackProblem(error as? BookStreamError)
         }
         self.loaded?.failure = failure
-        var details: LogDetails = ["error": .failure(failure), "online": .flag(isOnline)]
+        var details: LogDetails = ["error": .failure(failure), "online": .flag(file.isOnline)]
         var isTryingAgain = false
         switch step {
         case .tryAgain(let seconds):
             isTryingAgain = true
             details.add("again-in", .seconds(seconds))
             self.loaded?.isWanted = true
-            retry = after(seconds) { $0.tryAgain() }
         case .giveUp:
             details.add("again-in", "never")
             interruptions.forget()
             self.loaded?.isWanted = false
             self.loaded?.hasFailed = true
-        case .whenPlayed, nil:
+        case .whenPlayed:
             details.add("again-in", "when-played")
             self.loaded?.isWanted = false
         }
@@ -1386,42 +1216,11 @@ final class QueuePlayer {
     }
 
     /// Loads the file afresh and plays it on, without waiting any longer.
-    private func tryAgain() {
+    private func loadAgain(saying line: StaticString) {
         guard loaded?.isWanted == true else { return }
-        if events.retried(at: Date()) { record("trying again") }
+        if events.retried(at: Date()) { record(line) }
         loadFile(resetFallback: false)
         startIfAble()
-        changed()
-    }
-
-    private func cancelRetry() {
-        retry?.cancel()
-        retry = nil
-    }
-
-    // MARK: - A file that stops without failing
-
-    /// While the file has stopped, waits to load it afresh. The player usually carries on by itself before then.
-    private func watchForStuck(wait: TimeInterval? = nil) {
-        guard status == .waiting, retry == nil, let usual = loaded?.recovery.stuckWait else {
-            stuck?.cancel()
-            stuck = nil
-            return
-        }
-        if wait == nil, stuck != nil { return }
-        stuck?.cancel()
-        stuck = after(wait ?? usual) { $0.wasStuck() }
-    }
-
-    private func wasStuck() {
-        stuck = nil
-        // With no network there is nothing to load from: it is looked at again when the network is back.
-        if isOnline, status == .waiting, retry == nil {
-            if events.retried(at: Date()) { record("stuck, so loading again") }
-            loaded?.recovery.wasStuck()
-            loadFile(resetFallback: false)
-            startIfAble()
-        }
         changed()
     }
 
@@ -1437,11 +1236,11 @@ final class QueuePlayer {
 
     func networkChanged(isOnline: Bool) {
         // A Wi-Fi to cellular handoff may produce two satisfied paths in a row.
-        guard isOnline != self.isOnline else {
-            if isOnline, activeBook != nil, retry != nil { tryAgain() }
+        guard isOnline != file.isOnline else {
+            if isOnline, activeBook != nil, file.willTryAgain { loadAgain(saying: "trying again") }
             return
         }
-        self.isOnline = isOnline
+        file.isOnline = isOnline
         record(isOnline ? "online" : "offline")
         guard isOnline else {
             if queue.playingInOrder && status == .waiting { changed() }
@@ -1449,7 +1248,11 @@ final class QueuePlayer {
         }
         queue.mayFetchAheadAgain()
         lockScreen.fetchMissingArtwork()
-        if retry != nil { tryAgain() } else { watchForStuck(wait: Recovery.stuckWaitOnline) }
+        if file.willTryAgain {
+            loadAgain(saying: "trying again")
+        } else {
+            file.watchForStuck(wait: Recovery.stuckWaitOnline)
+        }
     }
 
     // MARK: - What the engine coordinator reports
@@ -1517,7 +1320,7 @@ final class QueuePlayer {
         pausedItself: Bool,
         at: Date
     ) {
-        guard generation == loaded?.loadGeneration else { return }
+        guard generation == file.generation else { return }
         if status == lastTransportStatus && !pausedItself {
             noteStatus(at: at)
             return
@@ -1535,7 +1338,7 @@ final class QueuePlayer {
     }
 
     private func engineStalled(generation: Int, at: Date) {
-        guard generation == loaded?.loadGeneration else { return }
+        guard generation == file.generation else { return }
         record(events.stalled(at: at), at: at)
     }
 
@@ -1560,7 +1363,7 @@ final class QueuePlayer {
         case .stalled:
             let buffered: LogValue = coordinator.bufferedSeconds.map { LogValue.seconds($0) } ?? "unknown"
             record("stalled", at: at, [
-                "buffered": buffered, "speed": .number(Double(speed)), "online": .flag(isOnline)
+                "buffered": buffered, "speed": .number(Double(speed)), "online": .flag(file.isOnline)
             ])
         case .recovered(let seconds, let retries):
             record("recovered", at: at, ["after": .seconds(seconds), "retries": .whole(retries)])
@@ -1576,7 +1379,7 @@ final class QueuePlayer {
         loaded?.place.played(to: seconds)
         // Read first: the next line can't look at what it is changing.
         let position = position
-        loaded?.recovery.played(to: position)
+        file.played(to: position)
         let now = Date()
         record(events.played(to: position, at: now), at: now)
         if let nowPlaying { lockScreen.played(to: nowPlaying) }
@@ -1596,7 +1399,7 @@ final class QueuePlayer {
 
     /// Once for each that differs from the one before, as they can come often.
     private func networkError(_ failure: Failure, generation: Int, at: Date) {
-        guard generation == loaded?.loadGeneration, failure.summary != loaded?.networkError else { return }
+        guard generation == file.generation, failure.summary != loaded?.networkError else { return }
         loaded?.networkError = failure.summary
         record("network error", at: at, ["error": .failure(failure)])
     }
@@ -1779,7 +1582,7 @@ final class QueuePlayer {
         }
         observers.observe(UIApplication.willEnterForegroundNotification) { [weak self] _, _ in
             self?.isInBackground = false
-            if self?.retry != nil { self?.tryAgain() }
+            if self?.file.willTryAgain == true { self?.loadAgain(saying: "trying again") }
             self?.lockScreen.fetchMissingArtwork()
             self?.tellOfChange()
         }
@@ -1789,11 +1592,10 @@ final class QueuePlayer {
     /// Whatever may follow from the state having changed.
     private func changed(at: Date = Date()) {
         // It has no sound, so nothing is lost by playing a copy that has come since, even with no network.
-        if status == .waiting, retry == nil, changeToCopy() { startIfAble() }
+        if status == .waiting, !file.willTryAgain, changeToCopy() { startIfAble() }
         // A stream may stall indefinitely without an engine error. Let buffered
         // audio play out, then stop at the last confirmed place.
-        if queue.playingInOrder, !isOnline, status == .waiting, loaded?.hasMedia == true,
-           loaded?.source.isCopy == false {
+        if queue.playingInOrder, !file.isOnline, status == .waiting, file.hasMedia, !file.isCopy {
             fileFailed(URLError(.notConnectedToInternet), at: at)
             return
         }
@@ -1804,7 +1606,7 @@ final class QueuePlayer {
         } else {
             endBackgroundTime()
         }
-        watchForStuck()
+        file.watchForStuck()
         fetchAhead()
         showOnLockScreen()
         tellOfChange()
