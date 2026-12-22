@@ -29,7 +29,7 @@ Only what iOS said is written. **Anything else is "cause unknown"**: iOS or the 
 | --- | --- | --- |
 | [`didDiscardSceneSessions`](https://developer.apple.com/documentation/uikit/uiapplicationdelegate/application(_:diddiscardscenesessions:)) during the run, which then wrote nothing more after 5 s | "closed from the app switcher, iOS said" | Read: it means that the user closed it there, but is also called for scenes that UIKit "can no longer display". It isn't called when iOS takes back memory |
 | The same at the next launch | "an earlier run was closed from the app switcher, perhaps after it had ended" | Read: that is when it is called if the app wasn't running. So the owner may have swiped away an app that had already ended, and the cause stays unknown. The scene's identifier says which run |
-| `willTerminate` | "told by iOS that it was ending, but not why" | It came for one of the owner's two swipes (`native-audio.md`), so it says nothing of the cause |
+| `willTerminate` | "told by iOS that it was ending, but not why" | It came for one of the owner's two swipes ([native-audio-history.md](native-audio-history.md#on-the-owners-iphone-2026-11-29-build-51-ios-2721-bluetooth-output)), so it says nothing of the cause |
 | [`UIScene.didDisconnect`](https://developer.apple.com/documentation/uikit/uiscene/diddisconnectnotification) | `window disconnected` | Read: either the user closed it, or iOS wanted its memory |
 | Another build number | "TinCan's build has changed since the last run" | Installing it may have ended the run, or come after |
 | MetricKit | A line of its own, perhaps long after: "iOS reports that the app crashed", or that it "ended the app for using too much memory" | Below |

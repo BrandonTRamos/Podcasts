@@ -1,23 +1,21 @@
-# Downloads on the iPhone (tickets 13 and 14, 2026-11-29)
+# Downloads on the iPhone
+
+The rules that hold now. Why we wrote our own Swift, and what earlier builds did, are in [downloads-history.md](downloads-history.md).
 
 **Nothing here has been tried on a phone.** Tickets 13 and 14 are `done` because the owner accepted them untried. "Read" means read that day by ticket 13 (or 14, where it says so), on Apple's pages or in a plugin's released code. "Research" was found before the ticket and not checked again. "Inferred" is reasoning.
 
-## Our own Swift, not a plugin
-The spec had said to start with an npm plugin. **Neither of the two free ones with background downloads does what tickets 13 and 14 ask, and their code shows it**, so a phone check of one would have shown nothing new. The search may have missed others.
-
-| | What rules it out |
-|---|---|
-| [@capgo/capacitor-downloader 8.12.0](https://unpkg.com/@capgo/capacitor-downloader@8.12.0/ios/Sources/CapacitorDownloaderPlugin/CapacitorDownloaderPlugin.swift) | Read: it never uses iOS's resume data, so a download that iOS gives up on starts from nothing. If one finishes before the plugin loads, its file is copied to `tmp` and remembered [only in memory](https://unpkg.com/@capgo/capacitor-downloader@8.12.0/ios/Sources/CapacitorDownloaderPlugin/DownloadBackgroundSessionManager.swift), and the next launch deletes what it finds there: **a finished download can be lost**. It doesn't leave the audio out of backups. Research: it has no list of downloads, and can't remove a finished one |
-| [capacitor-background-transfer 0.2.0](https://unpkg.com/capacitor-background-transfer@0.2.0/ios/Sources/BackgroundTransferPlugin/TransferManager.swift) | Read: **it refuses any file that comes from another origin than the address asked for** (`redirectedElsewhere`). Podcast addresses usually redirect. Research: its repository was four weeks old |
-| [@capacitor/file-transfer 2.0.7](https://www.npmjs.com/package/@capacitor/file-transfer), and `@capacitor/filesystem`'s `downloadFile` | Research: they use an ordinary session, which stops when the app is suspended |
-| @capawesome-team/capacitor-file-transfer | Research: it needs a paid licence, which the spec rules out, and its code can't be read |
-
-Either of the first two would also need npm in both macOS jobs, the signing one among them, with someone else's Swift in the signed app, and Swift of our own for the rest. Our own needs none of that: **the workflows and the list of packages haven't changed.**
+## Rules to keep
+Each section below is about one subject: read the one you are changing.
+- **Don't add an npm plugin for this.** The two free ones with background downloads can't do what is needed (read in their code), and any would bring npm and someone else's Swift into the signing job. [The evidence](downloads-history.md#our-own-swift-not-a-plugin).
+- **Don't change the background session's identifier**: downloads in progress would be lost.
+- **Nothing on the downloads' serial queue may wait for the main queue**, which waits for it to look up a stored copy.
+- **The records must stay readable by later versions.** A new field has to be optional. An older build can't make out a record with a new state or reason. From ticket 14 on, it keeps that record and its files as they are, but doesn't show the download. **A renamed field has to keep its stored name** (`CodingKeys`), as `Download.Wanted` is stored as JSON. So is the log's `LogFile.Line`.
+- **Leave the web's old downloads alone, unless the owner asks.** iPhone builds before ticket 13 kept them in the page's own storage. They still take up space that the app can't free. **Don't suggest deleting the app to free it**: that deletes the new downloads too. [What is there, and how it could be deleted](downloads-history.md#downloads-from-earlier-builds-of-the-iphone-app).
 
 ## How it fits together
-- **iOS fetches the files**, in one background session (`Downloader.swift`). It is made in `didFinishLaunching`, always with the same identifier and settings. It isn't made by the plugin or a scene, as iOS may launch the app in the background only to report on a download. Whether a scene then connects isn't known. **Don't change the identifier**: downloads in progress would be lost.
+- **iOS fetches the files**, in one background session (`Downloader.swift`). It is made in `didFinishLaunching`, always with the same identifier and settings. It isn't made by the plugin or a scene, as iOS may launch the app in the background only to report on a download. Whether a scene then connects isn't known.
 - **`DownloadStore.swift` decides everything that can be decided without iOS**, and its tests run on macOS. `DownloadRecords.swift` keeps the records and recovers damaged ones. `DownloadAnswer.swift` decides if what a host sent is the episode, `ReportWait.swift` when iOS has had its time to report, and `WaitingEvents.swift` when to call iOS's handler.
-- **One serial queue** has all of it, and iOS's reports come on it too. So no two things happen at once, and a file is moved before iOS deletes it. The main queue waits for this one to look up a stored copy, **so nothing on this one may wait for the main queue**.
+- **One serial queue** has all of it, and iOS's reports come on it too. So no two things happen at once, and a file is moved before iOS deletes it.
 - **JavaScript** (`src/iphoneDownloads.ts`) shows what native code reports, and starts what it is asked to. It passes over a state with a lower `version`. Native code sends none in the background, so JavaScript reads the state on each return. `Downloader` checks that on the main thread as it sends (`isAway`). Each binding to a listener gets a fresh ID. Reads, starts, removals and events carry that ID. Native code rejects stale requests and JavaScript drops stale replies, including ones that arrive before the new listener’s first read.
 - **The player**: `load` and `play` each say where the stored copy is (`localCopy`), as a hint. Swift resolves files only through the active download store, even when the page supplies a path. So the lock screen's play uses a new copy too. At launch, the player waits for the first answer from native code, right or wrong, before it loads an episode. Otherwise it would load the last one from its stream.
 - **Which file is played** (`EpisodeSource.swift`): the copy, from when a paused episode is next played, or when a playing stream runs out of audio or has to be loaded again. A stream that is playing on is left alone. A copy that never becomes ready to play is passed over for the stream until the episode is next loaded.
@@ -40,7 +38,6 @@ Before [verified adoption](../library-migration.md), untagged transfers can stil
 
 - The folder and each file are left out of backups, and can be read while locked **once the phone has been unlocked since it started**. Both are set again each time a file is made, moved or replaced, as [that can undo them](https://developer.apple.com/documentation/foundation/optimizing-your-app-s-data-for-icloud-backup) (read). Apple calls leaving something out of backups guidance and not a guarantee. If it can't be set, the log says `download file not protected`.
 - `<name>` and `<attempt>` are UUIDs. Individual removals delete only files named `<UUID>.<ending>`. Account cleanup removes the whole private directory.
-- **The records must stay readable by later versions.** A new field has to be optional. An older build can't make out a record with a new state or reason. From ticket 14 on, it keeps that record and its files as they are, but doesn't show the download. **Ticket 13's build treats the whole file as unreadable.**
 - The picture's address comes from the library as last seen (`copiedPodcasts`). The picture is fetched as the download starts. If that fails, it is tried again when JavaScript next reads the downloads, such as on return. If the phone is locked at once and next opened offline, there is none. The audio never depends on it.
 
 ## What deletes a file
@@ -73,7 +70,6 @@ Cancelling needs no mark that outlasts this. iOS's task can still finish, or rep
 - **They can be read but make no sense, or `downloads.json` has gone while other files are there**: it is copied aside, and every download with a readable `<name>.record` is recovered, in no particular order. Each is as it was when its state last changed, so a running task is still known. If `downloads.json` can't be set aside, or one of the copies can't be read, nothing is changed. A copy that makes no sense is left as it is.
 - **A record in it can't be made out**, as after going back to an older build: it is kept as it is, and no file is deleted for having no record. If its state was new, its download shows again in the newer build.
 - Audio whose record and copy are **both** damaged stays on the phone, but nothing says which episode it is. **The app can't show or free it.** Only the log tells of it.
-- Copies are first made when ticket 14's build first reads the records. Ones damaged before then can't be recovered, but the audio is kept.
 
 ## What iOS does
 Read, unless it says otherwise:
@@ -90,7 +86,7 @@ Read, unless it says otherwise:
 Without resume data, it starts again from nothing.
 - **Interrupted**: there is resume data, iOS cancelled it, the network was at fault, or the file was cut short. If the app is open and online, it is resumed at once, but only if iOS kept more of it than on any earlier failure. That stops a file that always fails at the same place from being fetched over and over. Otherwise, it is resumed when the app is opened or comes back, when the network returns, or with Resume. **The first three wait until iOS has had its time to report** (`settled` in the state), also on those with no task. So one that has in fact finished isn't fetched again, and what iOS gives to go on from isn't passed over. After a launch, that is at least 5 s. It is then resumed even if nothing was kept, but only once each time that the app is opened. That is how one cut off by a force-quit goes on.
 - **What iOS kept is no use** (`startsAgain`): a download that was going on from it ends with an error that isn't the network's, a cancellation or a full phone, and with nothing new to go on from. Or the host says that there is no such part of the file, or the file comes up short. It starts again by itself at once, from nothing. If that fails, it has failed. Which error iOS really gives isn't known.
-- One that is being removed is never resumed. Until ticket 14, cancelling could start it again, if iOS gave up on it or the network returned at that moment.
+- One that is being removed is never resumed.
 - **Failed**: the host sent something else, there is no room, or another error. It is then up to the owner. The reason is kept through relaunches.
 
 ## In the playback log
@@ -120,9 +116,6 @@ Each names its episode, and none has an address, host or path.
 Each queued episode is given with its `localCopy`. The one fetched ahead has its own `EpisodeSource`, with `downloads.copy(of:)` looked up as it is made **and again when its turn comes**. If a copy has come or gone since, it is loaded afresh. If the copy fails ahead, its stream is fetched instead. `putInPlace` sets its place, so one past a copy's end goes back to 5 s before that end once it plays.
 
 **A removed copy is let go of at once** (ticket 14), as an open file may keep its space (inferred). The app stops the episode if it is loaded. As a removal is asked for, JavaScript's `localCopy` gives null, so it sends the queue again. If the next episode's copy has been opened ahead and is no longer there, `setQueue` drops it, also while paused. That can't come before the removal: `downloads.copy(of:)` waits for it. For a sequential successor outside the manual queue, the queue update may never run. After removing the file, the downloader also notifies the player directly on the main queue to release the matching prefetch. Playback of the current item continues. The Swift fake-engine test covers removal while paused. Actual disk space recovery remains a device check.
-
-## Downloads from earlier builds of the iPhone app
-**Nothing has been decided or deleted. It is the owner's choice.** Before ticket 13, the iPhone app used the web's downloads, kept in the page's own storage (OPFS, with `download:` records in web storage). Native code can't play them. **They are neither moved nor deleted.** They no longer show, their episodes can be downloaded again, and **they go on taking up space that the app can't free**. The spec says not to move the installed web app's, but says nothing of deleting these. So deleting them needs the owner's say. To do that, remove every file in OPFS and the `download:` records, in the iPhone app only. The installed web app had storage of its own, which none of this touched. It is retired (ADR 3), and the owner has deleted it from the home screen. **Don't suggest deleting the app**: that deletes the new downloads too.
 
 ## Signing out, and the space shown
 Expiry preserves the known listener’s downloads and allows offline playback. Explicit sign-out and switching listeners after expiry both stop playback and invalidate the old binding. The app cancels that directory’s background tasks and artwork fetches, removes the directory, then removes its index. If cleanup fails, the keychain marker keeps the next login blocked until retry succeeds, including across launches. A new download after sign-out uses a different directory UUID, even for the same listener and episode.
