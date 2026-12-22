@@ -11,7 +11,7 @@
 [Spec](../spec.md)
 
 - [x] Type-aware lint runs in `npm run check` with the spec's three rules. Async handlers in JSX attributes are allowed.
-- [ ] The new development dependency is pinned, and installs on Linux in CI and in the production deploy with the lockfile unchanged.
+- [x] The new development dependency is pinned, and installs on Linux in CI and in the production deploy with the lockfile unchanged.
 - [x] Each of the 13 or so findings is fixed for its cause. `void` is used only where the rejection is known to be handled.
 - [x] A silenced finding covers one line and gives its reason.
 - [x] The switch on a listening change's kind names the kinds it ignores, and does the same as before.
@@ -38,4 +38,4 @@ The linter found 13. None was a lost failure: each promise already handled its o
 - **Only the three rules are on.** Type-aware lint also turns on every other such rule in the `correctness` and `suspicious` categories, which gave about 300 more findings. They are off by name in `.oxlintrc.json`. A later version of the linter may add more to that list.
 - `src/iphonePlayer.ts` is still 839 lines, its ceiling for ticket 03. Two statements in it were shortened to make room.
 - **Lockfile**: `npm install` then the steps in `docs/iphone/capacitor-and-swift.md`. It only gained entries, and `npm ci` leaves it alone.
-- **Left unticked**: the production deploy runs only once this is on `main`. It uses the same `npm ci`, lockfile check and `npm run check` as CI.
+- **Production deploy**: Amplify's deploy of 9f679c8 (job 141, 2026-12-22) installed it with `npm ci`, left the lockfile unchanged and passed `npm run check`.
