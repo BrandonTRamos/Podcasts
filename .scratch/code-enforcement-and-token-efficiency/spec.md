@@ -82,11 +82,11 @@ An agent finds the right place from an index or the graph, and reads a small fil
 36. As a Listener, I want every screen to look the same after the styles are split, so that nothing shifts.
 37. As a reviewer, I want each split in its own pull request with no change of behavior, so that I can review it as a move.
 
-### The owner's setup and the release
+### The owner's setup
 
 38. As the owner, I want to know which plugins and connectors this project doesn't use, so that I can turn them off here.
 39. As the owner, I want the starting context measured before and after, so that I know what turning them off saved.
-40. As a Listener, I want the build that never reached TestFlight released, so that I have the latest Latest and Queue.
+40. As the owner, I want a change to client tests alone not to start a TestFlight build, so that a release run always means the app changed.
 
 ## Implementation Decisions
 
@@ -97,7 +97,7 @@ An agent finds the right place from an index or the graph, and reads a small fil
 3. **iPhone documents.**
 4. **File splits**, one pull request each: the queue player, the signed-in app, the iPhone player, then the styles.
 
-The owner's setup and the release don't depend on these and can be done at any time. The queue player goes first among the splits because it is read most, although it carries the most risk.
+The owner's setup doesn't depend on these and can be done at any time. The queue player goes first among the splits because it is read most, although it carries the most risk.
 
 ### Lint and types
 
@@ -130,6 +130,7 @@ The owner's setup and the release don't depend on these and can be done at any t
 ### Tooling and releases
 
 - The list of files that don't affect the iPhone build gains `AGENTS.md`, the lint configuration, the graph's ignore file, the setup script, and the size check with its test and list. Without that, those files would start Mac jobs and a TestFlight build. `package.json`, the lockfile and TypeScript configurations stay build inputs.
+- Client tests, and the fakes and fixtures only they use, don't count as build inputs either. The Mac jobs run neither. The release of #244 started for an edit to one client test, then failed because GitHub never assigned a Mac runner. No app change was in it, so it isn't run again.
 
 ### Graph and reading rules
 
@@ -154,10 +155,9 @@ The owner's setup and the release don't depend on these and can be done at any t
 - **Styles**: one entry file imports a file per screen or shared concern, in today's order. Order decides which rule wins, so it doesn't change.
 - The sample buffer engine and the streaming PCM source aren't split here. Their ceilings hold them.
 
-### The owner's setup and the release
+### The owner's setup
 
 - Trimming plugins and connectors is the owner's step (`ready-for-human`). Candidates are Mobbin, Gmail and pstack. Nobody has measured what each costs, so compare a new session's first-call context before and after. Prefer turning them off for this project only.
-- The iPhone release of #244 failed because GitHub never assigned a Mac runner. No code was at fault. First check whether a later release has succeeded with that commit in it. If none has, run it again.
 
 ## Testing Decisions
 
@@ -165,7 +165,7 @@ The owner's setup and the release don't depend on these and can be done at any t
 - **No new kind of seam.** Everything is tested through the existing Vitest projects, the existing Swift tests and `npm run check`.
 - **Size check** (builds project): run on a made-up tree, covering a file at the limit and over it, a listed file at its ceiling and over it, a listed file that now fits, a listed file that is gone, and an exempt test. Swift and CSS are each covered.
 - **Hooks** (builds project): the setup script and the pre-push hook run in a temporary git repository, with stand-ins for `graphify` and `npm`. Cover a first install, a second run, a clone with only the refresh hooks, a foreign hook left alone, lint or types failing, no packages installed, and a branch deletion. Prior art: the release script's tests and the shared git test helper.
-- **iPhone build inputs**: extend the existing tests of that filter with the newly listed files, and show that `package.json` still counts.
+- **iPhone build inputs**: extend the existing tests of that filter with the newly listed files and a client test. Show that `package.json`, a native test and a client source file still count.
 - **Lint rules** get no permanent tests. The pull request shows each new rule failing on a deliberate violation, then passing with it removed.
 - **Promise fixes** that change what happens on a failure get a client test through the app and its fake services. Those that only mark a promise as handled don't.
 - **Queue player**: the existing queue player, routing and engine tests pass unedited, except for how the player is built if that must change. They run only on GitHub. A new module gets its own tests only for behavior the player's interface can't reach.
