@@ -1,0 +1,85 @@
+/*
+ * Press and hold a podcast to drag it: no text selection or link menu on the
+ * way. The gap under its card is the row's own, so the places to drop meet
+ * edge to edge and the room left for a dragged podcast keeps the gap.
+ */
+.podcasts li {
+  padding-bottom: 0.5rem;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Held, a podcast sinks a little as the press goes on, then lifts once picked up. */
+.podcasts li > button {
+  transition: transform 0.12s ease-out;
+}
+
+.podcasts li:active > button {
+  transform: scale(0.975);
+  transition: transform 0.35s ease-out 0.08s;
+}
+
+main.dragging,
+main.dragging * {
+  cursor: grabbing;
+}
+
+/* What slides as the gap moves is drawn on its own layer, so sliding stays smooth. */
+main.dragging [data-flip] {
+  will-change: transform;
+}
+
+/* The row picked up keeps its place in the page, out of sight, for the touch holding it. */
+.podcasts li.drag-source {
+  display: none;
+}
+
+/* Where the dragged podcast would land: room left open under the lifted card. */
+.podcasts li.drop-gap {
+  box-sizing: border-box;
+}
+
+/* A closed section the dragged podcast would go into: its tray, ringed. */
+.category:has(> .drop-into) {
+  box-shadow: 0 0 0 1.5px var(--accent);
+}
+
+.dragged-podcast,
+.dragged-episode {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 30;
+  pointer-events: none;
+  will-change: transform;
+}
+
+/* Lifted, the row's card grows a little and casts a deeper shadow. */
+.dragged-card {
+  margin: 0;
+  border-radius: 1rem;
+  box-shadow: var(--shadow);
+  transform: scale(1.03);
+  animation: lift 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes lift {
+  from {
+    transform: scale(0.975);
+    box-shadow: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .podcasts li > button,
+  .podcasts li:active > button {
+    transform: none;
+    transition: none;
+  }
+
+  .dragged-card {
+    animation: none;
+  }
+}

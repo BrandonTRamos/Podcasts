@@ -1,0 +1,34 @@
+/* Asking first: a sheet over the screen's foot, clear of the bars there. */
+.confirm-sheet {
+  position: fixed;
+  z-index: 20;
+  inset-inline: max(0.75rem, calc((100% - var(--page)) / 2 + 0.75rem));
+  bottom: calc(0.75rem + env(safe-area-inset-bottom));
+  margin: 0;
+  padding: 1.25rem;
+  border-radius: 1rem;
+  background: var(--bg);
+  box-shadow:
+    var(--shadow),
+    0 0 0 1px var(--line);
+}
+
+.confirm-sheet h2 {
+  overflow-wrap: anywhere;
+  margin: 0 0 0.25rem;
+}
+
+.confirm-sheet p {
+  margin: 0 0 1rem;
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+.confirm-sheet button {
+  min-height: 2.75rem;
+  padding: 0 1.125rem;
+}
+
+.confirm-sheet button + button {
+  margin-inline-start: 0.5rem;
+}

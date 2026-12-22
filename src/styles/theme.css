@@ -1,0 +1,107 @@
+/*
+ * TinCan's look: the navy and cream of its icon on a plain page, in
+ * the system font. Dark, with the cream leading on navy, follows the device
+ * unless settings choose light or dark (`data-theme` on the root).
+ */
+:root {
+  font-family: system-ui, -apple-system, sans-serif;
+  color-scheme: light dark;
+  line-height: 1.4;
+  --bg: light-dark(#ffffff, #0f1826);
+  --ink: light-dark(#14263d, #eef2f5);
+  --muted: light-dark(#56636f, #a9b6c2);
+  --line: light-dark(#e3e9ee, #2e4058);
+  --fill: light-dark(#e8edf3, #263952);
+  --accent: light-dark(#1f3a5f, #f4e9cd);
+  --on-accent: light-dark(#f4e9cd, #1f3a5f);
+  --track: light-dark(#c5cfd8, #56636f);
+  /* A favorite's star. */
+  --star: light-dark(#d4900f, #f2c14e);
+  /* Behind what takes something away, in white. */
+  --remove: #b3261e;
+  --shadow: 0 8px 28px rgb(20 38 61 / 0.18);
+  --cover-shadow: 0 8px 20px rgb(20 38 61 / 0.15);
+  --play-shadow: 0 6px 16px rgb(31 58 95 / 0.26);
+  --switch-checked-thumb: light-dark(#ffffff, #14263d);
+  --card: light-dark(#f2f5f8, #152136);
+  --field: light-dark(#ffffff, #1d2d45);
+  --edge: light-dark(rgb(20 38 61 / 0.12), rgb(255 255 255 / 0.14));
+  --row-cover: clamp(52px, 25vw - 24px, 68px);
+  /* The floating tab bar: frosted, so the screen shows through as it scrolls underneath. */
+  --tabbar-bg: light-dark(rgb(255 255 255 / 0.84), rgb(26 42 63 / 0.85));
+  --tabbar-border: light-dark(rgb(20 38 61 / 0.1), rgb(255 255 255 / 0.08));
+  --tab-pill: light-dark(rgb(20 38 61 / 0.07), rgb(255 255 255 / 0.09));
+  --tabbar-h: 3.875rem;
+  --pill-h: 2.5rem;
+  --pill-top: calc(env(safe-area-inset-top) + 0.625rem);
+  /* What the floating settings gear takes of the page's right side, with a gap before it. */
+  --gear-room: calc(1rem + var(--pill-h) + 0.5rem);
+  --tabbar-gap: max(0.75rem, calc(env(safe-area-inset-bottom) - 0.375rem));
+  /* The page's side gutter, and how wide a screen gets on a big display. */
+  --gutter: 0.75rem;
+  --page: 40rem;
+  /* Motion tokens: snappy iOS-style deceleration for screens, sheets, and unfolding panels. */
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+  --dur-fast: 160ms;
+  --dur-base: 240ms;
+  --dur-sheet: 280ms;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+/* Shadows also vary by theme. */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --shadow: 0 8px 28px rgb(0 0 0 / 0.5);
+  --cover-shadow: 0 8px 22px rgb(0 0 0 / 0.45);
+  --play-shadow: 0 6px 18px rgb(0 0 0 / 0.42);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --shadow: 0 8px 28px rgb(0 0 0 / 0.5);
+    --cover-shadow: 0 8px 22px rgb(0 0 0 / 0.45);
+    --play-shadow: 0 6px 18px rgb(0 0 0 / 0.42);
+  }
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+}
+
+main {
+  max-width: var(--page);
+  margin: 0 auto;
+  padding: 0.75rem var(--gutter) 1.5rem;
+  box-sizing: border-box;
+}
+
+h1 {
+  margin: 0.25rem 0 0.75rem;
+  font-size: 2rem;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+}
+
+h2 {
+  margin: 0;
+  font-size: 1.125rem;
+}
+
+p {
+  margin: 0.5rem 0;
+}
+
+a {
+  color: var(--accent);
+}
+
+.icon {
+  display: block;
+  flex: none;
+}
