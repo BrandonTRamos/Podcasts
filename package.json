@@ -8,7 +8,7 @@
     "build": "tsc -b && vite build",
     "sync:iphone": "npm run build && cap sync ios",
     "sandbox": "ampx sandbox",
-    "lint": "oxlint --deny-warnings",
+    "lint": "oxlint --deny-warnings && node scripts/sourceSize.ts",
     "typecheck": "tsc -b && tsc -p amplify --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
