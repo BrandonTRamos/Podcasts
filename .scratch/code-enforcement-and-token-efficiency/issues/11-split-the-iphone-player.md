@@ -21,7 +21,7 @@
 
 | Module | Lines | Concern |
 | --- | --- | --- |
-| `src/iphoneStoredChanges.ts` | 256 | Takes the changes stored on the phone, gives them to the app and removes them. Keeps each podcast's place in sequential playback |
+| `src/iphoneStoredChanges.ts` | 255 | Takes the changes stored on the phone, gives them to the app and removes them. Keeps each podcast's place in sequential playback |
 | `src/iphoneQueueSync.ts` | 75 | When native code is given the queue |
 | `src/iphoneCommands.ts` | 63 | Names each command, and tells which reports are older than the last one |
 
