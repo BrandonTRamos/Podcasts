@@ -49,7 +49,7 @@ it('skips the Macs for changes confined to PR checks, upload tests and docs', ()
   expect(needsRelease(repo, base, after)).toBe(false)
 })
 
-it.each(['AGENTS.md', '.oxlintrc.json', '.graphifyignore', 'scripts/setup-graphify.sh',
+it.each(['AGENTS.md', '.oxlintrc.json', '.graphifyignore', 'scripts/setup-graphify.sh', 'scripts/setup-graphify.test.ts',
   'src/Queue.test.tsx', 'src/latestLog.test.ts', 'src/native/capacitorBridge.test.ts',
   'src/test/fakes.ts', 'src/test/fixtures/hostile-show-notes.html'])('skips the Macs for a change to %s alone', path => {
   const before = commit({ [path]: 'before' })
