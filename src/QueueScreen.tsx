@@ -1,4 +1,4 @@
-import { type CSSProperties, type ReactNode, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { type CSSProperties, type ReactElement, type ReactNode, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { DownloadedBadge } from './DownloadControl'
 import { type EpisodeActions, EpisodeCard, UnavailableOffline } from './EpisodeRow'
 import { formatDuration, hasLength } from './format'
@@ -136,7 +136,7 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
 
   /** The row of the episode being dragged, if it is still queued. */
   const heldAt = drag ? queue.findIndex((episode) => episode.id === drag.row) : -1
-  const rows: ReactNode[] = queue.flatMap((episode, index) =>
+  const rows: ReactElement[] = queue.flatMap((episode, index) =>
     index === heldAt
       ? []
       : [

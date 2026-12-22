@@ -168,14 +168,16 @@ function fromBefore(line: unknown): Line[] {
 function onceMoreIfAsked(act: () => Promise<void>): () => void {
   let running = false
   let again = false
-  return async () => {
-    again = true
-    if (running) return
+  async function run() {
     running = true
     while (again) {
       again = false
       await act().catch(() => {})
     }
     running = false
+  }
+  return () => {
+    again = true
+    if (!running) void run()
   }
 }

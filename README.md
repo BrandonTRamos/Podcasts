@@ -55,7 +55,7 @@ None of it is in a build: `scripts/iphone/clientBuilds.test.ts` fails if the dev
 ## Checks
 
 ```sh
-npm run lint        # oxlint: its correctness and suspicious rules, and no `any` (.oxlintrc.json)
+npm run lint        # oxlint: its correctness and suspicious rules, no `any`, and every promise and switch case handled (.oxlintrc.json)
 npm run typecheck   # client, scripts/, Vite and Vitest config, and amplify/ backend
 npm test            # all tests, once
 npm run check       # all three
