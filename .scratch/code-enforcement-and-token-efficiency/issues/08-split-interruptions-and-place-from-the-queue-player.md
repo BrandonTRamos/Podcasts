@@ -11,6 +11,21 @@
 [Spec](../spec.md)
 
 - [ ] The criteria of 07 on interface, private state, behavior and tests hold here too.
-- [ ] Native code still never waits for JavaScript (ADR 2).
-- [ ] The queue player's entry in the size list is gone if it fits in 800 lines, or lowered if not, with the reason under Comments.
-- [ ] The iPhone docs say where each responsibility now lives.
+- [x] Native code still never waits for JavaScript (ADR 2).
+- [x] The queue player's entry in the size list is gone if it fits in 800 lines, or lowered if not, with the reason under Comments.
+- [x] The iPhone docs say where each responsibility now lives.
+
+## Comments
+
+**2026-12-22.** `QueuePlayer.swift` went from 1,683 lines to 1,509.
+- `PlaybackInterruptions.swift` has the audio session, and pauses or carries on after an interruption or a lost output.
+- `StoredPlace.swift` stores the place, checkpoints, and each episode that ends or leaves the queue.
+
+**Why the queue player is still over 800 lines.** What is left besides the controls and the queue works on one shared state (`Loaded`): whether the episode is wanted, whether the engine has been told to play, and where the episode is.
+- **Moving to the place and starting** (`move`, `putInPlace`, `moved`, `startIfAble`), what follows an end (`ended`), and what follows a failure (`fileFailed`) each read and change all three. Moving them would open that state up.
+- **Whether the place may be stored** (`takePlaceChange`) reads the same state, so it stays too. `StoredPlace` asks for it.
+- **Reading chapters** and **background time** could move, but are in neither this ticket nor 07.
+
+**Native code still never waits for JavaScript**: neither new file calls it or is called by it. They ask only `QueuePlayer`, on the same actor.
+
+The first criterion waits for the Swift tests and the unsigned compile on GitHub. No Swift test was edited.

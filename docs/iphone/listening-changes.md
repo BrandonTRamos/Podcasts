@@ -28,7 +28,7 @@ These once were sections here, and each now has a file of its own:
 - The clear command names the listener and show. For the active sequence, native audio drops its prefetch, cancels any pending retry and reports `stopsAfterCurrent`. The current episode can finish and write history, but neither a queue refresh nor an end can start another episode. An explicit load, including ordinary Play on the same episode, selects the next playback mode.
 
 ## How an episode change gets to the backend
-1. `QueuePlayer.storePlace` stores the place (`StoredChanges`), if it has moved since it was last stored, or since the episode was loaded or moved by `adopt`. `hasFinished` and `wasTaken` store each end, and each episode taken from the queue, as it happens.
+1. `StoredPlace.store` stores the place (`StoredChanges`), if it has moved since it was last stored, or since the episode was loaded or moved by `adopt`. `hasFinished` and `wasTaken` store each end, and each episode taken from the queue, as it happens. `QueuePlayer` says when, besides every 5 s, and `takePlaceChange` there says whether the place may be stored.
 2. `takeChanges` in `iphoneStoredChanges.ts` reads what is stored and gives the app each change it hasn't had, with its own time: at launch (before anything else), as the app is hidden or shown, every 60 s, and after a pause, another episode, a stop or a move that JavaScript didn't ask for. It also does so at once whenever `finishedOrTaken` in native code's state changes: something has finished or been taken from the queue. It sends no more often while playing, as each save is a write to the backend.
 3. The listening store sends it, as it does any other change.
 4. Once the backend has answered (`whenSaved`), JavaScript removes it by its ID.
