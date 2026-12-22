@@ -66,11 +66,11 @@ describe('subscribing by feed URL', () => {
     act(() => data.finishSubscribing())
     expect(await screen.findByText('No episodes yet.')).toBeInTheDocument()
 
-    act(() =>
+    act(() => {
       data.ingest(data.podcastIdFor(feedUrl)!, [
         { title: 'Episode 1: The Beginning', publishedAt: '2026-11-03T08:00:00.000Z', durationSeconds: 2700 },
-      ]),
-    )
+      ])
+    })
 
     expect(await screen.findByText('Episode 1: The Beginning')).toBeInTheDocument()
     expect(screen.queryByText('No episodes yet.')).not.toBeInTheDocument()
