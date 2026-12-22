@@ -20,6 +20,9 @@ const tooling = new Set([
   'scripts/iphone/distribute.ts',
   'scripts/iphone/testFlight.fake.ts',
   'scripts/setup-graphify.sh',
+  'scripts/sourceCeilings.ts',
+  'scripts/sourceSize.test.ts',
+  'scripts/sourceSize.ts',
 ])
 
 // Client tests, their fakes and fixtures. The Mac jobs run none of them, and

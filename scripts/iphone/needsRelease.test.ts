@@ -50,6 +50,7 @@ it('skips the Macs for changes confined to PR checks, upload tests and docs', ()
 })
 
 it.each(['AGENTS.md', '.oxlintrc.json', '.graphifyignore', 'scripts/setup-graphify.sh',
+  'scripts/sourceSize.ts', 'scripts/sourceSize.test.ts', 'scripts/sourceCeilings.ts',
   'src/Queue.test.tsx', 'src/latestLog.test.ts', 'src/native/capacitorBridge.test.ts',
   'src/test/fakes.ts', 'src/test/fixtures/hostile-show-notes.html'])('skips the Macs for a change to %s alone', path => {
   const before = commit({ [path]: 'before' })
