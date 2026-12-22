@@ -1,5 +1,12 @@
 # Agent instructions
 
+## Reading
+
+- Search first, then read only what matches.
+- Read a range of a large file, not all of it.
+- Run `git diff --stat` before a diff, then diff only the files you need.
+- Don't read again what is already in context.
+
 ## Graphify
 
 Work from this worktree's root. Before exploring unfamiliar code, run `graphify query "feature or symbol" --budget 600`. Apply this to delegated investigations too. For shared changes, check `graphify callers NAME` or `graphify affected "NAME"`. Verify against source and use direct search if results are incomplete or unavailable.

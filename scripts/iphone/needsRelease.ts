@@ -5,7 +5,10 @@ import { execFileSync } from 'node:child_process'
 const tooling = new Set([
   '.github/workflows/ci.yml',
   '.github/workflows/iphone.yml',
+  '.graphifyignore',
   '.ignore',
+  '.oxlintrc.json',
+  'AGENTS.md',
   'CLAUDE.md',
   'CONTEXT.md',
   'README.md',
@@ -16,7 +19,12 @@ const tooling = new Set([
   'scripts/iphone/release.test.ts',
   'scripts/iphone/distribute.ts',
   'scripts/iphone/testFlight.fake.ts',
+  'scripts/setup-graphify.sh',
 ])
+
+// Client tests, their fakes and fixtures. The Mac jobs run none of them, and
+// clientBuilds.test.ts checks that nothing in src/test/ is in the app.
+const clientTest = /^src\/(?:test\/|.*\.test\.tsx?$)/s
 
 // release.sh also builds the archive. Ignore only its upload functions.
 function withoutUpload(source: string) {
@@ -31,7 +39,7 @@ export function needsRelease(repo: string, before: string, after: string): boole
     // an app file into an ignored directory cannot hide the deletion.
     const files = git('diff', '--no-renames', '--name-only', '-z', before, after, '--').split('\0').filter(Boolean)
     return files.some(file => {
-      if (tooling.has(file) || file.startsWith('docs/') || file.startsWith('.scratch/')) return false
+      if (tooling.has(file) || file.startsWith('docs/') || file.startsWith('.scratch/') || clientTest.test(file)) return false
       const read = (sha: string) => git('show', sha + ':' + file)
       if (file === 'scripts/iphone/release.sh') return withoutUpload(read(before)) !== withoutUpload(read(after))
       if (file === '.github/workflows/iphone-release.yml') {
