@@ -1,7 +1,7 @@
 import { useLayoutEffect, useState } from 'react'
 import { type ScreenSnapshot, type ScreenTransition, screenTransition } from './motion'
 import type { LeftOffsets } from './ScreenStage'
-import { BACK_LABELS, type Screen, tabOf } from './screens'
+import { hasNoneUnder, type Screen, tabOf } from './screens'
 
 /** How the screen now showing took the place of the one before: which way it moves in, and whether it opens where it was left. */
 export function useScreenChange(screen: Screen, showingNowPlaying: boolean) {
@@ -52,8 +52,7 @@ export function useScreenChange(screen: Screen, showingNowPlaying: boolean) {
     setGoBack(false)
   }
   useLayoutEffect(() => {
-    // A tab's own screen, or Settings, has none under it to go back to.
-    if (Object.hasOwn(BACK_LABELS, screenKey)) leftAt.clear()
+    if (hasNoneUnder(screenKey)) leftAt.clear()
   }, [screenKey, leftAt])
 
   return {

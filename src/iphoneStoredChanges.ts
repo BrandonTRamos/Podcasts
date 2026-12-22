@@ -192,18 +192,6 @@ export function createStoredChanges(
     changes.remove({ ids }).catch((error: unknown) => log.record(`stored changes not removed: ${refusal(error)}`))
   }
 
-  /** Forgets what is stored on the phone: a podcast's changes, or every one. What is being read may have some of it. */
-  function forgetStored(which: { podcastId?: string }) {
-    readingsOutdated++
-    const owner = books.owner()
-    if (!owner) return
-    if (which.podcastId && places.delete(which.podcastId)) {
-      if (selectedShow === which.podcastId) selectedShow = undefined
-      player.placesChanged()
-    }
-    changes.forget({ ...which, owner }).catch((error: unknown) => log.record(`stored changes not forgotten: ${refusal(error)}`))
-  }
-
   return {
     takeChanges,
     /** Takes what is stored if native code reports that there is more of it. */
@@ -231,9 +219,17 @@ export function createStoredChanges(
       if (selectedShow === podcastId) selectedShow = undefined
       if (places.delete(podcastId)) player.placesChanged()
     },
+    /** Forgets a podcast's changes stored on the phone. What is being read may have some of them. */
     forgetPodcast(podcastId: string) {
       for (const [id, attempt] of keeping) if (attempt.podcastId === podcastId) keeping.delete(id)
-      forgetStored({ podcastId })
+      readingsOutdated++
+      const owner = books.owner()
+      if (!owner) return
+      if (places.delete(podcastId)) {
+        if (selectedShow === podcastId) selectedShow = undefined
+        player.placesChanged()
+      }
+      changes.forget({ podcastId, owner }).catch((error: unknown) => log.record(`stored changes not forgotten: ${refusal(error)}`))
     },
     /** Another app has been connected, which has been given nothing yet. */
     startOver() {

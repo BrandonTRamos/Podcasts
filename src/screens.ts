@@ -24,6 +24,11 @@ function isMainScreen(value: unknown): value is MainScreen {
   if (name === 'podcast') {
     return hasStrings(value, 'podcastId') && (from === undefined || from === 'library' || from === 'search')
   }
+  return hasNoneUnder(name)
+}
+
+/** A tab's own screen, or Settings: none is under it to go back to. */
+export function hasNoneUnder(name: string): boolean {
   return Object.hasOwn(BACK_LABELS, name)
 }
 
