@@ -1,0 +1,91 @@
+/* The sliding pill supplies the selected fill once its position is measured. */
+.segmented {
+  position: relative;
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 0.25rem;
+  margin-bottom: 0.75rem;
+  padding: 0;
+}
+
+.segmented-pill,
+.tab-bar-pill {
+  position: absolute;
+  left: 0;
+  width: var(--pill-w, 0);
+  border-radius: 999px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.segmented-pill {
+  top: 0;
+  bottom: 0;
+  background: var(--accent);
+  transform: translate3d(var(--pill-x, 0), 0, 0);
+}
+
+.segmented[data-pill='ready'] .segmented-pill,
+.tab-bar[data-pill='ready'] .tab-bar-pill {
+  opacity: 1;
+}
+
+.segmented[data-pill-animate='true'] .segmented-pill {
+  transition:
+    transform var(--dur-base) var(--ease-sheet),
+    width var(--dur-base) var(--ease-sheet);
+}
+
+.segmented button,
+.segmented label {
+  position: relative;
+  z-index: 1;
+  min-height: 2.25rem;
+  border-radius: 999px;
+  background: none;
+  padding-inline: 0.25rem;
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--edge);
+  white-space: normal;
+  transition: background-color 200ms ease, color 200ms ease;
+}
+
+.segmented button:active {
+  transform: none;
+}
+
+.segmented label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* The radio itself is hidden; its label is the segment. */
+.segmented input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.segmented label:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.segmented button[aria-selected='true'],
+.segmented label:has(:checked) {
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: none;
+}
+
+.segmented[data-pill='ready'] button[aria-selected='true'],
+.segmented[data-pill='ready'] label:has(:checked) {
+  background: none;
+  box-shadow: none;
+}

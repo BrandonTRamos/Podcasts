@@ -1,0 +1,35 @@
+.feed-health {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 0.75rem;
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.feed-health > button {
+  min-height: 2.75rem;
+  padding: 0;
+  background: none;
+}
+
+.feed-schedule {
+  display: block;
+}
+
+.feed-health p {
+  margin: 0;
+}
+
+/* When it last refreshed takes the room there is, wrapping beside the button. */
+.feed-health p:first-child {
+  flex: 1 1 10rem;
+}
+
+.feed-health p[role] {
+  flex-basis: 100%;
+  margin-bottom: 0.5rem;
+}

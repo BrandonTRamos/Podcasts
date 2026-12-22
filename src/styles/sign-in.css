@@ -1,0 +1,15 @@
+/* Sign in */
+.sign-in {
+  max-width: 24rem;
+  padding-top: calc(3rem + env(safe-area-inset-top));
+}
+
+.settings form,
+.sign-in form {
+  display: grid;
+  gap: 1rem;
+}
+
+.sign-in button {
+  margin-top: 0.5rem;
+}

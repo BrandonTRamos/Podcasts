@@ -1,0 +1,300 @@
+/*
+ * Motion: directional screen wipes, sheet rises, unfolding disclosures, and
+ * gentle overlay transitions. Every animation settles to an un-transformed
+ * resting state so fixed dialogs and sheets stay pinned to the viewport.
+ */
+.app-shell {
+  overflow-x: clip;
+}
+
+.screen-stage[data-transition='wipe-from-right'] {
+  animation: wipe-from-right var(--dur-base) var(--ease-sheet);
+}
+
+.screen-stage[data-transition='wipe-from-left'] {
+  animation: wipe-from-left var(--dur-base) var(--ease-sheet);
+}
+
+.screen-stage[data-transition='push'] {
+  animation: screen-push 260ms var(--ease-sheet);
+}
+
+.screen-stage[data-transition='pop'] {
+  animation: screen-pop var(--dur-base) var(--ease-sheet);
+}
+
+.screen-stage[data-transition='sheet-up'] {
+  animation: sheet-up var(--dur-sheet) var(--ease-sheet);
+}
+
+.screen-stage[data-transition='sheet-down'] {
+  animation: sheet-down var(--dur-base) var(--ease-out);
+}
+
+.screen-stage[data-transition='drop-in'] {
+  animation: screen-drop-in 220ms var(--ease-out);
+}
+
+.screen-stage[data-transition='fade'] {
+  animation: fade-in 180ms ease;
+}
+
+.bottom-bars[data-returning='true'] {
+  animation: bars-return-up var(--dur-base) var(--ease-sheet);
+}
+
+.top-bars[data-returning='true'] {
+  animation: bars-return-down 200ms var(--ease-out);
+}
+
+.directional-view[data-direction='from-right'] {
+  animation: view-from-right 220ms var(--ease-out);
+}
+
+.directional-view[data-direction='from-left'] {
+  animation: view-from-left 220ms var(--ease-out);
+}
+
+.results-enter {
+  animation: results-fade 200ms var(--ease-out);
+}
+
+/* Unfolding disclosures (playback speed panel, library categories). */
+.collapsible {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 260ms var(--ease-out),
+    opacity 200ms ease;
+}
+
+.collapsible[data-phase='open'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.collapsible[data-phase='closing'] {
+  pointer-events: none;
+}
+
+.collapsible-inner {
+  overflow: hidden;
+  min-height: 0;
+  transform: translate3d(0, -8px, 0);
+  transition: transform 260ms var(--ease-out);
+}
+
+.collapsible[data-phase='open'] > .collapsible-inner {
+  transform: translate3d(0, 0, 0);
+}
+
+/* Modal dialogs: backdrop fades while the card scales and settles in. */
+.modal-overlay .dialog-backdrop {
+  opacity: 0;
+  transition: opacity 200ms ease;
+}
+
+.modal-overlay[data-phase='open'] .dialog-backdrop {
+  opacity: 1;
+}
+
+.modal-overlay .dialog {
+  opacity: 0;
+  transform: translate3d(0, 12px, 0) scale(0.96);
+  transition:
+    opacity 200ms ease,
+    transform 220ms var(--ease-sheet);
+}
+
+.modal-overlay[data-phase='open'] .dialog {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.modal-overlay[data-phase='closing'] .dialog-backdrop {
+  pointer-events: none;
+}
+
+/* Bottom confirmation sheets slide up from the foot of the screen. */
+.sheet-overlay .confirm-sheet {
+  opacity: 0;
+  transform: translate3d(0, 28px, 0);
+  transition:
+    opacity 180ms ease,
+    transform var(--dur-base) var(--ease-sheet);
+}
+
+.sheet-overlay[data-phase='open'] .confirm-sheet {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+.sheet-overlay[data-phase='closing'] .confirm-sheet {
+  pointer-events: none;
+}
+
+@keyframes wipe-from-right {
+  from {
+    opacity: 0;
+    transform: translate3d(26%, 0, 0);
+  }
+}
+
+@keyframes wipe-from-left {
+  from {
+    opacity: 0;
+    transform: translate3d(-26%, 0, 0);
+  }
+}
+
+@keyframes screen-push {
+  from {
+    opacity: 0;
+    transform: translate3d(30%, 0, 0);
+  }
+}
+
+@keyframes screen-pop {
+  from {
+    opacity: 0;
+    transform: translate3d(-22%, 0, 0);
+  }
+}
+
+@keyframes sheet-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 16%, 0);
+  }
+}
+
+/* No scroll anchoring meanwhile: WebKit takes the scaling for the list moving, and scrolls some px after it. */
+@keyframes sheet-down {
+  from {
+    opacity: 0.35;
+    overflow-anchor: none;
+    transform: scale(0.985);
+  }
+
+  to {
+    overflow-anchor: none;
+  }
+}
+
+@keyframes screen-drop-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -14px, 0);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes bars-return-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0);
+  }
+}
+
+@keyframes bars-return-down {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -10px, 0);
+  }
+}
+
+@keyframes mini-player-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.97);
+  }
+}
+
+@keyframes view-from-right {
+  from {
+    opacity: 0;
+    transform: translate3d(14%, 0, 0);
+  }
+}
+
+@keyframes view-from-left {
+  from {
+    opacity: 0;
+    transform: translate3d(-14%, 0, 0);
+  }
+}
+
+@keyframes results-fade {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+}
+
+@keyframes star-pop {
+  0% {
+    transform: scale(0.8);
+  }
+  55% {
+    transform: scale(1.2);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes toast-drop {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -12px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Match the specificity of the active states, including a preference change mid-transition. */
+  .screen-stage[data-transition],
+  .directional-view[data-direction],
+  .results-enter,
+  .mini-player,
+  .bottom-bars[data-returning],
+  .top-bars[data-returning],
+  .pull-refresh-failed,
+  .favorite-toggle .icon-button.starred,
+  .now-playing-header .artwork-hero {
+    animation: none;
+  }
+
+  button,
+  .tab-bar button,
+  .segmented button,
+  .segmented label,
+  .quick-filters button,
+  .genres button,
+  .show-notes-sections button,
+  .settings-gear,
+  .queued-card,
+  .queued li[data-swiped] > .queued-card,
+  .collapsible,
+  .collapsible-inner,
+  .more-actions-panel,
+  .modal-overlay .dialog-backdrop,
+  .modal-overlay .dialog,
+  .sheet-overlay .confirm-sheet,
+  .tab-bar[data-pill-animate] .tab-bar-pill,
+  .segmented[data-pill-animate] .segmented-pill,
+  .category-toggle .icon,
+  input.switch,
+  input.switch::after {
+    transition: none;
+  }
+
+  button:not(.plain):not(:disabled):active {
+    transform: none;
+  }
+}

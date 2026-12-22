@@ -1,0 +1,27 @@
+/* Downloads */
+/* Under the screen's title: how much room the downloads take, or that there are none. */
+.downloads .tray > h1 {
+  margin-bottom: 0.125rem;
+}
+
+.downloads .tray > h1 + p {
+  margin: 0 0.375rem 0.25rem;
+  color: var(--muted);
+}
+
+.downloads section > h2 {
+  margin: 0.25rem 0.375rem 0.75rem;
+}
+
+.downloads section > p {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.downloads-list li {
+  padding: 0.75rem;
+}
+
+.downloads-list .episode-download {
+  justify-content: space-between;
+}
