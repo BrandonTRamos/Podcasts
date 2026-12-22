@@ -1,6 +1,6 @@
 # Interruptions and lost output (ticket 08, 2026-11-29)
 
-**Nothing here has been tried on a phone (the owner accepted ticket 08 untried), and nobody has seen what the owner's iPhone sends for a real call, alarm or Siri.** `Interruptions.swift` has unit tests. `QueuePlayerTests.swift` drives the player's book controls and interruption handling with stand-ins for the phone's audio session and lock screen. The iOS notification adapter in `AudioSession.swift` still needs a device check. "Read" means read on Apple's pages that day by ticket 08. "Research" means it was found before the ticket and not checked again.
+**Only two things here have been seen on the owner's iPhone** (iOS 27.3, 2026-12-22, from the log): a timer, and Bluetooth going away. Nobody has seen what it sends for a call or Siri. `Interruptions.swift` has unit tests. `QueuePlayerTests.swift` drives the player's book controls and interruption handling with stand-ins for the phone's audio session and lock screen. "Read" means read on Apple's pages that day by ticket 08. "Research" means it was found before the ticket and not checked again.
 
 ## How it works
 - `AudioSession` writes a line for each thing that iOS says, then passes it on in plain terms. **`Interruptions` decides**, with no Apple audio classes. `PlaybackInterruptions` does it: it has the session and `Interruptions`, and tells `QueuePlayer` to pause (`halt`) or to play on (`start`).
@@ -23,6 +23,10 @@
 - **Directions**: [`.spokenAudio`](https://developer.apple.com/documentation/avfaudio/avaudiosession/mode-swift.struct/spokenaudio) pauses for another app's short spoken prompt. Never set `interruptSpokenAudioAndMixWithOthers` here: that is for the maps app, and it mixes. Carrying on depends on what iOS says afterwards.
 - **"Never mixed" has a limit**: [`.playback`](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/playback) stops other apps that don't mix. An app that asks to be mixed may still be heard.
 - `setPrefersNoInterruptionsFromSystemAlerts` stays off. On, TinCan would play on under a ringing call's banner.
+
+## What the iPhone did (measured, iOS 27.3, 2026-12-22)
+- **A timer from the Clock app** (build 77.1, locked, Bluetooth): the older notification came first, then `session inactive` with reason 0, 6 ms later. The output moved to the speaker while it rang, and back 16 ms before the end. The older one's end came with its option to resume, and the recommendation `says=resume` 5 ms after it. It carried on at the same place.
+- **Bluetooth going away** (build 73.1, five times while playing): `output lost` came first and paused it. The interruption followed 0.8 to 0.9 s later, with reason 4. It stayed paused each time until the listener pressed play.
 
 ## Guesses, for the phone check to settle
 Those in the code are marked **provisional** there. When the phone shows one, record it here and change its test.
