@@ -63,7 +63,7 @@ export function useChapters(
       showNotes: () => data.getShowNotes(episodeId).then(parseChapters),
     }
     for (const [source, find] of Object.entries(sources)) {
-      find()
+      void find()
         .catch(() => NO_CHAPTERS)
         .then((chapters) => {
           if (cancelled) return

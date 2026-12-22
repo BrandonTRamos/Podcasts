@@ -49,13 +49,29 @@ it('skips the Macs for changes confined to PR checks, upload tests and docs', ()
   expect(needsRelease(repo, base, after)).toBe(false)
 })
 
+it.each(['AGENTS.md', '.oxlintrc.json', '.graphifyignore', 'scripts/setup-graphify.sh', 'scripts/setup-graphify.test.ts',
+  'scripts/sourceSize.ts', 'scripts/sourceSize.test.ts', 'scripts/sourceCeilings.ts',
+  'src/Queue.test.tsx', 'src/latestLog.test.ts', 'src/native/capacitorBridge.test.ts',
+  'src/test/fakes.ts', 'src/test/fixtures/hostile-show-notes.html'])('skips the Macs for a change to %s alone', path => {
+  const before = commit({ [path]: 'before' })
+  const after = commit({ [path]: 'after' })
+  expect(needsRelease(repo, before, after)).toBe(false)
+})
+
+it('builds when an app file is renamed to a client test', () => {
+  const before = commit({ 'src/Queue.tsx': 'app' })
+  renameSync(join(repo, 'src/Queue.tsx'), join(repo, 'src/Queue.test.tsx'))
+  expect(needsRelease(repo, before, commit({}))).toBe(true)
+})
+
 it.each(['src/App.tsx', 'src/playback/log.ts', 'ios/App/App/Player.swift', 'amplify/backend.ts',
   'ios/App/AppTests/BookPlaybackTests.swift', 'ios/App/App.xcodeproj/project.pbxproj',
   '.github/workflows/iphone-web.yml', 'scripts/iphone/check-app.sh',
-  'package-lock.json', 'capacitor.config.json', 'unknown\nfile'])('builds a mixed change including %s', path => {
+  'src/latest.ts', 'src/testing.ts', 'src/Queue.test.css', 'amplify/test/fakes.ts', 'tsconfig.app.json',
+  'package.json', 'package-lock.json', 'capacitor.config.json', 'unknown\nfile'])('builds a mixed change including %s', path => {
   const before = commit({ 'README.md': 'base' })
   commit({ [path]: 'app' })
-  const after = commit({ 'scripts/iphone/upload.py': 'logs' })
+  const after = commit({ 'scripts/iphone/upload.py': 'logs', 'src/Queue.test.tsx': 'test' })
   expect(needsRelease(repo, before, after)).toBe(true)
 })
 

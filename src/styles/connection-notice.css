@@ -1,0 +1,13 @@
+/* Offline, or the session needs signing in again: shown above every screen. */
+.connection-notice {
+  margin: 0;
+  padding: 0.5rem 1rem;
+  background: light-dark(#fdf3d8, #3d3416);
+  color: light-dark(#4a3b00, #f5e7b8);
+  font-size: 0.875rem;
+  text-align: center;
+}
+
+.connection-notice p {
+  margin: 0 0 0.25rem;
+}

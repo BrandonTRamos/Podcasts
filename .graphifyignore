@@ -1,0 +1,3 @@
+# Left out of the code graph: most of it is finished specs and tickets.
+# To search it, name it: rg <text> .scratch
+.scratch/

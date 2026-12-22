@@ -1,0 +1,130 @@
+/* Queue */
+/* Under the screen's title: how many episodes are queued, and how long they are. */
+.tray > .queue-total {
+  margin: -0.375rem 0.375rem 0.75rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.queue h1:focus {
+  outline: none;
+}
+
+.queued li {
+  scroll-margin-block: calc(var(--pill-top) + var(--pill-h) + 0.5rem) var(--bar-clearance);
+}
+
+/* What a row shows, which slides aside from over its Remove. It lies plain at rest, for its menu to show over the rows below. */
+.queued-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 0.75rem;
+  padding: 0.625rem 0.25rem 0.625rem 0.75rem;
+  border-radius: 1rem;
+  background: var(--card);
+  transition: transform var(--dur-base) var(--ease-out);
+}
+
+.queued li:has(> .queued-remove) {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.queued li:has(> .queued-remove) > .queued-card {
+  position: relative;
+  z-index: 1;
+}
+
+/* Under the finger, it keeps up with it, unsmoothed. */
+.queued li[data-swiped='moving'] > .queued-card {
+  transform: translateX(var(--swipe, 0));
+  transition: none;
+}
+
+.queued li[data-swiped='open'] > .queued-card {
+  transform: translateX(calc(-1 * var(--uncovered)));
+}
+
+/* It reaches a little under the card, to fill in behind the card's rounded corners. */
+button.queued-remove {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: calc(var(--uncovered) + 1rem);
+  padding: 0 0 0 1rem;
+  border-radius: 0;
+  background: var(--remove);
+  color: #ffffff;
+}
+
+button.queued-remove:not(.plain):not(:disabled):active {
+  transform: none;
+}
+
+button.queued-remove:focus-visible {
+  outline-color: #ffffff;
+  outline-offset: -4px;
+}
+
+/* Its row holds the place of the one dragged, out of sight, for the touch on it. */
+.queued li[hidden] {
+  display: none;
+}
+
+.queued > li[hidden] + li {
+  margin-top: 0;
+}
+
+/* Where the dragged episode would land: room left open under the lifted card. */
+.queued li.drop-gap {
+  background: none;
+}
+
+/* The artwork is the button, with a play mark drawn on it. */
+button.queued-play {
+  position: relative;
+  min-height: 0;
+  padding: 0;
+  border-radius: 0.6875rem;
+  background: none;
+}
+
+.queued-play-mark {
+  position: absolute;
+  right: 0.25rem;
+  bottom: 0.25rem;
+  display: grid;
+  place-items: center;
+  width: 1.625rem;
+  height: 1.625rem;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.queued-episode {
+  overflow-wrap: anywhere;
+}
+
+.queued .episode-meta > span {
+  white-space: nowrap;
+}
+
+.queued .episode-meta:empty {
+  display: none;
+}
+
+.queued .episode-downloaded {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+/* The handle: moving it drags the row, so it never scrolls the page. */
+.queued .more-actions > .icon-button {
+  color: var(--muted);
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}

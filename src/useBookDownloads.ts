@@ -77,7 +77,7 @@ export function useBookDownloads(service: BookService | undefined, catalog: Shel
     }
   })
 
-  const changes = useRef<(book: Book, remove: boolean) => void>(() => {})
+  const changes = useRef<(book: Book, remove: boolean) => Promise<void>>(async () => {})
   useEffect(() => {
     store.bindCatalog(catalog)
     if (!service || !catalog?.library) return
@@ -150,10 +150,10 @@ export function useBookDownloads(service: BookService | undefined, catalog: Shel
   return {
     subscribeDownloads: store.subscribe,
     getDownloadsSnapshot,
-    download: (book: Book) => changes.current(book, false),
+    download: (book: Book) => void changes.current(book, false),
     removeDownload: (book: Book) => {
       if (store.getFor(catalog).files.get(book.id)?.status === 'downloaded' && player.getState().book?.id === book.id) player.stop()
-      changes.current(book, true)
+      void changes.current(book, true)
     },
   }
 }

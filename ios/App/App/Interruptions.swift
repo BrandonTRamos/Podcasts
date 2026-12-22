@@ -1,8 +1,8 @@
 import Foundation
 
 /// Decides whether playback may carry on by itself after something else took
-/// the phone's audio, or after its output changed. `QueuePlayer` does the
-/// pausing and the playing.
+/// the phone's audio, or after its output changed. `PlaybackInterruptions` has
+/// `QueuePlayer` do the pausing and the playing.
 ///
 /// Pausing is always allowed. Carrying on by itself isn't, unless iOS says
 /// to, it was playing when *this* interruption began, and nothing has been

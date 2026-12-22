@@ -50,7 +50,7 @@ export function useBooks(service: BookService | undefined, online: boolean, play
     const invalidate = () => { generation.current++ }
     // Playback and lock-screen artwork can discover expiry independently.
     // Read the current shelf so an old notification can't expire a new login.
-    const checkExpiry = async () => {
+    const readExpiry = async () => {
       const before = generation.current
       if (changingConnection.current || document.visibilityState === 'hidden') return
       const current = await service.current().catch(() => undefined)
@@ -59,6 +59,7 @@ export function useBooks(service: BookService | undefined, online: boolean, play
       setCatalog(current)
       setBusy(false)
     }
+    const checkExpiry = () => void readExpiry()
     const stop = service.onExpiry(checkExpiry)
     document.addEventListener('visibilitychange', checkExpiry)
     void service
