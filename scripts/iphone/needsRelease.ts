@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 // Shared by PR Mac checks and signed releases. Only exclude files known to
 // be outside the app, native tests and their build inputs.
 const tooling = new Set([
+  '.claude/settings.json',
   '.github/workflows/ci.yml',
   '.github/workflows/iphone.yml',
   '.graphifyignore',
