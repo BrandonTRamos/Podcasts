@@ -134,6 +134,10 @@ export function readJson<T>(storage: DeviceStorage, key: string): T | undefined 
   }
 }
 
+/** Whether a value read back is an object with a string in each of the fields. */
+export const hasStrings = <K extends string>(value: unknown, ...fields: K[]): value is Record<K, string> & Record<string, unknown> =>
+  typeof value === 'object' && value !== null && fields.every((field) => typeof (value as Record<string, unknown>)[field] === 'string')
+
 /** Stores the value, if there is room: without it, the copy is just older. */
 export function writeJson(storage: DeviceStorage, key: string, value: unknown) {
   try {

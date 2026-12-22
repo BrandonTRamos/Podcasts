@@ -8,7 +8,7 @@ npm run sync:iphone    # the same, then copied into ios/ (works on Linux)
 ```
 
 - `build` is the client's one build, `vite build`, into the folder that `capacitor.config.json` names. It has no service worker, manifest or home-screen icons, and none of `npm run dev`. The loading screen copies its drawing from `src/icon.svg`, the drawing of the app's icon.
-- **In the background** (`src/SignedInApp.tsx`, `src/player.ts`): the screens the listener is on are kept while the app is hidden. A launch that follows, with the app never having shown again, opens on them; any other opens on Latest. While the app is hidden, the screens draw nothing of the position moving on.
+- **In the background** (`src/screens.ts`, `src/SignedInApp.tsx`, `src/player.ts`): the screens the listener is on are kept while the app is hidden. A launch that follows, with the app never having shown again, opens on them; any other opens on Latest. While the app is hidden, the screens draw nothing of the position moving on.
 - Sync writes `ios/App/CapApp-SPM/Package.swift`, which is committed: run `npm run sync:iphone` and commit the result after changing a Capacitor package or the minimum iOS version. Pull requests fail if it is out of date. The rest of what sync writes is git-ignored.
 - After adding an npm package with `npm install <package>`, run `npm run postinstall`, then check `npm ci` works. Naming a package makes npm drop lockfile entries that `npm ci`, CI and the Amplify deploy need, after the repair on install has already run.
 
