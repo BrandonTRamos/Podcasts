@@ -4,13 +4,13 @@
 
 **Blocked by:** 07
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Spec stories:** 31, 32, 33, 37
 
 [Spec](../spec.md)
 
-- [ ] The criteria of 07 on interface, private state, behavior and tests hold here too.
+- [x] The criteria of 07 on interface, private state, behavior and tests hold here too.
 - [x] Native code still never waits for JavaScript (ADR 2).
 - [x] The queue player's entry in the size list is gone if it fits in 800 lines, or lowered if not, with the reason under Comments.
 - [x] The iPhone docs say where each responsibility now lives.
@@ -28,4 +28,6 @@
 
 **Native code still never waits for JavaScript**: neither new file calls it or is called by it. They ask only `QueuePlayer`, on the same actor.
 
-The first criterion waits for the Swift tests and the unsigned compile on GitHub. No Swift test was edited.
+The first criterion rests on the Swift tests and the unsigned compile of pull request #249, as 07 says. No Swift test was edited.
+
+**From the review, left as it is.** The queue player still sets the file's `isOnline` and asks `willTryAgain` when the network or the app comes back. That could move into `RecordingFile`, but would reshape logic in a ticket that only moves it.

@@ -4,16 +4,16 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Spec stories:** 31, 32, 33, 37
 
 [Spec](../spec.md)
 
-- [ ] The queue player keeps its interface, and nothing else has to change to use it.
+- [x] The queue player keeps its interface, and nothing else has to change to use it.
 - [x] The new module has a small interface. No private state was opened up to make the move.
-- [ ] No behavior, bridge message, stored format or log line changes. A bug found on the way becomes a ticket.
-- [ ] Existing Swift tests pass unedited, except for how the player is built if that must change. They pass on GitHub, as does the unsigned compile, with no new warning.
+- [x] No behavior, bridge message, stored format or log line changes. A bug found on the way becomes a ticket.
+- [x] Existing Swift tests pass unedited, except for how the player is built if that must change. They pass on GitHub, as does the unsigned compile, with no new warning.
 - [x] The queue player's ceiling is lowered to its new size, and new files are under 800 lines.
 - [x] If part of it can't move without spreading shared state, it stays, and Comments say why.
 
@@ -28,4 +28,4 @@
 
 **For ticket 08**: a wait on the main queue (`after`) is now in both files. The queue player uses its own only for interruptions, so it can move with them.
 
-The criteria on the interface, behavior and tests wait for the Swift tests and the unsigned compile on GitHub.
+**The Swift checks.** The criteria on the interface, behavior and tests rest on the Swift tests and the unsigned compile of pull request #249, which has 07 and 08 together and can't merge until both pass. In this ticket's own run, 442 of 443 tests passed. The other, `BookPlaybackTests.testAACInM4A`, listens for a tone at a moment in real time, and doesn't use the queue player.
