@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from './App'
@@ -206,7 +206,8 @@ it('keeps both offline edits and newer preferences when verification succeeds on
   render(<App services={fakeIphoneServices({ auth, data, device, native })} />)
   await screen.findByRole('navigation')
   expect(document.documentElement.dataset.theme).toBe('light')
-  expect(data.stateWrites()).toEqual(expect.arrayContaining([{ played: true }, { played: false }]))
+  // Unsent changes are saved in the background once the app has opened.
+  await waitFor(() => expect(data.stateWrites()).toEqual(expect.arrayContaining([{ played: true }, { played: false }])))
 })
 
 it.each(['valid', 'expired'])('adopts on reconnect after an offline upgrade with %s tokens', async (tokens) => {

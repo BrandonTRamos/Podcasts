@@ -4,7 +4,7 @@
 
 **Blocked by:** 07: Internal TestFlight distribution, 08: Existing data migration
 
-**Status:** ready-for-human
+**Status:** done
 
 **Spec stories:** 1, 5, 6, 7, 8, 11, 13, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29
 
@@ -76,3 +76,7 @@ The simulator did not connect to the real backend. Authenticated sync on a physi
 - **iPhone.** Run both handover checks on a clean physical test iPhone with a fresh isolated sandbox and an approved signed build targeting that sandbox. Standard signed ticket builds connect to production.
 - **TestFlight.** The administrator confirmed automatic distribution of Xcode builds for the existing administrator group and recreated **TinCan Listeners** with automatic distribution unchecked. A screenshot showed zero testers and zero builds in the replacement group. The `IPHONE_LISTENER_GROUP_ID` secret and `IPHONE_LISTENER_FIRST_RUN` variable are unset. Verify the replacement group ID, key permissions, actual build assignments in both groups and TinCan-only Marketing access before onboarding.
 - **Production.** Inventory the original library before merging to `main`. After deployment, verify continuity, apply and recheck the migration, then verify the original listener’s in-place upgrade. Actual release selection requires a safe post-merge `main` build. No invitations have been sent.
+
+### 2026-12-21 · Closed without the remaining checks
+
+Closed at the owner's request on 2026-12-21, without the checks that are still unticked. That says nothing about whether they would pass: no record of them on a phone exists. A fault found in normal use becomes a new ticket. In particular, this isn't a finding that onboarding is ready: one listener handing a physical iPhone to another was checked only on a simulator, with synthetic sign-in and no real backend.
