@@ -12,6 +12,4 @@ export const ceilings: Record<string, number> = {
   'ios/App/App/StreamingPCMSource.swift': 1209,
 
   'src/SignedInApp.tsx': 972,
-
-  'src/iphonePlayer.ts': 839,
 }
