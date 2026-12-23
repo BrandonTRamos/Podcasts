@@ -27,10 +27,11 @@
   --field: light-dark(#ffffff, #1d2d45);
   --edge: light-dark(rgb(20 38 61 / 0.12), rgb(255 255 255 / 0.14));
   --row-cover: clamp(52px, 25vw - 24px, 68px);
-  /* The floating tab bar: frosted, so the screen shows through as it scrolls underneath. */
+  /* Settings and Now Playing keep a denser frost than the floating bar. */
   --tabbar-bg: light-dark(rgb(255 255 255 / 0.84), rgb(26 42 63 / 0.85));
   --tabbar-border: light-dark(rgb(20 38 61 / 0.1), rgb(255 255 255 / 0.08));
   --tab-pill: light-dark(rgb(20 38 61 / 0.07), rgb(255 255 255 / 0.09));
+  --glass-tint: light-dark(#ffffff46, rgb(22 34 53 / 39%));
   --tabbar-h: 3.875rem;
   --pill-h: 2.5rem;
   --pill-top: calc(env(safe-area-inset-top) + 0.625rem);
