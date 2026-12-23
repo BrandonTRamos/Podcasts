@@ -83,9 +83,6 @@
   max-width: calc(var(--page) - 2rem);
   margin: 0 auto 0.5rem;
   padding: 0.5rem;
-  border-radius: 0.875rem;
-  background: var(--accent);
-  color: var(--on-accent);
   animation: mini-player-in var(--dur-base) var(--ease-sheet);
 }
 
@@ -99,13 +96,13 @@
   }
 }
 
-.mini-player button {
-  background: none;
-  color: inherit;
+.mini-player .artwork-mini {
+  border-radius: 0.75rem;
 }
 
 button.mini-player-open {
   flex: 1;
+  align-self: stretch;
   min-width: 0;
   justify-content: flex-start;
   gap: 0.75rem;
@@ -169,7 +166,9 @@ button.mini-player-open {
 }
 
 /* The glass is behind the controls, so the icons and labels stay sharp. */
+.mini-player,
 .tab-bar {
+  border-radius: 999px;
   background:
     radial-gradient(ellipse at 80% 110%, #a4cfff26, transparent 60%),
     linear-gradient(160deg, #ffffff38, transparent 48%, #ffffff13),
@@ -184,6 +183,13 @@ button.mini-player-open {
   outline: 1px solid light-dark(#16335517, transparent);
 }
 
+.mini-player button,
+.tab-bar button {
+  background: none;
+  color: var(--ink);
+  text-shadow: 0 0 4px light-dark(#fffc, #0f1826cc);
+}
+
 .tab-bar {
   position: relative;
   display: flex;
@@ -195,7 +201,6 @@ button.mini-player-open {
   padding: 0 0.375rem;
   align-items: center;
   border: 1px solid transparent;
-  border-radius: 999px;
   -webkit-user-select: none;
   user-select: none;
 }
@@ -245,9 +250,6 @@ button.mini-player-open {
   height: 3.125rem;
   padding: 0 clamp(2px, 10vw - 1.875rem, 0.625rem);
   border-radius: 999px;
-  background: none;
-  color: var(--ink);
-  text-shadow: 0 0 4px light-dark(#fffc, #0f1826cc);
   font-size: min(0.6875rem, 3.25vw);
   font-weight: 600;
   transition: background-color 200ms ease, color 200ms ease, transform 120ms ease;
