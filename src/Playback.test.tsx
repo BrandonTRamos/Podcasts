@@ -291,7 +291,7 @@ describe('choosing how far the skips move', () => {
 })
 
 describe('the mini player and now playing', () => {
-  it('keeps the mini player on every screen but now playing while an episode is loaded', async () => {
+  it('keeps the same episode paused in the mini player across appearance and tab changes', async () => {
     const { user } = await renderShowOnIphone()
     await user.click(screen.getByRole('button', { name: plays(first.title) }))
 
@@ -301,6 +301,18 @@ describe('the mini player and now playing', () => {
     expect(miniPlayer()).toHaveTextContent(first.title)
     await user.click(within(miniPlayer()).getByRole('button', { name: 'Pause' }))
     expect(within(miniPlayer()).getByRole('button', { name: 'Play' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Settings' }))
+    await user.click(screen.getByRole('radio', { name: 'Dark' }))
+    expect(screen.getByRole('radio', { name: 'Dark' })).toBeChecked()
+    expect(miniPlayer()).toHaveTextContent(first.title)
+    expect(within(miniPlayer()).getByRole('button', { name: 'Play' })).toBeEnabled()
+
+    await user.click(screen.getByRole('button', { name: 'Latest' }))
+    expect(await screen.findByRole('heading', { name: 'Latest episodes' })).toBeVisible()
+    expect(miniPlayer()).toHaveTextContent(first.title)
+    await user.click(within(miniPlayer()).getByRole('button', { name: 'Play' }))
+    expect(within(miniPlayer()).getByRole('button', { name: 'Pause' })).toBeEnabled()
   })
 
   it('opens a now-playing screen with the artwork and the full set of controls, and closes it again', async () => {
