@@ -155,9 +155,9 @@ button.mini-player-open {
 .settings-gear,
 .now-playing-close,
 .now-playing-notes {
-  border: 1px solid var(--tabbar-border);
+  border: 1px solid var(--frost-border);
   border-radius: 999px;
-  background: var(--tabbar-bg);
+  background: var(--frost-bg);
   -webkit-backdrop-filter: saturate(180%) blur(20px);
   backdrop-filter: saturate(180%) blur(20px);
   box-shadow: var(--shadow);
@@ -265,7 +265,7 @@ button.mini-player-open {
   transform: scale(0.95);
 }
 
-/* The settings gear: floats at the top right of the page, frosted like the tab bar. Only the gear takes taps. */
+/* The settings gear floats at the top right of the page. Only the gear takes taps. */
 .top-bars {
   top: var(--pill-top);
   display: flex;
@@ -312,6 +312,6 @@ button.mini-player-open {
 }
 
 .settings-gear[aria-current='page'] {
-  background-image: linear-gradient(var(--tab-pill), var(--tab-pill));
+  background-image: linear-gradient(var(--frost-selected), var(--frost-selected));
   color: var(--ink);
 }

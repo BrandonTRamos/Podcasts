@@ -34,7 +34,7 @@
 button.now-playing-close {
   width: var(--pill-h);
   height: var(--pill-h);
-  background: var(--tabbar-bg);
+  background: var(--frost-bg);
 }
 
 .now-playing-notes {
