@@ -1,0 +1,59 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>TinCan · Liquid Glass</title>
+<style>
+*{box-sizing:border-box}body{margin:0}main{width:min(100%,402px);margin:auto;container-type:inline-size}
+article{position:relative;overflow:hidden;border-radius:14cqw;background:#0f1826;color:#eef2f5;aspect-ratio:402/864;font:4cqw/1.24 -apple-system,BlinkMacSystemFont,Arial,sans-serif;letter-spacing:-.06cqw;--dim:#a9b6c2;--cream:#f4e9cd;--panel:#16253a;--blue:#263952;--ink:#1f3a5f;--glass:rgba(22,34,53,.39);--fade:#0f1826;box-shadow:inset 0 0 0 .45cqw #82858b}
+article.light{background:white;color:#14263d;--dim:#56636f;--cream:#1f3a5f;--panel:#f2f5f8;--blue:#e8edf3;--ink:#f4e9cd;--glass:#ffffff46;--fade:white}
+section{position:absolute;inset:1.8cqw;overflow:hidden;border-radius:12.4cqw;box-shadow:0 0 0 1.4cqw black}
+header,h1,aside,footer,nav,li,button,.details{display:flex;align-items:center}
+header{height:13cqw;padding:0 7.5cqw;font-size:4.25cqw;font-weight:700;justify-content:space-between}header:before{content:'';position:absolute;width:29cqw;height:8cqw;background:black;border-radius:8cqw;left:50%;transform:translateX(-50%)}
+h1{margin:3.2cqw 3.8cqw 2.8cqw;font-size:8cqw;letter-spacing:-.35cqw;justify-content:space-between}
+button{cursor:pointer;border:0;color:inherit;font:inherit;justify-content:center;background:none;padding:0}
+#gear{border-radius:50%;width:10cqw;height:10cqw;background:var(--blue);color:var(--cream)}
+aside{margin:0 3cqw;justify-content:space-between;font-size:3.12cqw;font-weight:600}
+aside button{height:8.6cqw;border-radius:6cqw;padding:0 2.6cqw;box-shadow:inset 0 0 0 .25cqw #889db951}
+aside .on{background:var(--cream);color:var(--ink)}
+ul{position:absolute;inset:41cqw 0 0;margin:0;padding:0 3cqw 44cqw;overflow:auto;scrollbar-width:none}
+li{gap:3cqw;background:var(--panel);border-radius:4cqw;padding:3.2cqw 2.7cqw;margin-bottom:2.3cqw;min-height:26cqw}
+.cover{width:18cqw;border-radius:2.7cqw;flex:none;box-shadow:0 1cqw 2cqw #0002}
+li div,footer div{flex:1}small{color:var(--dim);display:block;font-size:3.2cqw;margin-bottom:.65cqw}
+b{display:block;font-size:4.15cqw;letter-spacing:-.11cqw;line-height:1.13}
+.details{width:fit-content;margin-top:1.8cqw;padding:1.25cqw 2.6cqw;background:var(--blue);border-radius:6cqw;font-size:3.25cqw;gap:1.35cqw;font-weight:600}
+i{font-style:normal;letter-spacing:.35cqw;font-size:3.2cqw}
+section:after{content:'';position:absolute;inset:auto 0 0;height:46cqw;background:linear-gradient(transparent,color-mix(in srgb,var(--fade) 8%,transparent) 60%,var(--fade));pointer-events:none}
+footer,nav{position:absolute;z-index:2;left:3.2cqw;right:3.2cqw;border-radius:12cqw;backdrop-filter:blur(2.25cqw) saturate(175%);background:radial-gradient(ellipse at 80% 110%,#a4cfff26,transparent 60%),linear-gradient(160deg,#ffffff38,transparent 48%,#ffffff13),var(--glass);box-shadow:0 2cqw 6cqw #0004,inset 0 .32cqw .3cqw #fff9,inset 0 -.28cqw .35cqw #ffffff54,inset .32cqw 0 .6cqw #fff4,inset -.32cqw 0 .6cqw #fff3}
+footer{bottom:25cqw;height:15.5cqw;padding:0 5cqw 0 2.3cqw;gap:2.7cqw}
+footer .cover{width:11cqw;border-radius:3cqw}footer small{margin:.55cqw 0 0;color:inherit;opacity:.78}footer b{font-size:3.8cqw}
+nav{bottom:5.6cqw;height:17.4cqw;padding:1.25cqw;isolation:isolate}
+nav button{flex:1;flex-direction:column;gap:.7cqw;font-size:2.67cqw;font-weight:600;height:100%;letter-spacing:-.03cqw}
+nav button.on{color:var(--cream)}nav:before{content:'';position:absolute;inset:1.25cqw auto 1.25cqw 1.25cqw;width:calc((100% - 2.5cqw)/5);border-radius:10cqw;background:linear-gradient(155deg,#ffffff41,#ffffff15),#d3e1ff0d;box-shadow:inset 0 .25cqw .45cqw #fffa,inset 0 -.25cqw .45cqw #fff4,0 .5cqw 1.5cqw #0002;transform:translateX(var(--x,100%));transition:transform .35s cubic-bezier(.2,.85,.26,1.1);z-index:-1}
+.light nav:before{background:#1939651c}
+hr{position:absolute;bottom:1.55cqw;left:34%;width:32%;height:1.1cqw;border:none;background:currentColor;border-radius:1cqw;z-index:3;margin:0}
+.light nav,.light footer{box-shadow:0 1.3cqw 4cqw #1129432b,inset 0 .45cqw .45cqw #fffe,inset 0 -.35cqw .45cqw #fff9,inset .45cqw 0 .7cqw #fffc,inset -.45cqw 0 .7cqw #fffc;outline:1px solid #16335517}.light nav:before{background:#ffffff73;box-shadow:inset 0 0 .6cqw #fff,0 .35cqw 1.5cqw #21385330}.light nav button,.light footer{text-shadow:0 0 4px #fffc}</style>
+<main><article class="light"><section>
+<header>9:41<svg style="width:19cqw" viewBox="0 0 76 14" fill="currentColor"><path d="M0 13V9h3v4zm5 0V7h3v6zm5 0V4h3v9zm5 0V1h3v12zM23 4Q31 -3 40 4l-2 2q-6-5-13 0zm3 4q5-5 11 0l-2 2q-4-3-7 0zm3 3q2-2 5 0l-2.5 3z"/><rect x="46" y="1" width="25" height="12" rx="3" fill="none" stroke="currentColor" opacity=".6"/><rect x="48" y="3" width="21" height="8" rx="1.6"/><path d="M73 5q4 2 0 5"/></svg></header>
+<h1>Latest episodes<button id="gear" aria-label="Switch light or dark appearance"></button></h1>
+<aside><button class="on">All (50)</button><button>Unplayed</button><button><span style="color:#ecb947">★</span>  Favorites</button><button>&lt; 30 min</button></aside>
+<ul></ul><footer></footer><nav></nav><hr>
+</section></article></main>
+<script>
+const $=s=>document.querySelector(s), icon=(d,w=6)=>`<svg style="width:${w}cqw;height:${w}cqw" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">${d.startsWith('<')?d:'<path d="'+d+'"/>'}</svg>`
+$('#gear').innerHTML=icon('<circle cx="12" cy="12" r="3.2"/><path d="M10 2h4l.7 2.5 2 .9L19 4.3l2 3.5-1.8 1.9v4.6l1.8 1.9-2 3.5-2.3-1.1-2 .9L14 22h-4l-.7-2.5-2-.9L5 19.7l-2-3.5 1.8-1.9V9.7L3 7.8 5 4.3l2.3 1.1 2-.9z"/>',5.4)
+$('#gear').onclick=()=>$('article').classList.toggle('light')
+const repeat=(n,f)=>Array.from({length:n},(_,i)=>f(i)).join('')
+const art=[
+'<circle cx="53" cy="44" r="26" fill="#ffad45"/>'+repeat(10,i=>`<path d="M0 ${30+i*6}L${22+i*2} ${54+i*4} 45 ${48+i*6} 75 ${62+i*3} 100 ${34+i*6}V100H0" fill="hsl(193 68% ${34-i*3}%)"/>`)+repeat(27,i=>`<circle cx="${i*47%100}" cy="${i*19%30}" r=".6" fill="white"/>`),
+repeat(2,j=>repeat(16,i=>`<circle cx="${36+j*28}" cy="50" r="${30-i*1.8}" stroke="${j?'#087175':'#dc4225'}" stroke-width="1.2" fill="none"/>`)),
+repeat(21,i=>`<path d="M${10+i*4} 50v${Math.cos(i*1.3)*33} M${10+i*4} 50v${-Math.cos(i*1.3)*33}" stroke="hsl(${250+i*5} 96% 79%)" stroke-width="2.5" stroke-linecap="round"/>`),
+'<circle cx="68" cy="28" r="17" fill="#fff5b7"/>'+repeat(8,i=>`<path d="M-5 ${28+i*10}Q25 ${65+i*4} 55 ${44+i*8}T110 ${43+i*8}V105H-5" fill="hsl(${165+i*7} 55% ${53-i*6}%)"/>`),
+repeat(14,i=>`<rect transform="rotate(${i*5} 50 50)" x="${i*3}" y="${i*3}" width="${100-i*6}" height="${100-i*6}" fill="${i%2?'#ffcb5f':'#ec4d35'}"/>`),
+repeat(11,i=>`<circle cx="50" cy="50" r="${6+i*4}" fill="none" stroke="#73faff" stroke-width="2"/>`)]
+const cover=i=>`<svg class="cover" viewBox="0 0 100 100" style="background:${['#113a55','#ffe5bf','#37265b','#ff9969','#fc6038','#047fc6'][i]}">${art[i]}</svg>`
+const rows=[['North Signal','The Last Transmission','32 min left'],['Common Ground','Why cities forget their rivers','36 min'],['Overtones','The sound of an empty concert hall','1 hr 4 min'],['Field Notes','Into the White','41 min'],['Form & Function','A short history of the compass','26 min'],['Deep Blue','Below the surface','18 min'],['North Signal','After the storm','45 min'],['Common Ground','The city at night','23 min'],['Overtones','The quietest room','54 min']]
+const play='<path fill="currentColor" stroke="none" d="M5 4Q5 1 8 3L21 11Q23 12 21 13L8 21Q5 23 5 20Z"/>'
+function list(k){$('ul').innerHTML=rows.map(([name,title,time],i)=>k===2&&i%2||k===3&&i!==4&&i!==5&&i!==7||k===1&&!i?'':`<li>${cover(i%6)}<div><small>${name} · Dec ${21-i}</small><b>${title}</b><button class="details" onclick="player(${i},true)">${icon(play,3)}${time}</button></div><i>•••</i></li>`).join('');$('ul').scrollTop=0}
+function player(i,p){$('footer').innerHTML=cover(i%6)+'<div><b style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">'+rows[i][1]+'</b><small>'+rows[i][0]+'</small></div><button aria-label="Play or pause">'+icon(p?'<path d="M7 4v16M17 4v16" stroke-width="5"/>':play,5.6)+'</button>'; $('footer button').onclick=()=>player(i,!p)}
+list(0);player(0,false)
+const paths=['M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z','<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>','M3 6h17M3 12h17M3 18h9M16 15l5 3-5 3z','M12 3v12M7 11l5 5 5-5M5 20h14','<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>']
+$('nav').innerHTML=['Library','Latest','Queue','Downloads','Search'].map((t,i)=>`<button class="${i===1?'on':''}">${icon(paths[i],6.3)}${t}</button>`).join('')
+for(const s of ['nav','aside'])document.querySelectorAll(s+' button').forEach((b,i)=>b.onclick=()=>{$(s+' .on').classList.remove('on');b.classList.add('on');if(s==='nav')$('nav').style.setProperty('--x',100*i+'%');else list(i)})
+</script>
