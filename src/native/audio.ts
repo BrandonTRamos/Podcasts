@@ -39,6 +39,8 @@ export interface NativeAudio {
     episode: PlayableEpisode
     position: number
     play: boolean
+    /** A timestamp link, even when this episode just became current in the background. */
+    manualSeek?: boolean
     following?: PlayableEpisode[]
     expectedSelection?: number
     /** Restore a finished sequence paused, without arming any new releases. */
@@ -52,6 +54,8 @@ export interface NativeAudio {
   play(options: ForItem & Copy & { publisher?: boolean }): Promise<NativeAudioState>
   /** Whatever is loaded, even if JavaScript hadn't heard that native code moved on to it: the listener wants silence. */
   pause(options: Command): Promise<NativeAudioState>
+  /** May refer to the preceding recording. Only the current native token can replay it. */
+  undoSkip(options: Command & { token: string }): Promise<NativeAudioState>
   seek(options: ForItem & { position: number }): Promise<NativeAudioState>
   /**
    * Moves to a place that was saved on another device, unless it is playing.
@@ -175,6 +179,7 @@ export type NativeLoaded = (
   stopsAfterCurrent?: boolean
   caughtUp?: boolean
   offerPublisher?: boolean
+  undoSkip?: string
   bookProblem?: BookPlaybackProblem
   /** The latest failure's domain and code, which hold no address. Missing if there was none. */
   error?: string

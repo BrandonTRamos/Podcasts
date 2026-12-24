@@ -24,6 +24,7 @@
 		9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9582B6822FE993A50072D4E8 /* SceneDelegate.swift */; };
 		DEDBA9CE51C84260867BC7CC /* QueuePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 262870D930D64DCD9D9C72E6 /* QueuePlayer.swift */; };
 		7A4C1E0B52D94F3680A1C7D2 /* RecordingFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A4C1E0B52D94F3680A1C7D1 /* RecordingFile.swift */; };
+		FE10873EE5B44609B7D0F112 /* LoadedRecording.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE10873EE5B44609B7D0F111 /* LoadedRecording.swift */; };
 		27C2101A0B154DF2AF8603E2 /* PreparedStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27C2101A0B154DF2AF8603E1 /* PreparedStream.swift */; };
 		27C2101A0B154DF2AF8603F2 /* PreparedSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27C2101A0B154DF2AF8603F1 /* PreparedSession.swift */; };
 		7A4C1E0B52D94F3680A1C782 /* PlaybackInterruptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A4C1E0B52D94F3680A1C781 /* PlaybackInterruptions.swift */; };
@@ -146,6 +147,7 @@
 		D3D94B258401437198330024 /* QueuePlayerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3D94B258401437198330004 /* QueuePlayerTests.swift */; };
 		D3D94B258401437198330025 /* QueuePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 262870D930D64DCD9D9C72E6 /* QueuePlayer.swift */; };
 		7A4C1E0B52D94F3680A1C7D3 /* RecordingFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A4C1E0B52D94F3680A1C7D1 /* RecordingFile.swift */; };
+		FE10873EE5B44609B7D0F113 /* LoadedRecording.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE10873EE5B44609B7D0F111 /* LoadedRecording.swift */; };
 		27C2101A0B154DF2AF8603E3 /* PreparedStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27C2101A0B154DF2AF8603E1 /* PreparedStream.swift */; };
 		27C2101A0B154DF2AF8603F3 /* PreparedSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27C2101A0B154DF2AF8603F1 /* PreparedSession.swift */; };
 		7A4C1E0B52D94F3680A1C783 /* PlaybackInterruptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A4C1E0B52D94F3680A1C781 /* PlaybackInterruptions.swift */; };
@@ -199,6 +201,7 @@
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
 		262870D930D64DCD9D9C72E6 /* QueuePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueuePlayer.swift; sourceTree = "<group>"; };
 		7A4C1E0B52D94F3680A1C7D1 /* RecordingFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingFile.swift; sourceTree = "<group>"; };
+		FE10873EE5B44609B7D0F111 /* LoadedRecording.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoadedRecording.swift; sourceTree = "<group>"; };
 		27C2101A0B154DF2AF8603E1 /* PreparedStream.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreparedStream.swift; sourceTree = "<group>"; };
 		27C2101A0B154DF2AF8603F1 /* PreparedSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreparedSession.swift; sourceTree = "<group>"; };
 		7A4C1E0B52D94F3680A1C781 /* PlaybackInterruptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackInterruptions.swift; sourceTree = "<group>"; };
@@ -346,6 +349,7 @@
 				50B271D01FEDC1A000F3C39B /* public */,
 				262870D930D64DCD9D9C72E6 /* QueuePlayer.swift */,
 				7A4C1E0B52D94F3680A1C7D1 /* RecordingFile.swift */,
+				FE10873EE5B44609B7D0F111 /* LoadedRecording.swift */,
 				27C2101A0B154DF2AF8603E1 /* PreparedStream.swift */,
 				27C2101A0B154DF2AF8603F1 /* PreparedSession.swift */,
 				7A4C1E0B52D94F3680A1C781 /* PlaybackInterruptions.swift */,
@@ -571,6 +575,7 @@
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
 				DEDBA9CE51C84260867BC7CC /* QueuePlayer.swift in Sources */,
 				7A4C1E0B52D94F3680A1C7D2 /* RecordingFile.swift in Sources */,
+				FE10873EE5B44609B7D0F112 /* LoadedRecording.swift in Sources */,
 				27C2101A0B154DF2AF8603E2 /* PreparedStream.swift in Sources */,
 				27C2101A0B154DF2AF8603F2 /* PreparedSession.swift in Sources */,
 				7A4C1E0B52D94F3680A1C782 /* PlaybackInterruptions.swift in Sources */,
@@ -717,6 +722,7 @@
 				D3D94B258401437198330024 /* QueuePlayerTests.swift in Sources */,
 				D3D94B258401437198330025 /* QueuePlayer.swift in Sources */,
 				7A4C1E0B52D94F3680A1C7D3 /* RecordingFile.swift in Sources */,
+				FE10873EE5B44609B7D0F113 /* LoadedRecording.swift in Sources */,
 				27C2101A0B154DF2AF8603E3 /* PreparedStream.swift in Sources */,
 				27C2101A0B154DF2AF8603F3 /* PreparedSession.swift in Sources */,
 				7A4C1E0B52D94F3680A1C783 /* PlaybackInterruptions.swift in Sources */,

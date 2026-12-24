@@ -314,6 +314,26 @@ final class SampleBufferPlaybackEngineTests: XCTestCase {
         XCTAssertEqual(skips.last, .init(start: 1.25, end: 2))
     }
 
+    func testManualEntryPlaysTheJoinedBreakAndRewindingBeforeItRearmsTheCut() async throws {
+        let url = try SyntheticAudioFixtures.writeCAF(segments: [(3, -18, 440)])
+        defer { try? FileManager.default.removeItem(at: url) }
+        let manifest = PreparedManifest(version: 1, recordingId: "local", digest: String(repeating: "a", count: 64),
+            objectVersion: "v1", size: 1, format: "WAV", durationSeconds: 3, analysisVersion: "fixture",
+            intervals: [.init(start: 1, end: 1.5), .init(start: 1.5, end: 2), .init(start: 2.5, end: 3)])
+        let sink = FakeSampleBufferSink()
+        let engine = SampleBufferPlaybackEngine(sink: sink, targetBufferDepthSeconds: 10)
+        defer { engine.unload() }
+        engine.setAudioEffects(PlaybackEngineEffects(automaticAdSkipping: true, manualPosition: 1.25))
+        engine.load(source: PlaybackEngineSource(url: url, isCopy: true, manifest: manifest), at: 1.25, generation: 1)
+        try await waitUntil { engine.isReady && sink.latestBoundaryTime != nil }
+        XCTAssertEqual(sink.totalEnqueuedFrames, 60_000) // Through 2.5, including both adjacent spots.
+        engine.setAudioEffects(PlaybackEngineEffects(automaticAdSkipping: true, manualPosition: 0.5))
+        var arrived = false
+        engine.seek(to: 0.5) { arrived = $0 }
+        try await waitUntil { arrived }
+        XCTAssertEqual(sink.totalEnqueuedFrames, 48_000) // 0.5–1 and 2–2.5.
+    }
+
     func testPausedPrerollIsDiscardedOnInterruptionSeekAndTrackReplacement() async throws {
         let url = try SyntheticAudioFixtures.writeCAF(segments: [(3, -18, 440)])
         defer { try? FileManager.default.removeItem(at: url) }

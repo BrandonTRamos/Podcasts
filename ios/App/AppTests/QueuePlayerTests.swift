@@ -1228,6 +1228,258 @@ extension QueuePlayerTests {
         XCTAssertEqual(try journal("taken").compactMap { $0["episodeId"] as? String }, ["new"])
     }
 
+    private var undoToken: String? {
+        (player.state["loaded"] as? [String: Any])?["undoSkip"] as? String
+    }
+
+    func testOnlyAnActualSkipOffersTemporaryUndoToTheSameListener() async throws {
+        changes.episodeOwner = "A"
+        let prepared = grant()
+        player.prepared.lookup = { _, _ in prepared }
+        player.setAutomaticAdSkipping(true)
+        player.load(episode("one"), at: 0, play: true)
+        _ = try await waitForLoad(custom, count: 1)
+        let generation = try play(custom, to: 1)
+        XCTAssertNil(undoToken)
+        custom.currentTime = 4
+        custom.callbacks.onAdSkipped?(generation, .init(start: 2, end: 4))
+        let token = try XCTUnwrap(undoToken)
+        changes.episodeOwner = "B"
+        XCTAssertNil(undoToken)
+        player.undoSkip(token)
+        XCTAssertEqual(custom.currentTime, 4)
+        changes.episodeOwner = "A"
+        elapsed = 16
+        XCTAssertNil(undoToken)
+        player.undoSkip(token)
+        XCTAssertEqual(custom.currentTime, 4)
+    }
+
+    func testManualRewindAndLockScreenSeekOverrideResumeUntilAnotherPass() async throws {
+        changes.episodeOwner = "A"
+        let prepared = grant(intervals: [.init(start: 10, end: 30)])
+        player.prepared.lookup = { _, _ in prepared }
+        player.setAutomaticAdSkipping(true)
+        player.load(episode("one"), at: 12, play: true)
+        _ = try await waitForLoad(custom, count: 1)
+        let generation = try play(custom, to: 30)
+        XCTAssertNil(custom.lastEffects.manualPosition)
+        custom.callbacks.onAdSkipped?(generation, .init(start: 12, end: 30))
+        player.lockScreen.use(.skipBack(offered: 40))
+        XCTAssertEqual(custom.currentTime, 15)
+        XCTAssertEqual(custom.lastEffects.manualPosition, 15)
+        XCTAssertNil(undoToken)
+        player.lockScreen.use(.seek(to: 20))
+        player.setAudioEffects(voiceBoost: true, smartSpeed: false)
+        XCTAssertEqual(custom.lastEffects.manualPosition, 20)
+        player.seek(to: 8)
+        XCTAssertEqual(custom.lastEffects.manualPosition, 8)
+        player.pause(by: "app")
+        player.adopt(13)
+        XCTAssertNil(custom.lastEffects.manualPosition)
+        player.seek(to: 12)
+        player.load(episode("two"), at: 14, play: true)
+        _ = try await waitForLoad(custom, count: 2)
+        XCTAssertNil(custom.lastEffects.manualPosition)
+    }
+
+    func testTimestampLoadsWithTheOverrideBeforeTheFirstFrameEvenAtZero() async throws {
+        changes.episodeOwner = "A"
+        let prepared = grant(intervals: [.init(start: 0, end: 8)])
+        player.prepared.lookup = { _, _ in prepared }
+        player.setAutomaticAdSkipping(true)
+        player.load(episode("one"), at: 0, play: true, manualSeek: true)
+        _ = try await waitForLoad(custom, count: 1)
+        XCTAssertEqual(custom.lastEffects.manualPosition, 0)
+        _ = try play(custom, to: 4)
+        player.load(episode("one"), at: 2, play: true, manualSeek: true)
+        XCTAssertEqual(custom.currentTime, 2)
+        XCTAssertEqual(custom.lastEffects.manualPosition, 2)
+    }
+
+    func testUndoUsesTheLatestActualIntervalOnceAndRejectsStaleCommands() async throws {
+        changes.episodeOwner = "A"
+        let prepared = grant(intervals: [.init(start: 2, end: 4), .init(start: 8, end: 20)])
+        player.prepared.lookup = { _, _ in prepared }
+        player.setAutomaticAdSkipping(true)
+        player.load(episode("one"), at: 3, play: true)
+        _ = try await waitForLoad(custom, count: 1)
+        let generation = try play(custom, to: 4)
+        custom.callbacks.onAdSkipped?(generation, .init(start: 3, end: 4))
+        let first = try XCTUnwrap(undoToken)
+        custom.currentTime = 20
+        custom.callbacks.onAdSkipped?(generation, .init(start: 8, end: 20))
+        let latest = try XCTUnwrap(undoToken)
+        player.undoSkip(first)
+        XCTAssertEqual(custom.currentTime, 20)
+        player.undoSkip(latest)
+        XCTAssertEqual(custom.currentTime, 8)
+        XCTAssertEqual(custom.lastEffects.manualPosition, 8)
+        XCTAssertNil(undoToken)
+        custom.currentTime = 10
+        player.undoSkip(latest)
+        XCTAssertEqual(custom.currentTime, 10)
+
+        player.seek(to: 1)
+        custom.currentTime = 4
+        custom.callbacks.onAdSkipped?(generation, .init(start: 2, end: 4))
+        let disabled = try XCTUnwrap(undoToken)
+        player.setAutomaticAdSkipping(false)
+        player.setAutomaticAdSkipping(true)
+        player.undoSkip(disabled)
+        XCTAssertNil(undoToken)
+        XCTAssertEqual(custom.loadedPositions.last, 4)
+    }
+
+    func testTrailingUndoReplaysThePinnedStreamThenReturnsToTheAlreadyTakenEpisode() async throws {
+        changes.episodeOwner = "A"
+        let first = grant("a", intervals: [.init(start: 60, end: 90)])
+        let replacement = grant("b")
+        var published = first
+        player.prepared.lookup = { id, _ in id == "one" ? published : nil }
+        player.setAutomaticAdSkipping(true)
+        player.load(episode("one"), at: 0, play: true)
+        player.setQueue([.init(item: episode("two"), position: 13), .init(item: episode("three"), position: 6)], known: [])
+        _ = try await waitForLoad(custom, count: 1)
+        let pin = try XCTUnwrap(custom.loadedSources.last?.prepared)
+        let generation = try play(custom, to: 90)
+        custom.callbacks.onAdSkipped?(generation, .init(start: 60, end: 90))
+        custom.callbacks.onEnded?(generation, Date())
+        _ = try await waitForLoad(standard, count: 1)
+        let interrupted = try play(standard, to: 18)
+        let token = try XCTUnwrap(undoToken)
+        published = replacement
+        player.undoSkip(token)
+        XCTAssertEqual(player.loadedId, "one")
+        XCTAssertEqual(custom.loadedPositions.last, 60)
+        XCTAssertTrue(custom.loadedSources.last?.prepared === pin)
+        XCTAssertEqual(custom.lastEffects.manualPosition, 60)
+        XCTAssertNil(undoToken)
+        guard player.loadedId == "one" else { return }
+        let replay = try play(custom, to: 90)
+        standard.callbacks.onEnded?(interrupted, Date())
+        custom.callbacks.onEnded?(generation, Date())
+        XCTAssertEqual(player.loadedId, "one")
+        custom.callbacks.onEnded?(replay, Date())
+        custom.callbacks.onEnded?(replay, Date())
+        _ = try await waitForLoad(standard, count: 2)
+        XCTAssertEqual(player.loadedId, "two")
+        XCTAssertEqual(standard.loadedPositions.last, 18)
+        XCTAssertEqual(try journal("finished").compactMap { $0["episodeId"] as? String }, ["one"])
+        XCTAssertEqual(try journal("taken").compactMap { $0["episodeId"] as? String }, ["two"])
+        XCTAssertEqual(player.state["queued"] as? Int, 1)
+        player.lockScreen.use(.next)
+        XCTAssertEqual(player.loadedId, "three")
+    }
+
+    func testSequentialUndoDoesNotReplaceTheSuccessorCheckpointOrResumeAClearedOrder() async throws {
+        changes.episodeOwner = "A"
+        let prepared = grant(intervals: [.init(start: 60, end: 90)])
+        player.prepared.lookup = { id, _ in id == "one" ? prepared : nil }
+        player.setAutomaticAdSkipping(true)
+        player.setQueue([.init(item: episode("manual"), position: 5)], known: [])
+        player.load(episode("one"), at: 0, play: true, following: [episode("two"), episode("three")])
+        _ = try await waitForLoad(custom, count: 1)
+        let generation = try play(custom, to: 90)
+        custom.callbacks.onAdSkipped?(generation, .init(start: 60, end: 90))
+        custom.callbacks.onEnded?(generation, Date())
+        _ = try await waitForLoad(standard, count: 1)
+        _ = try play(standard, to: 7)
+        player.undoSkip(try XCTUnwrap(undoToken))
+        XCTAssertEqual((player.state["loaded"] as? [String: Any])?["sequenceNext"] as? String, "two")
+        let replay = try play(custom, to: 81)
+        player.enterBackground()
+        let checkpoint = try XCTUnwrap(try journal("sequence").last)
+        XCTAssertEqual(checkpoint["episodeId"] as? String, "two")
+        XCTAssertEqual(checkpoint["position"] as? Double, 7)
+        player.detachSequence("show")
+        custom.currentTime = 90
+        custom.callbacks.onEnded?(replay, Date())
+        XCTAssertEqual(player.loadedId, "one")
+        XCTAssertFalse(player.lockScreen.hasNext)
+        XCTAssertEqual(try journal("finished").count, 1)
+        XCTAssertTrue(try journal("taken").isEmpty)
+    }
+
+    func testUndoAfterCaughtUpPlaysTheActualTailOnceWithoutRedatingCompletion() async throws {
+        changes.episodeOwner = "A"
+        let prepared = grant(intervals: [.init(start: 60, end: 90)])
+        player.prepared.lookup = { _, _ in prepared }
+        player.setAutomaticAdSkipping(true)
+        player.load(episode("one"), at: 70, play: true, following: [])
+        _ = try await waitForLoad(custom, count: 1)
+        let generation = try play(custom, to: 90)
+        custom.callbacks.onAdSkipped?(generation, .init(start: 70, end: 90))
+        custom.callbacks.onEnded?(generation, Date())
+        let checkpoint = try XCTUnwrap(try journal("sequence").last?["id"] as? String)
+        player.undoSkip(try XCTUnwrap(undoToken))
+        XCTAssertEqual(custom.loadedPositions.last, 70)
+        XCTAssertEqual(custom.lastEffects.manualPosition, 70)
+        // A tail can finish before the first periodic callback.
+        let replay = try XCTUnwrap(custom.loadedGenerations.last)
+        custom.isReady = true
+        custom.duration = 90
+        custom.callbacks.onReady?(replay, PlaybackEngineReadyInfo(duration: 90, isPositionedAtStart: true), Date())
+        custom.currentTime = 90
+        custom.callbacks.onEnded?(replay, Date())
+        XCTAssertEqual(try journal("sequence").last?["id"] as? String, checkpoint)
+        XCTAssertEqual(try journal("finished").count, 1)
+        XCTAssertEqual((player.state["loaded"] as? [String: Any])?["caughtUp"] as? Bool, true)
+        player.play(by: "app")
+        XCTAssertNil(custom.lastEffects.manualPosition)
+        custom.currentTime = 12
+        custom.callbacks.onPeriodicPosition?(replay, 12)
+        player.enterBackground()
+        XCTAssertEqual(try journal("sequence").last?["position"] as? Double, 12)
+    }
+
+    func testUndoCannotRecoverAfterASecondAdvanceOrALaterSelectionOfTheSameEpisode() async throws {
+        changes.episodeOwner = "A"
+        let prepared = grant(intervals: [.init(start: 60, end: 90)])
+        player.prepared.lookup = { _, _ in prepared }
+        player.setAutomaticAdSkipping(true)
+        player.load(episode("one"), at: 0, play: true, following: [episode("two"), episode("three")])
+        _ = try await waitForLoad(custom, count: 1)
+        let first = try play(custom, to: 90)
+        custom.callbacks.onAdSkipped?(first, .init(start: 60, end: 90))
+        let token = try XCTUnwrap(undoToken)
+        custom.callbacks.onEnded?(first, Date())
+        _ = try await waitForLoad(custom, count: 2)
+        let second = try play(custom, to: 120)
+        custom.callbacks.onEnded?(second, Date())
+        _ = try await waitForLoad(custom, count: 3)
+        XCTAssertNil(undoToken)
+        player.undoSkip(token)
+        XCTAssertEqual(player.loadedId, "three")
+        player.load(episode("one"), at: 12, play: true, following: [])
+        _ = try await waitForLoad(custom, count: 4)
+        player.undoSkip(token)
+        XCTAssertEqual(player.lockScreen.now?.position, 12)
+    }
+
+    func testAStaleUndoCannotSeekAReopenedSourceOrThePublisherAfterRecovery() async throws {
+        changes.episodeOwner = "A"
+        let prepared = grant()
+        player.prepared.lookup = { _, _ in prepared }
+        player.setAutomaticAdSkipping(true)
+        player.load(episode("one"), at: 0, play: true)
+        _ = try await waitForLoad(custom, count: 1)
+        let generation = try play(custom, to: 4)
+        custom.callbacks.onAdSkipped?(generation, .init(start: 2, end: 4))
+        let token = try XCTUnwrap(undoToken)
+        custom.callbacks.onFailed?(generation, URLError(.networkConnectionLost), Date())
+        let retry = try await waitForLoad(custom, count: 2)
+        XCTAssertNil(undoToken)
+        player.undoSkip(token)
+        XCTAssertEqual(custom.currentTime, 4)
+        custom.callbacks.onFailed?(retry, URLError(.fileDoesNotExist), Date())
+        player.playPublisher()
+        player.undoSkip(token)
+        XCTAssertEqual(standard.loadedSources.last?.url, episode("one").url)
+        XCTAssertEqual(standard.currentTime, 0)
+        XCTAssertNil(undoToken)
+    }
+
     func testTrailingResumeBeforeFirstTickCompletesSequenceWithoutTakingManualQueue() async throws {
         changes.episodeOwner = "A"
         let prepared = grant(intervals: [.init(start: 60, end: 90)])
