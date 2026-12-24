@@ -80,6 +80,11 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
 
   return {
     auth: {
+      async adSkippingEligible(stillSignedIn) {
+        const { authToken } = await listenerCredentials(stillSignedIn)
+        const { data, errors } = await client.queries.adSkippingEligible({ authToken })
+        return !errors?.length && data === true
+      },
       async originalListener() {
         const { data, errors } = await client.models.LibraryUpgrade.get({ id: 'legacy-v1' })
         if (!errors?.length && data?.ready) return data.listenerId

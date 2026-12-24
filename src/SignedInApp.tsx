@@ -322,6 +322,7 @@ export function SignedInApp({
   async function refreshAll() {
     if (screen.name === 'library' && libraryView === 'audiobooks') return shelf.refresh()
     if (!device.isOnline()) throw new Error('Offline')
+    account?.adSkipping?.refresh()
     listening.refresh()
     setRefreshed({ of: backend, data: { ...backend } })
     const podcastIds = podcasts.status === 'loaded' ? podcasts.items.map((podcast) => podcast.id) : []

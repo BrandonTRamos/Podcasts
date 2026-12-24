@@ -60,6 +60,7 @@ export type ChangePasswordResult =
 export type ResetPasswordResult = 'reset' | 'incorrect' | 'expired' | 'rejected' | 'limited' | 'uncertain'
 
 export interface AuthService {
+  adSkippingEligible?(stillSignedIn: (subject: string) => boolean): Promise<boolean>
   /** Only the verified original account can read the completed migration receipt. */
   originalListener?(): Promise<string | undefined>
   /** The session stored on this device. Needs no network unless it has expired. */

@@ -1,4 +1,6 @@
-import { expect, it } from 'vitest'
+import { DynamoDBClient, type GetItemCommand, type GetItemCommandOutput } from '@aws-sdk/client-dynamodb'
+import { expect, it, vi } from 'vitest'
+import { handler as eligible } from '../functions/ad-skipping-eligibility/handler'
 import { fakeHttp, feedWithEpisodes, fixture } from '../test/fakes'
 import { feedHandlers, firstListener as first, identityOf } from '../test/feedHandlers'
 import { createRefreshFeedsHandler } from './refreshFeeds'
@@ -6,6 +8,39 @@ import { createRefreshFeedsHandler } from './refreshFeeds'
 const second = '00000000-0000-4000-8000-000000000002'
 const shared = 'https://feeds.example.com/show.xml'
 const privateFeed = 'https://feeds.example.com/paid?token=fixture'
+
+it('enables ad skipping only for the configured subject, even on the same show', async () => {
+  const memberFeed = 'https://feeds.example.com/member?token=other-fixture'
+  fakeHttp({ [shared]: feedWithEpisodes(1), [privateFeed]: fixture('show.xml'), [memberFeed]: fixture('show.xml') })
+  const flow = feedHandlers()
+  await flow.subscribeAndIngest(shared, first)
+  await flow.subscribeAndIngest(memberFeed, first)
+  await flow.subscribeAndIngest(shared, second)
+  await flow.subscribeAndIngest(privateFeed, second)
+  flow.data.takeWrites()
+
+  vi.stubEnv('AD_SKIPPING_GATE_TABLE', 'fixture')
+  const db: { send(command: GetItemCommand): Promise<GetItemCommandOutput> } = DynamoDBClient.prototype
+  const read = vi.spyOn(db, 'send')
+  try {
+    const pilot = { identity: identityOf(first) }
+    const forged = { identity: { ...identityOf(second), username: first }, arguments: { listenerId: first } }
+    read.mockResolvedValue({ $metadata: {} })
+    expect(await eligible(pilot)).toBe(false)
+    read.mockResolvedValue({ $metadata: {}, Item: { owner: { S: first }, enabled: { BOOL: true } } })
+    expect(await eligible(pilot)).toBe(true)
+    expect(await eligible(forged)).toBe(false)
+    read.mockRejectedValueOnce(new Error('Gate unavailable'))
+    expect(await eligible(pilot)).toBe(false)
+    await expect(eligible({ identity: { sub: first, claims: { sub: second } } })).rejects.toThrow()
+    read.mockResolvedValue({ $metadata: {}, Item: { owner: { S: first }, enabled: { BOOL: false } } })
+    expect(await eligible(pilot)).toBe(false)
+    expect(flow.data.takeWrites()).toEqual([])
+  } finally {
+    read.mockRestore()
+    vi.unstubAllEnvs()
+  }
+})
 
 it('never treats a foreign or empty manual refresh as permission to refresh any feed', async () => {
   fakeHttp({ [shared]: feedWithEpisodes(1), [privateFeed]: fixture('show.xml') })
