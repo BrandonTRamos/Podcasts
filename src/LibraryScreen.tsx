@@ -1,5 +1,6 @@
 import { type ChangeEvent, type FormEvent, Fragment, type RefObject, useEffect, useMemo, useRef, useState } from 'react'
 import { Audiobooks, BooksInProgress } from './Audiobooks'
+import { BookActions, BookCount } from './BookConnection'
 import type { Book } from './books'
 import { Loading } from './Loading'
 import type { Books } from './useBooks'
@@ -131,6 +132,7 @@ export function LibraryScreen({
           <div className="library-title">
             <h1>Library</h1>
             {view === 'podcasts' && count > 0 && <p className="library-count">{count === 1 ? '1 podcast' : `${count} podcasts`}</p>}
+            {view === 'audiobooks' && <BookCount shelf={shelf} />}
           </div>
           {view === 'podcasts' && (
             <>
@@ -147,6 +149,7 @@ export function LibraryScreen({
               </MoreActions>
             </>
           )}
+          {view === 'audiobooks' && <BookActions shelf={shelf} />}
         </header>
         <ViewTabs label="Library view" views={views} value={view} onSelect={onSelectView} />
       </div>

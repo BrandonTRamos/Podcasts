@@ -5,7 +5,7 @@ import { App } from './App'
 import { download } from './test/nativePlayback'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { first, second, third, show, owner } from './test/shows'
-import { chooseAction, episodeRow, miniPlayer, openExampleShow, openLibrary, plays, setIphoneVisibility, signOutFromSettings } from './test/ui'
+import { chooseAction, disconnectBooks, episodeRow, miniPlayer, openExampleShow, openLibrary, plays, refreshBooks, setIphoneVisibility, signOutFromSettings } from './test/ui'
 
 afterEach(() => {
   Reflect.deleteProperty(document, 'visibilityState')
@@ -113,10 +113,10 @@ it('distinguishes empty, unreachable and expired while keeping a complete cached
   await user.click(await button('Connect Audiobookshelf'))
   await screen.findByText(/No audiobooks/)
   native.books.pages = [[book], [{ ...book, id: 'two', title: 'Current' }]]
-  await user.click(await button('Refresh books'))
+  await refreshBooks(user)
   await button(/Current/)
   native.books.problem = 'unreachable'
-  await user.click(await button('Refresh books'))
+  await refreshBooks(user)
   await screen.findByText(/unreachable/)
   await relaunch()
   await screen.findByText(/unreachable/)
@@ -128,7 +128,8 @@ it('distinguishes empty, unreachable and expired while keeping a complete cached
   native.books.problem = undefined
   native.books.pages = [[book]]
   await user.click(await button('Reconnect Audiobookshelf'))
-  await button('Refresh books')
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'Audiobookshelf' })).toBeNull())
+  expect(await button(/Windward/)).toBeVisible()
   expect(screen.queryByText('Current')).toBeNull()
 })
 
@@ -142,9 +143,9 @@ it('disconnect wins over a late refresh and leaves TinCan signed in after restar
   native.books.delay = new Promise<void>((resolve) => {
     release = resolve
   })
-  await user.click(await button('Refresh books'))
+  await refreshBooks(user)
   await user.click(await button('Settings'))
-  await user.click(await button('Disconnect Audiobookshelf'))
+  await disconnectBooks(user)
   await act(async () => release())
   await openLibrary(user)
   await button('Connect Audiobookshelf')
@@ -193,7 +194,7 @@ it('keeps cached books visibly unavailable when the phone goes offline', async (
   expect(await screen.findByText(/Only downloaded audiobooks can play offline/)).toBeInTheDocument()
   await button('Retry')
   await act(async () => device.goOnline())
-  await button('Refresh books')
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'Audiobookshelf' })).toBeNull())
 })
 
 async function openBook() {
@@ -287,7 +288,7 @@ it('shows the saved place immediately on reconnect even while the load is in fli
   await user.click(await button('Play'))
   await act(async () => native.audio.playTo(1830, 3660))
   await user.click(await button('Close now playing'))
-  await user.click(await button('Disconnect Audiobookshelf'))
+  await disconnectBooks(user)
   expect(screen.queryByText('Continue listening')).toBeNull()
   await user.click(await button('Connect Audiobookshelf'))
   const section = within(await screen.findByRole('region', { name: 'Continue listening' }))
@@ -430,7 +431,7 @@ it('disconnect and sign-out clear a playing book and its details', async () => {
   await user.click(await button('Play'))
   await user.click(await button('Close now playing'))
   await user.click(await button('Settings'))
-  await user.click(await button('Disconnect Audiobookshelf'))
+  await disconnectBooks(user)
   expect(native.audio.loaded).toBeNull()
   expect(screen.queryByRole('region', { name: 'Mini player' })).toBeNull()
   expect(screen.queryByText(book.title)).toBeNull()
@@ -504,7 +505,7 @@ it('targets the selected recording while commands are in flight and disconnect l
   await openLibrary(user)
   await user.click(booksTab())
   await user.click(await button('Connect Audiobookshelf'))
-  await user.click(await button('Disconnect Audiobookshelf'))
+  await disconnectBooks(user)
   expect(audio.loaded).toMatchObject({ status: 'playing', position: 138, episode: { title: first.title } })
   await user.click(await button('Connect Audiobookshelf'))
   audio.holdCommands()
@@ -763,7 +764,7 @@ it('keeps a rewind when an older refresh returns late while still recovering oth
         { bookId: 'two', position: 3660, finished: true, at },
       ]
     })
-    await user.click(await button('Refresh books'))
+    await refreshBooks(user)
     await act(async () => native.audio.scrubTo(915.25))
     await screen.findByText('25% · 46 min left')
     await act(async () => release())
@@ -779,7 +780,7 @@ it('recovers on foreground after AWS alone was unreachable, without interrupting
   const { user, native, data } = await openBook()
   await user.click(await button('Close now playing'))
   data.goOffline()
-  await user.click(await button('Refresh books'))
+  await refreshBooks(user)
   await setIphoneVisibility({ native }, 'hidden')
   data.goOnline()
   await data.saveBookState({ bookId: book.id, position: 915.25, at: 100, finished: false })
@@ -860,7 +861,7 @@ it('offers Reconnect on the shelf when artwork renewal fails during a refresh, e
   await user.click(await button('Close now playing'))
   let release!: () => void
   native.books.delay = new Promise<void>((resolve) => { release = resolve })
-  await user.click(await button('Refresh books'))
+  await refreshBooks(user)
   await act(async () => native.books.expire())
   expect(await button('Reconnect Audiobookshelf')).toBeEnabled()
   await act(async () => release())
@@ -1029,7 +1030,7 @@ it('starts a download in Book details and forgets the file on disconnect', async
   await screen.findByText('Downloaded')
   await user.click(await button('Close'))
   await user.click(await button('Close now playing'))
-  await user.click(await button('Disconnect Audiobookshelf'))
+  await disconnectBooks(user)
   await button('Connect Audiobookshelf')
   await user.click(await button('Downloads'))
   await screen.findByText('Nothing is downloaded to this device.')
