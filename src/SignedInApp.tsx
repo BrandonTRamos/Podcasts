@@ -3,6 +3,7 @@ import { useDownloads } from './downloads'
 import { DownloadsScreen } from './DownloadsScreen'
 import type { EpisodeActions } from './EpisodeRow'
 import { formatClock } from './format'
+import { GlassRim } from './GlassRim'
 import { SequenceConfirmation } from './SequenceConfirmation'
 import { forgetEpisodeOrder, type OrderedEpisode } from './episodeOrder'
 import { EpisodeScreen } from './EpisodeScreen'
@@ -638,6 +639,7 @@ export function SignedInApp({
           <TabBar current={tabOf(screen)} onSelect={openTab} />
         </div>
       )}
+      {!showingNowPlaying && <GlassRim />}
     </div>
   )
 }

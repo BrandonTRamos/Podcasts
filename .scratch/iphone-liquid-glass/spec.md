@@ -59,3 +59,14 @@ Redesigning episode rows, filters, settings or Now Playing. Changing navigation,
 ## Further Notes
 
 The mockups use sample episodes. Their gear switches appearance for comparison and their tabs demonstrate selection only. These shortcuts are confined to the prototypes. The earlier, more opaque drafts are superseded.
+
+## Comments
+
+2026-12-24: The owner asked for the tab bar to look like the one in their Wellbeing app. For the tab bar only, that replaces the mockups above:
+
+- The glass is clear, not blurred, and bends what is under its edge (`src/glassRim.ts`). Story 3 no longer holds for the tabs.
+- The tabs show larger icons and no words. Each keeps its accessible name.
+- The selection is a tinted lens, in TinCan's colors and not Wellbeing's green.
+- The fade behind the bars is gone.
+
+The mini player keeps its blurred glass, as it has words to read. Wellbeing's dragging between tabs was not brought over.
