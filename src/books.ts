@@ -12,6 +12,11 @@ export interface Book {
   downloadable?: boolean
 }
 
+/** The title without a trailing "(Unabridged)", for the app's screens. Book details and native code keep it whole. */
+export function shortTitle({ title }: Pick<Book, 'title'>): string {
+  return title.replace(/\s*(?:\(unabridged\)|\[unabridged\])\s*$/i, '') || title
+}
+
 export type BookPlaybackProblem = 'expired' | 'unsupported' | 'unavailable'
 
 export interface Shelf {

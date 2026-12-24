@@ -5,69 +5,118 @@
   font-size: clamp(0.75rem, 3.7vw, 0.875rem);
 }
 
-.book-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1rem 0.75rem;
+/* Books in a list, a hairline apart. */
+.book-list {
   list-style: none;
 }
 
-.book-grid li {
-  padding: 0.5625rem;
-  border-radius: 1rem;
-  background: var(--card);
-}
-
-.book-grid:empty {
+.book-list:empty {
   display: none;
 }
 
-.continue-book {
+.books-heading {
+  margin: 0.25rem 0.375rem 0;
+}
+
+.book-row {
+  --cover: clamp(3.25rem, 16.7vw, 3.875rem);
+  --ring: 2.75rem;
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) var(--ring);
   align-items: center;
-  gap: 0.75rem;
+  padding-left: 0.25rem;
 }
 
-.continue-book h2 {
-  grid-column: 1 / -1;
-  margin: 0;
+.book-row + .book-row::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: calc(0.25rem + var(--cover) + 0.75rem);
+  height: 1px;
+  background: var(--line);
 }
 
-.continue-book .book-download {
-  grid-column: 1 / -1;
-  grid-row: 3;
-}
-
-.continue-book .book-card {
+/* It takes the whole row. The ring lies over its last column. */
+button.plain.book-open {
+  grid-area: 1 / 1 / 2 / -1;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: var(--cover) minmax(0, 1fr) var(--ring);
+  align-items: center;
   column-gap: 0.75rem;
-  text-align: left;
-}
-
-.continue-book .artwork {
-  width: var(--row-cover);
-  height: var(--row-cover);
-  grid-row: 1 / 4;
-  align-self: center;
-}
-
-button.plain.book-card {
   width: 100%;
+  padding-block: 0.5625rem;
+}
+
+.book-open .artwork {
+  width: var(--cover);
+  height: var(--cover);
+  border-radius: 0.625rem;
+}
+
+.book-text {
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.book-grid img,
-.book-grid .cover-fallback {
+.book-text > strong {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 0.96875rem;
+  line-height: 1.25;
+}
+
+.book-text > span {
+  display: block;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.book-text > .book-status {
+  display: flex;
+  align-items: center;
+  gap: 0.3125rem;
+}
+
+.book-status .icon {
+  color: var(--accent);
+}
+
+.book-ring,
+button.plain.book-ring {
+  position: relative;
   display: grid;
-  box-sizing: border-box;
   place-items: center;
-  width: 100%;
-  aspect-ratio: 1;
-  object-fit: cover;
-  border-radius: 0.625rem;
-  margin-bottom: 0.5rem;
+  width: var(--ring);
+  height: var(--ring);
+  color: var(--accent);
+}
+
+button.plain.book-ring {
+  grid-area: 1 / 2;
+}
+
+.book-ring-arc {
+  position: absolute;
+  inset: 0.125rem;
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 3;
+  stroke-linecap: round;
+  transform: rotate(-90deg);
+}
+
+.book-ring-arc circle + circle {
+  stroke: var(--accent);
+}
+
+.book-row > .book-download {
+  grid-column: 1 / -1;
+  padding: 0 0 0.5625rem calc(var(--cover) + 0.75rem);
 }
 
 .artwork.cover-fallback {
@@ -90,16 +139,6 @@ button.plain.book-card {
   padding: 0.75rem;
 }
 
-.book-card strong,
-.book-card strong ~ span {
-  display: block;
-}
-
-.book-card strong ~ span {
-  color: var(--muted);
-  font-size: 0.875rem;
-}
-
 .book-connection h2 {
   margin: 0.25rem 0.375rem 0.625rem;
 }
@@ -110,4 +149,18 @@ button.plain.book-card {
   overflow-wrap: anywhere;
   margin: 0.25rem 0.375rem;
   min-height: 2.75rem;
+}
+
+/* A card clear of the screen's edges, as the other questions Library asks are. */
+dialog.disconnect-books {
+  inset: auto 0 calc(0.75rem + env(safe-area-inset-bottom));
+  width: min(100% - 1.5rem, var(--page) - 1.5rem);
+  padding: 1.25rem;
+  border-radius: 1rem;
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+/* As in the other questions, over what headings have in Settings. */
+.settings .disconnect-books h2 {
+  margin: 0 0 0.25rem;
 }

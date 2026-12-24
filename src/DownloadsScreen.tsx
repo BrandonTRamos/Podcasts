@@ -1,5 +1,6 @@
-import { BookCover, BookDownloadControl } from './Audiobooks'
-import type { Book } from './books'
+import { BookCover } from './BookCover'
+import { BookDownloadControl } from './BookDownloadControl'
+import { type Book, shortTitle } from './books'
 import { useBookDownloadState } from './useBookDownloads'
 import type { Books } from './useBooks'
 import { DownloadControl } from './DownloadControl'
@@ -89,9 +90,9 @@ export function DownloadsScreen({ actions, onRemove, shelf, onOpenBook }: {
                     <h3>
                       {current && status === 'downloaded' ? (
                         <button type="button" className="plain" onClick={() => onOpenBook(book, true)}>
-                          {book.title}
+                          {shortTitle(book)}
                         </button>
-                      ) : book.title}
+                      ) : shortTitle(book)}
                     </h3>
                     <p className="episode-meta">{book.author}</p>
                   </div>

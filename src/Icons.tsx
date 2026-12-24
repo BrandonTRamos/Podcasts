@@ -99,6 +99,8 @@ export const InfoIcon = memo(icon(
   </>,
 ))
 
+export const CheckIcon = memo(icon(<path d="M5 12.5l4.5 4.5L19 7.5" />))
+
 export const PlayIcon = memo(icon(<path d="M8 5.5v13l11-6.5z" fill="currentColor" />))
 
 export const PauseIcon = memo(icon(<path d="M8 5.5v13M16 5.5v13" strokeWidth={3.2} />))
