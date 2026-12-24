@@ -3,6 +3,7 @@
 # dependencies = ["moto[server]==5.1.22"]
 # ///
 import os
+import shutil
 import subprocess
 import tempfile
 from moto.server import ThreadedMotoServer
@@ -12,9 +13,12 @@ server.start()
 try:
     _, port = server.get_host_and_port()
     with tempfile.TemporaryDirectory() as home:
+        # Never resolve the real Codex executable, even if the replay is missing.
+        for name in ("node", "curl", "ffmpeg"):
+            os.symlink(shutil.which(name), os.path.join(home, name))
         subprocess.run(
             ["node", "--import", "tsx", "scripts/adSkipping/test/schedule.ts"],
-            env=dict(PATH=os.environ["PATH"], HOME=home, TMPDIR=home,
+            env=dict(PATH=home, HOME=home, TMPDIR=home,
                      AWS_ENDPOINT_URL=f"http://127.0.0.1:{port}", AWS_REGION="us-east-1",
                      AWS_ACCESS_KEY_ID="fixture", AWS_SECRET_ACCESS_KEY="fixture",
                      AD_SKIPPING_GATE_TABLE="pilot-gate"),

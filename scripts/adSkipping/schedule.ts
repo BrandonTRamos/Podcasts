@@ -9,6 +9,13 @@ function required(name: string) {
   return value
 }
 
+function limit(name: string) {
+  const value = process.env[name]
+  if (value === undefined) return
+  if (!/^\d+$/.test(value)) throw new Error()
+  return Number(value)
+}
+
 function settings(): Schedule {
   required('AD_SKIPPING_GATE_TABLE')
   const owner = required('PREPARED_AUDIO_LISTENER_ID')
@@ -19,6 +26,8 @@ function settings(): Schedule {
     || Object.values(approvedShows).some(method => method !== 'ordinary' && method !== 'curl')) throw new Error()
   return {
     owner, activatedAt, approvedShows,
+    maxAttempts: limit('MAX_ATTEMPTS'), concurrency: limit('CONCURRENCY'),
+    dailyJobs: limit('DAILY_JOBS'), dailyTurns: limit('DAILY_TURNS'),
     Bucket: required('PREPARED_AUDIO_BUCKET'), TableName: required('PREPARED_AUDIO_TABLE'),
     episodes: required('PLAYBACK_EPISODES_TABLE'), podcasts: required('PODCASTS_TABLE'),
     index: required('EPISODES_DATE_INDEX'),
