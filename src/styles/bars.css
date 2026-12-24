@@ -43,11 +43,12 @@
 }
 
 /* The title shares the settings gear's line, and wraps before reaching it. */
-.with-tab-bar :is(.latest, .queue) {
+.with-tab-bar :is(.latest, .queue, .library) {
   padding-top: calc(var(--pill-top) - 0.625rem);
 }
 
-:is(.latest, .queue) .tray > h1 {
+:is(.latest, .queue) .tray > h1,
+.library header {
   margin-right: calc(var(--gear-room) - var(--gutter));
 }
 
@@ -279,6 +280,12 @@ button.mini-player-open {
   .top-bars {
     margin-inline: auto;
   }
+}
+
+/* In Library the gear scrolls away with the title, so it covers no row, and an open menu is in front of it. */
+.with-tab-bar:has(.library) .top-bars {
+  position: absolute;
+  z-index: 1;
 }
 
 .settings-gear,
