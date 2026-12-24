@@ -86,6 +86,7 @@ final class RecordingFile {
         var retriedPrepared = false
         var needsRenewal = false
         var publisherOnly = false
+        var replaySource: PlaybackEngineSource?
         var protectedPosition: Double?
     }
 
@@ -140,6 +141,20 @@ final class RecordingFile {
         current = recording.map { Current(recording: $0, source: EpisodeSource(stream: $0.episode?.url)) }
     }
 
+    /// Reuse the exact grant and its version-checked renewal, even after a new analysis
+    /// is published. A failed replay must never fall through to the publisher at this time.
+    func pinForReplay(_ source: PlaybackEngineSource) {
+        current?.replaySource = source
+        current?.resolved = true
+        resume(source.prepared)
+    }
+
+    func resume(_ stream: PreparedStream?) {
+        guard let stream else { return }
+        current?.stream = stream
+        current?.playedPrepared = true
+    }
+
     // MARK: - The file loaded
 
     var hasMedia: Bool { current?.hasMedia == true }
@@ -165,6 +180,7 @@ final class RecordingFile {
     var offersPublisher: Bool { current?.stream != nil && current?.playedPrepared == true }
 
     func selectPublisher() {
+        current?.replaySource = nil
         current?.stream = nil
         current?.publisherOnly = true
         if protectedPosition == nil { current?.protectedPosition = 0 }
@@ -259,6 +275,10 @@ final class RecordingFile {
     }
 
     private func install(_ source: PlaybackEngineSource, resetFallback: Bool) {
+        if let pin = current?.replaySource, pin.manifest != source.manifest || (pin.isCopy && pin.url != source.url) {
+            owner.onFail(URLError(.fileDoesNotExist))
+            return
+        }
         let start = owner.position()
         let result = coordinator.load(
             source: source,
@@ -403,14 +423,14 @@ final class RecordingFile {
     /// can send something that can't be played as a file. Its stream may still play. Returns false if it is no
     /// such copy.
     func gaveUpOnCopy(after failure: Failure) -> Bool {
-        !failure.isRestart && !hasBeenReady && current?.source.neverBecameReady() == true
+        current?.replaySource == nil && !failure.isRestart && !hasBeenReady && current?.source.neverBecameReady() == true
     }
 
     /// The file failed to load, or to play on. If it is to be tried again, that is after a wait, which starts now.
     func failed(_ error: Error?, isWanted: Bool) -> Recovery.Step {
         guard var current else { return .whenPlayed }
         let step: Recovery.Step
-        if current.stream != nil {
+        if current.stream != nil || current.replaySource != nil {
             step = .giveUp
         } else if current.recording.book != nil {
             step = current.recovery.bookFailed(error as? BookStreamError, wanted: isWanted)

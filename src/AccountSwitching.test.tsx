@@ -79,6 +79,54 @@ async function phone(beforeUnsubscribing?: Promise<void>, pilot?: () => Promise<
   }
 }
 
+it('offers Undo Skip only for the latest automatic skip and clears it on account change', async () => {
+  const app = await phone(undefined, async () => true)
+  const { user, native } = app
+  await user.click(within(episodeRow(first.title)).getByRole('button', { name: plays(first.title) }))
+  const undo = () => screen.queryByRole('button', { name: 'Undo Skip' })
+  act(() => native.audio.playTo(12))
+  expect(undo()).toBeNull()
+  act(() => native.audio.skippedAd('a', 12, 20))
+  expect(undo()).toBeVisible()
+  act(() => native.audio.skippedAd('b', 23, 28))
+  await user.click(screen.getByRole('button', { name: 'Undo Skip' }))
+  expect(native.audio.loaded?.position).toBe(23)
+  expect(undo()).toBeNull()
+  act(() => native.audio.skippedAd('c', 31, 40))
+  expect(undo()).toBeVisible()
+  await app.signOut()
+  await app.login(other)
+  expect(undo()).toBeNull()
+})
+
+it('rejects an Undo that reaches native audio after another skip and dismisses the next action on rewind', async () => {
+  const { user, native } = await phone(undefined, async () => true)
+  await user.click(within(episodeRow(first.title)).getByRole('button', { name: plays(first.title) }))
+  await user.click(within(screen.getByRole('region', { name: 'Mini player' })).getByRole('button', { name: new RegExp(first.title) }))
+  act(() => {
+    native.audio.playTo(10, 3600)
+    native.audio.skippedAd('old', 10, 35)
+    native.audio.holdCommands()
+  })
+  await user.click(screen.getByRole('button', { name: 'Undo Skip' }))
+  await act(async () => {
+    native.audio.skippedAd('new', 38, 62)
+    native.audio.releaseCommands()
+  })
+  expect(native.audio.loaded?.position).toBe(62)
+  expect(screen.getByRole('button', { name: 'Undo Skip' })).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Skip back 15 seconds' }))
+  expect(native.audio.manualPosition).toBe(47)
+  expect(screen.queryByRole('button', { name: 'Undo Skip' })).toBeNull()
+})
+
+it('hides a stale native Undo report for an ineligible listener', async () => {
+  const { user, native } = await phone(undefined, async () => false)
+  await user.click(within(episodeRow(first.title)).getByRole('button', { name: plays(first.title) }))
+  act(() => native.audio.skippedAd('stale', 12, 20))
+  expect(screen.queryByRole('button', { name: 'Undo Skip' })).toBeNull()
+})
+
 const skipping = { name: 'Automatically skip ads' }
 
 it('offers automatic ad skipping only to the pilot, on by default, even with identical subscriptions', async () => {

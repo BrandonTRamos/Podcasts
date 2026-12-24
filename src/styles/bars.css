@@ -339,3 +339,23 @@ button.mini-player-open {
   background-image: linear-gradient(var(--frost-selected), var(--frost-selected));
   color: var(--ink);
 }
+
+.undo-skip {
+  position: fixed;
+  z-index: 11;
+  left: 50%;
+  transform: translateX(-50%);
+  top: calc(var(--pill-top) + var(--pill-h) + 0.625rem);
+}
+
+.undo-skip button {
+  min-height: 44px;
+  padding-inline: 1.25rem;
+  border-radius: 2rem;
+  box-shadow: var(--shadow);
+}
+
+.with-mini-player .undo-skip {
+  top: auto;
+  bottom: var(--bar-clearance);
+}

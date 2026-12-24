@@ -267,6 +267,13 @@ final class DualEngineCoordinator {
         activeEngine.pause()
     }
 
+    /// The seek or load that follows will flush the renderer. Do not switch engines here.
+    func setManualPosition(_ seconds: Double?) {
+        guard effects.manualPosition != seconds else { return }
+        effects.manualPosition = seconds
+        activeEngine.setAudioEffects(effects)
+    }
+
     func seek(to seconds: Double, completion: @escaping @MainActor (Bool) -> Void) {
         activeEngine.seek(to: seconds, completion: completion)
     }

@@ -180,6 +180,7 @@ export function createIphonePlayer(
       loading: silent(status === 'waiting'),
       failed,
       offerPublisher: loaded.offerPublisher,
+      undoSkip: loaded.undoSkip,
       bookProblem: loaded.bookProblem,
       bookFinished: loaded.bookFinished,
       mode: playbackMode(loaded),
@@ -256,7 +257,8 @@ export function createIphonePlayer(
     return app?.localCopyOf(episodeId) ?? null
   }
 
-  function load(episode: PlayableEpisode, startAt: number, play: boolean, following?: PlayableEpisode[], caughtUp = false, expectedSelection?: number) {
+  function load(episode: PlayableEpisode, startAt: number, intent: 'cue' | 'play' | 'seek', following?: PlayableEpisode[], caughtUp = false, expectedSelection?: number) {
+    const play = intent !== 'cue'
     const localCopy = localCopyOf(episode.id)
     const position = Math.max(startAt, 0)
     silent(false)
@@ -282,6 +284,7 @@ export function createIphonePlayer(
     void send('load', (command) =>
       audio.load({
         ...command, episode: item(episode), position, play, localCopy, expectedSelection,
+        ...(intent === 'seek' && { manualSeek: true }),
         ...(following && { following: following.map(item) }),
         ...(caughtUp && { caughtUp }),
       }),
@@ -407,7 +410,7 @@ export function createIphonePlayer(
           const order = place && copiedSequence(storage, selectedShow, place.episodeId)
           if (order) {
             const caughtUp = place.sequenceState === 'caughtUp'
-            load(order.episode, place.position, false, caughtUp ? [] : order.following, caughtUp)
+            load(order.episode, place.position, 'cue', caughtUp ? [] : order.following, caughtUp)
           } else if (place) newApp.orderMissing(selectedShow)
         }
         acts.forEach((act) => act())
@@ -468,13 +471,14 @@ export function createIphonePlayer(
         if (play) playOn()
       })
     },
-    play(episode, startAt = 0) {
+    play(episode, startAt = 0, intent) {
       whenJoined(() => {
         if (state.episode && state.episode.id === episode.id && state.mode.kind === 'ordinary') {
+          if (intent === 'seek') seekTo(startAt)
           playOn()
           return
         }
-        load(episode, startAt, true)
+        load(episode, startAt, intent ?? 'play')
       })
     },
     syncSequences: podcasts => sequences?.receive(podcasts),
@@ -495,26 +499,31 @@ export function createIphonePlayer(
       // The card may still show the previous episode while native changes are in transit.
       if (state.episode && state.episode.podcastId === episode.podcastId && state.mode.kind === 'sequence') {
         if (!state.mode.caughtUp) playOn()
-      } else load(episode, place.position, true, following, false, selection)
+      } else load(episode, place.position, 'play', following, false, selection)
     }),
     selection: () => selection,
     playInOrder: (episode, following, expected = selection) =>
-      whenJoined(() => load(episode, 0, true, following, false, expected)),
+      whenJoined(() => load(episode, 0, 'play', following, false, expected)),
     restoreInOrder(episode, following) {
       if (!app || state.episode || state.book || stored.selectedShow() !== episode.podcastId) return
       const place = stored.place(episode.podcastId)
       if (place?.episodeId !== episode.id) return
       const caughtUp = place.sequenceState === 'caughtUp'
-      load(episode, place.position, false, caughtUp ? [] : following, caughtUp, selection)
+      load(episode, place.position, 'cue', caughtUp ? [] : following, caughtUp, selection)
     },
     cue: (episode) =>
       whenJoined(() => {
         // Not from where the app asked: changes may have been taken since. One that has since finished starts over.
         const selectedShow = stored.selectedShow()
         if (discarded.has(episode.podcastId) || (selectedShow && stored.place(selectedShow))) return
-        if (!state.episode && !state.book) load(episode, app?.resumeFrom(episode.id) ?? 0, false)
+        if (!state.episode && !state.book) load(episode, app?.resumeFrom(episode.id) ?? 0, 'cue')
       }),
     resume: () => whenJoined(playOn),
+    undoSkip: token => whenJoined(() => {
+      if (!state.episode || token !== state.undoSkip) return
+      update({ undoSkip: undefined })
+      void send('undoSkip', command => audio.undoSkip({ ...command, token })).then(takeChanges)
+    }),
     playPublisher: () => whenJoined(() => {
       if (!state.episode || !state.failed || !state.offerPublisher) return
       const episodeId = state.episode.id
