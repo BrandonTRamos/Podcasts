@@ -138,6 +138,13 @@ button.plain.book-ring {
   left: calc(0.25rem + var(--gutter) + var(--cover) + 0.75rem);
 }
 
+/* Here, as this file comes after `motion.css`. */
+@media (prefers-reduced-motion: reduce) {
+  .book-card {
+    transition: none;
+  }
+}
+
 /* Under the finger, it keeps up with it, unsmoothed. */
 .book-row[data-swiped='moving'] > .book-card {
   transform: translateX(var(--swipe, 0));
