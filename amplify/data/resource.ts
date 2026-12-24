@@ -1,5 +1,6 @@
 import { type ClientSchema, a, defineData } from '@aws-amplify/backend'
 import { DIRECTORY_GENRES } from '../directory/genres'
+import { adSkippingEligibilityFunction } from '../functions/ad-skipping-eligibility/resource'
 import { ingestFeedFunction } from '../functions/ingest-feed/resource'
 import { keepEpisodeFunction } from '../functions/keep-episode/resource'
 import { organizeLibraryFunction } from '../functions/organize-library/resource'
@@ -20,6 +21,12 @@ import { unsubscribeFunction } from '../functions/unsubscribe/resource'
 // ownership, forge requests or attach episodes to someone else's podcast.
 const schema = a
   .schema({
+    adSkippingEligible: a
+      .query()
+      .returns(a.boolean().required())
+      .authorization((allow) => [allow.authenticated()])
+      .handler(a.handler.function(adSkippingEligibilityFunction)),
+
     // One fixed key per deployment, written only by the verified administrator migration.
     LibraryUpgrade: a.model({
       listenerId: a.string().required(),

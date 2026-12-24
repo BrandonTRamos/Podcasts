@@ -1,5 +1,6 @@
 import { defineBackend } from '@aws-amplify/backend'
 import { Stack } from 'aws-cdk-lib'
+import { AttributeType, BillingMode, Table } from 'aws-cdk-lib/aws-dynamodb'
 import { Policy, PolicyStatement } from 'aws-cdk-lib/aws-iam'
 import { EventSourceMapping, FilterCriteria, FilterRule, StartingPosition } from 'aws-cdk-lib/aws-lambda'
 import { Schedule, ScheduleExpression, ScheduleTargetInput } from 'aws-cdk-lib/aws-scheduler'
@@ -7,6 +8,7 @@ import { LambdaInvoke } from 'aws-cdk-lib/aws-scheduler-targets'
 import { backendFunctions, defineAlerts, deploymentType, readAlertsConfig } from './alerts/alerts'
 import { auth } from './auth/resource'
 import { data } from './data/resource'
+import { adSkippingEligibilityFunction } from './functions/ad-skipping-eligibility/resource'
 import { ingestFeedFunction } from './functions/ingest-feed/resource'
 import { keepEpisodeFunction } from './functions/keep-episode/resource'
 import { organizeLibraryFunction } from './functions/organize-library/resource'
@@ -26,6 +28,7 @@ import { raiseNodeVersion } from './runtime/runtime'
 const backend = defineBackend({
   auth,
   data,
+  adSkippingEligibilityFunction,
   subscribeFunction,
   unsubscribeFunction,
   ingestFeedFunction,
@@ -52,6 +55,16 @@ cfnUserPool.adminCreateUserConfig = { allowAdminCreateUserOnly: true }
 
 // No guest (unauthenticated) identities.
 cfnIdentityPool.allowUnauthenticatedIdentities = false
+
+// Empty by default. Only the operator can set { id: 'pilot', enabled: true, owner: <sub> }.
+// Keep it outside the data schema and the library functions' IAM grants.
+const eligibility = backend.adSkippingEligibilityFunction
+const gate = new Table(Stack.of(eligibility.resources.lambda), 'AdSkippingGate', {
+  partitionKey: { name: 'id', type: AttributeType.STRING },
+  billingMode: BillingMode.PAY_PER_REQUEST,
+})
+gate.grant(eligibility.resources.lambda, 'dynamodb:GetItem')
+eligibility.addEnvironment('AD_SKIPPING_GATE_TABLE', gate.tableName)
 
 // Each new subscribe request starts the background ingest, through the request
 // table's stream. Requests expire a day after they are made. A few are ingested

@@ -4,6 +4,7 @@ import type { Services, StoredSession } from './services'
 import { SignedInApp } from './SignedInApp'
 import { SignInScreen } from './SignInScreen'
 import { dismissSplash } from './splash'
+import { useAdSkipping } from './useAdSkipping'
 import { useTheme } from './theme'
 
 type Session =
@@ -144,8 +145,9 @@ function Library({ services, session, setSession }: {
   setSession(session: Session): void
 }) {
   const { auth, books, player } = services
-  const [{ device, data, connect }] = useState(() => openLibrary(services))
+  const [{ device, data, connect, readAdSkippingEligibility }] = useState(() => openLibrary(services))
   useLayoutEffect(connect, [connect])
+  const adSkipping = useAdSkipping(device, readAdSkippingEligibility)
   const [theme, chooseTheme] = useTheme(device.storage)
 
   return (
@@ -157,6 +159,7 @@ function Library({ services, session, setSession }: {
       downloads={services.downloads}
       account={session.status === 'expired' || session.status === 'clearingBooks' ? undefined : {
         username: session.status === 'signedIn' ? session.user.email : undefined,
+        adSkipping,
         changePassword: auth.changePassword,
         onExpired: () => setSession({ status: 'clearingBooks' }),
       }}

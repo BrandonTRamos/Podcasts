@@ -1,17 +1,17 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { App } from './App'
 import type { DataApi } from './services'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { download, startDownload } from './test/nativePlayback'
 import { owner, first, show, second } from './test/shows'
-import { chooseAction, episodeRow, openExampleShow, openLibrary, plays, signOutFromSettings } from './test/ui'
+import { chooseAction, episodeRow, openExampleShow, openLibrary, plays, pull, signOutFromSettings } from './test/ui'
 
 const other = { email: 'other@example.com', password: 'different password' }
 
 /** Each API request goes to the library that was signed in when it began. */
-async function phone(beforeUnsubscribing?: Promise<void>) {
+async function phone(beforeUnsubscribing?: Promise<void>, pilot?: () => Promise<boolean>) {
   const device = new FakeDevice()
   const one = fakeDataApi()
   const two = fakeDataApi()
@@ -47,7 +47,13 @@ async function phone(beforeUnsubscribing?: Promise<void>) {
     },
   })
   function launch(native: FakeNativeBridge) {
-    const services = fakeIphoneServices({ auth: { ...auth, signIn, storedSession: () => auth.storedSession() }, device, native, data })
+    const services = fakeIphoneServices({
+      auth: {
+        ...auth, signIn, storedSession: () => auth.storedSession(),
+        adSkippingEligible: pilot && (async () => backend === one && pilot()),
+      },
+      device, native, data,
+    })
     const { unmount } = render(<App services={services} />)
     return () => {
       const next = native.endApp()
@@ -72,6 +78,115 @@ async function phone(beforeUnsubscribing?: Promise<void>) {
     },
   }
 }
+
+const skipping = { name: 'Automatically skip ads' }
+
+it('offers automatic ad skipping only to the pilot, on by default, even with identical subscriptions', async () => {
+  const app = await phone(undefined, async () => true)
+  app.two.ingest(app.two.seedPodcast('https://example.com/feed', show), [first])
+  await app.user.click(screen.getByRole('button', { name: 'Settings' }))
+  expect(await screen.findByRole('switch', skipping)).toBeChecked()
+  await app.signOut()
+  await app.login(other)
+  await openExampleShow(app.user)
+  await app.user.click(screen.getByRole('button', { name: 'Settings' }))
+  expect(screen.queryByRole('switch', skipping)).toBeNull()
+})
+
+it('keeps the pilot’s choice offline without changing downloads, queue or listening state', async () => {
+  const app = await phone(undefined, async () => true)
+  const { user, one, device } = app
+  await download(app, first.title, episodeRow(first.title))
+  await chooseAction(user, episodeRow(first.title), 'Add to queue')
+  const writes = [...one.stateWrites()]
+  await user.click(screen.getByRole('button', { name: 'Settings' }))
+  await user.click(await screen.findByRole('switch', skipping))
+  expect(screen.getByRole('switch', skipping)).not.toBeChecked()
+  act(() => {
+    one.goOffline()
+    device.goOffline()
+  })
+  app.restart()
+  await user.click(await screen.findByRole('button', { name: 'Settings' }))
+  expect(await screen.findByRole('switch', skipping)).not.toBeChecked()
+  await openExampleShow(user)
+  expect(await within(episodeRow(first.title)).findByText('Downloaded')).toBeVisible()
+  expect(within(episodeRow(first.title)).getByText('Queued')).toBeVisible()
+  expect(one.stateWrites()).toEqual(writes)
+})
+
+it('hides skipping on revocation after reconnect and restores the choice only after reactivation', async () => {
+  let allowed = true
+  const app = await phone(undefined, async () => allowed)
+  await app.user.click(screen.getByRole('button', { name: 'Settings' }))
+  await app.user.click(await screen.findByRole('switch', skipping))
+  function reconnect(enabled: boolean) {
+    allowed = enabled
+    act(() => {
+      app.device.goOffline()
+      app.device.goOnline()
+    })
+  }
+  reconnect(false)
+  await waitFor(() => expect(screen.queryByRole('switch', skipping)).toBeNull())
+  reconnect(true)
+  expect(await screen.findByRole('switch', skipping)).not.toBeChecked()
+})
+
+it('ignores an older eligibility reply after a pull to refresh revokes the pilot', async () => {
+  let resolve!: (allowed: boolean) => void
+  const pilot = vi.fn(async () => true)
+  const app = await phone(undefined, pilot)
+  await app.user.click(screen.getByRole('button', { name: 'Settings' }))
+  expect(await screen.findByRole('switch', skipping)).toBeChecked()
+  pilot.mockClear().mockReturnValueOnce(new Promise<boolean>((done) => { resolve = done }))
+  await act(async () => app.device.goOnline())
+  expect(pilot).toHaveBeenCalledOnce()
+  pilot.mockResolvedValue(false)
+  await openLibrary(app.user)
+  await pull(300)
+  await app.user.click(screen.getByRole('button', { name: 'Settings' }))
+  await waitFor(() => expect(screen.queryByRole('switch', skipping)).toBeNull())
+  await act(async () => resolve(true))
+  expect(screen.queryByRole('switch', skipping)).toBeNull()
+})
+
+it('preserves opting out when the keychain reveals the pilot only after launch', async () => {
+  const app = await phone(undefined, async () => true)
+  await app.user.click(screen.getByRole('button', { name: 'Settings' }))
+  await app.user.click(await screen.findByRole('switch', skipping))
+  app.native.tokens.unreadable = true
+  app.restart()
+  await app.user.click(await screen.findByRole('button', { name: 'Settings' }))
+  expect(screen.queryByRole('switch', skipping)).toBeNull()
+  app.native.tokens.unreadable = false
+  await act(async () => app.device.goOnline())
+  expect(await screen.findByRole('switch', skipping)).not.toBeChecked()
+})
+
+it('discards the pilot’s choice and an in-flight grant when switching accounts', async () => {
+  let resolve!: (allowed: boolean) => void
+  const late = new Promise<boolean>((done) => { resolve = done })
+  const pilot = vi.fn(async () => true)
+  const app = await phone(undefined, pilot)
+  await app.user.click(screen.getByRole('button', { name: 'Settings' }))
+  await app.user.click(await screen.findByRole('switch', skipping))
+  pilot.mockClear().mockReturnValueOnce(late)
+  await act(async () => app.device.goOnline())
+  expect(pilot).toHaveBeenCalledOnce()
+  await app.signOut()
+  await app.login(other)
+  await act(async () => resolve(true))
+  act(() => app.device.goOffline())
+  app.restart()
+  await app.user.click(await screen.findByRole('button', { name: 'Settings' }))
+  expect(screen.queryByRole('switch', skipping)).toBeNull()
+  await act(async () => app.device.goOnline())
+  await app.signOut()
+  await app.login(owner)
+  await app.user.click(screen.getByRole('button', { name: 'Settings' }))
+  expect(await screen.findByRole('switch', skipping)).toBeChecked()
+})
 
 it('rejects a late library snapshot, lock-screen report and follow-up save after the next login', async () => {
   const app = await phone()
