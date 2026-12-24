@@ -120,3 +120,8 @@ dialog.disconnect-books {
   border-radius: 1rem;
   box-shadow: 0 0 0 1px var(--line);
 }
+
+/* As in the other questions, over what headings have in Settings. */
+.settings .disconnect-books h2 {
+  margin: 0 0 0.25rem;
+}
