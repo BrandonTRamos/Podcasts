@@ -76,7 +76,7 @@ private struct CoverPixels {
         let (start, end) = (first, lines - 1 - last)
         guard min(start, end) >= 2, abs(start - end) <= max(3, max(start, end) / 10),
               isEdge(Array(first..<min(first + 5, lines))), isEdge(Array(max(last - 4, 0)...last)) else { return nil }
-        // Resizing leaves one line that is part bar, part picture.
-        return (start + 1, end + 1)
+        // Two lines are part bar, part picture: one from resizing, and one because JPEG shares color between lines.
+        return (start + 2, end + 2)
     }
 }

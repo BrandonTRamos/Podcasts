@@ -608,9 +608,13 @@ extension AudiobookshelfTests {
         // Earlier builds kept what the server sent, in a file with the book's ID as its name.
         try Cover(art: CGRect(x: 61, y: 0, width: 198, height: 320)).file().write(to: cache.appendingPathComponent(id))
         fixture.handler = { _ in throw URLError(.notConnectedToInternet) }
-        let first = await fixture.launch().cover(id: id)
+        let updated = fixture.launch()
+        _ = await updated.current()
+        let first = await updated.cover(id: id)
         try assertArt(first, width: 198, height: 320)
-        let again = await fixture.launch().cover(id: id)
+        let restarted = fixture.launch()
+        _ = await restarted.current()
+        let again = await restarted.cover(id: id)
         XCTAssertEqual(again, first)
     }
 }
