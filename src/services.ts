@@ -469,8 +469,7 @@ export type LoadedState = (
   | { episode: null; book: Book }
 ) & {
   playing: boolean
-  /** Seconds from the start. */
-  position: number
+  position: number // Seconds from the start.
   /** Seconds: the file's own length once known, the feed's until then, null if neither says. */
   duration: number | null
   /**
@@ -479,6 +478,7 @@ export type LoadedState = (
    */
   loading: boolean
   offerPublisher?: boolean
+  undoSkip?: string
   bookProblem?: BookPlaybackProblem
   bookFinished?: boolean
   /** Which list controls advancement. A detached episode stops without consuming the queue. */
@@ -486,8 +486,7 @@ export type LoadedState = (
     | { kind: 'sequence'; next: string | null; caughtUp: boolean }
   /** The recording failed to load, or stopped loading part way. */
   failed: boolean
-  /** The playback rate: 1 is normal speed. */
-  speed: number
+  speed: number // 1 is normal speed.
   skip: SkipSeconds
   /** Real-time native spoken-audio leveling and clarity processing. */
   voiceBoost: boolean
@@ -593,10 +592,10 @@ export interface Player {
   subscribe(listener: () => void): () => void
   /**
    * Plays this episode from `startAt` seconds (the start by default),
-   * replacing whatever was loaded. The episode already loaded carries on from
-   * where it is, unless it failed.
+   * replacing whatever was loaded. A 'seek' follows a timestamp even on the
+   * same episode. Otherwise a loaded episode carries on unless it failed.
    */
-  play(episode: PlayableEpisode, startAt?: number): void
+  play(episode: PlayableEpisode, startAt?: number, intent?: 'seek'): void
   /** A native sequence checkpoint, independent of ordinary episode history. */
   sequencePlace(podcastId: string): { at: number; episodeId: string; position: number; sequenceState?: 'caughtUp' | 'cleared' } | undefined
   syncSequences(podcasts: Podcast[]): void
@@ -616,6 +615,7 @@ export interface Player {
   resume(): void
   /** Explicitly abandon a failed prepared stream and start the enclosure from zero. */
   playPublisher(): void
+  undoSkip(token: string): void
   pause(): void
   seekTo(seconds: number): void
   skipBack(): void

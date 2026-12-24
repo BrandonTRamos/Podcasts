@@ -91,6 +91,8 @@ struct PlaybackEngineEffects: Equatable, Sendable {
     var voiceBoost: Bool = false
     var smartSpeed: Bool = false
     var automaticAdSkipping: Bool = false
+    /// Source time deliberately chosen for this pass. Automatic resumes leave this nil.
+    var manualPosition: Double?
 
     func skipsAds(in source: PlaybackEngineSource) -> Bool {
         automaticAdSkipping && source.manifest?.intervals.isEmpty == false

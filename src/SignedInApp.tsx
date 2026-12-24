@@ -355,7 +355,7 @@ export function SignedInApp({
       player.seekTo(seconds)
       if (current.failed) player.resume()
       if (current.mode.kind !== 'ordinary') return
-    } else player.play(toPlayable(episode), seconds)
+    } else player.play(toPlayable(episode), seconds, 'seek')
     if (!isPreviewPodcast(episode.podcastId)) listening.dequeue(episode.id)
   }, [listening, player, toPlayable, cancelStart])
 
@@ -572,6 +572,7 @@ export function SignedInApp({
     )
   }
 
+  const undoSkip = playerState.episode && account?.adSkipping?.eligible && account.adSkipping.enabled && playerState.undoSkip
   return (
     <div
       className={
@@ -582,6 +583,11 @@ export function SignedInApp({
             : 'app-shell with-tab-bar'
       }
     >
+      {undoSkip && (
+        <div className="undo-skip" role="status">
+          <button type="button" className="primary" onClick={() => player.undoSkip(undoSkip)}>Undo Skip</button>
+        </div>
+      )}
       {replacement && (
         <SequenceConfirmation
           title={`Start from ${replacement.episode.title}?`}

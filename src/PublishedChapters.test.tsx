@@ -67,6 +67,7 @@ describe('published chapters in now playing', () => {
 
     await user.click(screen.getByRole('button', { name: 'Next chapter' }))
     expect(playback(native).position).toBe(90)
+    expect(native.audio.manualPosition).toBe(90)
     expect(screen.getByRole('button', { name: 'Chapter 2 of 3: The news. Show all chapters' })).toBeInTheDocument()
   })
 })

@@ -22,6 +22,7 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "load", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "play", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "pause", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "undoSkip", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "seek", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "adopt", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setSpeed", returnType: CAPPluginReturnPromise),
@@ -60,6 +61,11 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @MainActor private func tellOfChange() {
         notifyListeners("state", data: AudioPlugin.state)
+    }
+
+    @MainActor static func downloadGrant(_ request: PodcastRequest) async -> PreparedGrant? {
+        guard request.owner == StoredChanges.shared.episodeOwner else { return nil }
+        return await request.resolve(using: player.prepared)
     }
 
     /// The page may not yet know what is playing when it disconnects the shelf.
@@ -158,8 +164,10 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         let caughtUp = call.getBool("caughtUp") ?? false
         let selection = call.getInt("expectedSelection")
+        let manualSeek = call.getBool("manualSeek") == true
         perform("load", call) {
-            $0.load(item, at: position, play: play, following: following, caughtUp: caughtUp, expectedSelection: selection)
+            $0.load(item, at: position, play: play, following: following, caughtUp: caughtUp,
+                    expectedSelection: selection, manualSeek: manualSeek)
         }
     }
 
@@ -221,6 +229,11 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func pause(_ call: CAPPluginCall) {
         // Whatever is loaded, even if the player has just moved on to it: the listener wants silence.
         perform("pause", call) { $0.pause(by: "app") }
+    }
+
+    @objc func undoSkip(_ call: CAPPluginCall) {
+        guard let token = call.getString("token") else { return call.reject("Missing action", "INVALID") }
+        perform("undoSkip", call) { $0.undoSkip(token) }
     }
 
     @objc func seek(_ call: CAPPluginCall) {

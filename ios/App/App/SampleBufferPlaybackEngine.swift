@@ -332,6 +332,7 @@ private final class DecodeWorker: @unchecked Sendable {
     private var isLocalFile: Bool = false
     private var suppressNextReadyCallback: Bool = false
     private var skipAds = false
+    private var manualPosition: Double?
     private var adReader: AdBreakReader?
     private var streamFrames: BufferedStreamFrames?
     private var pendingSkips: [(time: CMTime, interval: PreparedManifest.Interval, token: Any?)] = []
@@ -429,6 +430,7 @@ private final class DecodeWorker: @unchecked Sendable {
         voiceBoostEnabled = effects.voiceBoost
         smartSpeedEnabled = effects.smartSpeed
         skipAds = effects.skipsAds(in: engineSource)
+        manualPosition = effects.manualPosition
         loadedEngineSource = engineSource
         isLocalFile = engineSource.isCopy || engineSource.url.isFileURL
         openSource(engineSource, at: position, generation: generation, epoch: epoch, replay: false)
@@ -628,7 +630,10 @@ private final class DecodeWorker: @unchecked Sendable {
         }
         if skipAds, source?.canPrepareAdBreak == true,
            let manifest = loadedEngineSource?.manifest, let format = currentFormat {
-            adReader = AdBreakReader(manifest: manifest, format: format, baseSpeed: baseSpeed, smartSpeed: smartSpeedEnabled)
+            adReader = AdBreakReader(
+                manifest: manifest, format: format, baseSpeed: baseSpeed,
+                smartSpeed: smartSpeedEnabled, manualPosition: manualPosition
+            )
         }
     }
 
@@ -650,6 +655,7 @@ private final class DecodeWorker: @unchecked Sendable {
 
     func setAudioEffects(_ effects: PlaybackEngineEffects, voiceBoostChanged: Bool) {
         let smartChanged = smartSpeedEnabled != effects.smartSpeed
+        manualPosition = effects.manualPosition
         voiceBoostEnabled = effects.voiceBoost
         smartSpeedEnabled = effects.smartSpeed
         guard let loadedEngineSource else { return }

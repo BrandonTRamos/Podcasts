@@ -22,7 +22,10 @@ final class AdBreakReader {
     private var remainder: PCMChunk?
     private var terminal: PCMSourceReadResult?
 
-    init(manifest: PreparedManifest, format: PCMFormat, baseSpeed: Float, smartSpeed: Bool) {
+    init(
+        manifest: PreparedManifest, format: PCMFormat, baseSpeed: Float, smartSpeed: Bool,
+        manualPosition: Double?
+    ) {
         let rate = format.sampleRate
         self.rate = rate
         duration = manifest.durationSeconds
@@ -43,6 +46,8 @@ final class AdBreakReader {
                 limit = next.end
                 intervals.removeFirst()
             }
+            // Suppress the entire contiguous break, including through a renderer refill.
+            if let manualPosition, entry.start <= manualPosition, manualPosition < limit { continue }
             guard let start = Int64(exactly: (entry.start * rate).rounded(.up)),
                   let end = Int64(exactly: (limit * rate).rounded(.down)),
                   start >= 0, start < end else { continue }
