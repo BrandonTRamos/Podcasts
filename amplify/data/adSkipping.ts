@@ -1,5 +1,5 @@
 import { DynamoDBClient, GetItemCommand } from '@aws-sdk/client-dynamodb'
-import { isListenerId } from './listener'
+import { isListenerId } from './listener.js'
 
 const db = new DynamoDBClient({})
 

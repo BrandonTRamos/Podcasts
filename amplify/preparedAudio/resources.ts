@@ -35,7 +35,7 @@ export function definePreparedAudio(stack: Stack) {
       resources: [bucket.arnForObjects(listenerId + '/*')],
     }))
     role.grantPrincipal.addToPrincipalPolicy(new PolicyStatement({
-      actions: [publish ? 'dynamodb:PutItem' : 'dynamodb:GetItem'], resources: [table.tableArn],
+      actions: publish ? ['dynamodb:GetItem', 'dynamodb:PutItem'] : ['dynamodb:GetItem'], resources: [table.tableArn],
       conditions: { 'ForAllValues:StringEquals': { 'dynamodb:LeadingKeys': [listenerId] } },
     }))
   }

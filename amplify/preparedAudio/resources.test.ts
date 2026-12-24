@@ -42,7 +42,7 @@ test.each(['publisher', 'reader'] as const)('the %s role can only access one Lib
         Resource: { 'Fn::Join': ['', [Match.anyValue(), '/' + owner + '/*']] },
       }),
       Match.objectLike({
-        Effect: 'Allow', Action: access === 'publisher' ? 'dynamodb:PutItem' : 'dynamodb:GetItem',
+        Effect: 'Allow', Action: access === 'publisher' ? ['dynamodb:GetItem', 'dynamodb:PutItem'] : 'dynamodb:GetItem',
         Condition: { 'ForAllValues:StringEquals': { 'dynamodb:LeadingKeys': [owner] } },
       }),
     ]) },

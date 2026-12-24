@@ -2,7 +2,7 @@ import { GetItemCommand, PutItemCommand, type DynamoDBClient } from '@aws-sdk/cl
 import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3ServiceException, type S3Client } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { marshall, unmarshall } from '@aws-sdk/util-dynamodb'
-import type { AudioStorage, StoredRecording } from './audio'
+import type { AudioStorage, StoredRecording } from './audio.js'
 
 export function awsAudioStorage({ s3, db, Bucket, TableName }: {
   s3: S3Client, db: DynamoDBClient, Bucket: string, TableName: string
