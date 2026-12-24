@@ -165,7 +165,10 @@ private final class StreamingTestSampleBufferSink: SampleBufferSink, @unchecked 
     }
 
     func advanceClock(to renderSeconds: Double, timescale: CMTimeScale = 44_100) {
-        let target = CMTime(seconds: renderSeconds, preferredTimescale: timescale)
+        advanceClock(to: CMTime(seconds: renderSeconds, preferredTimescale: timescale))
+    }
+
+    func advanceClock(to target: CMTime) {
         let (periodic, boundaries, pull): ([PeriodicObserver], [BoundaryObserver], (DispatchQueue, @Sendable () -> Void)?) = lock.withLock {
             _currentTime = target
             var crossed: [BoundaryObserver] = []
@@ -1209,6 +1212,8 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
         let sink = StreamingTestSampleBufferSink()
         let engine = makeEngine(sink: sink, transport: transport)
         defer { engine.unload() }
+        var endedGenerations = [Int]()
+        engine.callbacks.onEnded = { generation, _ in endedGenerations.append(generation) }
         engine.callbacks.onAdSkipped = { _, _ in XCTFail("Unsafe cut at 3×") }
         engine.setBaseSpeed(3)
         engine.setAudioEffects(.init(voiceBoost: true, smartSpeed: true, automaticAdSkipping: true))
@@ -1235,8 +1240,11 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
             task.finish()
         }
         try await waitUntil { (sink.latestBoundaryTime?.seconds ?? 0) > 4 }
-        sink.advanceClock(to: try XCTUnwrap(sink.latestBoundaryTime).seconds)
-        try await waitUntil { engine.transportStatus == .paused }
+        // Preserve the exact EOF frame. Converting through seconds can stop one frame short.
+        let end = try XCTUnwrap(sink.latestBoundaryTime)
+        XCTAssertEqual(end, CMTime(value: Int64(sink.totalEnqueuedFrames), timescale: 44_100))
+        sink.advanceClock(to: end)
+        try await waitUntil { engine.transportStatus == .paused && endedGenerations == [1] }
         XCTAssertEqual(transport.tasks.count, 1)
     }
 

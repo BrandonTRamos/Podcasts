@@ -202,7 +202,10 @@ private final class FakeSampleBufferSink: SampleBufferSink, @unchecked Sendable 
     /// Advances the synthetic render clock to `renderSeconds`, triggers pull callbacks (simulating buffer drain),
     /// fires periodic observers, and fires any crossed boundary observers.
     func advanceClock(to renderSeconds: Double, timescale: CMTimeScale = 44_100, tick: Bool = true) {
-        let target = CMTime(seconds: renderSeconds, preferredTimescale: timescale)
+        advanceClock(to: CMTime(seconds: renderSeconds, preferredTimescale: timescale), tick: tick)
+    }
+
+    func advanceClock(to target: CMTime, tick: Bool = true) {
         let (periodic, boundaries, pull): ([PeriodicObserver], [BoundaryObserver], (DispatchQueue, @Sendable () -> Void)?) = lock.withLock {
             _currentTime = target
             var crossed: [BoundaryObserver] = []
@@ -331,13 +334,14 @@ final class SampleBufferPlaybackEngineTests: XCTestCase {
                     } else {
                         XCTAssertTrue(output == expected, "Every retained sample must survive exactly once")
                     }
-                    sink.advanceClock(to: 0.3125 - 1.0 / 48_000, timescale: 48_000)
+                    // A round trip through seconds can truncate frame 14,999 to 14,998.
+                    sink.advanceClock(to: CMTime(value: 14_999, timescale: 48_000))
                     XCTAssertEqual(engine.currentTime, 14_999.0 / 48_000, accuracy: 1e-7)
                     XCTAssertTrue(skips.isEmpty)
-                    sink.advanceClock(to: 0.3125, timescale: 48_000, tick: false)
+                    sink.advanceClock(to: CMTime(value: 15_000, timescale: 48_000), tick: false)
                     try await waitUntil { skips.count == 1 }
                     XCTAssertEqual(engine.currentTime, 0.8125, accuracy: 1e-7)
-                    sink.advanceClock(to: Double(54_000 + silence) / 48_000, timescale: 48_000)
+                    sink.advanceClock(to: CMTime(value: Int64(54_000 + silence), timescale: 48_000))
                     try await waitUntil { skips.count == 2 }
                     XCTAssertEqual(skips, manifest.intervals)
                     XCTAssertEqual(engine.currentTime, 3.125, accuracy: 1e-7)
