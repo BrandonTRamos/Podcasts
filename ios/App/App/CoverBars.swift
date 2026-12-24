@@ -33,7 +33,11 @@ private struct CoverPixels {
         guard let data = context.data, let picture = context.makeImage() else { return nil }
         self.picture = picture
         let bytes = data.assumingMemoryBound(to: UInt8.self)
-        brightness = (0..<width * height).map { max(bytes[$0 * 4], bytes[$0 * 4 + 1], bytes[$0 * 4 + 2]) }
+        let count = width * height
+        // The bytes are the context's, and Swift may let go of it after its last use.
+        brightness = withExtendedLifetime(context) {
+            (0..<count).map { max(bytes[$0 * 4], bytes[$0 * 4 + 1], bytes[$0 * 4 + 2]) }
+        }
     }
 
     /// What is left without the bars, or nil if there are none, or if they are more than half of the picture.

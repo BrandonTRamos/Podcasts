@@ -544,7 +544,8 @@ extension AudiobookshelfTests {
             space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
         ))
         context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        let data = try XCTUnwrap(context.data)
+        let bytes = withExtendedLifetime(context) { Data(bytes: data, count: image.width * image.height * 4) }
         func pixel(_ x: Int, _ y: Int) -> (red: UInt8, green: UInt8) {
             let start = (y * image.width + x) * 4
             return (bytes[start], bytes[start + 1])
