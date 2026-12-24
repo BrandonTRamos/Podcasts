@@ -31,8 +31,14 @@
   --frost-bg: light-dark(rgb(255 255 255 / 0.84), rgb(26 42 63 / 0.85));
   --frost-border: light-dark(rgb(20 38 61 / 0.1), rgb(255 255 255 / 0.08));
   --frost-selected: light-dark(rgb(20 38 61 / 0.07), rgb(255 255 255 / 0.09));
+  /* The mini player has words to read, so its glass is denser than the tabs' and blurs. */
   --glass-tint: light-dark(#ffffff46, rgb(22 34 53 / 39%));
-  --tabbar-h: 3.875rem;
+  /* The tabs' glass: the Wellbeing app's, in this app's colors. */
+  --tab-glass:
+    linear-gradient(165deg, light-dark(#ffffff65, #44536a5c), light-dark(#f4f6f985, #0f182685) 48%, light-dark(#eaf0f566, #2f405866)),
+    linear-gradient(light-dark(#ffffff50, #0b121d50) 0 0);
+  --tab-lens: linear-gradient(145deg, light-dark(#ffffffaa, #fff3d63d), light-dark(#4f86c73d, #f4e9cd12));
+  --tabbar-h: 4.25rem;
   --pill-h: 2.5rem;
   --pill-top: calc(env(safe-area-inset-top) + 0.625rem);
   /* What the floating settings gear takes of the page's right side, with a gap before it. */
