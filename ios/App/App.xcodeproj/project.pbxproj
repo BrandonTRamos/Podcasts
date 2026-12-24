@@ -155,7 +155,11 @@
 		E2B820029C4B4D208F2B0012 /* LookaheadSilenceTrimmer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2B820029C4B4D208F2B0002 /* LookaheadSilenceTrimmer.swift */; };
 		E2B820029C4B4D208F2B0022 /* LookaheadSilenceTrimmer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2B820029C4B4D208F2B0002 /* LookaheadSilenceTrimmer.swift */; };
 		E2B820039C4B4D208F2B0013 /* RenderTimelineMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2B820039C4B4D208F2B0003 /* RenderTimelineMap.swift */; };
+		A8BEF5341E45CB8821980013 /* SampleBufferState.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8BEF5341E45CB8821980003 /* SampleBufferState.swift */; };
+		A8BEF5341E45CB8821990013 /* AdBreakReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8BEF5341E45CB8821990003 /* AdBreakReader.swift */; };
 		E2B820039C4B4D208F2B0023 /* RenderTimelineMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2B820039C4B4D208F2B0003 /* RenderTimelineMap.swift */; };
+		A8BEF5341E45CB8821980023 /* SampleBufferState.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8BEF5341E45CB8821980003 /* SampleBufferState.swift */; };
+		A8BEF5341E45CB8821990023 /* AdBreakReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8BEF5341E45CB8821990003 /* AdBreakReader.swift */; };
 		E2B820049C4B4D208F2B0014 /* LocalFilePCMSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2B820049C4B4D208F2B0004 /* LocalFilePCMSource.swift */; };
 		E2B820049C4B4D208F2B0024 /* LocalFilePCMSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2B820049C4B4D208F2B0004 /* LocalFilePCMSource.swift */; };
 		E2B820059C4B4D208F2B0015 /* SampleBufferSink.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2B820059C4B4D208F2B0005 /* SampleBufferSink.swift */; };
@@ -281,6 +285,8 @@
 		E2B820019C4B4D208F2B0001 /* PCMAudioSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PCMAudioSource.swift; sourceTree = "<group>"; };
 		E2B820029C4B4D208F2B0002 /* LookaheadSilenceTrimmer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LookaheadSilenceTrimmer.swift; sourceTree = "<group>"; };
 		E2B820039C4B4D208F2B0003 /* RenderTimelineMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenderTimelineMap.swift; sourceTree = "<group>"; };
+		A8BEF5341E45CB8821980003 /* SampleBufferState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleBufferState.swift; sourceTree = "<group>"; };
+		A8BEF5341E45CB8821990003 /* AdBreakReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdBreakReader.swift; sourceTree = "<group>"; };
 		E2B820049C4B4D208F2B0004 /* LocalFilePCMSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalFilePCMSource.swift; sourceTree = "<group>"; };
 		E2B820059C4B4D208F2B0005 /* SampleBufferSink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleBufferSink.swift; sourceTree = "<group>"; };
 		E2B820069C4B4D208F2B0006 /* SampleBufferPlaybackEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleBufferPlaybackEngine.swift; sourceTree = "<group>"; };
@@ -399,6 +405,8 @@
 				E2B820019C4B4D208F2B0001 /* PCMAudioSource.swift */,
 				E2B820029C4B4D208F2B0002 /* LookaheadSilenceTrimmer.swift */,
 				E2B820039C4B4D208F2B0003 /* RenderTimelineMap.swift */,
+				A8BEF5341E45CB8821980003 /* SampleBufferState.swift */,
+				A8BEF5341E45CB8821990003 /* AdBreakReader.swift */,
 				E2B820049C4B4D208F2B0004 /* LocalFilePCMSource.swift */,
 				E2B820059C4B4D208F2B0005 /* SampleBufferSink.swift */,
 				E2B820069C4B4D208F2B0006 /* SampleBufferPlaybackEngine.swift */,
@@ -622,6 +630,8 @@
 				E2B820019C4B4D208F2B0011 /* PCMAudioSource.swift in Sources */,
 				E2B820029C4B4D208F2B0012 /* LookaheadSilenceTrimmer.swift in Sources */,
 				E2B820039C4B4D208F2B0013 /* RenderTimelineMap.swift in Sources */,
+				A8BEF5341E45CB8821980013 /* SampleBufferState.swift in Sources */,
+				A8BEF5341E45CB8821990013 /* AdBreakReader.swift in Sources */,
 				E2B820049C4B4D208F2B0014 /* LocalFilePCMSource.swift in Sources */,
 				E2B820059C4B4D208F2B0015 /* SampleBufferSink.swift in Sources */,
 				E2B820069C4B4D208F2B0016 /* SampleBufferPlaybackEngine.swift in Sources */,
@@ -714,6 +724,8 @@
 				E2B820019C4B4D208F2B0021 /* PCMAudioSource.swift in Sources */,
 				E2B820029C4B4D208F2B0022 /* LookaheadSilenceTrimmer.swift in Sources */,
 				E2B820039C4B4D208F2B0023 /* RenderTimelineMap.swift in Sources */,
+				A8BEF5341E45CB8821980023 /* SampleBufferState.swift in Sources */,
+				A8BEF5341E45CB8821990023 /* AdBreakReader.swift in Sources */,
 				E2B820049C4B4D208F2B0024 /* LocalFilePCMSource.swift in Sources */,
 				E2B820059C4B4D208F2B0025 /* SampleBufferSink.swift in Sources */,
 				E2B820069C4B4D208F2B0026 /* SampleBufferPlaybackEngine.swift in Sources */,

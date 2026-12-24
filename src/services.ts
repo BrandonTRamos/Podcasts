@@ -786,6 +786,7 @@ export interface Services {
   /** Whether the current library can use the authenticated API. */
   canSync(): boolean
   listenerId(): string | undefined
+  setAutomaticAdSkipping?(options: { owner: string; enabled: boolean }): Promise<void>
   /** Verify the current listener's upgrade receipt without changing the mounted library. */
   upgradeReady(): Promise<boolean>
   /** Finish any interrupted handover, then attach native playback. Whether a listener is known. */

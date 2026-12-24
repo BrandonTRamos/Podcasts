@@ -7,7 +7,7 @@ import UIKit
 
 /// Plays one episode or book at a time through a
 /// `DualEngineCoordinator` (Apple's `AVQueuePlayer` by default, or the custom
-/// sample-buffer PCM engine when Smart Speed is on and supported), and writes
+/// sample-buffer PCM engine for Smart Speed and verified ad skips), and writes
 /// what happens in the playback log. It never waits for JavaScript: what must
 /// happen while the phone is locked happens here, or in what it owns.
 ///
@@ -51,21 +51,9 @@ import UIKit
 /// its window (`AudioPlugin`).
 @MainActor
 final class QueuePlayer {
-    enum SessionEvent {
-        /// Something else has the audio. `isClear` is false if iOS didn't say whether that was an interruption.
-        case interrupted(isClear: Bool)
-        /// The same, as the output has gone.
-        case outputDisconnected
-        case resumeRecommended(Bool)
-        /// The older notification says that an interruption is over.
-        case olderEnded(shouldResume: Bool)
-        /// `wasOnPhone` is whether it was the phone's own speaker, if iOS says. `isOldGone` is whether that has gone.
-        case outputChanged(isOldGone: Bool, wasOnPhone: Bool?)
-        case mediaServicesLost
-        case mediaServicesReset
-    }
-
     let prepared = PreparedAccess()
+
+    var onAdSkipped: (@MainActor (AdSkip) -> Void)?
 
     private struct Loaded {
         var recording: PlayedRecording
@@ -203,7 +191,7 @@ final class QueuePlayer {
             makeCustomEngine: { SampleBufferPlaybackEngine() },
             customEngineAvailability: { source in
                 // Downloaded local copies and remote streams (including Preview episodes) use the
-                // sample-buffer PCM engine when Smart Speed is on; HLS playlists fall back silently to `AVQueuePlayer`.
+                // sample-buffer PCM engine for Smart Speed or ad skips. HLS uses `AVQueuePlayer`.
                 if !source.isCopy && PlaybackEngineSupport.isHLSURL(source.url) {
                     return .unsupported(.hlsStream)
                 }
@@ -436,7 +424,11 @@ final class QueuePlayer {
         // By the rate too, in case the player has started by itself.
         if loaded?.isWanted == true || coordinator.isRateNonZero {
             // Even a short listen can stop before the first periodic position arrives.
-            if activeBook != nil { played() }
+            // A cut can also cross Place's five-second guard just before an interruption.
+            if activeBook != nil || (coordinator.activeKind == .sampleBuffer &&
+                coordinator.activeSource.map(podcastEffects.skipsAds(in:)) == true) {
+                played()
+            }
             loaded?.stoppedBy = what
             loaded?.isWanted = false
             stopFile()
@@ -501,9 +493,18 @@ final class QueuePlayer {
         record("skips", ["back": .seconds(back), "forward": .seconds(forward)])
     }
 
+    func setAutomaticAdSkipping(_ enabled: Bool) {
+        guard podcastEffects.automaticAdSkipping != enabled else { return }
+        if !enabled, activeBook == nil, coordinator.activeKind == .sampleBuffer { played() }
+        podcastEffects.automaticAdSkipping = enabled
+        guard activeBook == nil else { return }
+        coordinator.setAudioEffects(podcastEffects, at: position, isWanted: loaded?.isWanted == true)
+    }
+
     func setAudioEffects(voiceBoost: Bool, smartSpeed: Bool) {
         let previous = coordinator.effects
-        let next = PlaybackEngineEffects(voiceBoost: voiceBoost, smartSpeed: smartSpeed)
+        let next = PlaybackEngineEffects(voiceBoost: voiceBoost, smartSpeed: smartSpeed,
+                                         automaticAdSkipping: podcastEffects.automaticAdSkipping)
         podcastEffects = next
         guard activeBook == nil else { return }
         if previous != next {
@@ -1239,6 +1240,18 @@ final class QueuePlayer {
             } else {
                 self.played()
             }
+        }
+        engineCallbacks.onAdSkipped = { [weak self] generation, interval in
+            guard let self, generation == self.file.generation, self.loaded?.isTold == true,
+                  self.loaded?.place.isMoving == false, let item = self.loaded?.recording.episode,
+                  let source = self.coordinator.activeSource, self.coordinator.effects.skipsAds(in: source),
+                  let manifest = source.manifest else { return }
+            let seconds = max(interval.end, self.playerSeconds)
+            self.file.played(to: seconds)
+            self.loaded?.place.skipped(to: seconds)
+            self.onAdSkipped?(AdSkip(episode: item, manifest: manifest, interval: interval))
+            self.showOnLockScreen()
+            self.tellOfChange()
         }
         engineCallbacks.onEnded = { [weak self] generation, at in
             self?.ended(generation: generation, at: at)

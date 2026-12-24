@@ -145,6 +145,14 @@ struct Place {
         if seconds - from >= Self.leastPlayed { fit = .known }
     }
 
+    /// A verified cut can reach EOF before the first periodic position. Its source
+    /// frames were decoded, so this is a known position even on a very short listen.
+    mutating func skipped(to seconds: Double) {
+        guard !isMoving, seconds.isFinite else { return }
+        played(to: seconds)
+        fit = .known
+    }
+
     /// The player has stopped, and says that it is here. That isn't taken if it is far from where the player was
     /// last seen: a file that is failing can say that it is at the start.
     mutating func stay(at seconds: Double) {

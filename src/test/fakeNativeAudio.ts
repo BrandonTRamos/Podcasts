@@ -24,6 +24,7 @@ export class FakeNativeAudio {
   skip: SkipSeconds | null = null
   voiceBoost = false
   smartSpeed = false
+  automaticAdSkipping = false
   /** The name of each call made, in order, but those that only read. */
   readonly calls: string[] = []
   #command: string | undefined
@@ -98,6 +99,9 @@ export class FakeNativeAudio {
       return this.#state()
     }
     return {
+      setAutomaticAdSkipping: async ({ owner, enabled }) => {
+        if (page.open && this.#changes.episodeOwner === owner) this.automaticAdSkipping = enabled
+      },
       configurePrepared: async () => {},
       bindAccount: ({ command: id, owner }) =>
         command('bindAccount', id, () => {
@@ -105,6 +109,7 @@ export class FakeNativeAudio {
             this.#stop()
             this.queue = []
             this.#controls++
+            this.automaticAdSkipping = false
             this.#changes.episodeOwner = owner
           }
         }),

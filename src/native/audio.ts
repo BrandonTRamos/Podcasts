@@ -21,6 +21,7 @@ import type { PlayableEpisode, SkipSeconds } from '../services'
  * one hears of changes, and a command from any other is refused.
  */
 export interface NativeAudio {
+  setAutomaticAdSkipping(options: { owner: string; enabled: boolean }): Promise<void>
   /** In-memory authorization for new grants. Owner alone revokes access. */
   configurePrepared(options: { owner: string; endpoint?: string; token?: string }): Promise<void>
   /** A surviving player can be joined only by the same listener. No owner stops and empties it. */

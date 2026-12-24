@@ -5,7 +5,7 @@ import Foundation
 enum PlaybackEngineKind: Equatable, Sendable {
     /// Apple's `AVQueuePlayer` path (default when Smart Speed is off, and automatic fallback).
     case standard
-    /// Custom sample-buffer streaming PCM engine (used when Smart Speed is on and supported).
+    /// Custom sample-buffer streaming PCM engine for Smart Speed or verified ad skips.
     case sampleBuffer
 
     /// Sanitized word for the playback log.
@@ -51,15 +51,19 @@ struct PlaybackEngineSource: Equatable, Sendable {
     let isCopy: Bool
     let book: BookStream?
     let prepared: PreparedStream?
+    /// Immutable timeline shared by authenticated streams and verified on-device files.
+    let manifest: PreparedManifest?
 
     init(prepared: PreparedStream) {
         url = URL(string: "tincan-prepared://audio/\(UUID().uuidString).\(prepared.manifest.format.lowercased())")!
         self.prepared = prepared
+        manifest = prepared.manifest
         isCopy = false
         book = nil
     }
 
-    init(url: URL, isCopy: Bool) {
+    init(url: URL, isCopy: Bool, manifest: PreparedManifest? = nil) {
+        self.manifest = isCopy ? manifest : nil
         self.url = url
         prepared = nil
         self.isCopy = isCopy
@@ -70,11 +74,12 @@ struct PlaybackEngineSource: Equatable, Sendable {
         url = URL(string: "tincan-book://audio/\(UUID().uuidString).\(book.format.lowercased())")!
         isCopy = false
         prepared = nil
+        manifest = nil
         self.book = book
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.url == rhs.url && lhs.isCopy == rhs.isCopy
+        lhs.url == rhs.url && lhs.isCopy == rhs.isCopy && lhs.manifest == rhs.manifest
     }
 
     /// Sanitized source word for the playback log.
@@ -85,6 +90,12 @@ struct PlaybackEngineSource: Equatable, Sendable {
 struct PlaybackEngineEffects: Equatable, Sendable {
     var voiceBoost: Bool = false
     var smartSpeed: Bool = false
+    var automaticAdSkipping: Bool = false
+
+    func skipsAds(in source: PlaybackEngineSource) -> Bool {
+        automaticAdSkipping && !smartSpeed && source.manifest?.intervals.isEmpty == false
+            && (source.prepared != nil || (source.isCopy && source.url.isFileURL))
+    }
 }
 
 /// Capabilities and initial positioning reported when a loaded source becomes ready to play.
@@ -132,6 +143,7 @@ struct PlaybackEngineCallbacks {
         _ at: Date
     ) -> Void)?
     var onPeriodicPosition: (@MainActor (_ generation: Int, _ seconds: Double) -> Void)?
+    var onAdSkipped: (@MainActor (Int, PreparedManifest.Interval) -> Void)?
     var onEnded: (@MainActor (_ generation: Int, _ at: Date) -> Void)?
     var onFailed: (@MainActor (_ generation: Int, _ error: Error?, _ at: Date) -> Void)?
     var onStalled: (@MainActor (_ generation: Int, _ at: Date) -> Void)?

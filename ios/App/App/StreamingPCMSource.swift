@@ -39,6 +39,10 @@ final class StreamingPCMSource: PCMAudioSource {
     private(set) var format: PCMFormat?
     private(set) var duration: Double?
     private(set) var isReady: Bool = false
+    var canPrepareAdBreak: Bool {
+        // AudioFile callbacks use blocking byte reads. The packet decoder returns .waiting instead.
+        mode != .callbackExtAudioFile || byteSource.isAtSequentialEOF
+    }
 
     private let callbackLock = NSLock()
     private var _onDataAvailable: (() -> Void)?

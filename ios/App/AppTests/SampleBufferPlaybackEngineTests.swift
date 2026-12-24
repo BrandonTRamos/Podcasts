@@ -195,7 +195,7 @@ private final class FakeSampleBufferSink: SampleBufferSink, @unchecked Sendable 
 
     /// Advances the synthetic render clock to `renderSeconds`, triggers pull callbacks (simulating buffer drain),
     /// fires periodic observers, and fires any crossed boundary observers.
-    func advanceClock(to renderSeconds: Double, timescale: CMTimeScale = 44_100) {
+    func advanceClock(to renderSeconds: Double, timescale: CMTimeScale = 44_100, tick: Bool = true) {
         let target = CMTime(seconds: renderSeconds, preferredTimescale: timescale)
         let (periodic, boundaries, pull): ([PeriodicObserver], [BoundaryObserver], (DispatchQueue, @Sendable () -> Void)?) = lock.withLock {
             _currentTime = target
@@ -212,7 +212,7 @@ private final class FakeSampleBufferSink: SampleBufferSink, @unchecked Sendable 
             }
             return (periodicObservers, crossed, pullPair)
         }
-        for obs in periodic {
+        for obs in periodic where tick {
             obs.queue.async { obs.block(target) }
         }
         if let (q, b) = pull {
@@ -263,6 +263,90 @@ final class SampleBufferPlaybackEngineTests: XCTestCase {
         var rms: Float = 0
         vDSP_rmsqv(samples, 1, &rms, vDSP_Length(samples.count))
         return 20.0 * log10(max(Double(rms), 1e-12))
+    }
+
+    func testPreparedCopyRendersOnlySpeechAndReportsCutsAtPlaybackNotDuringPreroll() async throws {
+        let url = try SyntheticAudioFixtures.writeCAF(segments:
+            [120, 250, 300, 400, 550, 600].map { (0.5, -18, Double($0)) })
+        defer { try? FileManager.default.removeItem(at: url) }
+        let manifest = PreparedManifest(version: 1, recordingId: "local", digest: String(repeating: "a", count: 64),
+            objectVersion: "v1", size: 1, format: "WAV", durationSeconds: 3, analysisVersion: "fixture",
+            intervals: [.init(start: 0, end: 0.5), .init(start: 1, end: 1.50001),
+                        .init(start: 1.50001, end: 2), .init(start: 2.5, end: 3)])
+        let source = PlaybackEngineSource(url: url, isCopy: true, manifest: manifest)
+        let sink = FakeSampleBufferSink()
+        let engine = SampleBufferPlaybackEngine(sink: sink, targetBufferDepthSeconds: 10)
+        defer { engine.unload() }
+        var skips = [PreparedManifest.Interval]()
+        var ends = [Int]()
+        engine.callbacks.onAdSkipped = { _, interval in skips.append(interval) }
+        engine.callbacks.onEnded = { generation, _ in ends.append(generation) }
+        engine.setAudioEffects(PlaybackEngineEffects(automaticAdSkipping: true))
+        engine.load(source: source, at: 0, generation: 1)
+        try await waitUntil { engine.isReady && sink.latestBoundaryTime != nil }
+        let file = try AVAudioFile(forReading: url)
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 144_000))
+        try file.read(into: buffer)
+        let samples = UnsafeBufferPointer(start: try XCTUnwrap(buffer.floatChannelData)[0], count: Int(buffer.frameLength))
+        let speech = Array(samples[24_000..<48_000]) + Array(samples[96_000..<120_000])
+        XCTAssertTrue(sink.snapshotEnqueuedChannels().first == speech)
+        XCTAssertTrue(skips.isEmpty)
+        XCTAssertEqual(engine.currentTime, 0)
+        engine.play(atRate: 1)
+        try await waitUntil { skips.count == 1 }
+        XCTAssertEqual(skips.first, .init(start: 0, end: 0.5))
+        sink.advanceClock(to: 0.75, tick: false)
+        try await waitUntil { skips.count == 2 }
+        XCTAssertEqual(skips.last, .init(start: 1, end: 2))
+        XCTAssertEqual(engine.currentTime, 2.25, accuracy: 0.0001)
+        sink.advanceClock(to: 1)
+        try await waitUntil { ends == [1] }
+        XCTAssertEqual(skips.last, .init(start: 2.5, end: 3))
+        XCTAssertEqual(engine.currentTime, 3)
+        XCTAssertEqual(engine.takeStretchSummary(at: Date())?.cuts ?? 0, 0)
+
+        engine.load(source: source, at: 1.25, generation: 2)
+        try await waitUntil { engine.isReady && sink.latestBoundaryTime != nil }
+        XCTAssertEqual(engine.currentTime, 1.25)
+        XCTAssertTrue(sink.snapshotEnqueuedChannels().first == Array(speech.suffix(24_000)))
+        engine.play(atRate: 1)
+        try await waitUntil { skips.count == 4 }
+        XCTAssertEqual(skips.last, .init(start: 1.25, end: 2))
+    }
+
+    func testPausedPrerollIsDiscardedOnInterruptionSeekAndTrackReplacement() async throws {
+        let url = try SyntheticAudioFixtures.writeCAF(segments: [(3, -18, 440)])
+        defer { try? FileManager.default.removeItem(at: url) }
+        let manifest = PreparedManifest(version: 1, recordingId: "first", digest: String(repeating: "a", count: 64),
+            objectVersion: "v1", size: 1, format: "WAV", durationSeconds: 3, analysisVersion: "fixture",
+            intervals: [.init(start: 1, end: 2)])
+        let source = PlaybackEngineSource(url: url, isCopy: true, manifest: manifest)
+        let sink = FakeSampleBufferSink()
+        let engine = SampleBufferPlaybackEngine(sink: sink, targetBufferDepthSeconds: 10)
+        defer { engine.unload() }
+        engine.callbacks.onAdSkipped = { _, _ in XCTFail("Unheard cut") }
+        engine.setAudioEffects(PlaybackEngineEffects(automaticAdSkipping: true))
+        engine.load(source: source, at: 0, generation: 1)
+        engine.play(atRate: 1)
+        try await waitUntil { engine.transportStatus == .playing && sink.totalEnqueuedFrames == 96_000 }
+        sink.advanceClock(to: 0.5)
+        engine.pause()
+        try await waitUntil { sink.rate == 0 }
+        engine.play(atRate: 1)
+        try await waitUntil { sink.rate == 1 && sink.totalEnqueuedFrames == 72_000 }
+        XCTAssertEqual(engine.currentTime, 0.5, accuracy: 0.0001)
+        var arrived = false
+        engine.seek(to: 2.25) { arrived = $0 }
+        try await waitUntil { arrived }
+        XCTAssertEqual(engine.currentTime, 2.25, accuracy: 0.0001)
+        XCTAssertEqual(sink.totalEnqueuedFrames, 36_000)
+        // A different copy at the same URL and duration has no verified intervals.
+        engine.load(source: PlaybackEngineSource(url: url, isCopy: true), at: 0, generation: 2)
+        engine.play(atRate: 1)
+        try await waitUntil { engine.transportStatus == .playing && sink.totalEnqueuedFrames == 144_000 }
+        sink.advanceClock(to: 2)
+        try await waitUntil { engine.currentTime == 2 }
+        XCTAssertEqual(engine.duration, 3)
     }
 
     // MARK: - CMSampleBuffer builder round-trip
