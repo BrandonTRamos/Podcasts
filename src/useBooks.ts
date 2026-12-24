@@ -1,7 +1,7 @@
 import { useBookDownloads } from './useBookDownloads'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Player } from './services'
-import type { BookService, BookState, Shelf } from './books'
+import type { Book, BookService, BookState, Shelf } from './books'
 
 export function useBooks(service: BookService | undefined, online: boolean, player: Player) {
   // Settings and Library share this state. Disconnect supersedes even a refresh already returning to the page.
@@ -93,14 +93,23 @@ export function useBooks(service: BookService | undefined, online: boolean, play
   const refresh = async () => {
     if (!busy && catalog?.library) await run('refresh')
   }
-  const unfinished = useMemo(() => {
-    return (catalog?.books ?? [])
-      .filter((book) => book.supported && places.get(book.id)?.finished === false)
-      .sort((a, b) => places.get(b.id)!.at - places.get(a.id)!.at)
+  // Started books, then those with no place, as the catalog has them, then finished ones. The latest change is first.
+  const ordered = useMemo(() => {
+    const group = (book: Book) => {
+      const place = places.get(book.id)
+      return !place ? 1 : place.finished ? 2 : 0
+    }
+    const changedAt = (book: Book) => places.get(book.id)?.at ?? 0
+    return [...(catalog?.books ?? [])].sort((a, b) => group(a) - group(b) || changedAt(b) - changedAt(a))
   }, [catalog, places])
+  const unfinished = useMemo(
+    () => ordered.filter((book) => book.supported && places.get(book.id)?.finished === false),
+    [ordered, places],
+  )
   return {
     ...useBookDownloads(service, catalog, online, player),
     catalog,
+    ordered,
     unfinished,
     places,
     bookChanged,

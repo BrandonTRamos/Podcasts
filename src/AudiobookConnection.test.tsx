@@ -1,39 +1,23 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { expect, it } from 'vitest'
-import { App } from './App'
 import type { Shelf } from './books'
-import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
+import { book as windward, booksTab, button, launch } from './test/books'
+import type { FakeNativeBridge } from './test/fakes'
 import { owner } from './test/shows'
 import { disconnectBooks, openLibrary, pull, refreshBooks, signOutFromSettings } from './test/ui'
 
-const windward = {
-  id: 'one',
-  title: 'Windward',
-  author: 'Alex Lake',
-  duration: 3660,
-  format: 'M4B',
-  supported: true,
-  edition: 'Read by Robin Green · 2025',
-}
 const leeward = { ...windward, id: 'two', title: 'Leeward' }
 
-const button = (name: string | RegExp) => screen.findByRole('button', { name })
 const card = () => screen.queryByRole('region', { name: 'Audiobookshelf' })
 const moreActions = () => screen.queryByRole('button', { name: 'More actions' })
 const question = () => screen.queryByRole('alertdialog', { name: 'Disconnect Audiobookshelf?' })
 
 /** Opens Audiobooks, not connected yet, with `books` in the library to connect to. */
 async function openAudiobooks(books = [windward, leeward]) {
-  const device = new FakeDevice()
-  const auth = fakeAuth(owner, { device })
-  await auth.signIn(owner.email, owner.password)
-  const native = new FakeNativeBridge()
+  const { user, native, device } = await launch()
   native.books.pages = [books]
-  render(<App services={fakeIphoneServices({ auth, device, data: fakeDataApi(), native })} />)
-  const user = userEvent.setup()
   await openLibrary(user)
-  await user.click(screen.getByRole('tab', { name: 'Audiobooks' }))
+  await user.click(booksTab())
   await button('Connect Audiobookshelf')
   return { user, native, device }
 }
@@ -61,7 +45,7 @@ it('offers only Connect until there is a connection, then starts with the books'
 
   await user.click(await button('Connect Audiobookshelf'))
 
-  expect(await button(/Windward/)).toBeVisible()
+  expect(await button(/^Windward/)).toBeVisible()
   expect(screen.getByText('2 audiobooks')).toBeVisible()
   expect(card()).toBeNull()
   expect(moreActions()).toBeVisible()
@@ -101,7 +85,7 @@ it.each<[NonNullable<Shelf['problem']>, RegExp, string]>([
 
   expect(await screen.findByRole('alert')).toHaveTextContent(message)
   expect(within(card()!).getAllByRole('button').map((each) => each.textContent)).toEqual([action])
-  expect(await button(/Windward/)).toBeVisible()
+  expect(await button(/^Windward/)).toBeVisible()
   expect(screen.getByText('2 audiobooks')).toBeVisible()
 
   await user.click(moreActions()!)
@@ -113,7 +97,7 @@ it.each<[NonNullable<Shelf['problem']>, RegExp, string]>([
   native.books.problem = undefined
   await user.click(await button(action))
   await waitFor(() => expect(card()).toBeNull())
-  expect(await button(/Windward/)).toBeVisible()
+  expect(await button(/^Windward/)).toBeVisible()
 })
 
 it('shows the card with Retry only while the phone is offline', async () => {
@@ -121,7 +105,7 @@ it('shows the card with Retry only while the phone is offline', async () => {
   act(() => device.goOffline())
   expect(within(card()!).getByRole('alert')).toHaveTextContent('Audiobookshelf is unreachable')
   expect(within(card()!).getAllByRole('button').map((each) => each.textContent)).toEqual(['Retry'])
-  expect(await button(/Windward/)).toBeVisible()
+  expect(await button(/^Windward/)).toBeVisible()
   act(() => device.goOnline())
   expect(card()).toBeNull()
 })
@@ -152,7 +136,7 @@ it('reads Refreshing… as a status, with Refresh books disabled, until the refr
   await release()
   expect(await screen.findByText('2 audiobooks')).toBeVisible()
   expect(screen.queryByText('Refreshing…')).toBeNull()
-  expect(await button(/Leeward/)).toBeVisible()
+  expect(await button(/^Leeward/)).toBeVisible()
 })
 
 it('still refreshes the shelf when pulled down', async () => {
@@ -160,7 +144,7 @@ it('still refreshes the shelf when pulled down', async () => {
   native.books.pages = [[windward, leeward]]
   await pull(300)
   expect(await screen.findByText('2 audiobooks')).toBeVisible()
-  expect(await button(/Leeward/)).toBeVisible()
+  expect(await button(/^Leeward/)).toBeVisible()
 })
 
 it.each(['More actions', 'Settings'])('asks before disconnecting from %s', async (place) => {
@@ -178,7 +162,7 @@ it.each(['More actions', 'Settings'])('asks before disconnecting from %s', async
   if (place === 'More actions') expect(moreActions()).toHaveFocus()
   expect(screen.queryByRole('button', { name: 'Connect Audiobookshelf' })).toBeNull()
   await openLibrary(user)
-  expect(await button(/Windward/)).toBeVisible()
+  expect(await button(/^Windward/)).toBeVisible()
   expect(screen.getByText('2 audiobooks')).toBeVisible()
 
   if (place === 'Settings') await user.click(await button('Settings'))
@@ -199,6 +183,6 @@ it('disconnects without asking when signing out of TinCan', async () => {
   await user.type(screen.getByLabelText('Password'), owner.password)
   await user.click(await button('Sign in'))
   await openLibrary(user)
-  await user.click(screen.getByRole('tab', { name: 'Audiobooks' }))
+  await user.click(booksTab())
   expect(await button('Connect Audiobookshelf')).toBeVisible()
 })

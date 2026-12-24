@@ -254,10 +254,21 @@ export function SignedInApp({
     setScreen({ name: 'library' })
   }
 
-  function openBook(book: Book, play?: boolean) {
+  function loadBook(book: Book, play: boolean) {
     cancelStart()
     player.openBook(book, { play, place: shelf.places.get(book.id) })
+  }
+
+  function openBook(book: Book, play = false) {
+    loadBook(book, play)
     setNowPlayingOpen('book')
+  }
+
+  /** Plays it from its place, leaving the listener on the list. */
+  function playBook(book: Book) {
+    loadBook(book, true)
+    // Now Playing may still be waiting for the book that was open when iOS ended the app.
+    setNowPlayingOpen(false)
   }
 
   /** Deletes the episode's download, first stopping it if it is playing, as it may be playing the copy. */
@@ -534,7 +545,12 @@ export function SignedInApp({
     content = (
       <LibraryScreen
         shelf={shelf}
-        onOpenBook={openBook}
+        bookActions={{
+          playingId: playerState.book && playerState.playing ? playerState.book.id : null,
+          onOpen: openBook,
+          onPlay: playBook,
+          onPause: player.pause,
+        }}
         view={libraryView}
         onSelectView={setLibraryView}
         podcasts={podcasts}

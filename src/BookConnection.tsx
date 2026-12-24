@@ -100,7 +100,7 @@ export function BookCount({ shelf }: { shelf: Books }) {
 }
 
 /** What can be done with a connection, beside the title. */
-export function BookActions({ shelf }: { shelf: Books }) {
+export function BookConnectionMenu({ shelf }: { shelf: Books }) {
   const [asking, setAsking] = useState(false)
   const more = useRef<HTMLButtonElement>(null)
   if (!connectionOf(shelf).connected) return null

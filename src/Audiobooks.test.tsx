@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { App } from './App'
+import { book, bookRow, booksTab, bookTitles, button, launch } from './test/books'
 import { download } from './test/nativePlayback'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { first, second, third, show, owner } from './test/shows'
@@ -10,40 +11,6 @@ import { chooseAction, disconnectBooks, episodeRow, miniPlayer, openExampleShow,
 afterEach(() => {
   Reflect.deleteProperty(document, 'visibilityState')
 })
-
-async function launch(data = fakeDataApi()) {
-  const device = new FakeDevice()
-  const auth = fakeAuth(owner, { device })
-  await auth.signIn(owner.email, owner.password)
-  const native = new FakeNativeBridge()
-  const open = (bridge: FakeNativeBridge) =>
-    render(<App services={fakeIphoneServices({ auth, device, data, native: bridge })} />)
-  const app = open(native)
-  const user = userEvent.setup()
-  return {
-    user,
-    native,
-    device,
-    auth,
-    data,
-    async replacePage() {
-      native.endPage()
-      app.unmount()
-      await setIphoneVisibility({ native }, 'visible')
-      open(native)
-    },
-    async relaunch() {
-      await setIphoneVisibility({ native }, 'hidden')
-      const next = native.endApp()
-      app.unmount()
-      await setIphoneVisibility({ native: next }, 'visible')
-      open(next)
-      return next
-    },
-  }
-}
-
-const booksTab = () => screen.getByRole('tab', { name: 'Audiobooks' })
 
 it('opens on Latest and restores the separate audiobook shelf without podcast controls', async () => {
   const { user, relaunch } = await launch()
@@ -59,18 +26,6 @@ it('opens on Latest and restores the separate audiobook shelf without podcast co
   expect(screen.getByRole('button', { name: 'Add podcast' })).toBeInTheDocument()
 })
 
-const button = (name: string | RegExp) => screen.findByRole('button', { name })
-const book = {
-  id: 'one',
-  title: 'Windward',
-  author: 'Alex Lake',
-  duration: 3660,
-  format: 'M4B',
-  supported: true,
-  edition: 'Read by Robin Green · 2025',
-  cover: 'data:image/jpeg;base64,AA==',
-}
-
 it('connects in Settings, shows every page on the shelf and reopens the selected library', async () => {
   const { user, native, relaunch } = await launch()
   native.books.pages = [[book], [{ ...book, id: 'two', title: 'Leeward', cover: undefined }]]
@@ -79,13 +34,13 @@ it('connects in Settings, shows every page on the shelf and reopens the selected
   await screen.findByText('Fiction')
   await openLibrary(user)
   await user.click(booksTab())
-  expect(await button(/Windward/)).toHaveTextContent('Alex Lake')
-  expect(await button(/Windward/)).toHaveTextContent('1 hr 1 min')
+  expect(await button(/^Windward/)).toHaveTextContent('Alex Lake')
+  expect(await button(/^Windward/)).toHaveTextContent('1 hr 1 min')
   expect(await screen.findByRole('img', { name: 'Windward cover' })).toHaveAttribute('src', book.cover)
-  expect(await button(/Leeward/)).toHaveTextContent('Leeward')
+  expect(await button(/^Leeward/)).toHaveTextContent('Leeward')
   await relaunch()
-  expect(await button(/Windward/)).toBeInTheDocument()
-  expect(await button(/Leeward/)).toBeInTheDocument()
+  expect(await button(/^Windward/)).toBeInTheDocument()
+  expect(await button(/^Leeward/)).toBeInTheDocument()
 })
 
 it('opens recording details from a readable placeholder and flags unsupported editions', async () => {
@@ -94,7 +49,7 @@ it('opens recording details from a readable placeholder and flags unsupported ed
   await openLibrary(user)
   await user.click(booksTab())
   await user.click(await button('Connect Audiobookshelf'))
-  const card = await button(/Windward/)
+  const card = await button(/^Windward/)
   expect(within(card).queryByRole('img')).toBeNull()
   expect(screen.queryByRole('button', { name: 'Download' })).toBeNull()
   await user.click(card)
@@ -114,14 +69,14 @@ it('distinguishes empty, unreachable and expired while keeping a complete cached
   await screen.findByText(/No audiobooks/)
   native.books.pages = [[book], [{ ...book, id: 'two', title: 'Current' }]]
   await refreshBooks(user)
-  await button(/Current/)
+  await button(/^Current/)
   native.books.problem = 'unreachable'
   await refreshBooks(user)
   await screen.findByText(/unreachable/)
   await relaunch()
   await screen.findByText(/unreachable/)
   expect(await screen.findByRole('img', { name: 'Windward cover' })).toHaveAttribute('src', book.cover)
-  await button(/Current/)
+  await button(/^Current/)
   native.books.problem = 'expired'
   await user.click(await button('Retry'))
   await screen.findByText(/expired/)
@@ -129,7 +84,7 @@ it('distinguishes empty, unreachable and expired while keeping a complete cached
   native.books.pages = [[book]]
   await user.click(await button('Reconnect Audiobookshelf'))
   await waitFor(() => expect(screen.queryByRole('region', { name: 'Audiobookshelf' })).toBeNull())
-  expect(await button(/Windward/)).toBeVisible()
+  expect(await button(/^Windward/)).toBeVisible()
   expect(screen.queryByText('Current')).toBeNull()
 })
 
@@ -165,9 +120,9 @@ it('TinCan sign-out clears both the downloaded episode and the connected shelf a
   await openLibrary(user)
   await user.click(booksTab())
   await user.click(await button('Connect Audiobookshelf'))
-  await button(/Windward/)
+  await button(/^Windward/)
   await relaunch()
-  expect(await button(/Windward/)).toBeVisible()
+  expect(await button(/^Windward/)).toBeVisible()
   await user.click(screen.getByRole('tab', { name: 'Podcasts' }))
   await openExampleShow(user)
   expect(within(episodeRow(first.title)).getByText('Downloaded')).toBeVisible()
@@ -190,7 +145,7 @@ it('keeps cached books visibly unavailable when the phone goes offline', async (
   await user.click(booksTab())
   await user.click(await button('Connect Audiobookshelf'))
   await act(async () => device.goOffline())
-  expect(await button(/Windward/)).toBeInTheDocument()
+  expect(await button(/^Windward/)).toBeInTheDocument()
   expect(await screen.findByText(/Only downloaded audiobooks can play offline/)).toBeInTheDocument()
   await button('Retry')
   await act(async () => device.goOnline())
@@ -204,11 +159,11 @@ async function openBook() {
   await openLibrary(user)
   await user.click(booksTab())
   await user.click(await button('Connect Audiobookshelf'))
-  await user.click(await button(/Windward/))
+  await user.click(await button(/^Windward/))
   return app
 }
 
-it('recovers a locked rewind on the cached shelf and resumes directly after an offline restart', async () => {
+it('recovers a locked rewind on the cached shelf and plays it from Now Playing after an offline restart', async () => {
   const { user, native, device, data, auth, relaunch } = await openBook()
   await user.click(await button('Play'))
   await user.click(await button('Close now playing'))
@@ -223,15 +178,14 @@ it('recovers a locked rewind on the cached shelf and resumes directly after an o
   })
   const next = await relaunch()
   await screen.findByText(/Only downloaded audiobooks can play offline/)
-  const section = within(await screen.findByRole('region', { name: 'Continue listening' }))
-  expect(section.getByRole('button', { name: /Windward/ })).toBeVisible()
-  expect(section.getByText('25% · 46 min left')).toBeVisible()
-  expect(screen.getAllByRole('button', { name: /Windward/ })).toHaveLength(1)
-  await user.click(section.getByRole('button', { name: 'Resume' }))
+  expect(bookTitles()).toEqual(['Windward'])
+  expect(await button('Play Windward, 46 min left')).toBeDisabled()
+  await user.click(await button(/^Windward/))
+  await user.click(await button('Play'))
   expect(next.audio.loaded).toMatchObject({ status: 'waiting', position: 915.25 })
 })
 
-it('keeps two editions in In Progress with an episode, and only the newest under Continue listening', async () => {
+it('keeps two editions in In Progress with an episode, the newest first', async () => {
   const data = fakeDataApi()
   const podcastId = data.seedPodcast('https://feeds.example.com/show.xml', show)
   const [episodeId] = data.ingest(podcastId, [first])
@@ -241,31 +195,28 @@ it('keeps two editions in In Progress with an episode, and only the newest under
   await openLibrary(user)
   await user.click(booksTab())
   await user.click(await button('Connect Audiobookshelf'))
-  expect(screen.queryByText('Continue listening')).toBeNull()
-  await user.click(await button(/Windward(?! \(abridged\))/))
+  await user.click(await button(/^Windward(?! \(abridged\))/))
   const seek = async (value: number) =>
     fireEvent.change(await screen.findByRole('slider', { name: 'Seek' }), { target: { value } })
   await seek(1830)
   await user.click(await button('Close now playing'))
-  await user.click(await button(/abridged/))
+  await user.click(await button(/^Windward \(abridged\)/))
   await seek(600)
   await user.click(await button('Close now playing'))
-  const recent = await screen.findByRole('region', { name: 'Continue listening' })
-  expect(recent).toHaveTextContent('Windward (abridged)')
-  expect(recent).toHaveTextContent('25% · 30 min left')
-  expect(within(screen.getByRole('list', { name: 'Audiobooks' })).queryByText(/abridged/)).toBeNull()
-  expect(await button(/Windward(?! \(abridged\))/)).toHaveTextContent('50% · 31 min left')
+  expect(bookTitles()).toEqual(['Windward (abridged)', 'Windward'])
+  expect(bookRow('Windward (abridged)')).toHaveTextContent('30 min left')
+  expect(bookRow('Windward')).toHaveTextContent('31 min left')
   await user.click(screen.getByRole('tab', { name: 'In Progress' }))
   const books = within(await screen.findByRole('list', { name: 'Audiobooks in progress' }))
   expect(books.getAllByRole('listitem')).toHaveLength(2)
-  expect(books.getAllByRole('button', { name: /Windward/ })).toHaveLength(2)
+  expect(books.getAllByRole('button', { name: /^Windward/ })).toHaveLength(2)
   expect(books.getAllByRole('button', { name: 'Download' })).toHaveLength(2)
   expect(await screen.findByText(first.title)).toBeVisible()
-  await user.click(books.getByRole('button', { name: /Windward(?! \(abridged\))/ }))
+  await user.click(books.getByRole('button', { name: /^Windward(?! \(abridged\))/ }))
   expect(native.audio.loaded).toMatchObject({ position: 1830, status: 'paused' })
 })
 
-it('removes a naturally finished book from both lists and offers Replay after a restart', async () => {
+it('takes a naturally finished book out of In Progress and replays it from Now Playing after a restart', async () => {
   const { user, native, relaunch } = await openBook()
   await user.click(await button('Play'))
   await act(async () => native.audio.playToEnd())
@@ -275,12 +226,13 @@ it('removes a naturally finished book from both lists and offers Replay after a 
   await user.click(booksTab())
   const next = await relaunch()
   await screen.findByText('Finished')
-  expect(await button(/Windward/)).toHaveTextContent('Finished')
-  expect(screen.queryByText('Continue listening')).toBeNull()
+  expect(await button(/^Windward/)).toHaveTextContent('Finished')
+  expect(screen.queryByRole('button', { name: /^(Play|Replay)/ })).toBeNull()
+  await user.click(await button(/^Windward/))
   await user.click(await button('Replay'))
   expect(next.audio.loaded).toMatchObject({ status: 'waiting', position: 0 })
   await user.click(await button('Close now playing'))
-  expect(await screen.findByRole('region', { name: 'Continue listening' })).toHaveTextContent('0% · 1 hr 1 min left')
+  expect(await button('Pause Windward, 1 hr 1 min left')).toBeEnabled()
 })
 
 it('shows the saved place immediately on reconnect even while the load is in flight', async () => {
@@ -289,11 +241,11 @@ it('shows the saved place immediately on reconnect even while the load is in fli
   await act(async () => native.audio.playTo(1830, 3660))
   await user.click(await button('Close now playing'))
   await disconnectBooks(user)
-  expect(screen.queryByText('Continue listening')).toBeNull()
+  expect(screen.queryByText('Windward')).toBeNull()
   await user.click(await button('Connect Audiobookshelf'))
-  const section = within(await screen.findByRole('region', { name: 'Continue listening' }))
+  expect(await button('Play Windward, 31 min left')).toBeEnabled()
   native.audio.holdCommands()
-  await user.click(section.getByRole('button', { name: /Windward/ }))
+  await user.click(await button(/^Windward/))
   expect(screen.getByRole('slider', { name: 'Seek' })).toHaveValue('1830')
   await act(async () => native.audio.releaseCommands())
   expect(native.audio.loaded).toMatchObject({ status: 'paused', position: 1830 })
@@ -313,9 +265,7 @@ it('keeps an intentional lock-screen rewind to zero after completion and isolate
     })
   })
   const next = await relaunch()
-  const section = await screen.findByRole('region', { name: 'Continue listening' })
-  expect(section).toHaveTextContent('0% · 1 hr 1 min left')
-  await user.click(within(section).getByRole('button', { name: 'Resume' }))
+  await user.click(await button('Play Windward, 1 hr 1 min left'))
   expect(next.audio.loaded).toMatchObject({ position: 0, status: 'waiting' })
 })
 
@@ -346,7 +296,7 @@ it('seeks across a recording and preserves play intent when reopened from Librar
   const mini = within(screen.getByRole('region', { name: 'Mini player' }))
   expect(mini.getByText(book.author)).toBeInTheDocument()
   expect(await mini.findByRole('img', { name: 'Windward cover' })).toHaveAttribute('src', book.cover)
-  await user.click(within(screen.getByRole('region', { name: 'Continue listening' })).getByRole('button', { name: /Windward/ }))
+  await user.click(within(bookRow('Windward')).getByRole('button', { name: /^Windward/ }))
   expect(await button('Pause')).toBeEnabled()
   expect(screen.getByRole('slider')).toHaveValue('3520')
   expect(screen.getByRole('slider')).toHaveAttribute('max', '3670')
@@ -380,7 +330,7 @@ it('switches episode → book → episode with separate speeds, saved podcast po
   await openLibrary(user)
   await user.click(booksTab())
   await user.click(await button('Connect Audiobookshelf'))
-  await user.click(await button(/Windward/))
+  await user.click(await button(/^Windward/))
   expect(data.savedState(firstId)).toMatchObject({ positionSeconds: 128.5 })
   expect(audio).toMatchObject({ speed: 1, smartSpeed: false, voiceBoost: false })
   await user.click(await button(/Speed 1.00×/))
@@ -394,7 +344,8 @@ it('switches episode → book → episode with separate speeds, saved podcast po
     data.goOffline()
   })
   await user.click(await button('Close now playing'))
-  expect(await screen.findByRole('region', { name: 'Continue listening' })).toHaveTextContent('25% · 46 min left')
+  await waitFor(() => expect(bookRow('Windward')).toHaveTextContent('Not available offline'))
+  expect(await button('Pause Windward, 46 min left')).toBeEnabled()
   await user.click(screen.getByRole('tab', { name: 'Podcasts' }))
   await openExampleShow(user)
   await playFirst()
@@ -404,7 +355,7 @@ it('switches episode → book → episode with separate speeds, saved podcast po
   expect(miniPlayer()).toHaveTextContent(second.title)
   await openLibrary(user)
   await user.click(booksTab())
-  await user.click(await button(/Windward/))
+  await user.click(await button(/^Windward/))
   expect(await button(/Speed 1.25×/)).toBeEnabled()
   expect(audio.loaded).toMatchObject({ position: 915.25, status: 'paused' })
 })
@@ -437,7 +388,7 @@ it('disconnect and sign-out clear a playing book and its details', async () => {
   expect(screen.queryByText(book.title)).toBeNull()
   await user.click(await button('Connect Audiobookshelf'))
   await openLibrary(user)
-  await user.click(await button(/Windward/))
+  await user.click(await button(/^Windward/))
   await user.click(await button('Play'))
   await user.click(await button('Close now playing'))
   await user.click(screen.getByRole('tab', { name: 'Podcasts' }))
@@ -458,7 +409,7 @@ it('holds queue order through chapter navigation, remote Next, failure, stale re
   await openLibrary(user)
   await user.click(booksTab())
   await user.click(await button('Connect Audiobookshelf'))
-  await user.click(await button(/Windward/))
+  await user.click(await button(/^Windward/))
   await user.click(await button('Play'))
   act(() => audio.readChapters(chapters))
   expect(screen.getByRole('button', { name: 'Chapter 1 of 20. Show all chapters' })).toBeEnabled()
@@ -471,7 +422,7 @@ it('holds queue order through chapter navigation, remote Next, failure, stale re
   expect(audio.loaded?.book?.title).toBe(book.title)
   await act(async () => audio.failBook('unavailable'))
   await user.click(await button('Close now playing'))
-  await user.click(await button(/Leeward/))
+  await user.click(await button(/^Leeward/))
   await act(async () => audio.reportLate({ status: 'playing', position: 1200, chapters }))
   expect(screen.queryByRole('button', { name: /chapter/i })).toBeNull()
   expect(screen.getByRole('slider')).toHaveAttribute('max', '3660')
@@ -509,7 +460,7 @@ it('targets the selected recording while commands are in flight and disconnect l
   expect(audio.loaded).toMatchObject({ status: 'playing', position: 138, episode: { title: first.title } })
   await user.click(await button('Connect Audiobookshelf'))
   audio.holdCommands()
-  await user.click(await button(/Windward/))
+  await user.click(await button(/^Windward/))
   expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(book.title)
   await user.click(await button('Play'))
   await act(async () => audio.releaseCommands())
@@ -526,7 +477,7 @@ it('rejoins native book playback after the page ends without cueing the last epi
   await openLibrary(user)
   await user.click(booksTab())
   await user.click(await button('Connect Audiobookshelf'))
-  await user.click(await button(/Windward/))
+  await user.click(await button(/^Windward/))
   await user.click(await button(/Change speed/))
   fireEvent.change(screen.getByLabelText('Playback speed'), { target: { value: 1.35 } })
   await user.click(await button('Play'))
@@ -573,10 +524,9 @@ it('resumes a chapter scrub at the absolute saved place after restarting the app
   await user.click(await button('Close now playing'))
 
   const next = await relaunch()
-  const recent = await screen.findByRole('region', { name: 'Continue listening' })
-  expect(recent).toHaveTextContent('5% · 58 min left')
-  await user.click(within(recent).getByRole('button', { name: 'Resume' }))
+  await user.click(await button('Play Windward, 58 min left'))
   expect(next.audio.loaded).toMatchObject({ book: { id: book.id }, position: 183.25, status: 'waiting' })
+  await user.click(within(miniPlayer()).getByRole('button', { name: /Windward/ }))
   act(() => next.audio.readChapters(chapters))
   expect(await button(/Across the bay/)).toBeEnabled()
   expect(screen.getByRole('slider', { name: 'Seek' })).toHaveValue('173.25')
@@ -668,14 +618,15 @@ it('recovers only matching editions on a clean installation and keeps the winnin
   await openLibrary(user)
   await user.click(booksTab())
   await user.click(await button('Connect Audiobookshelf'))
-  expect(await screen.findByRole('region', { name: 'Continue listening' })).toHaveTextContent('25% · 46 min left')
-  expect(await button(/Leeward/)).toHaveTextContent('Finished')
+  expect(await button('Play Windward, 46 min left')).toBeEnabled()
+  expect(await button(/^Leeward/)).toHaveTextContent('Finished')
   await act(async () => {
     device.goOffline()
     data.goOffline()
   })
   const next = await relaunch()
-  await user.click(await button('Resume'))
+  await user.click(await button(/^Windward/))
+  await user.click(await button('Play'))
   expect(next.audio.loaded).toMatchObject({ book: { id: book.id }, position: 915.25, status: 'waiting' })
 })
 
@@ -695,7 +646,7 @@ it('replays an outage across an offline restart, one change at a time, without s
     })
   })
   const next = await relaunch()
-  await screen.findByText('25% · 46 min left')
+  await button('Play Windward, 46 min left')
   let release!: () => void
   const first = new Promise<void>((resolve) => { release = resolve })
   const save = data.saveBookState
@@ -724,21 +675,22 @@ it('adopts the newer remote finish even with the losing book paused, then syncs 
     data.goOffline()
     native.audio.scrubTo(915)
   })
-  await screen.findByText('25% · 46 min left')
+  await screen.findByText('46 min left')
   data.goOnline()
   const at = Date.now() + 100
   await data.saveBookState({ bookId: book.id, position: book.duration, finished: true, at })
   await setIphoneVisibility({ native }, 'hidden')
   await setIphoneVisibility({ native }, 'visible')
   await screen.findByText('Finished')
-  expect(screen.queryByText('Continue listening')).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Play Windward/ })).toBeNull()
   expect(native.audio.loaded).toMatchObject({ position: book.duration, bookFinished: true })
   await user.click(screen.getByRole('tab', { name: 'In Progress' }))
   expect(screen.queryByRole('list', { name: 'Audiobooks in progress' })).toBeNull()
   await user.click(booksTab())
   const clock = vi.spyOn(Date, 'now').mockReturnValue(at + 1000)
   try {
-    await user.click(within(screen.getByRole('list', { name: 'Audiobooks' })).getByRole('button', { name: 'Replay' }))
+    await user.click(within(bookRow('Windward')).getByRole('button', { name: /^Windward/ }))
+    await user.click(within(screen.getByRole('main')).getByRole('button', { name: 'Replay' }))
     expect(native.audio.loaded).toMatchObject({ position: 0, status: 'waiting' })
     await waitFor(async () => expect(await data.listBookStates()).toEqual([
       { bookId: book.id, position: 0, finished: false, at: at + 1000 },
@@ -766,11 +718,11 @@ it('keeps a rewind when an older refresh returns late while still recovering oth
     })
     await refreshBooks(user)
     await act(async () => native.audio.scrubTo(915.25))
-    await screen.findByText('25% · 46 min left')
+    await screen.findByText('46 min left')
     await act(async () => release())
-    expect(await button(/Leeward/)).toHaveTextContent('Finished')
+    expect(await button(/^Leeward/)).toHaveTextContent('Finished')
     expect(native.audio.loaded).toMatchObject({ position: 915.25, bookFinished: false })
-    expect(screen.getByRole('region', { name: 'Continue listening' })).toHaveTextContent('Windward')
+    expect(bookTitles()).toEqual(['Windward', 'Leeward'])
   } finally {
     clock.mockRestore()
   }
@@ -785,9 +737,9 @@ it('recovers on foreground after AWS alone was unreachable, without interrupting
   data.goOnline()
   await data.saveBookState({ bookId: book.id, position: 915.25, at: 100, finished: false })
   await setIphoneVisibility({ native }, 'visible')
-  await screen.findByText('25% · 46 min left')
+  await screen.findByText('46 min left')
   expect(native.audio.loaded).toMatchObject({ position: 915.25, status: 'paused' })
-  await user.click(await button('Resume'))
+  await user.click(await button('Play Windward, 46 min left'))
   await setIphoneVisibility({ native }, 'hidden')
   await data.saveBookState({ bookId: book.id, position: 45, at: 200, finished: false })
   await setIphoneVisibility({ native }, 'visible')
@@ -804,7 +756,7 @@ it('falls back to the shelf after eviction of book playback without reviving the
   await openLibrary(user)
   await user.click(booksTab())
   await user.click(await button('Connect Audiobookshelf'))
-  await user.click(await button(/Windward/))
+  await user.click(await button(/^Windward/))
   await user.click(await button('Play'))
   await act(async () => native.audio.playTo(150, book.duration))
   const next = await relaunch()
@@ -830,7 +782,7 @@ it('clears the private shelf on definitive session loss at startup but keeps the
   await openLibrary(user)
   await user.click(booksTab())
   await user.click(await button('Connect Audiobookshelf'))
-  expect(await screen.findByRole('region', { name: 'Continue listening' })).toHaveTextContent('25%')
+  expect(await button('Play Windward, 46 min left')).toBeEnabled()
 })
 
 it('ends book playback and withdraws the shelf as soon as an offline session is refused', async () => {
@@ -839,7 +791,7 @@ it('ends book playback and withdraws the shelf as soon as an offline session is 
   auth.expireSession({ renewable: false })
   act(() => device.goOffline())
   const next = await relaunch()
-  await user.click(await button(/Windward/))
+  await user.click(await button(/^Windward/))
   await user.click(await button('Play'))
   expect(next.audio.loaded?.book?.id).toBe(book.id)
   await act(async () => device.goOnline())
@@ -912,7 +864,7 @@ it('keeps the same recording separate across a replacement login, late playback 
   native.books.pages = [[book]]
   const closeFirst = await open(owner, firstData)
   await user.click(await button('Connect Audiobookshelf'))
-  await user.click(await button(/Windward/))
+  await user.click(await button(/^Windward/))
   await user.click(await button('Play'))
   const oldSkip = native.audio.dispatchControl('skipForward')
   let release!: () => void
@@ -932,7 +884,7 @@ it('keeps the same recording separate across a replacement login, late playback 
   expect(screen.queryByRole('img', { name: 'Windward cover' })).toBeNull()
   native.books.pages = [[{ ...book, cover: undefined }]]
   await user.click(await button('Connect Audiobookshelf'))
-  await user.click(await button(/Windward/))
+  await user.click(await button(/^Windward/))
   await act(async () => native.audio.scrubTo(1830))
   await act(async () => { oldSkip(); release() })
   expect(native.audio.loaded?.position).toBe(1830)
@@ -942,7 +894,7 @@ it('keeps the same recording separate across a replacement login, late playback 
 
   await open(owner, firstData)
   await user.click(await button('Connect Audiobookshelf'))
-  expect(await screen.findByRole('region', { name: 'Continue listening' })).toHaveTextContent('25%')
+  expect(await button('Play Windward, 46 min left')).toBeEnabled()
   expect(await secondData.listBookStates()).toMatchObject([{ position: 1830 }])
   expect(firstData.stateWrites()).toEqual([])
   expect(secondData.stateWrites()).toEqual([])
@@ -959,7 +911,7 @@ it('withholds shelf access while the keychain is unreadable and restores it for 
   next.tokens.unreadable = false
   await setIphoneVisibility({ native: next }, 'hidden')
   await setIphoneVisibility({ native: next }, 'visible')
-  expect(await button(/Windward/)).toBeVisible()
+  expect(await button(/^Windward/)).toBeVisible()
 })
 
 it('downloads a book, plays it from Downloads after an offline restart and removes just the copy', async () => {
