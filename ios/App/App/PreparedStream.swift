@@ -4,8 +4,8 @@ import FoundationNetworking
 #endif
 
 /// Only immutable recording metadata travels with the engine, never the Listener's credentials.
-struct PreparedManifest: Decodable, Equatable, Sendable {
-    struct Interval: Decodable, Equatable, Sendable {
+struct PreparedManifest: Codable, Equatable, Sendable {
+    struct Interval: Codable, Equatable, Sendable {
         let start: Double
         let end: Double
     }
@@ -18,6 +18,20 @@ struct PreparedManifest: Decodable, Equatable, Sendable {
     let durationSeconds: Double
     let analysisVersion: String
     let intervals: [Interval]
+
+    var valid: Bool {
+        guard version == 1, size > 0, durationSeconds > 0,
+              !recordingId.isEmpty, !objectVersion.isEmpty, digest.count == 64,
+              ["MP3", "M4A", "WAV"].contains(format) else { return false }
+        var end = 0.0
+        for interval in intervals {
+            guard end <= interval.start, interval.start < interval.end, interval.end <= durationSeconds else {
+                return false
+            }
+            end = interval.end
+        }
+        return true
+    }
 }
 
 struct PreparedGrant: Sendable {
@@ -26,18 +40,7 @@ struct PreparedGrant: Sendable {
     let expiresAt: TimeInterval
 
     var usable: Bool {
-        guard url.scheme == "https", url.host != nil, expiresAt > Date().timeIntervalSince1970,
-              manifest.version == 1, manifest.size > 0, manifest.durationSeconds > 0,
-              !manifest.recordingId.isEmpty, !manifest.objectVersion.isEmpty, manifest.digest.count == 64,
-              ["MP3", "M4A", "WAV"].contains(manifest.format) else { return false }
-        var end = 0.0
-        for interval in manifest.intervals {
-            guard end <= interval.start, interval.start < interval.end, interval.end <= manifest.durationSeconds else {
-                return false
-            }
-            end = interval.end
-        }
-        return true
+        url.scheme == "https" && url.host != nil && expiresAt > Date().timeIntervalSince1970 && manifest.valid
     }
 }
 
@@ -108,10 +111,16 @@ final class PreparedAccess {
         }
     }
 
+    func grant(for id: String, pin: PreparedManifest?) async -> PreparedGrant? {
+        let session = revision
+        guard let grant = try? await lookup?(id, pin), session == revision, grant.usable,
+              pin == nil || pin == grant.manifest, !Task.isCancelled else { return nil }
+        return grant
+    }
+
     func open(_ id: String) async -> PreparedStream? {
         let session = revision
-        guard let grant = try? await lookup?(id, nil), session == revision,
-              grant.usable, !Task.isCancelled else { return nil }
+        guard let grant = await grant(for: id, pin: nil), session == revision else { return nil }
         let range: PreparedRequest = { [weak self, send] request in
             guard await self?.revision == session else { throw URLError(.userAuthenticationRequired) }
             let response = try await send(request)
