@@ -1,6 +1,6 @@
 import { BookCover } from './BookCover'
 import { type BookDownloadAction, bookDownloadAction } from './bookDownloadAction'
-import { type Book, type BookDownload, type BookState, shortTitle } from './books'
+import { type Book, type BookDownload, type BookState, isStored, shortTitle } from './books'
 import { percentOf } from './downloads'
 import { formatDuration, formatSize } from './format'
 import { CheckIcon, PauseIcon, PlayIcon } from './Icons'
@@ -37,9 +37,11 @@ function shareHeard(book: Book, place: BookState | undefined): number {
 /** How a book's download is going, or what is wrong with it. Null for none, or a complete, current copy. */
 function downloadStatus(file: BookDownload | undefined): string | null {
   if (!file) return null
+  if (file.status === 'downloading') {
+    return `Downloading ${file.total ? `${percentOf(file.bytes, file.total)}%` : formatSize(file.bytes)}`
+  }
+  if (!file.current) return 'Recording has changed'
   switch (file.status) {
-    case 'downloading':
-      return `Downloading ${file.total ? `${percentOf(file.bytes, file.total)}%` : formatSize(file.bytes)}`
     case 'interrupted':
       return 'Download interrupted'
     case 'failed':
@@ -47,7 +49,7 @@ function downloadStatus(file: BookDownload | undefined): string | null {
     case 'lost':
       return 'Download no longer on this device'
     case 'downloaded':
-      return file.current ? null : 'Recording has changed'
+      return null
   }
 }
 
@@ -67,7 +69,7 @@ export function BookRow({ book, shelf, actions, swiped, onSwipeDone }: {
   const file = useBookDownloadState(shelf).files.get(book.id)
   const place = shelf.places.get(book.id)
   const title = shortTitle(book)
-  const downloaded = file?.status === 'downloaded' && file.current
+  const downloaded = isStored(file)
   const unavailable = !shelf.online && !downloaded
   const playing = actions.playingId === book.id
   const amount = amountOf(book, place)
@@ -133,7 +135,7 @@ export function BookRow({ book, shelf, actions, swiped, onSwipeDone }: {
         />
       )}
       {/* Apart from the row's button, whose text isn't announced as it changes. */}
-      {book.supported && file?.status === 'failed' && <p className="visually-hidden" role="alert">Download failed: {title}</p>}
+      {book.supported && file?.status === 'failed' && file.current && <p className="visually-hidden" role="alert">Download failed: {title}</p>}
     </li>
   )
 }

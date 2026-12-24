@@ -6,7 +6,7 @@ import { BookList } from './BookList'
 import type { BookActions } from './BookRow'
 import { Dialog, DialogActions } from './Dialog'
 import { formatDuration } from './format'
-import type { Book } from './books'
+import { type Book, isStored } from './books'
 import { DirectionalView } from './Motion'
 import { useBookDownloadState } from './useBookDownloads'
 import type { Books } from './useBooks'
@@ -78,8 +78,7 @@ function FilteredBooks({ shelf, actions, filter }: { shelf: Books; actions: Book
     const place = shelf.places.get(book.id)
     if (filter === 'notStarted') return !place
     if (filter === 'finished') return place?.finished
-    const file = files.get(book.id)
-    return file?.status === 'downloaded' && file.current
+    return isStored(files.get(book.id))
   })
   // With no books at all, the connection's notice says so.
   if (filter !== 'all' && shown.length === 0 && shelf.ordered.length > 0) return <p>{emptyMessages[filter]}</p>
@@ -91,7 +90,7 @@ export function BookDetails({ recording, shelf, close }: { recording: Book; shel
   return (
     <Dialog id="recording" title={recording.title} onClose={close}>
       <div className="cover-heading">
-        <BookCover book={recording} service={shelf.service} size="mini" />
+        <BookCover book={recording} title={recording.title} service={shelf.service} size="mini" />
         <div>
           <strong>{recording.author}</strong>
           {recording.edition && <p>{recording.edition}</p>}
@@ -103,7 +102,7 @@ export function BookDetails({ recording, shelf, close }: { recording: Book; shel
         {recording.format}
         {recording.duration > 0 && ' · ' + formatDuration(recording.duration)}
       </p>
-      <BookDownloadControl shelf={shelf} book={recording} />
+      <BookDownloadControl shelf={shelf} book={recording} title={recording.title} />
       {downloadProblem && <p role="alert">{downloadProblem}</p>}
       <DialogActions onClose={close} cancel="Close" />
     </Dialog>

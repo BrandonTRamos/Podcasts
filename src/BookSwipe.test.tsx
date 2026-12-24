@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { BookDownload } from './books'
+import type { Book, BookDownload } from './books'
 import { book, bookRow, button, connectShelf, launch } from './test/books'
 import { fakeDataApi } from './test/fakes'
 import { download } from './test/nativePlayback'
@@ -27,11 +27,11 @@ const downloading = copy({ status: 'downloading', bytes: 430_000, total: 1_000_0
 const stored = copy({ status: 'downloaded', bytes: 1_000_000 })
 const changed = copy({ status: 'downloaded', bytes: 1_000_000, current: false })
 
-const report = (app: App, state: Copy, of = book) =>
+const report = (app: App, state: Copy, of: Book = book) =>
   act(async () => app.native.books.report({ ...state, book: of } as BookDownload))
 
 /** Audiobooks, listing Windward with its download in this state, and Leeward with none. */
-async function atShelf(state?: Copy, windward = book) {
+async function atShelf(state?: Copy, windward: Book = book) {
   const app = await launch()
   await connectShelf(app, [windward, leeward])
   if (state) await report(app, state, windward)
@@ -60,6 +60,9 @@ describe('the status line', () => {
     ['failed', copy({ status: 'failed', reason: 'noSpace' }), 'Download failed'],
     ['lost', copy({ status: 'lost' }), 'Download no longer on this device'],
     ['changed', changed, 'Recording has changed'],
+    ['interrupted, of what has changed since', copy({ status: 'interrupted', bytes: 1, total: 2, current: false }), 'Recording has changed'],
+    ['failed, of what has changed since', copy({ status: 'failed', reason: 'other', current: false }), 'Recording has changed'],
+    ['lost, of what has changed since', copy({ status: 'lost', current: false }), 'Recording has changed'],
   ])('says so of a download %s, before being offline or a place', async (_, state, text) => {
     const data = fakeDataApi()
     await data.saveBookState({ bookId: 'one', position: 1830, at: 100, finished: false })
@@ -142,6 +145,21 @@ describe('the download action', () => {
   it('deletes, rather than resuming, what was left of a recording that has changed', async () => {
     await atShelf(copy({ status: 'interrupted', bytes: 1, total: 2, current: false }))
     expect(offered()).toEqual(['Delete download of Windward'])
+  })
+
+  it.each([
+    ['interrupted', copy({ status: 'interrupted', bytes: 1, total: 2 })],
+    ['failed', copy({ status: 'failed', reason: 'other' })],
+    ['lost', copy({ status: 'lost' })],
+  ])('deletes, rather than trying again, what is %s of a book that can no longer be downloaded', async (_, state) => {
+    const app = await atShelf(state, { ...book, downloadable: false })
+    expect(offered()).toEqual(['Delete download of Windward'])
+    await app.user.click(opener())
+    await app.user.click(await button('Book details'))
+    const options = within(within(screen.getByRole('dialog')).getByRole('group', { name: /^Download options/ }))
+    expect(options.getAllByRole('button').map((each) => each.textContent)).toEqual([
+      expect.stringMatching(/^(Cancel download|Dismiss)$/),
+    ])
   })
 
   it('is on the books in In Progress too, which hold nothing else for downloads', async () => {

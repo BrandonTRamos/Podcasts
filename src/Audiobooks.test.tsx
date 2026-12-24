@@ -51,7 +51,7 @@ it('opens recording details from a readable placeholder and flags unsupported ed
   await user.click(await button('Connect Audiobookshelf'))
   const card = await button(/^Windward/)
   expect(within(card).queryByRole('img')).toBeNull()
-  expect(screen.queryByRole('button', { name: 'Download' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Download / })).toBeNull()
   await user.click(card)
   const details = within(await screen.findByRole('dialog', { name: 'Windward' }))
   expect(details.getByText(book.edition)).toBeInTheDocument()

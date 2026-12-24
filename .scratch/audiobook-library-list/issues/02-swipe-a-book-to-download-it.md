@@ -29,6 +29,6 @@ The second and third phones show every action at once only to compare them. One 
 ## Comments
 
 - What was stored of a recording that has since changed, when interrupted, failed or lost, says so in the status line and offers Delete. It can't be carried on with, as in Book details.
-- A book that can't be downloaded still offers Cancel or Delete where something of it is on the phone. With nothing there, it has no action.
+- A book that can't be downloaded still offers Cancel or Delete where something of it is on the phone, but never Resume or Try again. With nothing there, it has no action.
 - The uncovered button and the one for VoiceOver and keyboards are the same button, so neither shows twice. A keyboard's focus slides the row aside to show it.
 - Checked in WebKit with made-up books at 320 and 393 px, light and dark. VoiceOver and a real finger are for ticket 07.

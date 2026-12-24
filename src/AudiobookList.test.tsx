@@ -215,7 +215,9 @@ it('leaves a trailing “Unabridged” off everywhere but Book details', async (
   // The native player, and so the lock screen, keeps the whole title.
   expect(native.audio.loaded?.book?.title).toBe('Windward (Unabridged)')
   await user.click(await button('Book details'))
-  expect(screen.getByRole('dialog', { name: 'Windward (Unabridged)' })).toBeVisible()
+  const details = within(screen.getByRole('dialog', { name: 'Windward (Unabridged)' }))
+  expect(details.getByRole('group', { name: 'Download options for Windward (Unabridged)' })).toBeVisible()
+  expect(details.getByRole('img', { name: 'Windward (Unabridged) cover' })).toBeVisible()
   await user.click(await button('Close'))
   await user.click(await button('Close now playing'))
   expect(within(miniPlayer()).getByText('Windward')).toBeVisible()

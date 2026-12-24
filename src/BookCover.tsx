@@ -25,7 +25,12 @@ function loadCover(service: BookService, book: Book): Promise<string | undefined
   return pending
 }
 
-export function BookCover({ book, service, size }: { book: Book; service?: BookService; size?: 'mini' | 'hero' }) {
+export function BookCover({ book, title = shortTitle(book), service, size }: {
+  book: Book
+  title?: string
+  service?: BookService
+  size?: 'mini' | 'hero'
+}) {
   const [cover, setCover] = useState<{ book: Book; image?: string }>()
   useEffect(() => {
     if (!service) return
@@ -42,7 +47,7 @@ export function BookCover({ book, service, size }: { book: Book; service?: BookS
   return image ? (
     <img
       className={`book-cover ${artwork}`}
-      alt={shortTitle(book) + ' cover'}
+      alt={title + ' cover'}
       src={image}
       // Now Playing draws the whole cover, so its box needs the picture's shape. CSS can't enlarge a small one to fit.
       onLoad={({ currentTarget: { naturalWidth, naturalHeight, style } }) => {
@@ -52,7 +57,7 @@ export function BookCover({ book, service, size }: { book: Book; service?: BookS
     />
   ) : (
     <span className={`cover-fallback ${artwork}`} aria-hidden="true">
-      {shortTitle(book)}
+      {title}
     </span>
   )
 }

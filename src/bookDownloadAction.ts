@@ -1,4 +1,4 @@
-import type { Book, BookDownload } from './books'
+import { type Book, type BookDownload, canDownload } from './books'
 
 /** The one thing to do about a book's download from its row. */
 export interface BookDownloadAction {
@@ -18,17 +18,19 @@ const actions = {
   interrupted: { label: 'Resume', name: (title) => `Resume download of ${title}` },
   failed: { label: 'Try again', name: (title) => `Try again to download ${title}` },
   lost: { label: 'Download again', name: (title) => `Download again: ${title}` },
-  changed: { label: 'Delete', name: (title) => `Delete download of ${title}`, removes: true, deletes: true },
+  useless: { label: 'Delete', name: (title) => `Delete download of ${title}`, removes: true, deletes: true },
 } satisfies Record<string, BookDownloadAction>
 
 /**
  * What can be done about a book's download, or null for nothing: a complete,
  * current copy, or none of a book that can't be downloaded. What was stored of
- * a recording that has since changed can't be carried on with, only deleted.
+ * a recording that has since changed, or can no longer be downloaded, can't be
+ * carried on with, only deleted.
  */
 export function bookDownloadAction(book: Book, file: BookDownload | undefined): BookDownloadAction | null {
-  if (!file) return book.supported && book.downloadable !== false ? actions.none : null
+  if (!file) return canDownload(book) ? actions.none : null
   if (file.status === 'downloading') return actions.downloading
-  if (!file.current) return actions.changed
-  return file.status === 'downloaded' ? null : actions[file.status]
+  if (!file.current) return actions.useless
+  if (file.status === 'downloaded') return null
+  return canDownload(book) ? actions[file.status] : actions.useless
 }

@@ -44,14 +44,15 @@
 @import './styles/pull-to-refresh.css';
 
 /*
+ * `books.css` stays after `artwork.css`: a cover that has no picture is an `.artwork` with its own
+ * background.
+ */
+@import './styles/books.css';
+
+/*
  * After every file above: its reduced-motion rules still their transitions and animations, many of them
  * by coming later at the same weight.
  */
 @import './styles/motion.css';
 
-/*
- * `books.css` stays after `artwork.css`: a cover that has no picture is an `.artwork` with its own
- * background.
- */
-@import './styles/books.css';
 @import './styles/sequence.css';

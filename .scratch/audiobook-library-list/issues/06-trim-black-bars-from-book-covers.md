@@ -4,7 +4,7 @@
 
 **Blocked by:** 01 (One list of books, with a ring that plays)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Spec stories:** 13, 51
 
@@ -14,18 +14,18 @@
 
 This changes Swift, so read `docs/iphone/README.md` first. Use generated covers only: this repo is public.
 
-- [ ] Bars are trimmed natively, where covers are fetched and cached, so the app's screens and the lock screen get the same picture.
-- [ ] Only bars that are uniformly near black, run the full length of both opposite edges and are of about equal width are trimmed. JPEG noise in a bar doesn't stop it.
-- [ ] The picture is left alone if it has no such bars, has one on one side only, or would lose more than half of itself.
-- [ ] Data that can't be decoded passes through unchanged.
-- [ ] Covers cached by earlier builds show trimmed too, without reconnecting and while offline.
+- [x] Bars are trimmed natively, where covers are fetched and cached, so the app's screens and the lock screen get the same picture.
+- [x] Only bars that are uniformly near black, run the full length of both opposite edges and are of about equal width are trimmed. JPEG noise in a bar doesn't stop it.
+- [x] The picture is left alone if it has no such bars, has one on one side only, or would lose more than half of itself.
+- [x] Data that can't be decoded passes through unchanged.
+- [x] Covers cached by earlier builds show trimmed too, without reconnecting and while offline.
 - [x] In rows, Downloads, Book details and the mini player, a cover that isn't square fills its square and is cropped from the bottom.
 - [x] Now Playing shows the whole trimmed cover, uncropped and without a filled box behind it. Podcast artwork is unchanged everywhere.
-- [ ] Swift tests use generated pictures: side bars, top and bottom bars, a dark cover without bars, a one-sided bar, an almost black picture, undecodable data, and a barred cover already in the cache.
+- [x] Swift tests use generated pictures: side bars, top and bottom bars, a dark cover without bars, a one-sided bar, an almost black picture, undecodable data, and a barred cover already in the cache.
 - [x] The three sizes match the picture in WebKit, in both themes.
 
 ## Comments
 
-- The screens are proven in WebKit, in both themes, with generated covers. The unticked criteria need the Swift tests, which run only on the pull request's Mac jobs. Tick them and set the status to `done` once those have passed.
+- The screens are proven in WebKit, in both themes, with generated covers. The Swift tests passed on #269's Mac run, after a fix: JPEG spreads color into the line beside a bar, so two lines more than the bar are trimmed on each side.
 - A bar must also end at a straight edge. Otherwise a black cover with a centered title would be cropped to its lettering. So a barred cover whose own art is black along that edge keeps its bars.
 - That the owner's real covers have the bars in the file is unconfirmed. Ticket 07 checks it on the phone.

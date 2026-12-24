@@ -37,13 +37,6 @@
   color: var(--accent);
 }
 
-/* `motion.css` comes before this file, so its rule for the other filters wouldn't win here. */
-@media (prefers-reduced-motion: reduce) {
-  .book-filters button {
-    transition: none;
-  }
-}
-
 /* Books in a list, a hairline apart. */
 .book-list {
   list-style: none;
@@ -177,13 +170,6 @@ button.plain.book-ring {
   left: calc(0.25rem + var(--gutter) + var(--cover) + 0.75rem);
 }
 
-/* Here, as this file comes after `motion.css`. */
-@media (prefers-reduced-motion: reduce) {
-  .book-card {
-    transition: none;
-  }
-}
-
 /* Under the finger, it keeps up with it, unsmoothed. */
 .book-row[data-swiped='moving'] > .book-card {
   transform: translateX(var(--swipe, 0));
@@ -220,8 +206,8 @@ button.book-action:focus-visible {
   outline-offset: -4px;
 }
 
-/* Only a row left open can have it tapped. */
-button.book-action:not([data-uncovered], :focus-visible) {
+/* Only a row left open can have it tapped. Nothing here for VoiceOver, which reaches it with no swipe. */
+button.book-action.behind:not([data-uncovered], :focus-visible) {
   pointer-events: none;
 }
 

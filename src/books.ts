@@ -27,6 +27,11 @@ export interface Shelf {
 
 export type BookDownload = { book: Book; current: boolean } & Exclude<DownloadState, { status: 'none' }>
 
+/** Whether a complete copy of the recording, as the catalog has it now, is on this device. */
+export const isStored = (file: BookDownload | undefined) => file?.status === 'downloaded' && file.current
+
+export const canDownload = (book: Book) => book.supported && book.downloadable !== false
+
 export interface BookService {
   downloads(): Promise<BookDownload[]>
   onDownloadsChanged(listener: () => void): () => void
