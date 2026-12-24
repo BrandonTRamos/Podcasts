@@ -6,6 +6,7 @@ import Synchronization
 final class SampleBufferState: @unchecked Sendable {
     private let lock = NSLock()
     private var activeEpoch: UInt64 = 0
+    private var passStart: UInt64 = 0
     private var timelineMap = RenderTimelineMap()
     private var anchorMediaTime: Double = 0
     private var openingPending = false
@@ -13,6 +14,12 @@ final class SampleBufferState: @unchecked Sendable {
 
     func isCurrent(_ epoch: UInt64) -> Bool {
         lock.withLock { activeEpoch == epoch }
+    }
+
+    /// A rendered skip survives a settings rebuild while its notification is in
+    /// flight. A seek, replacement or replay starts a different listening pass.
+    func isCurrentPass(_ epoch: UInt64) -> Bool {
+        lock.withLock { epoch >= passStart && epoch <= activeEpoch }
     }
 
     func preparingOpening(epoch: UInt64) {
@@ -31,6 +38,8 @@ final class SampleBufferState: @unchecked Sendable {
     private var activeSource: (any PCMAudioSource)?
 
     private var stats = SmartSpeedStats()
+    // A settings change can discard and recreate the same future silence many times.
+    private var pendingTrims: [(time: Double, seconds: Double)] = []
     private let dataAvailablePending = Atomic<Bool>(false)
     private let wantsDataAvailable = Atomic<Bool>(true)
 
@@ -71,13 +80,28 @@ final class SampleBufferState: @unchecked Sendable {
     @discardableResult
     func beginEpoch(anchorMediaTime: Double) -> UInt64 {
         lock.withLock {
-            activeEpoch &+= 1
-            timelineMap.clear()
-            openingPending = false
-            skippedThrough = 0
-            self.anchorMediaTime = anchorMediaTime.isFinite ? max(anchorMediaTime, 0) : 0
-            return activeEpoch
+            passStart = resetTimeline(anchorMediaTime)
+            return passStart
         }
+    }
+
+    /// A queued settings change must not supersede a newer user seek or load.
+    func reanchor(_ mediaTime: Double, through renderTime: Double, ifCurrent epoch: UInt64) -> UInt64? {
+        lock.withLock {
+            guard epoch == activeEpoch else { return nil }
+            countPlayedTrims(through: renderTime)
+            return resetTimeline(mediaTime)
+        }
+    }
+
+    private func resetTimeline(_ anchor: Double) -> UInt64 {
+        activeEpoch &+= 1
+        timelineMap.clear()
+        pendingTrims.removeAll()
+        openingPending = false
+        skippedThrough = 0
+        anchorMediaTime = anchor.isFinite ? max(anchor, 0) : 0
+        return activeEpoch
     }
 
     func updateAnchor(_ mediaTime: Double, ifEpoch epoch: UInt64) {
@@ -108,6 +132,7 @@ final class SampleBufferState: @unchecked Sendable {
     func pruneTimeline(beforeRenderTime renderTime: Double, epoch: UInt64) {
         lock.withLock {
             guard epoch == activeEpoch else { return }
+            countPlayedTrims(through: renderTime)
             timelineMap.prune(beforeRenderTime: renderTime, keepMarginSeconds: 5.0)
         }
     }
@@ -140,10 +165,22 @@ final class SampleBufferState: @unchecked Sendable {
         }
     }
 
-    func recordTrim(trimmedFrames: Int64, sampleRate: Double, cuts: Int) {
-        guard trimmedFrames > 0 || cuts > 0 else { return }
+    func recordTrim(trimmedFrames: Int64, sampleRate: Double, cuts: Int, epoch: UInt64, at time: Double?) {
+        guard trimmedFrames > 0 else { return }
         lock.withLock {
-            stats.recordTrim(trimmedFrames: trimmedFrames, sampleRate: sampleRate, cuts: cuts)
+            guard activeEpoch == epoch else { return }
+            if let time {
+                pendingTrims.append((time, Double(trimmedFrames) / sampleRate))
+            } else {
+                stats.recordTrim(trimmedFrames: trimmedFrames, sampleRate: sampleRate, cuts: cuts)
+            }
+        }
+    }
+
+    private func countPlayedTrims(through time: Double) {
+        while let first = pendingTrims.first, first.time <= time {
+            stats.recordTrim(seconds: first.seconds, cuts: 1)
+            pendingTrims.removeFirst()
         }
     }
 
@@ -159,9 +196,10 @@ final class SampleBufferState: @unchecked Sendable {
         }
     }
 
-    func takeStretchSummary() -> PlaybackEngineStretchSummary? {
+    func takeStretchSummary(through time: Double) -> PlaybackEngineStretchSummary? {
         lock.withLock {
-            stats.takeSummary()
+            countPlayedTrims(through: time)
+            return stats.takeSummary()
         }
     }
 }

@@ -221,7 +221,7 @@ final class SampleBufferPlaybackEngine: PlaybackEngine {
     }
 
     func takeStretchSummary(at date: Date) -> PlaybackEngineStretchSummary? {
-        shared.takeStretchSummary()
+        shared.takeStretchSummary(through: sink.currentTime.seconds)
     }
 
     // MARK: - Worker callback bridging to @MainActor
@@ -262,7 +262,7 @@ final class SampleBufferPlaybackEngine: PlaybackEngine {
         worker.onAdSkipped = { [weak self] generation, epoch, interval in
             DispatchQueue.main.async {
                 guard let self, generation == self.currentGeneration, self.hasLoadedMedia,
-                      self.shared.isCurrent(epoch) else { return }
+                      self.shared.isCurrentPass(epoch) else { return }
                 self.callbacks.onAdSkipped?(generation, interval)
             }
         }
@@ -333,6 +333,7 @@ private final class DecodeWorker: @unchecked Sendable {
     private var suppressNextReadyCallback: Bool = false
     private var skipAds = false
     private var adReader: AdBreakReader?
+    private var streamFrames: BufferedStreamFrames?
     private var pendingSkips: [(time: CMTime, interval: PreparedManifest.Interval, token: Any?)] = []
     private var rebuildCutsOnPlay = false
     private var trimmer: LookaheadSilenceTrimmer?
@@ -474,14 +475,11 @@ private final class DecodeWorker: @unchecked Sendable {
 
     func play(atRate speed: Float, generation: Int) {
         guard generation == activeGeneration else { return }
-        if speed.isFinite, speed > 0 {
-            baseSpeed = speed
-            trimmer?.setBaseSpeed(speed)
-        }
+        let rateChanged = updateSpeed(speed)
         isPlayingWanted = true
         shared.recordPlayed()
-        if rebuildCutsOnPlay {
-            reanchorAndRefill(atMediaTime: shared.mediaTime(forRenderTime: sink.currentTime.seconds))
+        if rebuildCutsOnPlay || (rateChanged && skipAds && isSourceReady && !hasEmittedEOF) {
+            rebuildOutput()
             return
         }
 
@@ -529,6 +527,7 @@ private final class DecodeWorker: @unchecked Sendable {
     }
 
     func pause() {
+        if isSynchronizerPlaying { reportSkips(through: sink.currentTime) }
         let wasActive = isPlayingWanted || isSynchronizerPlaying
         if wasActive && !hasEmittedEOF && (!pendingSkips.isEmpty || adReader?.isPreparing == true) {
             rebuildCutsOnPlay = true
@@ -576,22 +575,31 @@ private final class DecodeWorker: @unchecked Sendable {
             completion(false)
             return
         }
-        completion(reposition(source, to: targetSeconds, generation: generation, epoch: epoch, reportBuffer: true))
+        completion(reposition(source, to: targetSeconds, generation: generation, epoch: epoch, userSeek: true))
     }
 
     /// User seeks and renderer recovery both reset output time to zero and anchor
     /// the new timeline to the position the source actually reached.
     @discardableResult
     private func reposition(
-        _ source: any PCMAudioSource, to target: Double, generation: Int, epoch: UInt64, reportBuffer: Bool
+        _ source: any PCMAudioSource, to target: Double, generation: Int, epoch: UInt64, userSeek: Bool
     ) -> Bool {
         activeEpoch = epoch
         flushOutput()
         shared.setWantsDataAvailable(true)
-        switch source.seek(to: target) {
+        let result: PCMSourceSeekResult
+        if !userSeek, let format = currentFormat,
+           let frame = Int64(exactly: (target * format.sampleRate).rounded()),
+           streamFrames?.rewind(to: frame) == true {
+            result = .ready(actualSeconds: Double(frame) / format.sampleRate)
+        } else {
+            streamFrames = nil
+            result = source.seek(to: target)
+        }
+        switch result {
         case .ready(let actual):
             resetClock(at: actual, epoch: epoch)
-            if reportBuffer { shared.setBufferedSeconds(source.bufferedSeconds(from: actual)) }
+            if userSeek { shared.setBufferedSeconds(source.bufferedSeconds(from: actual)) }
             startRequestingMediaDataIfNeeded(generation: generation, epoch: epoch)
             pumpBuffers(generation: generation, epoch: epoch)
             resumeAfterRefill(generation: generation, epoch: epoch)
@@ -615,44 +623,51 @@ private final class DecodeWorker: @unchecked Sendable {
         nextRenderFrame = 0
         sink.setRate(0, time: CMTime(value: 0, timescale: renderTimescale))
         shared.updateAnchor(seconds, ifEpoch: epoch)
+        if streamFrames == nil, let prepared = loadedEngineSource?.prepared, !prepared.manifest.intervals.isEmpty {
+            streamFrames = BufferedStreamFrames()
+        }
         if skipAds, source?.canPrepareAdBreak == true,
            let manifest = loadedEngineSource?.manifest, let format = currentFormat {
-            adReader = AdBreakReader(manifest: manifest, format: format)
+            adReader = AdBreakReader(manifest: manifest, format: format, baseSpeed: baseSpeed, smartSpeed: smartSpeedEnabled)
         }
     }
 
-    func setBaseSpeed(_ speed: Float) {
-        guard speed.isFinite, speed > 0 else { return }
+    private func updateSpeed(_ speed: Float) -> Bool {
+        guard speed.isFinite, speed > 0, speed != baseSpeed else { return false }
         baseSpeed = speed
         trimmer?.setBaseSpeed(speed)
-        if isSynchronizerPlaying {
+        return true
+    }
+
+    func setBaseSpeed(_ speed: Float) {
+        guard updateSpeed(speed) else { return }
+        if skipAds && isSourceReady && !hasEmittedEOF {
+            rebuildOutput()
+        } else if isSynchronizerPlaying {
             sink.setRate(speed, time: .invalid)
         }
     }
 
     func setAudioEffects(_ effects: PlaybackEngineEffects, voiceBoostChanged: Bool) {
+        let smartChanged = smartSpeedEnabled != effects.smartSpeed
         voiceBoostEnabled = effects.voiceBoost
         smartSpeedEnabled = effects.smartSpeed
-        if let loadedEngineSource, skipAds != effects.skipsAds(in: loadedEngineSource) {
-            skipAds = effects.skipsAds(in: loadedEngineSource)
-            if isSourceReady && !hasEmittedEOF {
-                reanchorAndRefill(atMediaTime: shared.mediaTime(forRenderTime: sink.currentTime.seconds))
-            }
-            return
-        }
-        guard voiceBoostChanged, isSourceReady, source != nil, currentFormat != nil else { return }
-
-        if isLocalFile {
-            // For local files, flush and re-enqueue from exact current media time via frame-accurate
-            // ExtAudioFileSeek so live Voice Boost toggles take effect immediately.
-            let currentRenderSeconds = sink.currentTime.seconds
-            let exactMediaTime = shared.mediaTime(forRenderTime: currentRenderSeconds)
-            reanchorAndRefill(atMediaTime: exactMediaTime)
-        } else {
-            // For remote streams, reset Voice Boost DSP state and apply live to subsequent decoded chunks
-            // within the shallow buffer without issuing a seek (avoids VBR jumps & non-Range fallbacks).
+        guard let loadedEngineSource else { return }
+        let previouslySkipping = skipAds
+        skipAds = effects.skipsAds(in: loadedEngineSource)
+        guard isSourceReady, !hasEmittedEOF else { return }
+        if previouslySkipping != skipAds || smartChanged || (voiceBoostChanged && (isLocalFile || skipAds)) {
+            rebuildOutput()
+        } else if voiceBoostChanged {
+            // Ordinary streams change DSP on the next chunk without a packet seek.
             voiceBoost.reset()
         }
+    }
+
+    private func rebuildOutput() {
+        let time = sink.currentTime
+        if isSynchronizerPlaying { reportSkips(through: time) }
+        reanchorAndRefill(atMediaTime: shared.mediaTime(forRenderTime: time.seconds))
     }
 
     func unload(epoch: UInt64) {
@@ -834,23 +849,39 @@ private final class DecodeWorker: @unchecked Sendable {
         }
 
         shared.setWantsDataAvailable(true)
+        if let streamFrames {
+            let now = shared.mediaTime(forRenderTime: sink.currentTime.seconds)
+            streamFrames.discard(before: Int64((now * format.sampleRate).rounded()))
+        }
+        func pull() -> PCMSourceReadResult {
+            let size = SampleBufferPlaybackEngine.readChunkFrames
+            return streamFrames?.read(from: source, maxFrames: size) ?? source.read(maxFrames: size)
+        }
+        let depth = skipAds ? targetBufferDepthSeconds * max(1, Double(baseSpeed)) : targetBufferDepthSeconds
         var iterations = 0
         while sink.isReadyForMoreMediaData,
-              enqueuedAheadSeconds() < targetBufferDepthSeconds,
+              enqueuedAheadSeconds() < depth,
               !reachedSourceEOF,
               iterations < Self.maxPullIterationsPerPump {
             iterations += 1
             let result: PCMSourceReadResult
             if let adReader {
                 let safe = !isSynchronizerPlaying || enqueuedAheadSeconds() > 0.25 * Double(baseSpeed)
-                let step = adReader.read(canPrepare: safe) {
-                    source.read(maxFrames: SampleBufferPlaybackEngine.readChunkFrames)
+                let step = adReader.read(canPrepare: safe, pull: pull)
+                if let interval = step.skipped {
+                    // A source jump resets analysis. Emit the last partial speech window
+                    // first, so neither the cut clock nor silence savings include the ad.
+                    if smartSpeedEnabled {
+                        for block in trimmer.flush() {
+                            enqueueBlock(block, format: format, generation: generation, epoch: epoch)
+                        }
+                    }
+                    scheduleSkip(interval, generation: generation, epoch: epoch)
                 }
-                if let interval = step.skipped { scheduleSkip(interval, generation: generation, epoch: epoch) }
                 guard let output = step.output else { continue }
                 result = output
             } else {
-                result = source.read(maxFrames: SampleBufferPlaybackEngine.readChunkFrames)
+                result = pull()
             }
             switch result {
             case .frames(let chunk):
@@ -903,7 +934,7 @@ private final class DecodeWorker: @unchecked Sendable {
         shared.pruneTimeline(beforeRenderTime: currentRenderSeconds, epoch: epoch)
 
         if !reachedSourceEOF && !isWaitingForSource {
-            if iterations >= Self.maxPullIterationsPerPump && sink.isReadyForMoreMediaData && enqueuedAheadSeconds() < targetBufferDepthSeconds {
+            if iterations >= Self.maxPullIterationsPerPump && sink.isReadyForMoreMediaData && enqueuedAheadSeconds() < depth {
                 // Yield to allow pause/seek commands to interleave cleanly across very long silences.
                 queue.async { [weak self] in
                     self?.pumpBuffers(generation: generation, epoch: epoch)
@@ -911,7 +942,7 @@ private final class DecodeWorker: @unchecked Sendable {
             } else {
                 // Buffer is full or renderer isn't requesting more right now; suppress redundant network wakeups.
                 shared.setWantsDataAvailable(false)
-                if enqueuedAheadSeconds() >= targetBufferDepthSeconds && isSynchronizerPlaying {
+                if enqueuedAheadSeconds() >= depth && isSynchronizerPlaying {
                     armRefillTimerIfNeeded(generation: generation, epoch: epoch)
                 }
             }
@@ -934,7 +965,8 @@ private final class DecodeWorker: @unchecked Sendable {
         shared.recordTrim(
             trimmedFrames: block.trimmedFrames,
             sampleRate: format.sampleRate,
-            cuts: block.cutCount
+            cuts: block.cutCount, epoch: epoch,
+            at: skipAds ? Double(nextRenderFrame) / format.sampleRate : nil
         )
         let frameCount = block.frameCount
         guard frameCount > 0 else { return }
@@ -1003,8 +1035,8 @@ private final class DecodeWorker: @unchecked Sendable {
 
     private func reanchorAndRefill(atMediaTime mediaTime: Double) {
         guard let source, activeGeneration > 0, isSourceReady, currentFormat != nil else { return }
-        let epoch = shared.beginEpoch(anchorMediaTime: mediaTime)
-        reposition(source, to: mediaTime, generation: activeGeneration, epoch: epoch, reportBuffer: false)
+        guard let epoch = shared.reanchor(mediaTime, through: sink.currentTime.seconds, ifCurrent: activeEpoch) else { return }
+        reposition(source, to: mediaTime, generation: activeGeneration, epoch: epoch, userSeek: false)
     }
 
     private func handleRendererFailure(_ error: Error?) {
@@ -1132,6 +1164,7 @@ private final class DecodeWorker: @unchecked Sendable {
     }
 
     private func closeSource() {
+        streamFrames = nil
         shared.setActiveSource(nil)
         source?.onDataAvailable = nil
         source?.onDurationUpdated = nil

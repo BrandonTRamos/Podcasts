@@ -10,19 +10,29 @@ final class AdBreakReader {
     private var breaks: ArraySlice<Range<Int64>>
     private let rate: Double
     private let duration: Double
+    fileprivate static func frameBudget(for format: PCMFormat) -> Int64 {
+        48 * 1024 * 1024 / (Int64(max(1, format.channelCount)) * 4)
+    }
+
     private let maxFrames: Int64
+    private let lookaheadFrames: Int64
     var isPreparing: Bool { !held.isEmpty }
     private var held = [PCMChunk]()
     private var replay = ArraySlice<PCMChunk>()
     private var remainder: PCMChunk?
     private var terminal: PCMSourceReadResult?
 
-    init(manifest: PreparedManifest, format: PCMFormat) {
+    init(manifest: PreparedManifest, format: PCMFormat, baseSpeed: Float, smartSpeed: Bool) {
         let rate = format.sampleRate
         self.rate = rate
         duration = manifest.durationSeconds
+        // Reserve 200 ms of listening time, including at 3×. Smart Speed
+        // can retain an entire pause head and guard before emitting PCM.
+        let guardTime = smartSpeed ? LookaheadSilenceTrimmer.preSpeechGuardSeconds
+            + LookaheadSilenceTrimmer.windowSeconds : 0
+        lookaheadFrames = Int64(((0.2 * Double(baseSpeed) + guardTime) * rate).rounded(.up))
         // Bound rollback storage even for malformed or very long intervals.
-        maxFrames = 48 * 1024 * 1024 / (Int64(max(1, format.channelCount)) * 4)
+        maxFrames = Self.frameBudget(for: format)
         // Join consecutive commercials before rounding inward to whole frames. Otherwise
         // a fractional boundary could leak one sample between two parts of the same ad.
         var intervals = manifest.intervals[...]
@@ -84,7 +94,7 @@ final class AdBreakReader {
         // Require a little playable audio after the cut, or the full intervening
         // passage if another break follows closely. EOF can prove a shorter tail.
         let next = breaks.dropFirst().first?.lowerBound ?? Int64.max
-        let needed = min(Int64(rate * 0.2), next - ad.upperBound)
+        let needed = min(lookaheadFrames, next - ad.upperBound)
         guard chunk.mediaEndFrame - ad.upperBound >= needed else { return (nil, nil) }
         return commit(ad)
     }
@@ -113,5 +123,54 @@ private extension PCMChunk {
     func slice(_ frames: Range<Int64>) -> PCMChunk {
         let range = Int(frames.lowerBound - mediaStartFrame)..<Int(frames.upperBound - mediaStartFrame)
         return PCMChunk(channels: channels.map { Array($0[range]) }, mediaStartFrame: frames.lowerBound, format: format)
+    }
+}
+
+/// A compressed stream can seek only to a packet (sometimes an estimated byte
+/// offset). Keep the original PCM ahead of the playhead for exact reprocessing
+/// after an interruption or settings change. Chunks share storage with the ad
+/// reader, including its rollback audio. Only the decode queue accesses this.
+final class BufferedStreamFrames {
+    private var chunks: [PCMChunk] = []
+    private var replay = ArraySlice<PCMChunk>()
+    private var replayStart: Int64 = 0
+    private var decoderFrame: Int64?
+
+    func read(from source: any PCMAudioSource, maxFrames: Int) -> PCMSourceReadResult {
+        if let next = replay.popFirst() {
+            if replay.isEmpty { replay = [] }
+            if replayStart > next.mediaStartFrame {
+                return .frames(next.slice(replayStart..<next.mediaEndFrame))
+            }
+            return .frames(next)
+        }
+        let input = source.read(maxFrames: maxFrames)
+        guard case .frames(let chunk) = input else { return input }
+        if let last = chunks.last, last.mediaEndFrame != chunk.mediaStartFrame {
+            chunks.removeAll()
+        }
+        decoderFrame = chunk.mediaEndFrame
+        chunks.append(chunk)
+        // Even very long silences and multiple successive ads must fit a bounded window.
+        let limit = AdBreakReader.frameBudget(for: chunk.format)
+        discard(before: chunk.mediaEndFrame - limit)
+        return input
+    }
+
+    func discard(before frame: Int64) {
+        let count = chunks.prefix { $0.mediaEndFrame <= frame }.count
+        if count > 0 { chunks.removeFirst(count) }
+    }
+
+    func rewind(to frame: Int64) -> Bool {
+        if decoderFrame == frame {
+            replay = []
+            return true
+        }
+        let tail = chunks.drop { $0.mediaEndFrame <= frame }
+        guard let first = tail.first, first.mediaStartFrame <= frame else { return false }
+        replayStart = frame
+        replay = tail
+        return true
     }
 }

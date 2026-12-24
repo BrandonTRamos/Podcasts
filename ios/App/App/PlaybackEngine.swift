@@ -93,7 +93,7 @@ struct PlaybackEngineEffects: Equatable, Sendable {
     var automaticAdSkipping: Bool = false
 
     func skipsAds(in source: PlaybackEngineSource) -> Bool {
-        automaticAdSkipping && !smartSpeed && source.manifest?.intervals.isEmpty == false
+        automaticAdSkipping && source.manifest?.intervals.isEmpty == false
             && (source.prepared != nil || (source.isCopy && source.url.isFileURL))
     }
 }

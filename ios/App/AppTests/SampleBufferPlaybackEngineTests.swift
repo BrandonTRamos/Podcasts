@@ -163,6 +163,12 @@ private final class FakeSampleBufferSink: SampleBufferSink, @unchecked Sendable 
 
     // MARK: - Test drivers
 
+    /// Finish renderer callbacks and queued commands before allowing main-actor delivery.
+    func drainRendererQueue() {
+        let queue = lock.withLock { periodicObservers.first?.queue }
+        queue?.sync {}
+    }
+
     var totalEnqueuedFrames: Int {
         lock.withLock {
             _enqueuedBuffers.reduce(0) { $0 + CMSampleBufferGetNumSamples($1) }
@@ -265,6 +271,179 @@ final class SampleBufferPlaybackEngineTests: XCTestCase {
         return 20.0 * log10(max(Double(rms), 1e-12))
     }
 
+    func testPreparedSpeechAndSilenceAtEveryEffectCombinationAndRate() async throws {
+        // Each ad starts 12.5 ms into an analysis window. Preserve the whole syllable before it.
+        let url = try SyntheticAudioFixtures.writeCAF(segments: [
+            (0.3125, -30, 2000), (0.5, -10, 300), (0.4, -30, 1100), (1, nil, 0),
+            (0.3125, -30, 1500), (0.5, -10, 300), (0.4, -30, 800)
+        ])
+        defer { try? FileManager.default.removeItem(at: url) }
+        let manifest = PreparedManifest(version: 1, recordingId: "speech", digest: String(repeating: "a", count: 64),
+            objectVersion: "v1", size: 1, format: "WAV", durationSeconds: 3.425, analysisVersion: "fixture",
+            intervals: [.init(start: 0.3125, end: 0.8125), .init(start: 2.525, end: 3.025)])
+        let source = PlaybackEngineSource(url: url, isCopy: true, manifest: manifest)
+        let file = LocalFilePCMSource(url: url)
+        _ = file.open(at: 0)
+        var original = [Float]()
+        while case .frames(let chunk) = file.read(maxFrames: 4096) { original += chunk.channels[0] }
+        file.close()
+        guard original.count == 164_400 else { return XCTFail("Incomplete fixture") }
+
+        for rate: Float in [1, 1.5, 3] {
+            for smart in [true, false] {
+                let silence = smart ? Int(rate * 9600) + 960 : 48_000
+                let saved = 48_000 - silence
+                var expected = Array(original[..<15_000])
+                expected += original[39_000..<58_200]
+                expected += original[(58_200 + saved)..<121_200]
+                expected += original[145_200...]
+                for boost in [false, true] {
+                    let sink = FakeSampleBufferSink()
+                    let engine = SampleBufferPlaybackEngine(sink: sink, targetBufferDepthSeconds: 10)
+                    defer { engine.unload() }
+                    var skips = [PreparedManifest.Interval]()
+                    engine.callbacks.onAdSkipped = { _, interval in skips.append(interval) }
+                    engine.setBaseSpeed(rate)
+                    engine.setAudioEffects(.init(voiceBoost: boost, smartSpeed: smart, automaticAdSkipping: true))
+                    engine.load(source: source, at: 0, generation: 1)
+                    try await waitUntil { engine.isReady }
+                    engine.play(atRate: rate)
+                    try await waitUntil { sink.rate == rate }
+                    let output = try XCTUnwrap(sink.snapshotEnqueuedChannels().first)
+                    guard output.count == expected.count else {
+                        return XCTFail("Expected \(expected.count) frames, got \(output.count) at \(rate)× smart=\(smart)")
+                    }
+                    var next: Int64 = 0
+                    for buffer in sink.snapshotEnqueuedBuffers() {
+                        XCTAssertEqual(CMSampleBufferGetPresentationTimeStamp(buffer), CMTime(value: next, timescale: 48_000))
+                        next += Int64(CMSampleBufferGetNumSamples(buffer))
+                    }
+                    if boost {
+                        for edge in [15_000, 49_200 + silence] {
+                            for start in stride(from: edge - 480, to: edge + 480, by: 240) {
+                                XCTAssertGreaterThan(rmsDb(Array(output[start..<(start + 240)])), -40,
+                                                     "No 5 ms gap across a prepared transition")
+                            }
+                        }
+                        XCTAssertGreaterThan(rmsDb(Array(output[7200..<14400])), -27)
+                        assertTones(output, starts: [0, 15_000, 34_200 + silence, 49_200 + silence],
+                                    frequencies: [2000, 1100, 1500, 800])
+                    } else {
+                        XCTAssertTrue(output == expected, "Every retained sample must survive exactly once")
+                    }
+                    sink.advanceClock(to: 0.3125 - 1.0 / 48_000, timescale: 48_000)
+                    XCTAssertEqual(engine.currentTime, 14_999.0 / 48_000, accuracy: 1e-7)
+                    XCTAssertTrue(skips.isEmpty)
+                    sink.advanceClock(to: 0.3125, timescale: 48_000, tick: false)
+                    try await waitUntil { skips.count == 1 }
+                    XCTAssertEqual(engine.currentTime, 0.8125, accuracy: 1e-7)
+                    sink.advanceClock(to: Double(54_000 + silence) / 48_000, timescale: 48_000)
+                    try await waitUntil { skips.count == 2 }
+                    XCTAssertEqual(skips, manifest.intervals)
+                    XCTAssertEqual(engine.currentTime, 3.125, accuracy: 1e-7)
+                    let summary = try XCTUnwrap(engine.takeStretchSummary(at: Date()))
+                    XCTAssertEqual(summary.trimmedSeconds, Double(saved) / 48_000, accuracy: 1e-7)
+                    XCTAssertEqual(summary.cuts, smart ? 1 : 0)
+                }
+            }
+        }
+    }
+
+    private func assertTones(_ output: [Float], starts: [Int], frequencies: [Int]) {
+        // Voice Boost changes amplitude and phase. Count rising crossings over 200 ms of each tone.
+        for (start, hz) in zip(starts, frequencies) {
+            let tone = output[(start + 2400)..<(start + 12_000)]
+            let cycles = zip(tone, tone.dropFirst()).filter { $0 <= 0 && $1 > 0 }.count
+            XCTAssertEqual(Double(cycles), Double(hz) / 5, accuracy: 2)
+        }
+    }
+
+    func testChangesBeforeAndAfterTheBoundaryRebuildOnlyUnplayedAudio() async throws {
+        let url = try SyntheticAudioFixtures.writeCAF(segments: [
+            (0.3125, -30, 2000), (0.5, -10, 300), (0.4, -30, 1100), (1, nil, 0), (0.4, -30, 800)
+        ])
+        defer { try? FileManager.default.removeItem(at: url) }
+        let manifest = PreparedManifest(version: 1, recordingId: "live", digest: String(repeating: "a", count: 64),
+            objectVersion: "v1", size: 1, format: "WAV", durationSeconds: 2.6125, analysisVersion: "fixture",
+            intervals: [.init(start: 0.3125, end: 0.8125)])
+        let source = PlaybackEngineSource(url: url, isCopy: true, manifest: manifest)
+        let sink = FakeSampleBufferSink()
+        let engine = SampleBufferPlaybackEngine(sink: sink, targetBufferDepthSeconds: 10)
+        defer { engine.unload() }
+        var skips = [PreparedManifest.Interval]()
+        engine.callbacks.onAdSkipped = { _, interval in skips.append(interval) }
+        engine.setAudioEffects(.init(smartSpeed: true, automaticAdSkipping: true))
+        engine.load(source: source, at: 0, generation: 1)
+        engine.play(atRate: 1)
+        try await waitUntil { sink.rate == 1 && engine.isReady }
+        sink.advanceClock(to: 0.3, timescale: 48_000)
+        engine.setBaseSpeed(3)
+        try await waitUntil { sink.rate == 3 }
+        XCTAssertEqual(engine.currentTime, 0.3, accuracy: 1e-7)
+        // Last 600 speech frames, two more tones and 620 ms retained silence.
+        XCTAssertEqual(sink.totalEnqueuedFrames, 68_760)
+        engine.setAudioEffects(.init(smartSpeed: false, automaticAdSkipping: true))
+        try await waitUntil { sink.totalEnqueuedFrames == 87_000 && sink.rate == 3 }
+        engine.setAudioEffects(.init(voiceBoost: true, smartSpeed: true, automaticAdSkipping: true))
+        try await waitUntil { sink.totalEnqueuedFrames == 68_760 && sink.rate == 3 }
+        XCTAssertTrue(skips.isEmpty)
+        let output = try XCTUnwrap(sink.snapshotEnqueuedChannels().first)
+        guard output.count == 68_760 else { return XCTFail("Stale audio after toggles") }
+        assertTones(output, starts: [600, 49_560], frequencies: [1100, 800])
+        sink.advanceClock(to: 0.1125, timescale: 48_000)
+        // The renderer crossed the cut but the main actor has not received it yet.
+        engine.setAudioEffects(.init(smartSpeed: true, automaticAdSkipping: true))
+        sink.drainRendererQueue()
+        XCTAssertEqual(sink.totalEnqueuedFrames, 63_360)
+        XCTAssertEqual(sink.rate, 3)
+        XCTAssertEqual(engine.currentTime, 0.9125, accuracy: 1e-7)
+        try await waitUntil { skips == manifest.intervals }
+        sink.advanceClock(to: 1.12, timescale: 48_000)
+        XCTAssertEqual(engine.currentTime, 2.4125, accuracy: 1e-7)
+        XCTAssertEqual(skips, manifest.intervals)
+        let summary = try XCTUnwrap(engine.takeStretchSummary(at: Date()))
+        XCTAssertEqual(summary.cuts, 1)
+        XCTAssertEqual(summary.trimmedSeconds, 0.38, accuracy: 1e-7)
+    }
+
+    func testHandoffDropsPendingCutsAndReturnsAtTheExactSourcePosition() async throws {
+        let url = try SyntheticAudioFixtures.writeCAF(segments: [(0.5, -18, 600), (0.5, -18, 300), (0.5, -18, 900)])
+        defer { try? FileManager.default.removeItem(at: url) }
+        let manifest = PreparedManifest(version: 1, recordingId: "switch", digest: String(repeating: "a", count: 64),
+            objectVersion: "v1", size: 1, format: "WAV", durationSeconds: 1.5, analysisVersion: "fixture",
+            intervals: [.init(start: 0.5, end: 1)])
+        let source = PlaybackEngineSource(url: url, isCopy: true, manifest: manifest)
+        let sink = FakeSampleBufferSink()
+        let custom = SampleBufferPlaybackEngine(sink: sink, targetBufferDepthSeconds: 10)
+        let standard = StubStandardEngine()
+        let coordinator = DualEngineCoordinator(standardEngine: standard, makeCustomEngine: { custom },
+                                                customEngineAvailability: { _ in .supported })
+        defer { coordinator.unload() }
+        var skips = [PreparedManifest.Interval]()
+        coordinator.callbacks.onAdSkipped = { _, interval in skips.append(interval) }
+        coordinator.setAudioEffects(.init(smartSpeed: true, automaticAdSkipping: true))
+        coordinator.setBaseSpeed(3)
+        coordinator.load(source: source, at: 0)
+        coordinator.play(atRate: 3)
+        try await waitUntil { sink.rate == 3 && sink.totalEnqueuedFrames == 48_000 }
+        sink.advanceClock(to: 0.49)
+        coordinator.setAudioEffects(.init(voiceBoost: true))
+        XCTAssertEqual(coordinator.activeKind, .standard)
+        XCTAssertEqual(standard.currentTime, 0.49, accuracy: 1e-7)
+        sink.advanceClock(to: 1)
+        try await waitUntil { sink.rate == 0 && sink.totalEnqueuedFrames == 0 }
+        standard.currentTime = 1.125
+        coordinator.setAudioEffects(.init(automaticAdSkipping: true))
+        try await waitUntil { coordinator.isReady && sink.totalEnqueuedFrames == 18_000 }
+        XCTAssertEqual(coordinator.currentTime, 1.125, accuracy: 1e-7)
+        coordinator.play(atRate: 3)
+        try await waitUntil { sink.rate == 3 }
+        let tail = try XCTUnwrap(sink.snapshotEnqueuedChannels().first)
+        guard tail.count == 18_000 else { return XCTFail("Unexpected speech length after handoff") }
+        assertTones(tail, starts: [0], frequencies: [900])
+        XCTAssertTrue(skips.isEmpty)
+    }
+
     func testPreparedCopyRendersOnlySpeechAndReportsCutsAtPlaybackNotDuringPreroll() async throws {
         let url = try SyntheticAudioFixtures.writeCAF(segments:
             [120, 250, 300, 400, 550, 600].map { (0.5, -18, Double($0)) })
@@ -309,8 +488,16 @@ final class SampleBufferPlaybackEngineTests: XCTestCase {
         try await waitUntil { engine.isReady && sink.latestBoundaryTime != nil }
         XCTAssertEqual(engine.currentTime, 1.25)
         XCTAssertTrue(sink.snapshotEnqueuedChannels().first == Array(speech.suffix(24_000)))
-        engine.play(atRate: 1)
-        try await waitUntil { skips.count == 4 }
+        // Change rate while paused partway through a prepared break. Only
+        // the unplayed portion may be reported when playback really starts.
+        engine.setBaseSpeed(1.5)
+        engine.setAudioEffects(.init(voiceBoost: true, smartSpeed: true, automaticAdSkipping: true))
+        sink.drainRendererQueue()
+        XCTAssertEqual(engine.currentTime, 1.25)
+        XCTAssertEqual(skips.count, 3)
+        XCTAssertEqual(sink.rate, 0)
+        engine.play(atRate: 3)
+        try await waitUntil { skips.count == 4 && sink.rate == 3 }
         XCTAssertEqual(skips.last, .init(start: 1.25, end: 2))
     }
 
@@ -785,6 +972,59 @@ final class SampleBufferPlaybackEngineTests: XCTestCase {
         // Rates applied while playing must only ever be the listener's chosen base speeds (never silence boosts).
         let nonZeroRates = sink.rateChanges.map(\.rate).filter { $0 > 0 }
         XCTAssertEqual(nonZeroRates, [0.5, 2.0, 3.0])
+    }
+
+    func testUnsupportedSourceOnStandardEngineKeepsAllMarkersAndSelectedVoiceBoost() async throws {
+        let url = try SyntheticAudioFixtures.writeCAF(segments: [(0.5, -30, 2000), (0.5, -30, 500), (0.5, -30, 900)])
+        defer { try? FileManager.default.removeItem(at: url) }
+        let manifest = PreparedManifest(version: 1, recordingId: "fallback", digest: String(repeating: "a", count: 64),
+            objectVersion: "v1", size: 1, format: "WAV", durationSeconds: 1.5, analysisVersion: "fixture",
+            intervals: [.init(start: 0.5, end: 1)])
+        let source = PlaybackEngineSource(url: url, isCopy: true, manifest: manifest)
+        for rate: Float in [1, 1.5, 3] {
+            for smart in [false, true] {
+                for boost in [false, true] {
+                    let player = AVQueuePlayer()
+                    let coordinator = DualEngineCoordinator(standardEngine: AVQueuePlaybackEngine(player: player),
+                        customEngineAvailability: { _ in .unsupported(.unsupportedFormat) })
+                    coordinator.callbacks.onAdSkipped = { _, _ in XCTFail("Standard fallback must not claim a cut") }
+                    coordinator.setAudioEffects(.init(voiceBoost: boost, smartSpeed: smart, automaticAdSkipping: true))
+                    coordinator.setBaseSpeed(rate)
+                    let result = coordinator.load(source: source, at: 0)
+                    XCTAssertEqual(result.engine, .standard)
+                    XCTAssertEqual(result.fallbackReason, .unsupportedFormat)
+                    try await waitUntil { coordinator.isReady && (!boost || player.currentItem?.audioMix != nil) }
+                    let item = try XCTUnwrap(player.currentItem)
+                    XCTAssertEqual(player.defaultRate, rate)
+                    XCTAssertEqual(item.audioTimePitchAlgorithm, .timeDomain)
+                    XCTAssertEqual(item.audioMix != nil, boost)
+                    // Render the actual standard player's asset and attached mix offline,
+                    // before hardware time pitch, so CI needs no speaker or microphone.
+                    let asset = item.asset
+                    let mix = item.audioMix
+                    coordinator.unload()
+                    let tracks = try await asset.loadTracks(withMediaType: .audio)
+                    let reader = try AVAssetReader(asset: asset)
+                    let audio = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: [
+                        AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 32,
+                        AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 1,
+                        AVLinearPCMIsFloatKey: true, AVLinearPCMIsNonInterleaved: false
+                    ])
+                    audio.audioMix = mix
+                    reader.add(audio)
+                    XCTAssertTrue(reader.startReading())
+                    var output = [Float]()
+                    while let buffer = audio.copyNextSampleBuffer() {
+                        output += try XCTUnwrap(PCMSampleBufferBuilder.extractChannels(from: buffer)?.first)
+                    }
+                    XCTAssertEqual(reader.status, .completed)
+                    guard output.count == 72_000 else { return XCTFail("Incomplete standard playback") }
+                    assertTones(output, starts: [0, 24_000, 48_000], frequencies: [2000, 500, 900])
+                    let db = rmsDb(Array(output[12_000..<23_000]))
+                    if boost { XCTAssertGreaterThan(db, -27) } else { XCTAssertEqual(db, -30, accuracy: 0.1) }
+                }
+            }
+        }
     }
 
     func testCoordinatorRoutesDownloadedCopyToSampleBufferEngineAndKeepsStreamsOnStandard() async throws {
