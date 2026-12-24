@@ -14,6 +14,8 @@ async function publicAddress(host: string) {
   return address
 }
 
+export class PublisherThrottled extends Error {}
+
 const redirects = [301, 302, 303, 307, 308]
 
 // Resolve and pin each hop separately. A publisher cannot redirect into the local network.
@@ -41,6 +43,7 @@ async function ordinary(url: URL, address: string, path: string) {
   })
   if (response.statusCode !== 200 || response.headers['content-range']) {
     response.destroy()
+    if (response.statusCode === 429) throw new PublisherThrottled()
     if (redirects.includes(response.statusCode ?? 0) && response.headers.location) return response.headers.location
     throw new Error('Incomplete source')
   }
@@ -64,6 +67,7 @@ async function curl(url: URL, address: string, path: string) {
     child.stdin.end('url = ' + JSON.stringify(url.href) + '\n')
   })
   const [status, location, range] = result.split('\n')
+  if (status === '429') throw new PublisherThrottled()
   if (redirects.includes(Number(status)) && location) return location
   if (status !== '200' || range) throw new Error('Incomplete recording')
 }
