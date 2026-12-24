@@ -54,7 +54,7 @@ async function checkMp3Size(path: string) {
   }
 }
 
-type Check = () => Promise<void>
+type Check = (seconds: number) => Promise<void>
 
 async function analyzeSource(path: string, dir: string, server: Server, firstThread: string, beforeClip?: Check) {
   const source = join(dir, 'source')
@@ -77,7 +77,7 @@ async function analyzeSource(path: string, dir: string, server: Server, firstThr
     await ffmpeg(...pcm, '-ss', String(window.start), '-i', decoded, '-t', String(window.duration),
       '-map_metadata', '-1', '-c:a', 'libmp3lame', '-b:a', '48k', clip)
     const thread = clipIndex === 1 ? firstThread : await startThread(server)
-    await beforeClip?.()
+    await beforeClip?.(window.duration)
     return analyzeClip(server, thread, clip, window.duration)
   }
   const candidates = await analyzeWindows(duration, read)
@@ -87,11 +87,12 @@ async function analyzeSource(path: string, dir: string, server: Server, firstThr
 
 export async function analyzeEpisode(
   path: string | (() => Promise<string>), connect: () => Server | Promise<Server> = connectCodex, beforeClip?: Check,
+  workspace = tmpdir(),
 ) {
   const server = await connect()
   try {
     const firstThread = await preflight(server)
-    const dir = await mkdtemp(join(tmpdir(), 'tincan-analysis-'))
+    const dir = await mkdtemp(join(workspace, 'tincan-analysis-'))
     try {
       const source = typeof path === 'string' ? path : await path()
       return await analyzeSource(source, dir, server, firstThread, beforeClip)
