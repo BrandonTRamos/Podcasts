@@ -116,7 +116,7 @@ it('says a download couldn’t be stored without bringing the card back', async 
   native.books.pages = [[]]
   holdRefresh(native)
   await refreshBooks(user)
-  await user.click(await button('Download'))
+  await user.click(await button('Download Windward'))
   expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t start the audiobook download. Try again.')
   expect(card()).toBeNull()
 })

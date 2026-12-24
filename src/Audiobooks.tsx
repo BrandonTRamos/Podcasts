@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { BookConnectionNotice, BookDownloadProblem } from './BookConnection'
 import { BookCover } from './BookCover'
 import { BookDownloadControl } from './BookDownloadControl'
-import { type BookActions, BookRow } from './BookRow'
+import { BookList } from './BookList'
+import type { BookActions } from './BookRow'
 import { Dialog, DialogActions } from './Dialog'
 import { formatDuration } from './format'
 import type { Book } from './books'
@@ -13,9 +14,7 @@ export function BooksInProgress({ shelf, actions }: { shelf: Books; actions: Boo
   return (
     <>
       <h2 className="books-heading">Audiobooks</h2>
-      <ul className="tray book-list" aria-label="Audiobooks in progress">
-        {shelf.unfinished.map((book) => <BookRow key={book.id} book={book} shelf={shelf} actions={actions} />)}
-      </ul>
+      <BookList label="Audiobooks in progress" books={shelf.unfinished} shelf={shelf} actions={actions} />
       <h2 className="books-heading">Episodes</h2>
     </>
   )
@@ -31,9 +30,7 @@ export function Audiobooks({ shelf, actions }: { shelf: Books; actions: BookActi
     <>
       <BookConnectionNotice shelf={shelf} />
       <BookDownloadProblem shelf={shelf} />
-      <ul className="tray book-list" aria-label="Audiobooks">
-        {shelf.ordered.map((book) => <BookRow key={book.id} book={book} shelf={shelf} actions={rowActions} />)}
-      </ul>
+      <BookList label="Audiobooks" books={shelf.ordered} shelf={shelf} actions={rowActions} />
       {recording && <BookDetails shelf={shelf} recording={recording} close={close} />}
     </>
   )

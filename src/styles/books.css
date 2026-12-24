@@ -19,6 +19,11 @@
 }
 
 .book-row {
+  position: relative;
+}
+
+/* What a row shows, which slides aside from over its download action. */
+.book-card {
   --cover: clamp(3.25rem, 16.7vw, 3.875rem);
   --ring: 2.75rem;
   position: relative;
@@ -26,9 +31,10 @@
   grid-template-columns: minmax(0, 1fr) var(--ring);
   align-items: center;
   padding-left: 0.25rem;
+  transition: transform var(--dur-base) var(--ease-out);
 }
 
-.book-row + .book-row::before {
+.book-row + .book-row > .book-card::before {
   content: '';
   position: absolute;
   top: 0;
@@ -114,9 +120,73 @@ button.plain.book-ring {
   stroke: var(--accent);
 }
 
-.book-row > .book-download {
-  grid-column: 1 / -1;
-  padding: 0 0 0.5625rem calc(var(--cover) + 0.75rem);
+/* Swiped, a row reaches the screen's edges, over the page's gutters. */
+.book-row:has(> .behind, > .book-action:focus-visible) {
+  overflow: hidden;
+  isolation: isolate;
+  margin-inline: calc(-1 * var(--gutter));
+}
+
+.book-row:has(> .behind, > .book-action:focus-visible) > .book-card {
+  z-index: 1;
+  padding-inline: calc(0.25rem + var(--gutter)) var(--gutter);
+  background: var(--bg);
+}
+
+.book-row:has(> .behind, > .book-action:focus-visible) > .book-card::before {
+  right: var(--gutter);
+  left: calc(0.25rem + var(--gutter) + var(--cover) + 0.75rem);
+}
+
+/* Under the finger, it keeps up with it, unsmoothed. */
+.book-row[data-swiped='moving'] > .book-card {
+  transform: translateX(var(--swipe, 0));
+  transition: none;
+}
+
+.book-row[data-swiped='open'] > .book-card,
+.book-row:not([data-swiped]):has(> .book-action:focus-visible) > .book-card {
+  transform: translateX(calc(-1 * var(--uncovered)));
+}
+
+button.book-action {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: var(--uncovered);
+  padding: 0 0.5rem;
+  border-radius: 0;
+  background: var(--accent);
+  color: var(--on-accent);
+  white-space: normal;
+}
+
+button.book-action.deletes {
+  background: var(--remove);
+  color: #ffffff;
+}
+
+button.book-action:not(.plain):not(:disabled):active {
+  transform: none;
+}
+
+button.book-action:focus-visible {
+  outline: 2px solid currentcolor;
+  outline-offset: -4px;
+}
+
+/* Only a row left open can have it tapped. */
+button.book-action:not([data-uncovered], :focus-visible) {
+  pointer-events: none;
+}
+
+/* As `.visually-hidden`. */
+button.book-action:not(.behind, :focus-visible) {
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 .artwork.cover-fallback {

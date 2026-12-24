@@ -279,6 +279,7 @@
   .show-notes-sections button,
   .settings-gear,
   .queued-card,
+  .book-card,
   .queued li[data-swiped] > .queued-card,
   .collapsible,
   .collapsible-inner,
