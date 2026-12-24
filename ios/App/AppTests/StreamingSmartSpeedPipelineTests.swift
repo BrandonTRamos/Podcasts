@@ -165,7 +165,10 @@ private final class StreamingTestSampleBufferSink: SampleBufferSink, @unchecked 
     }
 
     func advanceClock(to renderSeconds: Double, timescale: CMTimeScale = 44_100) {
-        let target = CMTime(seconds: renderSeconds, preferredTimescale: timescale)
+        advanceClock(to: CMTime(seconds: renderSeconds, preferredTimescale: timescale))
+    }
+
+    func advanceClock(to target: CMTime) {
         let (periodic, boundaries, pull): ([PeriodicObserver], [BoundaryObserver], (DispatchQueue, @Sendable () -> Void)?) = lock.withLock {
             _currentTime = target
             var crossed: [BoundaryObserver] = []
@@ -1135,6 +1138,114 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
                     HTTPURLResponse(url: url, statusCode: 206, httpVersion: nil, headerFields: fields)!)
         }, renew: { _ in throw URLError(.userAuthenticationRequired) })
         return PlaybackEngineSource(prepared: stream)
+    }
+
+    func testPreparedStreamRebuildsAtTheExactFrameAcrossRateChangesAndInterruption() async throws {
+        let source = try preparedFixture(intervals: [.init(start: 0.4, end: 0.9), .init(start: 3.1, end: 3.2)])
+        let sink = StreamingTestSampleBufferSink()
+        let engine = SampleBufferPlaybackEngine(sink: sink, targetBufferDepthSeconds: 10)
+        defer { engine.unload() }
+        engine.callbacks.onFallbackToStandard = { _, _, _ in XCTFail("Buffered transition fell back") }
+        engine.setAudioEffects(.init())
+        engine.load(source: source, at: 0, generation: 1)
+        try await waitUntil { engine.isReady && sink.latestBoundaryTime != nil }
+        let original = try XCTUnwrap(sink.snapshotEnqueuedChannels().first)
+        guard original.count > 220_500 else { return XCTFail("Incomplete MP3") }
+        // Stop 441 samples before the cut, off the MP3 packet grid. Re-seeking the
+        // decoder here would repeat part of the preceding word or reset its reservoir.
+        let prefix = Array(original[17_199..<17_640]) + Array(original[39_690..<52_920])
+        var generation = 1
+        for rate: Float in [1, 1.5, 3] {
+            for smart in [false, true] {
+                for boost in [false, true] {
+                    engine.unload()
+                    generation += 1
+                    var skips = [PreparedManifest.Interval]()
+                    engine.callbacks.onAdSkipped = { _, interval in skips.append(interval) }
+                    engine.setBaseSpeed(1)
+                    engine.setAudioEffects(.init(automaticAdSkipping: true))
+                    engine.load(source: source, at: 0, generation: generation)
+                    try await waitUntil { engine.isReady && (sink.latestBoundaryTime?.seconds ?? 0) > 5 }
+                    engine.play(atRate: 1)
+                    try await waitUntil { sink.rate == 1 }
+                    sink.advanceClock(to: 0.39)
+                    engine.pause()
+                    try await waitUntil { sink.rate == 0 }
+                    engine.setAudioEffects(.init(voiceBoost: boost, smartSpeed: smart, automaticAdSkipping: true))
+                    engine.play(atRate: rate)
+                    try await waitUntil { sink.rate == rate && (sink.latestBoundaryTime?.seconds ?? 0) > 2 }
+                    XCTAssertTrue(skips.isEmpty)
+                    XCTAssertEqual(engine.currentTime, 0.39, accuracy: 1e-7)
+                    let output = try XCTUnwrap(sink.snapshotEnqueuedChannels().first)
+                    guard output.count > 88_200 else { return XCTFail("Lost speech after interruption") }
+                    if !boost {
+                        XCTAssertTrue(output.starts(with: prefix))
+                        XCTAssertTrue(output.suffix(22_050).elementsEqual(original.suffix(22_050)))
+                    }
+                    // The first post-cut tone is 900 Hz and the last is 1500 Hz.
+                    for (tone, cycles) in [(output[2646..<11_466], 180), (output.suffix(17_640).prefix(8820), 300)] {
+                        let crossings = zip(tone, tone.dropFirst()).filter { $0 <= 0 && $1 > 0 }.count
+                        XCTAssertEqual(Double(crossings), Double(cycles), accuracy: 2)
+                    }
+                    sink.advanceClock(to: 0.01)
+                    try await waitUntil { skips.count == 1 }
+                    XCTAssertEqual(engine.currentTime, 0.9, accuracy: 1e-7)
+                    sink.advanceClock(to: Double(output.count - 11_025) / 44_100)
+                    try await waitUntil { skips.count == 2 }
+                    XCTAssertEqual(skips, source.manifest?.intervals)
+                    XCTAssertEqual(engine.currentTime, Double(original.count - 11_025) / 44_100, accuracy: 1e-7)
+                    let trimmed = original.count - output.count - 17_199 - 26_460
+                    if smart { XCTAssertGreaterThan(trimmed, 44_100) } else { XCTAssertEqual(trimmed, 0) }
+                    let summary = try XCTUnwrap(engine.takeStretchSummary(at: Date()))
+                    XCTAssertEqual(summary.trimmedSeconds, Double(trimmed) / 44_100, accuracy: 1e-7)
+                }
+            }
+        }
+    }
+
+    func testMaximumSpeedPlaysThroughWhenThePostBreakBufferIsTooShort() async throws {
+        // About 350 ms of decoded audio follows the proposed break. At 3× that
+        // is less than 120 ms of playback, and part of it is still silence.
+        let source = try preparedFixture(intervals: [.init(start: 1, end: 2.7)])
+        let bytes = try SyntheticAudioFixtures.cbr96kMP3Data()
+        let transport = ScriptedHTTPByteTransport()
+        let sink = StreamingTestSampleBufferSink()
+        let engine = makeEngine(sink: sink, transport: transport)
+        defer { engine.unload() }
+        var endedGenerations = [Int]()
+        engine.callbacks.onEnded = { generation, _ in endedGenerations.append(generation) }
+        engine.callbacks.onAdSkipped = { _, _ in XCTFail("Unsafe cut at 3×") }
+        engine.setBaseSpeed(3)
+        engine.setAudioEffects(.init(voiceBoost: true, smartSpeed: true, automaticAdSkipping: true))
+        engine.load(source: source, at: 0, generation: 1)
+        engine.play(atRate: 3)
+        try await waitUntil { transport.tasks.count == 1 }
+        let task = transport.tasks[0]
+        let url = try XCTUnwrap(source.prepared?.cacheURL)
+        let split = 36 * 1024
+        transport.dispatch {
+            task.sendResponse(HTTPByteResponse(statusCode: 200, finalURL: url, contentLength: Int64(bytes.count),
+                                               acceptsRanges: true, contentType: "audio/mpeg"))
+            task.sendData(bytes.subdata(in: 0..<split))
+        }
+        try await waitUntil { engine.isReady && sink.rate == 3 }
+        XCTAssertNil(sink.latestBoundaryTime)
+        let audio = try XCTUnwrap(sink.snapshotEnqueuedChannels().first)
+        guard audio.count >= 52_920 else { return XCTFail("Playback stopped at the break") }
+        let marker = audio[44_100..<52_920]
+        let cycles = zip(marker, marker.dropFirst()).filter { $0 <= 0 && $1 > 0 }.count
+        XCTAssertEqual(Double(cycles), 180, accuracy: 2, "Keep the original 900 Hz passage")
+        transport.dispatch {
+            task.sendData(bytes.subdata(in: split..<bytes.count))
+            task.finish()
+        }
+        try await waitUntil { (sink.latestBoundaryTime?.seconds ?? 0) > 4 }
+        // Preserve the exact EOF frame. Converting through seconds can stop one frame short.
+        let end = try XCTUnwrap(sink.latestBoundaryTime)
+        XCTAssertEqual(end, CMTime(value: Int64(sink.totalEnqueuedFrames), timescale: 44_100))
+        sink.advanceClock(to: end)
+        try await waitUntil { engine.transportStatus == .paused && endedGenerations == [1] }
+        XCTAssertEqual(transport.tasks.count, 1)
     }
 
     func testPinnedStreamCutsOnlyBufferedAdsAndKeepsEveryOtherSample() async throws {
