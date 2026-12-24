@@ -30,7 +30,7 @@ export interface StoredRecording {
 
 export interface AudioStorage {
   upload(key: string, body: Uint8Array, recording: Recording): Promise<void>
-  inspect(key: string): Promise<Recording & { version: string, created: number, size: number } | undefined>
+  inspect(key: string): Promise<Recording & { version: string, created: number, size: number, format?: string } | undefined>
   save(row: StoredRecording): Promise<void>
   read(listenerId: string, episodeId: string): Promise<StoredRecording | undefined>
   sign(key: string, version: string, seconds: number, signingDate: Date): Promise<string>
@@ -115,7 +115,7 @@ export function createPreparedAudio(
       const seconds = Math.min(300, row.expires - now)
       if (!(seconds > 0)) return null
       const url = await storage.sign(key, object.version, seconds, signingDate)
-      return { ...clean, objectVersion: object.version, url, expiresAt: now + seconds }
+      return { ...clean, size: object.size, format: object.format, objectVersion: object.version, url, expiresAt: now + seconds }
     },
   }
 }

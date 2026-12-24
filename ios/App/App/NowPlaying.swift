@@ -40,3 +40,30 @@ struct NowPlaying {
         abs(now.position - Place.within(position + rate * seconds, length: duration)) > Self.slack
     }
 }
+
+extension QueuePlayer {
+    enum Control: Sendable {
+        case play
+        case pause
+        case togglePlayPause
+        /// `offered` is how many seconds iOS says to move by, which is only recorded.
+        case skipBack(offered: Double)
+        case skipForward(offered: Double)
+        /// The scrubber was moved here, in seconds.
+        case seek(to: Double)
+        case next
+
+        /// What its line in the playback log says.
+        var details: LogDetails {
+            switch self {
+            case .play: return ["control": "play"]
+            case .pause: return ["control": "pause"]
+            case .togglePlayPause: return ["control": "toggle"]
+            case .skipBack(let offered): return ["control": "skip-back", "offered": .seconds(offered)]
+            case .skipForward(let offered): return ["control": "skip-forward", "offered": .seconds(offered)]
+            case .seek(let seconds): return ["control": "seek", "to": .seconds(seconds)]
+            case .next: return ["control": "next"]
+            }
+        }
+    }
+}

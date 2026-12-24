@@ -52,9 +52,8 @@ final class SampleBufferPlaybackEngine: PlaybackEngine {
         return shared.bufferedSeconds
     }
 
-    var chapterAsset: AVAsset? {
-        currentSource.map { AVURLAsset(url: $0.url) }
-    }
+    private let chapters = EpisodeChapterAsset()
+    var chapterAsset: AVAsset? { chapters.asset(for: currentSource) }
 
     var loadedURL: URL? {
         currentSource?.url
@@ -90,9 +89,8 @@ final class SampleBufferPlaybackEngine: PlaybackEngine {
     /// Default source factory: local downloaded files use `LocalFilePCMSource`; remote `https` streams
     /// use `StreamingPCMSource` backed by `ProgressiveHTTPByteSource`.
     nonisolated static let defaultSourceFactory: PCMAudioSourceFactory = { source in
-        if source.isCopy || source.url.isFileURL {
-            return LocalFilePCMSource(url: source.url)
-        }
+        if let stream = source.prepared { return StreamingPCMSource(url: stream.cacheURL, transport: stream) }
+        if source.isCopy || source.url.isFileURL { return LocalFilePCMSource(url: source.url) }
         return StreamingPCMSource(url: source.url)
     }
 
@@ -137,6 +135,7 @@ final class SampleBufferPlaybackEngine: PlaybackEngine {
 
     private func replaceSource(_ source: PlaybackEngineSource?, generation: Int, position: Double) -> UInt64 {
         shared.cancelActiveSourceIO()
+        chapters.clear()
         currentSource = source
         currentGeneration = generation
         hasLoadedMedia = source != nil

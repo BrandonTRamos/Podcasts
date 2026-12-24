@@ -1,5 +1,6 @@
 import { type ClientSchema, a, defineData } from '@aws-amplify/backend'
 import { DIRECTORY_GENRES } from '../directory/genres'
+import { preparedPlaybackFunction } from '../functions/prepared-playback/resource'
 import { adSkippingEligibilityFunction } from '../functions/ad-skipping-eligibility/resource'
 import { ingestFeedFunction } from '../functions/ingest-feed/resource'
 import { keepEpisodeFunction } from '../functions/keep-episode/resource'
@@ -21,6 +22,15 @@ import { unsubscribeFunction } from '../functions/unsubscribe/resource'
 // ownership, forge requests or attach episodes to someone else's podcast.
 const schema = a
   .schema({
+    preparedPlayback: a
+      .query()
+      .arguments({
+        episodeId: a.string().required(), recordingId: a.string(), digest: a.string(), objectVersion: a.string(),
+      })
+      .returns(a.string())
+      .authorization((allow) => [allow.authenticated()])
+      .handler(a.handler.function(preparedPlaybackFunction)),
+
     adSkippingEligible: a
       .query()
       .returns(a.boolean().required())

@@ -75,6 +75,227 @@ final class QueuePlayerTests: XCTestCase {
                          title: id, episode: ["id": id, "title": id])
     }
 
+    private func grant(_ take: String = "a", expiry: TimeInterval = Date().timeIntervalSince1970 + 300) -> PreparedGrant {
+        let manifest = PreparedManifest(version: 1, recordingId: take, digest: String(repeating: take, count: 64),
+            objectVersion: "v1", size: 8, format: "MP3", durationSeconds: 90, analysisVersion: "fixture",
+            intervals: [.init(start: 2, end: 4)])
+        return PreparedGrant(manifest: manifest, url: URL(string: "https://fixture.invalid/\(take)?signature=private")!,
+                             expiresAt: expiry)
+    }
+
+    private func waitForLoad(_ engine: FakePlaybackEngine, count: Int) async throws -> Int {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while engine.loadedGenerations.count < count {
+            guard ContinuousClock.now < deadline else { throw URLError(.timedOut) }
+            await Task.yield()
+        }
+        return try XCTUnwrap(engine.loadedGenerations.last)
+    }
+
+    func testPreparedPlaybackPrefersLocalThenReadyAndNeverChangesAnOrdinaryStream() async throws {
+        changes.episodeOwner = "A"
+        let available = grant()
+        var ready = false
+        var requests: [String] = []
+        player.prepared.lookup = { id, _ in
+            requests.append(id)
+            return ready ? available : nil
+        }
+        downloads.copies["local"] = URL(filePath: "/offline.mp3")
+        player.load(episode("local"), at: 0, play: true)
+        XCTAssertTrue(standard.loadedSources.last?.isCopy == true)
+        XCTAssertTrue(requests.isEmpty)
+        player.load(episode("late"), at: 12, play: true)
+        _ = try await waitForLoad(standard, count: 2)
+        ready = true
+        player.setAudioEffects(voiceBoost: true, smartSpeed: true)
+        XCTAssertEqual(custom.loadedSources.last?.url, episode("late").url)
+        XCTAssertNil(custom.loadedSources.last?.prepared)
+        player.load(episode("ready"), at: 15, play: true)
+        _ = try await waitForLoad(custom, count: 2)
+        let stream = try XCTUnwrap(custom.loadedSources.last?.prepared)
+        XCTAssertEqual(stream.manifest, available.manifest)
+        XCTAssertFalse(custom.loadedSources.last!.url.absoluteString.contains("signature"))
+        XCTAssertFalse(String(describing: player.state).contains("signature"))
+        player.setAudioEffects(voiceBoost: false, smartSpeed: false)
+        XCTAssertTrue(standard.loadedSources.last?.prepared === stream)
+        XCTAssertEqual(requests, ["late", "ready"])
+    }
+
+    func testExpiringRangeRenewsOnlyThePinnedTakeEvenAtTheSameDuration() async throws {
+        changes.episodeOwner = "A"
+        let first = grant(expiry: Date().timeIntervalSince1970 + 3)
+        let other = grant("b")
+        var pins: [PreparedManifest] = []
+        player.prepared.lookup = { _, pin in
+            guard let pin else { return first }
+            pins.append(pin)
+            return other
+        }
+        player.load(episode("one"), at: 35, play: true)
+        _ = try await waitForLoad(standard, count: 1)
+        let stream = try XCTUnwrap(standard.loadedSources.last?.prepared)
+        do {
+            _ = try await stream.read(2..<6)
+            XCTFail("A replacement must not supply a single byte")
+        } catch {
+            XCTAssertEqual((error as? URLError)?.code, .userAuthenticationRequired)
+        }
+        XCTAssertEqual(pins, [first.manifest])
+        XCTAssertEqual(stream.manifest, first.manifest)
+        XCTAssertTrue(try changes.read(owner: "A").isEmpty)
+    }
+
+    func testPlayerRequestsAuthenticatedGrantAndReadsRenewedVersionSpecificRange() async throws {
+        changes.episodeOwner = "A"
+        let token = UUID().uuidString
+        let endpoint = URL(string: "https://graphql.invalid/query")!
+        let digest = String(repeating: "a", count: 64)
+        player.prepared.configure(endpoint: endpoint, token: token) { request in
+            let url = try XCTUnwrap(request.url)
+            if url == endpoint {
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), token)
+                let body = try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any]
+                let variables = try XCTUnwrap(body?["variables"] as? [String: String])
+                XCTAssertEqual(variables["episodeId"], "one")
+                let renewal = variables["recordingId"] != nil
+                if renewal {
+                    XCTAssertEqual(variables["recordingId"], "take")
+                    XCTAssertEqual(variables["objectVersion"], "v1")
+                    XCTAssertEqual(variables["digest"], digest)
+                }
+                let grant: [String: Any] = [
+                    "recordingId": "take", "objectVersion": "v1", "digest": digest, "version": 1,
+                    "durationSeconds": 90, "size": 8, "format": "MP3", "analysisVersion": "test", "intervals": [],
+                    "url": "https://media.invalid/audio?renewed=\(renewal)",
+                    "expiresAt": Date().timeIntervalSince1970 + (renewal ? 300 : 3)
+                ]
+                let json = String(decoding: try JSONSerialization.data(withJSONObject: grant), as: UTF8.self)
+                return (try JSONSerialization.data(withJSONObject: ["data": ["preparedPlayback": json]]),
+                        HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            }
+            XCTAssertEqual(url.absoluteString, "https://media.invalid/audio?renewed=true")
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Range"), "bytes=2-5")
+            return (Data([2, 3, 4, 5]), HTTPURLResponse(url: url, statusCode: 206, httpVersion: nil,
+                headerFields: ["Content-Range": "bytes 2-5/8", "x-amz-version-id": "v1"])!)
+        }
+        player.load(episode("one"), at: 0, play: true)
+        _ = try await waitForLoad(standard, count: 1)
+        let stream = try XCTUnwrap(standard.loadedSources.last?.prepared)
+        let bytes = try await stream.read(2..<6)
+        XCTAssertEqual(bytes, Data([2, 3, 4, 5]))
+        // Smart Speed must use that same grant for a bounded cache fill.
+        let delivered = expectation(description: "Pinned PCM range delivered")
+        let request = HTTPByteRequest(url: stream.cacheURL, byteRange: HTTPByteRange(start: 2, end: 5))
+        let task = stream.start(request, callbacks: HTTPByteTaskCallbacks(onResponse: { response in
+            XCTAssertEqual(response.contentRange, HTTPContentRange(start: 2, end: 5, totalLength: 8))
+        }, onData: { data in
+            XCTAssertEqual(data, Data([2, 3, 4, 5]))
+            delivered.fulfill()
+        }, onComplete: { error in XCTAssertNil(error) }))
+        await fulfillment(of: [delivered], timeout: 3)
+        withExtendedLifetime(task) {}
+    }
+
+    func testPreparedInterruptionRetriesPinnedThenOffersPublisherFromZeroWithoutLosingPlace() async throws {
+        changes.episodeOwner = "A"
+        let available = grant()
+        var pins: [PreparedManifest] = []
+        player.prepared.lookup = { _, pin in
+            if let pin { pins.append(pin) }
+            return available
+        }
+        player.load(episode("one"), at: 23, play: true, following: [episode("two")])
+        _ = try await waitForLoad(standard, count: 1)
+        let generation = try play(standard, to: 39)
+        standard.currentTime = 0
+        standard.callbacks.onFailed?(generation, URLError(.networkConnectionLost), Date())
+        let retry = try await waitForLoad(standard, count: 2)
+        XCTAssertEqual(pins, [available.manifest])
+        XCTAssertEqual(standard.loadedSources.last?.prepared?.manifest, available.manifest)
+        XCTAssertEqual(standard.loadedPositions.last, 39)
+        standard.callbacks.onFailed?(retry, URLError(.fileDoesNotExist), Date())
+        standard.callbacks.onEnded?(retry, Date())
+        let state = try XCTUnwrap(player.state["loaded"] as? [String: Any])
+        XCTAssertEqual(state["status"] as? String, "failed")
+        XCTAssertEqual(state["offerPublisher"] as? Bool, true)
+        XCTAssertEqual(state["position"] as? Double, 39)
+        XCTAssertEqual(standard.loadedSources.count, 2)
+        player.playPublisher()
+        XCTAssertEqual(standard.loadedSources.last?.url, episode("one").url)
+        XCTAssertNil(standard.loadedSources.last?.prepared)
+        XCTAssertEqual(standard.loadedPositions.last, 0)
+        player.enterBackground()
+        XCTAssertEqual(try journal("sequence").last?["position"] as? Double, 39)
+        let failed = try XCTUnwrap(standard.loadedGenerations.last)
+        standard.callbacks.onFailed?(failed, URLError(.fileDoesNotExist), Date())
+        standard.callbacks.onEnded?(failed, Date())
+        XCTAssertEqual(try journal("sequence").last?["position"] as? Double, 39)
+        XCTAssertTrue(try journal("finished").isEmpty)
+        XCTAssertEqual(player.loadedId, "one")
+    }
+
+    func testMissingPreparedBytesBeforePlaybackPreserveOriginalResumeAndDropManifest() async throws {
+        changes.episodeOwner = "A"
+        let available = grant()
+        player.prepared.lookup = { _, _ in available }
+        player.load(episode("one"), at: 100, play: true)
+        let generation = try await waitForLoad(standard, count: 1)
+        standard.isReady = true
+        standard.duration = 90
+        standard.deferSeeks = true
+        standard.callbacks.onReady?(generation, PlaybackEngineReadyInfo(duration: 90), Date())
+        standard.callbacks.onFailed?(generation, URLError(.fileDoesNotExist), Date())
+        XCTAssertEqual(standard.loadedSources.last?.url, episode("one").url)
+        XCTAssertNil(standard.loadedSources.last?.prepared)
+        XCTAssertEqual(standard.loadedPositions.last, 100)
+        let publisher = try XCTUnwrap(standard.loadedGenerations.last)
+        standard.callbacks.onFailed?(publisher, URLError(.fileDoesNotExist), Date())
+        standard.callbacks.onEnded?(publisher, Date())
+        player.stop()
+        XCTAssertTrue(try changes.read(owner: "A").isEmpty)
+    }
+
+    func testAnIneligibleListenerOfTheSameShowCannotInheritALateGrant() async throws {
+        changes.episodeOwner = "A"
+        var pending: CheckedContinuation<PreparedGrant?, Never>?
+        let started = expectation(description: "Initial grant requested")
+        let returned = expectation(description: "Old request returned")
+        player.prepared.lookup = { _, _ in
+            let reply = await withCheckedContinuation { pending = $0; started.fulfill() }
+            returned.fulfill()
+            return reply
+        }
+        player.load(episode("one"), at: 30, play: true)
+        await fulfillment(of: [started], timeout: 3)
+        player.prepared.lookup = nil
+        player.stop()
+        changes.episodeOwner = "B"
+        player.load(episode("one"), at: 7, play: true)
+        try XCTUnwrap(pending).resume(returning: grant())
+        await fulfillment(of: [returned], timeout: 3)
+        XCTAssertEqual(standard.loadedSources.map(\.url), [try XCTUnwrap(episode("one").url)])
+        XCTAssertNil(standard.loadedSources.last?.prepared)
+        XCTAssertEqual(standard.loadedPositions, [7])
+        XCTAssertTrue(try changes.read(owner: "B").isEmpty)
+    }
+
+    func testFailureAfterSoundStartsButBeforeFirstTickCannotSilentlySwitchVersions() async throws {
+        changes.episodeOwner = "A"
+        let available = grant()
+        player.prepared.lookup = { _, _ in available }
+        player.load(episode("one"), at: 0, play: true)
+        let first = try await waitForLoad(standard, count: 1)
+        standard.isReady = true
+        standard.callbacks.onReady?(first, PlaybackEngineReadyInfo(duration: 90), Date())
+        standard.callbacks.onStatusChanged?(first, .playing, false, false, Date())
+        standard.callbacks.onFailed?(first, URLError(.networkConnectionLost), Date())
+        _ = try await waitForLoad(standard, count: 2)
+        XCTAssertEqual(standard.loadedSources.last?.prepared?.manifest, available.manifest)
+        XCTAssertTrue(try journal("finished").isEmpty)
+    }
+
     private func book(_ id: String) -> CatalogBook {
         CatalogBook(id: id, title: "Volume \(id)", author: "Alex Lake", duration: 3660,
                     edition: "", format: "M4B", supported: true)

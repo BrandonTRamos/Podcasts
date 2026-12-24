@@ -50,9 +50,18 @@ struct PlaybackEngineSource: Equatable, Sendable {
     let url: URL
     let isCopy: Bool
     let book: BookStream?
+    let prepared: PreparedStream?
+
+    init(prepared: PreparedStream) {
+        url = URL(string: "tincan-prepared://audio/\(UUID().uuidString).\(prepared.manifest.format.lowercased())")!
+        self.prepared = prepared
+        isCopy = false
+        book = nil
+    }
 
     init(url: URL, isCopy: Bool) {
         self.url = url
+        prepared = nil
         self.isCopy = isCopy
         book = nil
     }
@@ -60,6 +69,7 @@ struct PlaybackEngineSource: Equatable, Sendable {
     init(book: BookStream) {
         url = URL(string: "tincan-book://audio/\(UUID().uuidString).\(book.format.lowercased())")!
         isCopy = false
+        prepared = nil
         self.book = book
     }
 

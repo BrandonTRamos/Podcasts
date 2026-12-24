@@ -8,6 +8,7 @@ import { LambdaInvoke } from 'aws-cdk-lib/aws-scheduler-targets'
 import { backendFunctions, defineAlerts, deploymentType, readAlertsConfig } from './alerts/alerts'
 import { auth } from './auth/resource'
 import { data } from './data/resource'
+import { preparedPlaybackFunction } from './functions/prepared-playback/resource'
 import { adSkippingEligibilityFunction } from './functions/ad-skipping-eligibility/resource'
 import { ingestFeedFunction } from './functions/ingest-feed/resource'
 import { keepEpisodeFunction } from './functions/keep-episode/resource'
@@ -23,12 +24,14 @@ import { subscribeFunction } from './functions/subscribe/resource'
 import { topPodcastsFunction } from './functions/top-podcasts/resource'
 import { transcriptFunction } from './functions/transcript/resource'
 import { unsubscribeFunction } from './functions/unsubscribe/resource'
+import { definePreparedAudio } from './preparedAudio/resources'
 import { raiseNodeVersion } from './runtime/runtime'
 
 const backend = defineBackend({
   auth,
   data,
   adSkippingEligibilityFunction,
+  preparedPlaybackFunction,
   subscribeFunction,
   unsubscribeFunction,
   ingestFeedFunction,
@@ -65,6 +68,22 @@ const gate = new Table(Stack.of(eligibility.resources.lambda), 'AdSkippingGate',
 })
 gate.grant(eligibility.resources.lambda, 'dynamodb:GetItem')
 eligibility.addEnvironment('AD_SKIPPING_GATE_TABLE', gate.tableName)
+
+// Deployment scope only narrows IAM. The live gate and Episode owner are rechecked on every grant.
+const playbackScope = process.env.PREPARED_AUDIO_LISTENER_ID
+if (playbackScope) {
+  const playback = backend.preparedPlaybackFunction
+  const reader = playback.resources.lambda
+  const audio = definePreparedAudio(Stack.of(reader))
+  const episodes = backend.data.resources.tables['Episode']
+  audio.grant(reader, playbackScope, 'reader')
+  gate.grant(reader, 'dynamodb:GetItem')
+  episodes.grant(reader, 'dynamodb:GetItem')
+  playback.addEnvironment('AD_SKIPPING_GATE_TABLE', gate.tableName)
+  playback.addEnvironment('PLAYBACK_EPISODES_TABLE', episodes.tableName)
+  playback.addEnvironment('PREPARED_AUDIO_TABLE', audio.table.tableName)
+  playback.addEnvironment('PREPARED_AUDIO_BUCKET', audio.bucket.bucketName)
+}
 
 // Each new subscribe request starts the background ingest, through the request
 // table's stream. Requests expire a day after they are made. A few are ingested

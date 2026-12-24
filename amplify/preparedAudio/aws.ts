@@ -9,11 +9,14 @@ export function awsAudioStorage({ s3, db, Bucket, TableName }: {
 }): AudioStorage {
   return {
     async upload(Key, Body, recording) {
+      const header = Buffer.from(Body.subarray(0, 12)).toString('latin1')
+      const format = header.startsWith('RIFF') && header.endsWith('WAVE') ? 'WAV'
+        : header.slice(4, 8) === 'ftyp' ? 'M4A' : 'MP3'
       try {
         await s3.send(new PutObjectCommand({
           Bucket, Key, Body, StorageClass: 'STANDARD', IfNoneMatch: '*',
           ChecksumAlgorithm: 'SHA256', ChecksumSHA256: Buffer.from(recording.digest, 'hex').toString('base64'),
-          Metadata: { recording: recording.recordingId, duration: String(recording.durationSeconds) },
+          Metadata: { format, recording: recording.recordingId, duration: String(recording.durationSeconds) },
         }))
       } catch (error) {
         // An interrupted attempt may have left this key. Verify it just like a new upload.
@@ -33,7 +36,7 @@ export function awsAudioStorage({ s3, db, Bucket, TableName }: {
       if (!head.VersionId || head.VersionId === 'null' || !head.LastModified || !head.ChecksumSHA256 ||
           !head.Metadata?.recording || !head.ContentLength) return undefined
       return {
-        version: head.VersionId, created: head.LastModified.getTime(), size: head.ContentLength,
+        format: head.Metadata.format, version: head.VersionId, created: head.LastModified.getTime(), size: head.ContentLength,
         recordingId: head.Metadata.recording, durationSeconds: Number(head.Metadata.duration),
         digest: Buffer.from(head.ChecksumSHA256, 'base64').toString('hex'),
       }

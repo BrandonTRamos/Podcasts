@@ -57,7 +57,7 @@ export function MiniPlayer({
         </span>
       </button>
       {state.failed ? (
-        book || state.mode.kind === 'sequence' ? (
+        book || state.offerPublisher || state.mode.kind === 'sequence' ? (
           <button type="button" onClick={onOpen}>
             View error
           </button>
@@ -167,10 +167,11 @@ export function NowPlayingScreen({
           {author && <p className="podcast-author">{author}</p>}
         </div>
       </header>
-      {failed && state.mode.kind !== 'sequence' && (book ? <BookError state={state} player={player} shelf={shelf} /> : <FailedMessage />)}
+      {failed && !state.offerPublisher && state.mode.kind !== 'sequence' && (book ? <BookError state={state} player={player} shelf={shelf} /> : <FailedMessage />)}
       <div className="now-playing-deck tray">
-        {failed && state.mode.kind === 'sequence' ? (
-          <SequenceError next={state.mode.next} position={state.position} online={online} player={player} />
+        {failed && (state.offerPublisher || state.mode.kind === 'sequence') ? (
+          <PlaybackError next={state.mode.next ?? null} position={state.position} online={online}
+            player={player} offerPublisher={state.offerPublisher} />
         ) : (
           <div className="now-playing-card">
             <Seek
@@ -561,7 +562,8 @@ function BookError({ state, player, shelf }: { state: LoadedState; player: Playe
   )
 }
 
-function SequenceError({ next, position, online, player }: {
+function PlaybackError({ next, position, online, player, offerPublisher }: {
+  offerPublisher?: boolean
   next: string | null
   position: number
   online: boolean
@@ -575,8 +577,10 @@ function SequenceError({ next, position, online, player }: {
           Your place is saved{position > 0 && ' at ' + formatClock(position)}. {online ? 'Try again' : 'Try again when you’re online'}
           {next !== null && ' or skip to ' + next}.
         </p>
+        {offerPublisher && <p>The publisher’s recording may differ. It will start at the beginning.</p>}
       </div>
       <div className="sequence-actions">
+        {offerPublisher && <button type="button" onClick={player.playPublisher}>Play publisher version from start</button>}
         <button type="button" className="primary" onClick={player.resume}>Retry</button>
         {next !== null && <button type="button" onClick={player.skipToNext}>Skip episode</button>}
       </div>

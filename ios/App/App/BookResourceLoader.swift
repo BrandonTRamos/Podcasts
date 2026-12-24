@@ -1,8 +1,36 @@
 import AVFoundation
 import Foundation
 
+extension PreparedStream {
+    nonisolated var resource: BookStream {
+        BookStream(format: manifest.format, length: manifest.size) { range in try await self.read(range) }
+    }
+}
+
+/// Keep the chapter reader on the same authorized recording when the PCM engine is playing.
+@MainActor
+final class EpisodeChapterAsset {
+    private var loader: BookResourceLoader?
+
+    func asset(for source: PlaybackEngineSource?) -> AVAsset? {
+        guard let source else { return nil }
+        let asset = AVURLAsset(url: source.url)
+        if let stream = source.prepared {
+            let reader = BookResourceLoader(stream.resource)
+            loader = reader
+            asset.resourceLoader.setDelegate(reader, queue: .main)
+        }
+        return asset
+    }
+
+    func clear() {
+        loader?.cancel()
+        loader = nil
+    }
+}
+
 /// One loader per player item. Delegate callbacks, responses and cancellation all run
-/// on main. Only the native shelf and URLSession handle credentials and HTTP.
+/// on main. Books and prepared episodes supply their own authorized range reads.
 @MainActor
 final class BookResourceLoader: NSObject, @preconcurrency AVAssetResourceLoaderDelegate {
     private let stream: BookStream
@@ -29,7 +57,11 @@ final class BookResourceLoader: NSObject, @preconcurrency AVAssetResourceLoaderD
                         shouldWaitForLoadingOfRequestedResource request: AVAssetResourceLoadingRequest) -> Bool {
         guard !stopped else { return false }
         if let info = request.contentInformationRequest {
-            info.contentType = (stream.format == "MP3" ? AVFileType.mp3 : AVFileType.m4a).rawValue
+            switch stream.format {
+            case "MP3": info.contentType = AVFileType.mp3.rawValue
+            case "WAV": info.contentType = AVFileType.wav.rawValue
+            default: info.contentType = AVFileType.m4a.rawValue
+            }
             info.contentLength = stream.length
             info.isByteRangeAccessSupported = true
         }

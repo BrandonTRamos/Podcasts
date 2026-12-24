@@ -1,5 +1,22 @@
 import Foundation
 
+extension QueuePlayer {
+    struct Item: QueueItem {
+        let id: String
+        let podcastId: String
+        /// Its stream's, which is `https`. Nil if the address given was not valid.
+        let url: URL?
+        let title: String
+        /// As JavaScript gave it, for a page that joins later to show.
+        let episode: [String: Any]
+
+        var podcast: String? { episode["podcastTitle"] as? String }
+        var artwork: URL? { (episode["artworkUrl"] as? String).flatMap { URL(string: $0) } }
+        /// From the feed, in seconds.
+        var duration: Double? { episode["durationSeconds"] as? Double }
+    }
+}
+
 /// What is loaded: an episode or a book.
 enum PlayedRecording {
     case episode(QueuePlayer.Item)
@@ -55,6 +72,13 @@ final class RecordingFile {
         /// That file has been ready to play.
         var hasBeenReady = false
         var recovery = Recovery()
+        var resolved = false
+        var stream: PreparedStream?
+        var playedPrepared = false
+        var retriedPrepared = false
+        var needsRenewal = false
+        var publisherOnly = false
+        var protectedPosition: Double?
     }
 
     /// The next episode's file, prefetched by the active engine after the loaded one.
@@ -74,6 +98,7 @@ final class RecordingFile {
     private let downloads: Downloader
     private let log: PlaybackLog
     private let bookStream: (String, String) async throws -> BookStream
+    private let prepared: PreparedAccess
     private let owner: Owner
     private var current: Current?
     private var ahead: Ahead?
@@ -85,11 +110,12 @@ final class RecordingFile {
     private var stuck: DispatchWorkItem?
 
     init(coordinator: DualEngineCoordinator, downloads: Downloader, log: PlaybackLog,
-         bookStream: @escaping (String, String) async throws -> BookStream, owner: Owner) {
+         bookStream: @escaping (String, String) async throws -> BookStream, prepared: PreparedAccess, owner: Owner) {
         self.coordinator = coordinator
         self.downloads = downloads
         self.log = log
         self.bookStream = bookStream
+        self.prepared = prepared
         self.owner = owner
         downloads.onRemoval = { [weak self] id in
             guard let self, let ahead = self.ahead, ahead.item.id == id, ahead.source.isCopy else { return }
@@ -100,6 +126,8 @@ final class RecordingFile {
     /// Another recording takes the place of the one loaded, or none does. It has no file yet. The one fetched ahead
     /// is kept, as it can be this one's (`takeAhead`).
     func replace(with recording: PlayedRecording?) {
+        resolving?.cancel()
+        resolving = nil
         current = recording.map { Current(recording: $0, source: EpisodeSource(stream: $0.episode?.url)) }
     }
 
@@ -107,7 +135,7 @@ final class RecordingFile {
 
     var hasMedia: Bool { current?.hasMedia == true }
     var hasBeenReady: Bool { current?.hasBeenReady == true }
-    var isCopy: Bool { current?.source.isCopy == true }
+    var isCopy: Bool { current?.stream == nil && current?.source.isCopy == true }
     /// Which load this is, to tell what an engine says of it from what it says of another. Nil with nothing loaded.
     var generation: Int? { current?.generation }
 
@@ -123,7 +151,32 @@ final class RecordingFile {
     }
 
     /// There is now a stored copy to play in place of the stream.
-    var shouldChangeToCopy: Bool { hasMedia && current?.source.shouldChange(to: storedCopy) == true }
+    var shouldChangeToCopy: Bool {
+        hasMedia && current?.stream == nil && current?.publisherOnly == false && current?.source.shouldChange(to: storedCopy) == true
+    }
+
+    var protectedPosition: Double? { current?.protectedPosition }
+    var offersPublisher: Bool { current?.stream != nil && current?.playedPrepared == true }
+
+    func selectPublisher() {
+        current?.stream = nil
+        current?.publisherOnly = true
+        if protectedPosition == nil { current?.protectedPosition = 0 }
+        current?.recovery = Recovery()
+    }
+
+    /// Retry the same bytes once per interruption. A failed first open has no audible position to lose.
+    func retryPrepared() -> Bool {
+        guard current?.stream != nil else { return false }
+        if current?.playedPrepared == false {
+            selectPublisher()
+        } else {
+            guard current?.retriedPrepared == false else { return false }
+            current?.retriedPrepared = true
+            current?.needsRenewal = true
+        }
+        return true
+    }
 
     /// Loads the recording's file, to start from where the recording is: its stored copy if it has one, and its
     /// stream otherwise. Any file it had has been removed.
@@ -147,11 +200,50 @@ final class RecordingFile {
             }
             return
         }
-        let copy = storedCopy
+        if let stream = current?.stream {
+            if current?.needsRenewal == true {
+                resolving = Task { [weak self] in
+                    do {
+                        try await stream.refresh()
+                        guard !Task.isCancelled, let self else { return }
+                        self.resolving = nil
+                        self.current?.needsRenewal = false
+                        self.install(PlaybackEngineSource(prepared: stream), resetFallback: resetFallback)
+                        self.owner.onOpen()
+                    } catch {
+                        guard !Task.isCancelled else { return }
+                        self?.resolving = nil
+                        self?.owner.onFail(error)
+                    }
+                }
+            } else {
+                install(PlaybackEngineSource(prepared: stream), resetFallback: resetFallback)
+            }
+            return
+        }
+        let copy = current?.publisherOnly == true ? nil : storedCopy
+        if current?.resolved == false, isOnline, prepared.lookup != nil,
+           current?.source.shouldChange(to: copy) == false, let id = recording.episode?.id {
+            resolving = Task { [weak self, prepared] in
+                let stream = await prepared.open(id)
+                guard !Task.isCancelled, let self else { return }
+                self.resolving = nil
+                self.current?.resolved = true
+                if self.isOnline && self.current?.source.shouldChange(to: self.storedCopy) == false {
+                    let original = stream == nil ? nil : self.owner.position()
+                    self.current?.stream = stream
+                    self.current?.protectedPosition = original
+                }
+                self.load(resetFallback: resetFallback)
+                self.owner.onOpen()
+            }
+            return
+        }
         guard let url = current?.source.choose(copy: copy) else {
             owner.onFail(URLError(.badURL))
             return
         }
+        if !isCopy { current?.resolved = true }
         if owner.isInOrder() && !isOnline && !isCopy {
             owner.onFail(URLError(.notConnectedToInternet))
             return
@@ -206,6 +298,8 @@ final class RecordingFile {
         // Something else is next now. If only its place or its copy has changed, that is seen to when its turn comes.
         if let ahead, !isSame(ahead.item, as: next) { removeAhead() }
         guard ahead == nil, let due else { return nil }
+        // A prefetched enclosure would bypass the authorized choice when the queue advances.
+        guard prepared.lookup == nil || storedCopy(of: due.item) != nil else { return nil }
         return fetch(due, from: EpisodeSource(stream: due.item.url))
     }
 
@@ -249,7 +343,7 @@ final class RecordingFile {
     func takeAhead() -> (generation: Int, isAtStart: Bool, ready: PlaybackEngineReadyInfo?)? {
         // A stored copy can have come, or gone, since it was fetched.
         let copy = storedCopy
-        guard let fetched = ahead, isSame(fetched.item, as: current?.recording.episode),
+        guard let fetched = ahead, prepared.lookup == nil || fetched.source.isCopy, isSame(fetched.item, as: current?.recording.episode),
               !owner.isInOrder() || isOnline || fetched.source.isCopy,
               let url = fetched.source.current, !fetched.source.shouldChange(to: copy),
               copy != nil || !fetched.source.isCopy else { return nil }
@@ -263,6 +357,7 @@ final class RecordingFile {
             return nil
         }
         ahead = nil
+        current?.resolved = !fetched.source.isCopy
         current?.source = fetched.source
         current?.hasMedia = true
         current?.generation = promoted.generation
@@ -304,7 +399,9 @@ final class RecordingFile {
     func failed(_ error: Error?, isWanted: Bool) -> Recovery.Step {
         guard var current else { return .whenPlayed }
         let step: Recovery.Step
-        if current.recording.book != nil {
+        if current.stream != nil {
+            step = .giveUp
+        } else if current.recording.book != nil {
             step = current.recovery.bookFailed(error as? BookStreamError, wanted: isWanted)
         } else if owner.isInOrder() {
             // Keep the checkpoint and wait for an explicit Retry or Next, even after reconnect.
@@ -330,6 +427,7 @@ final class RecordingFile {
 
     /// The listener has asked for it again, so it is dealt with from the start.
     func forgetFailures() {
+        if current?.stream != nil { current?.needsRenewal = true }
         current?.recovery = Recovery()
     }
 
@@ -338,8 +436,16 @@ final class RecordingFile {
         current?.recovery.isMovedOnTo = true
     }
 
+    /// Sound can start just before a failure, before the first periodic position report.
+    func started() {
+        current?.protectedPosition = nil
+        if current?.stream != nil { current?.playedPrepared = true }
+    }
+
     /// It is playing, and has got to here.
     func played(to position: Double) {
+        started()
+        current?.retriedPrepared = false
         current?.recovery.played(to: position)
     }
 
