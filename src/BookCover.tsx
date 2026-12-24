@@ -40,7 +40,16 @@ export function BookCover({ book, service, size }: { book: Book; service?: BookS
   const image = cover?.book === book ? cover.image : undefined
   const artwork = size ? `artwork artwork-${size}` : ''
   return image ? (
-    <img className={artwork} alt={shortTitle(book) + ' cover'} src={image} onError={() => setCover({ book, image: undefined })} />
+    <img
+      className={`book-cover ${artwork}`}
+      alt={shortTitle(book) + ' cover'}
+      src={image}
+      // Now Playing draws the whole cover, so its box needs the picture's shape. CSS can't enlarge a small one to fit.
+      onLoad={({ currentTarget: { naturalWidth, naturalHeight, style } }) => {
+        if (naturalHeight) style.setProperty('--shape', String(naturalWidth / naturalHeight))
+      }}
+      onError={() => setCover({ book, image: undefined })}
+    />
   ) : (
     <span className={`cover-fallback ${artwork}`} aria-hidden="true">
       {shortTitle(book)}

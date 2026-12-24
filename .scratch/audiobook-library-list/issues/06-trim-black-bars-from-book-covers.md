@@ -19,7 +19,13 @@ This changes Swift, so read `docs/iphone/README.md` first. Use generated covers 
 - [ ] The picture is left alone if it has no such bars, has one on one side only, or would lose more than half of itself.
 - [ ] Data that can't be decoded passes through unchanged.
 - [ ] Covers cached by earlier builds show trimmed too, without reconnecting and while offline.
-- [ ] In rows, Downloads, Book details and the mini player, a cover that isn't square fills its square and is cropped from the bottom.
-- [ ] Now Playing shows the whole trimmed cover, uncropped and without a filled box behind it. Podcast artwork is unchanged everywhere.
+- [x] In rows, Downloads, Book details and the mini player, a cover that isn't square fills its square and is cropped from the bottom.
+- [x] Now Playing shows the whole trimmed cover, uncropped and without a filled box behind it. Podcast artwork is unchanged everywhere.
 - [ ] Swift tests use generated pictures: side bars, top and bottom bars, a dark cover without bars, a one-sided bar, an almost black picture, undecodable data, and a barred cover already in the cache.
-- [ ] The three sizes match the picture in WebKit, in both themes.
+- [x] The three sizes match the picture in WebKit, in both themes.
+
+## Comments
+
+- The screens are proven in WebKit, in both themes, with generated covers. The unticked criteria need the Swift tests, which run only on the pull request's Mac jobs. Tick them and set the status to `done` once those have passed.
+- A bar must also end at a straight edge. Otherwise a black cover with a centered title would be cropped to its lettering. So a barred cover whose own art is black along that edge keeps its bars.
+- That the owner's real covers have the bars in the file is unconfirmed. Ticket 07 checks it on the phone.

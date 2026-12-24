@@ -119,6 +119,19 @@ button.plain.book-ring {
   padding: 0 0 0.5625rem calc(var(--cover) + 0.75rem);
 }
 
+/* A cover that isn't square loses its foot, as its title is usually at the top. */
+.book-cover {
+  object-position: top;
+}
+
+/* Now Playing has room for all of it. */
+.now-playing-header .book-cover.artwork-hero {
+  --side: min(100cqw, 100cqh);
+  width: min(var(--side), var(--side) * var(--shape, 1));
+  height: min(var(--side), var(--side) / var(--shape, 1));
+  background: none;
+}
+
 .artwork.cover-fallback {
   display: grid;
   place-items: center;
