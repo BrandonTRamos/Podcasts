@@ -1,5 +1,7 @@
 import { type CSSProperties, type RefObject, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { BookCover, BookDetails } from './Audiobooks'
+import { BookDetails } from './Audiobooks'
+import { BookCover } from './BookCover'
+import { shortTitle } from './books'
 import type { Books } from './useBooks'
 import { Dialog, DialogActions } from './Dialog'
 import { ChapterListDialog } from './ChapterList'
@@ -43,7 +45,7 @@ export function MiniPlayer({
           <Artwork url={episode.artworkUrl} size="mini" />
         )}
         <span className="mini-player-text">
-          <span className="mini-player-title">{(book ?? episode).title}</span>
+          <span className="mini-player-title">{book ? shortTitle(book) : episode.title}</span>
           {state.mode.kind === 'sequence' ? (
             <span className="mini-player-podcast mini-sequence">
               {author && <><span>{author}</span><span> · </span></>}
@@ -161,7 +163,7 @@ export function NowPlayingScreen({
           )}
         </div>
         <div className="now-playing-titles">
-          <h1>{(book ?? episode).title}</h1>
+          <h1>{book ? shortTitle(book) : episode.title}</h1>
           {author && <p className="podcast-author">{author}</p>}
         </div>
       </header>
