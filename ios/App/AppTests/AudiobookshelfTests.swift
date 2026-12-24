@@ -1,4 +1,6 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 import XCTest
 
 final class AudiobookshelfTests: XCTestCase {
@@ -40,6 +42,8 @@ private final class Fixture {
     var secret: String? { secrets["first"] }
     var cancelled = false
     var host = "books.example"
+    /// What the server sends for every cover, in place of the handler's reply.
+    var cover: Data?
     var handler: (URLRequest) async throws -> (Int, String) = { request in
         XCTFail("Unexpected request")
         return (500, "")
@@ -54,6 +58,7 @@ private final class Fixture {
                 XCTAssertEqual(request.url?.host, self.host)
                 XCTAssertEqual(request.url?.scheme, "https")
                 XCTAssertFalse(request.url!.absoluteString.contains("PRIVATE"))
+                if let cover = self.cover, request.url!.path.hasSuffix("/cover") { return (200, cover) }
                 let (code, content) = try await self.handler(request)
                 return (code, Data(content.utf8))
             }, cancel: { self.cancelled = true })
@@ -465,5 +470,151 @@ extension AudiobookshelfTests {
         await reopened.bindAccount("second")
         let other = await reopened.current()
         XCTAssertNil(other.library)
+    }
+}
+
+/// A generated cover. Its art is red above and sand below, and it may have bars or a title.
+private struct Cover {
+    static let red = CGColor(srgbRed: 0.78, green: 0.33, blue: 0.24, alpha: 1)
+    static let sand = CGColor(srgbRed: 0.91, green: 0.72, blue: 0.45, alpha: 1)
+    static let nearBlack = CGColor(srgbRed: 0.05, green: 0.05, blue: 0.05, alpha: 1)
+    static let navy = CGColor(srgbRed: 0.1, green: 0.11, blue: 0.18, alpha: 1)
+    static let white = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
+
+    private let side = 320
+    var background = nearBlack
+    /// Where the art is, from the top left. The rest is background.
+    var art: CGRect?
+    /// A white block, as lettering would be.
+    var title: CGRect?
+
+    func file() throws -> Data {
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+            space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ))
+        // Core Graphics counts up from the bottom.
+        context.translateBy(x: 0, y: CGFloat(side))
+        context.scaleBy(x: 1, y: -1)
+        context.setFillColor(background)
+        context.fill(CGRect(x: 0, y: 0, width: side, height: side))
+        if let art {
+            let (upper, lower) = art.divided(atDistance: art.height * 0.6, from: .minYEdge)
+            context.setFillColor(Self.red)
+            context.fill(upper)
+            context.setFillColor(Self.sand)
+            context.fill(lower)
+        }
+        if let title {
+            context.setFillColor(Self.white)
+            context.fill(title)
+        }
+        let image = try XCTUnwrap(context.makeImage())
+        let data = NSMutableData()
+        let file = try XCTUnwrap(CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil))
+        CGImageDestinationAddImage(file, image, [kCGImageDestinationLossyCompressionQuality: 0.6] as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(file))
+        return data as Data
+    }
+}
+
+private extension Fixture {
+    /// The cover that the app is given when the server sends this one.
+    static func shown(_ sent: Data) async throws -> Data? {
+        let fixture = Fixture()
+        fixture.handler = { try Fixture.catalog($0) }
+        fixture.cover = sent
+        let app = fixture.launch()
+        let shelf = await fixture.login(app)
+        return await app.cover(id: try XCTUnwrap(shelf.books.first?.id))
+    }
+}
+
+extension AudiobookshelfTests {
+    /// It is the art alone: about this size, with none of the bar left on any side, and the right way up.
+    private func assertArt(_ cover: Data?, width: Int, height: Int, line: UInt = #line) throws {
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(try XCTUnwrap(cover, line: line) as CFData, nil), line: line)
+        let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil), line: line)
+        XCTAssertLessThanOrEqual(abs(image.width - width), 6, "\(image.width) wide", line: line)
+        XCTAssertLessThanOrEqual(abs(image.height - height), 6, "\(image.height) high", line: line)
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
+            space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let data = try XCTUnwrap(context.data)
+        let bytes = withExtendedLifetime(context) { Data(bytes: data, count: image.width * image.height * 4) }
+        func pixel(_ x: Int, _ y: Int) -> (red: UInt8, green: UInt8) {
+            let start = (y * image.width + x) * 4
+            return (bytes[start], bytes[start + 1])
+        }
+        let (right, bottom) = (image.width - 1, image.height - 1)
+        for (x, y) in [(0, 0), (right / 2, 0), (right, 0), (0, bottom), (right / 2, bottom), (right, bottom),
+                       (0, bottom / 2), (right, bottom / 2)] {
+            XCTAssertGreaterThan(pixel(x, y).red, 130, "Dark at \(x), \(y)", line: line)
+        }
+        XCTAssertLessThan(pixel(right / 2, 5).green, 130, "Red is at the top", line: line)
+        XCTAssertGreaterThan(pixel(right / 2, bottom - 5).green, 140, "Sand is at the bottom", line: line)
+    }
+
+    func testBlackBarsAtTheSidesOfACoverAreTrimmed() async throws {
+        let sent = try Cover(art: CGRect(x: 61, y: 0, width: 198, height: 320)).file()
+        try assertArt(await Fixture.shown(sent), width: 198, height: 320)
+    }
+
+    func testBlackBarsAtTheTopAndBottomOfACoverAreTrimmed() async throws {
+        let sent = try Cover(art: CGRect(x: 0, y: 50, width: 320, height: 219)).file()
+        try assertArt(await Fixture.shown(sent), width: 320, height: 219)
+    }
+
+    func testACoverWithoutMatchingBarsIsLeftAlone() async throws {
+        let covers: [(String, Cover)] = [
+            ("no bars", Cover(art: CGRect(x: 0, y: 0, width: 320, height: 320))),
+            ("dark", Cover(background: Cover.navy, title: CGRect(x: 60, y: 140, width: 200, height: 30))),
+            ("a title on black", Cover(title: CGRect(x: 60, y: 140, width: 200, height: 30))),
+            ("a bar on the left only", Cover(art: CGRect(x: 61, y: 0, width: 259, height: 320))),
+            ("a bar at the bottom only", Cover(art: CGRect(x: 0, y: 0, width: 320, height: 260))),
+            ("bars of different widths", Cover(art: CGRect(x: 20, y: 0, width: 230, height: 320))),
+            ("a bar broken by art", Cover(art: CGRect(x: 61, y: 0, width: 198, height: 320),
+                                          title: CGRect(x: 0, y: 100, width: 320, height: 60))),
+            ("less than half inside", Cover(art: CGRect(x: 90, y: 0, width: 140, height: 320))),
+            ("almost black", Cover(title: CGRect(x: 158, y: 158, width: 4, height: 4))),
+            ("all black", Cover())
+        ]
+        for (name, cover) in covers {
+            let sent = try cover.file()
+            let shown = try await Fixture.shown(sent)
+            XCTAssertEqual(shown, sent, name)
+        }
+    }
+
+    func testACoverThatCannotBeDecodedIsPassedThrough() async throws {
+        let whole = try Cover(art: CGRect(x: 61, y: 0, width: 198, height: 320)).file()
+        for sent in [Data("not a picture".utf8), Data(whole.prefix(20))] {
+            let shown = try await Fixture.shown(sent)
+            XCTAssertEqual(shown, sent)
+        }
+    }
+
+    func testACoverCachedByAnEarlierBuildIsTrimmedOffline() async throws {
+        let fixture = Fixture()
+        fixture.handler = { try Fixture.catalog($0) }
+        let shelf = await fixture.login(fixture.launch())
+        let id = try XCTUnwrap(shelf.books.first?.id)
+        let account = fixture.folder.appendingPathComponent("first")
+        let cache = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: account, includingPropertiesForKeys: nil).first)
+        // Earlier builds kept what the server sent, in a file with the book's ID as its name.
+        try Cover(art: CGRect(x: 61, y: 0, width: 198, height: 320)).file().write(to: cache.appendingPathComponent(id))
+        fixture.handler = { _ in throw URLError(.notConnectedToInternet) }
+        let updated = fixture.launch()
+        _ = await updated.current()
+        let first = await updated.cover(id: id)
+        try assertArt(first, width: 198, height: 320)
+        let restarted = fixture.launch()
+        _ = await restarted.current()
+        let again = await restarted.cover(id: id)
+        XCTAssertEqual(again, first)
     }
 }

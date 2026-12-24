@@ -30,9 +30,14 @@ interface Gesture {
  *
  * One row is open at a time. A touch or click anywhere else closes it and does
  * no more, as do the page scrolling, the app going out of sight, and `list`
- * changing: whatever tells one state of the list from another.
+ * changing: whatever tells one state of the list from another. `close` is for
+ * a tap on what is uncovered, where that leaves the row in the list.
  */
-export function useSwipeRow(container: RefObject<HTMLElement | null>, width: number, list: string): SwipedRow | null {
+export function useSwipeRow(
+  container: RefObject<HTMLElement | null>,
+  width: number,
+  list: string,
+): { swiped: SwipedRow | null; close: () => void } {
   const [swiped, setSwiped] = useState<SwipedRow | null>(null)
   /** As `swiped`, for the listeners below, which outlast a render. */
   const current = useRef<SwipedRow | null>(null)
@@ -166,5 +171,5 @@ export function useSwipeRow(container: RefObject<HTMLElement | null>, width: num
     }
   }, [container, width, set, close])
 
-  return swiped
+  return { swiped, close }
 }

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { FakeNativeBridge } from './test/fakes'
 import { playback } from './test/nativePlayback'
 import { openQueue } from './test/queue'
+import { down, move, point, swipe, tap, up } from './test/swipe'
 import { openActions, setIphoneVisibility, stubReducedMotion } from './test/ui'
 
 // Swiping a queued episode left to uncover Remove, and tapping that.
@@ -26,33 +27,6 @@ const handle = (name: string) => screen.getByRole('button', { name: `More action
 const remove = (name: string) => screen.queryByRole('button', { name: `Remove ${name}` })
 /** Every Remove uncovered. */
 const uncovered = () => screen.queryAllByRole('button', { name: /^Remove / }).map((button) => button.getAttribute('aria-label'))
-
-const START = { x: 250, y: 200 }
-const point = (dx: number, dy: number) => ({ clientX: START.x + dx, clientY: START.y + dy })
-const down = (on: Element) => fireEvent.touchStart(on, { touches: [point(0, 0)], changedTouches: [point(0, 0)] })
-/** Gives whether the browser is left to scroll. */
-const move = (on: Element, dx: number, dy = 0) => fireEvent.touchMove(on, { touches: [point(dx, dy)], changedTouches: [point(dx, dy)] })
-
-/** Lifts the finger; the browser then clicks, if nothing stops it and the finger never went far. */
-async function up(on: Element, dx = 0, dy = 0) {
-  const clicks = fireEvent.touchEnd(on, { touches: [], changedTouches: [point(dx, dy)] })
-  if (clicks && Math.hypot(dx, dy) <= 10) fireEvent.click(on)
-  await act(async () => {})
-  return clicks
-}
-
-async function tap(on: Element) {
-  fireEvent.pointerDown(on)
-  down(on)
-  return up(on)
-}
-
-/** Swipes by this much, a step at a time, and lets go. */
-async function swipe(on: Element, dx: number, dy = 0) {
-  down(on)
-  for (let step = 1; step <= 10; step++) move(on, (dx * step) / 10, (dy * step) / 10)
-  await up(on, dx, dy)
-}
 
 describe('swiping a queued episode left', () => {
   it('uncovers Remove, and a tap on that takes the episode off the queue', async () => {

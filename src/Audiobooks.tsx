@@ -1,193 +1,88 @@
-import { useEffect, useState } from 'react'
-import { DownloadControl } from './DownloadControl'
+import { useState } from 'react'
+import { BookConnectionNotice, BookDownloadProblem } from './BookConnection'
+import { BookCover } from './BookCover'
+import { BookDownloadControl } from './BookDownloadControl'
+import { BookList } from './BookList'
+import type { BookActions } from './BookRow'
 import { Dialog, DialogActions } from './Dialog'
 import { formatDuration } from './format'
-import type { Book, BookService } from './books'
+import { type Book, isStored } from './books'
+import { DirectionalView } from './Motion'
 import { useBookDownloadState } from './useBookDownloads'
 import type { Books } from './useBooks'
 
-const problems = {
-  unreachable: 'Audiobookshelf is unreachable. Only downloaded audiobooks can play offline.',
-  expired: 'Your Audiobookshelf session expired. Sign in again.',
-  denied: 'Sign-in failed. Check your username and password.',
-  noLibraries: 'This account has no accessible book libraries.',
-  invalid: 'Enter an HTTPS server address without a path, query or credentials.',
-  storage: 'Couldn’t access this device’s book library. Try again.',
-}
-
-export function BookConnection({ shelf }: { shelf: Books }) {
-  const { catalog, busy } = shelf
-  const { downloadProblem } = useBookDownloadState(shelf)
-  const problem = catalog?.problem ?? (catalog?.library && !shelf.online ? 'unreachable' : undefined)
-  const connected = !!catalog?.library
-  const reconnect = problem === 'expired' || problem === 'denied' || problem === 'noLibraries' || problem === 'invalid'
+export function BooksInProgress({ shelf, actions }: { shelf: Books; actions: BookActions }) {
   return (
-    <section className="tray book-connection" aria-labelledby="book-connection">
-      <h2 id="book-connection">Audiobookshelf</h2>
-      {connected && <p>{catalog.library}</p>}
-      {problem && <p role="alert">{problems[problem]}</p>}
-      {downloadProblem && <p role="alert">{downloadProblem}</p>}
-      {busy && <p role="status">Loading audiobooks…</p>}
-      {!busy && !problem && connected && !catalog.books.length && (
-        <p>No audiobooks yet. Add a book in Audiobookshelf, then refresh.</p>
-      )}
-      {catalog &&
-        (!connected || reconnect ? (
-          <button type="button" className="primary" disabled={busy} onClick={() => void shelf.connect()}>
-            {connected ? 'Reconnect Audiobookshelf' : 'Connect Audiobookshelf'}
-          </button>
-        ) : (
-          <button type="button" disabled={busy} onClick={() => void shelf.refresh()}>
-            {problem ? 'Retry' : 'Refresh books'}
-          </button>
-        ))}
-      {connected && (
-        <button type="button" onClick={() => void shelf.disconnect()}>
-          Disconnect Audiobookshelf
-        </button>
-      )}
-    </section>
+    <>
+      <h2 className="books-heading">Audiobooks</h2>
+      <BookList label="Audiobooks in progress" books={shelf.unfinished} shelf={shelf} actions={actions} />
+      <h2 className="books-heading">Episodes</h2>
+    </>
   )
 }
 
-const coverLoads = new WeakMap<BookService, WeakMap<Book, Promise<string | undefined>>>()
+const BOOK_FILTERS = [
+  { filter: 'all', label: 'All' },
+  { filter: 'notStarted', label: 'Not started' },
+  { filter: 'downloaded', label: 'Downloaded' },
+  { filter: 'finished', label: 'Finished' },
+] as const
+export type BookFilter = (typeof BOOK_FILTERS)[number]['filter']
+const BOOK_FILTER_ORDER = BOOK_FILTERS.map(({ filter }) => filter)
 
-function loadCover(service: BookService, book: Book): Promise<string | undefined> {
-  let loads = coverLoads.get(service)
-  if (!loads) {
-    loads = new WeakMap()
-    coverLoads.set(service, loads)
-  }
-  const existing = loads.get(book)
-  if (existing) return existing
-  const pending = service.cover({ id: book.id }).then(
-    (result) => {
-      if (loads?.get(book) === pending) loads.delete(book)
-      return result.image
-    },
-    () => {
-      if (loads?.get(book) === pending) loads.delete(book)
-      return undefined
-    },
-  )
-  loads.set(book, pending)
-  return pending
+const emptyMessages: Record<Exclude<BookFilter, 'all'>, string> = {
+  notStarted: 'No books left to start.',
+  downloaded: 'No downloaded books.',
+  finished: 'No finished books.',
 }
 
-export function BookCover({ book, service, size }: { book: Book; service?: BookService; size?: 'mini' | 'hero' }) {
-  const [cover, setCover] = useState<{ book: Book; image?: string }>()
-  useEffect(() => {
-    if (!service) return
-    let current = true
-    void loadCover(service, book).then((loaded) => {
-      if (current) setCover({ book, image: loaded })
-    })
-    return () => {
-      current = false
-    }
-  }, [book, service])
-  const image = cover?.book === book ? cover.image : undefined
-  const artwork = size ? `artwork artwork-${size}` : ''
-  return image ? (
-    <img className={artwork} alt={book.title + ' cover'} src={image} onError={() => setCover({ book, image: undefined })} />
-  ) : (
-    <span className={`cover-fallback ${artwork}`} aria-hidden="true">
-      {book.title}
-    </span>
-  )
-}
-
-type OpenBook = (book: Book, play?: boolean) => void
-
-export function BookDownloadControl({ shelf, book, manage = false }: { shelf: Books; book: Book; manage?: boolean }) {
-  const { files } = useBookDownloadState(shelf)
-  const file = files.get(book.id)
-  if (!file && (!book.supported || book.downloadable === false)) return null
-  const canRemove = file && (manage || file.status === 'downloading' || file.status === 'interrupted' || !file.current)
-  return (
-    <div className="book-download" role="group" aria-label={`Download options for ${book.title}`}>
-      {file && !file.current && <p>This recording has changed or left the library.</p>}
-      <DownloadControl
-        book
-        download={file ?? { status: 'none' }}
-        onDownload={file?.current === false ? undefined : () => shelf.download(book)}
-        onRemove={canRemove ? () => shelf.removeDownload(book) : undefined}
-      />
-    </div>
-  )
-}
-
-function BookCard({ book, shelf, open, compact }: {
-  book: Book
+/** Every book, those the listener is in the middle of first, or those of them that a filter lets through. */
+export function Audiobooks({ shelf, actions, filter, onSelectFilter }: {
   shelf: Books
-  open: OpenBook
-  compact?: boolean
+  actions: BookActions
+  /** Kept by the app, so it outlasts a visit to another screen. */
+  filter: BookFilter
+  onSelectFilter: (filter: BookFilter) => void
 }) {
-  const place = shelf.places.get(book.id)
-  const duration = book.duration
-  let progress = duration > 0 ? formatDuration(duration) : 'Unknown duration'
-  if (place?.finished) progress = 'Finished'
-  else if (place && duration > 0) {
-    const percent = Math.min(100, Math.floor((100 * place.position) / duration))
-    const remaining = formatDuration(Math.max(0, duration - place.position))
-    progress = `${percent}% · ${remaining} left`
-  }
-  return (
-    <>
-      <button className="plain book-card" type="button" onClick={() => open(book)}>
-        <BookCover book={book} service={shelf.service} size={compact ? 'mini' : undefined} />
-        <strong>{book.title}</strong>
-        <span>{book.author}</span>
-        <span>{progress}</span>
-      </button>
-      <BookDownloadControl shelf={shelf} book={book} />
-    </>
-  )
-}
-
-export function BooksInProgress({ shelf, onOpen }: { shelf: Books; onOpen: OpenBook }) {
-  return (
-    <>
-      <h2>Audiobooks</h2>
-      <ul className="tray book-grid" aria-label="Audiobooks in progress">
-        {shelf.unfinished.map((book) => (
-          <li key={book.id}><BookCard book={book} shelf={shelf} open={onOpen} /></li>
-        ))}
-      </ul>
-      <h2>Episodes</h2>
-    </>
-  )
-}
-
-export function Audiobooks({ shelf, onOpen }: { shelf: Books; onOpen: OpenBook }) {
   const [selected, select] = useState<string>()
   const recording = shelf.catalog?.books.find((book) => book.id === selected)
   const close = () => select(undefined)
-  const [recent] = shelf.unfinished
-  const open = (book: Book) => (book.supported ? onOpen(book) : select(book.id))
+  const rowActions = { ...actions, onOpen: (book: Book) => (book.supported ? actions.onOpen(book) : select(book.id)) }
   return (
     <>
-      <BookConnection shelf={shelf} />
-      {recent && (
-        <section className="tray continue-book" aria-labelledby="continue-listening">
-          <h2 id="continue-listening">Continue listening</h2>
-          <BookCard book={recent} shelf={shelf} open={open} compact />
-          <button className="primary" type="button" onClick={() => onOpen(recent, true)}>Resume</button>
-        </section>
+      <BookConnectionNotice shelf={shelf} />
+      <BookDownloadProblem shelf={shelf} />
+      {shelf.ordered.length > 0 && (
+        <div className="book-filters" role="group" aria-label="Filter audiobooks">
+          {BOOK_FILTERS.map((one) => (
+            <button key={one.filter} type="button" aria-pressed={filter === one.filter} onClick={() => onSelectFilter(one.filter)}>
+              {one.label}
+            </button>
+          ))}
+        </div>
       )}
-      <ul className="tray book-grid" aria-label="Audiobooks">
-        {shelf.catalog?.books.filter((book) => book !== recent).map((book) => (
-          <li key={book.id}>
-            <BookCard book={book} shelf={shelf} open={open} />
-            {book.supported && shelf.places.get(book.id)?.finished && (
-              <button type="button" onClick={() => onOpen(book, true)}>Replay</button>
-            )}
-          </li>
-        ))}
-      </ul>
+      <DirectionalView value={filter} order={BOOK_FILTER_ORDER} className="books-view">
+        <FilteredBooks shelf={shelf} actions={rowActions} filter={filter} />
+      </DirectionalView>
       {recording && <BookDetails shelf={shelf} recording={recording} close={close} />}
     </>
   )
+}
+
+/** Unsupported recordings show only with no filter on. */
+function FilteredBooks({ shelf, actions, filter }: { shelf: Books; actions: BookActions; filter: BookFilter }) {
+  const { files } = useBookDownloadState(shelf)
+  const shown = shelf.ordered.filter((book) => {
+    if (filter === 'all') return true
+    if (!book.supported) return false
+    const place = shelf.places.get(book.id)
+    if (filter === 'notStarted') return !place
+    if (filter === 'finished') return place?.finished
+    return isStored(files.get(book.id))
+  })
+  // With no books at all, the connection's notice says so.
+  if (filter !== 'all' && shown.length === 0 && shelf.ordered.length > 0) return <p>{emptyMessages[filter]}</p>
+  return <BookList label="Audiobooks" books={shown} shelf={shelf} actions={actions} />
 }
 
 export function BookDetails({ recording, shelf, close }: { recording: Book; shelf: Books; close: () => void }) {
@@ -195,7 +90,7 @@ export function BookDetails({ recording, shelf, close }: { recording: Book; shel
   return (
     <Dialog id="recording" title={recording.title} onClose={close}>
       <div className="cover-heading">
-        <BookCover book={recording} service={shelf.service} size="mini" />
+        <BookCover book={recording} title={recording.title} service={shelf.service} size="mini" />
         <div>
           <strong>{recording.author}</strong>
           {recording.edition && <p>{recording.edition}</p>}
@@ -207,7 +102,7 @@ export function BookDetails({ recording, shelf, close }: { recording: Book; shel
         {recording.format}
         {recording.duration > 0 && ' · ' + formatDuration(recording.duration)}
       </p>
-      <BookDownloadControl shelf={shelf} book={recording} />
+      <BookDownloadControl shelf={shelf} book={recording} title={recording.title} />
       {downloadProblem && <p role="alert">{downloadProblem}</p>}
       <DialogActions onClose={close} cancel="Close" />
     </Dialog>

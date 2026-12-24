@@ -51,6 +51,18 @@ export async function chooseLibraryAction(user: User, name: string) {
   await user.click(screen.getByRole('button', { name }))
 }
 
+/** Refreshes the audiobooks, from "More actions" in Audiobooks. */
+export const refreshBooks = (user: User) => chooseLibraryAction(user, 'Refresh books')
+
+/** Disconnects Audiobookshelf, from Settings where it is open and else from "More actions" in Audiobooks, and confirms it. */
+export async function disconnectBooks(user: User) {
+  const name = 'Disconnect Audiobookshelf'
+  if (screen.queryByRole('heading', { name: 'Settings', level: 1 })) await user.click(await screen.findByRole('button', { name }))
+  else await chooseLibraryAction(user, name)
+  const question = screen.getByRole('alertdialog', { name: `${name}?` })
+  await user.click(within(question).getByRole('button', { name: 'Disconnect' }))
+}
+
 /** Signs out from Settings, opened from wherever its button shows: every screen but now playing. */
 export async function signOutFromSettings(user: User) {
   await user.click(await screen.findByRole('button', { name: 'Settings' }))

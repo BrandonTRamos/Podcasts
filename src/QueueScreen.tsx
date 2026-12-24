@@ -132,7 +132,7 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
     dropOnRelease: true,
   })
 
-  const swiped = useSwipeRow(listRef, REMOVE_PX, queue.map(({ id }) => id).join(' '))
+  const { swiped } = useSwipeRow(listRef, REMOVE_PX, queue.map(({ id }) => id).join(' '))
 
   /** The row of the episode being dragged, if it is still queued. */
   const heldAt = drag ? queue.findIndex((episode) => episode.id === drag.row) : -1

@@ -4,7 +4,7 @@ import { expect, it, vi } from 'vitest'
 import { App } from '../App'
 import { fakeAuth, fakeDataApi, fakeIphoneServices } from '../test/fakes'
 import { owner } from '../test/shows'
-import { openLibrary } from '../test/ui'
+import { disconnectBooks, openLibrary, refreshBooks } from '../test/ui'
 import { capacitorBooks } from './capacitorBooks'
 
 // Capacitor 8.6.3's JSValueEncoder omits empty arrays in resolve(with:).
@@ -35,8 +35,8 @@ it('keeps Library usable through first connection, an empty shelf, failed refres
 
   await user.click(await connect())
   expect(await screen.findByText(/No audiobooks yet/)).toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: 'Refresh books' }))
+  await refreshBooks(user)
   expect(await screen.findByRole('alert')).toHaveTextContent('Audiobookshelf is unreachable')
-  await user.click(screen.getByRole('button', { name: 'Disconnect Audiobookshelf' }))
+  await disconnectBooks(user)
   expect(await connect()).toBeEnabled()
 })

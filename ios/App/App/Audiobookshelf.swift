@@ -426,16 +426,24 @@ actor Audiobookshelf {
 
     func cover(id: String) async -> Data? {
         guard let connection, let item = catalog.items[id] else { return nil }
-        let file = directory(connection).appendingPathComponent(id)
+        let file = directory(connection).appendingPathComponent(id + ".trimmed")
         if let cached = try? Data(contentsOf: file) { return cached }
+        // Earlier builds kept covers under this name, as the server sent them.
+        let untrimmed = directory(connection).appendingPathComponent(id)
+        if let cached = try? Data(contentsOf: untrimmed) {
+            let cover = CoverBars.trimmed(cached)
+            if (try? cover.write(to: file, options: .atomic)) != nil { try? FileManager.default.removeItem(at: untrimmed) }
+            return cover
+        }
         do {
             let request = try connection.address.request("/api/items/\(item)/cover?width=320&format=jpeg")
             let epoch = generation
             let data = try await authorized(request, epoch: epoch)
             guard generation == epoch else { return nil }
             guard !data.isEmpty, data.count <= 1_048_576 else { return nil }
-            try? data.write(to: file, options: .atomic)
-            return data
+            let cover = CoverBars.trimmed(data)
+            try? cover.write(to: file, options: .atomic)
+            return cover
         } catch { return nil }
     }
 }

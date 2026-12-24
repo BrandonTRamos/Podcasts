@@ -23,6 +23,11 @@ export class FakeNativeBooks {
     if (!this.hidden) this.changes?.()
   }
 
+  /** How the download of this recording stands, or "none". */
+  statusOf(id: string) {
+    return this.copies.get(this.owner ?? '')?.get(id)?.status ?? 'none'
+  }
+
   pages: Recording[][] = []
   problem?: Shelf['problem']
   private owner?: string

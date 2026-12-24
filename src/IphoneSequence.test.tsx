@@ -299,7 +299,7 @@ it('keeps both shows across a book and regular Play, even after restarting offli
   await openLibrary(user)
   await user.click(screen.getByRole('tab', { name: 'Audiobooks' }))
   await user.click(await screen.findByRole('button', { name: 'Connect Audiobookshelf' }))
-  await user.click(await screen.findByRole('button', { name: /Windward/ }))
+  await user.click(await screen.findByRole('button', { name: /^Windward/ }))
   await user.click(await screen.findByRole('button', { name: 'Play' }))
   expect(audio.loaded?.book?.title).toBe('Windward')
   await user.click(screen.getByRole('button', { name: 'Close now playing' }))
