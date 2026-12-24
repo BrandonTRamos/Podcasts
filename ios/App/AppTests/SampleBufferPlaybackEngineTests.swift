@@ -1009,49 +1009,74 @@ final class SampleBufferPlaybackEngineTests: XCTestCase {
             objectVersion: "v1", size: 1, format: "WAV", durationSeconds: 1.5, analysisVersion: "fixture",
             intervals: [.init(start: 0.5, end: 1)])
         let source = PlaybackEngineSource(url: url, isCopy: true, manifest: manifest)
+        let player = AVQueuePlayer()
+        let coordinator = DualEngineCoordinator(standardEngine: AVQueuePlaybackEngine(player: player),
+            customEngineAvailability: { _ in .unsupported(.unsupportedFormat) })
+        coordinator.callbacks.onAdSkipped = { _, _ in XCTFail("Standard fallback must not claim a cut") }
         for rate: Float in [1, 1.5, 3] {
             for smart in [false, true] {
                 for boost in [false, true] {
-                    let player = AVQueuePlayer()
-                    let coordinator = DualEngineCoordinator(standardEngine: AVQueuePlaybackEngine(player: player),
-                        customEngineAvailability: { _ in .unsupported(.unsupportedFormat) })
-                    coordinator.callbacks.onAdSkipped = { _, _ in XCTFail("Standard fallback must not claim a cut") }
+                    defer { coordinator.unload() }
+                    var readyItem: AVPlayerItem?
+                    coordinator.callbacks.onReady = { [weak coordinator] _, _, _ in
+                        XCTAssertTrue(coordinator?.isReady == true)
+                        readyItem = player.currentItem
+                        // The mix is built asynchronously after readiness. Dequeue before it
+                        // attaches so only the reader can prepare or unprepare this stateful tap.
+                        XCTAssertNil(readyItem?.audioMix)
+                        player.removeAllItems()
+                    }
                     coordinator.setAudioEffects(.init(voiceBoost: boost, smartSpeed: smart, automaticAdSkipping: true))
                     coordinator.setBaseSpeed(rate)
                     let result = coordinator.load(source: source, at: 0)
                     XCTAssertEqual(result.engine, .standard)
                     XCTAssertEqual(result.fallbackReason, .unsupportedFormat)
-                    try await waitUntil { coordinator.isReady && (!boost || player.currentItem?.audioMix != nil) }
-                    let item = try XCTUnwrap(player.currentItem)
+                    try await waitUntil { readyItem != nil && (!boost || readyItem?.audioMix != nil) }
+                    let item = try XCTUnwrap(readyItem)
                     XCTAssertEqual(player.defaultRate, rate)
                     XCTAssertEqual(item.audioTimePitchAlgorithm, .timeDomain)
                     XCTAssertEqual(item.audioMix != nil, boost)
-                    // Render the actual standard player's asset and attached mix offline,
-                    // before hardware time pitch, so CI needs no speaker or microphone.
-                    let asset = item.asset
-                    let mix = item.audioMix
-                    coordinator.unload()
-                    let tracks = try await asset.loadTracks(withMediaType: .audio)
-                    let reader = try AVAssetReader(asset: asset)
-                    let audio = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: [
-                        AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 32,
-                        AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 1,
-                        AVLinearPCMIsFloatKey: true, AVLinearPCMIsNonInterleaved: false
-                    ])
-                    audio.audioMix = mix
-                    reader.add(audio)
-                    XCTAssertTrue(reader.startReading())
-                    var output = [Float]()
-                    while let buffer = audio.copyNextSampleBuffer() {
-                        output += try XCTUnwrap(PCMSampleBufferBuilder.extractChannels(from: buffer)?.first)
+                    let mode = "rate=\(rate), smart=\(smart), boost=\(boost)"
+                    let finished = XCTestExpectation(description: "Read standard playback (\(mode))")
+                    let reading = Task {
+                        defer { finished.fulfill() }
+                        return try await Self.renderStandardAudio(asset: item.asset, mix: item.audioMix)
                     }
-                    XCTAssertEqual(reader.status, .completed)
+                    guard await XCTWaiter.fulfillment(of: [finished], timeout: 5) == .completed else {
+                        reading.cancel()
+                        return XCTFail("Standard playback stalled (\(mode))")
+                    }
+                    let output = try await reading.value
                     guard output.count == 72_000 else { return XCTFail("Incomplete standard playback") }
                     assertTones(output, starts: [0, 24_000, 48_000], frequencies: [2000, 500, 900])
                     let db = rmsDb(Array(output[12_000..<23_000]))
-                    if boost { XCTAssertGreaterThan(db, -27) } else { XCTAssertEqual(db, -30, accuracy: 0.1) }
+                    if boost { XCTAssertGreaterThan(db, -27, mode) } else { XCTAssertEqual(db, -30, accuracy: 0.1, mode) }
                 }
             }
+        }
+    }
+
+    // Pulling PCM synchronously must leave the main actor free to service player callbacks.
+    @concurrent private static func renderStandardAudio(asset: AVAsset, mix: AVAudioMix?) async throws -> [Float] {
+        let tracks = try await asset.loadTracks(withMediaType: .audio)
+        return try autoreleasepool {
+            let reader = try AVAssetReader(asset: asset)
+            let audio = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: [
+                AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 32,
+                AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 1,
+                AVLinearPCMIsFloatKey: true, AVLinearPCMIsNonInterleaved: false
+            ])
+            audio.audioMix = mix
+            XCTAssertTrue(reader.canAdd(audio))
+            reader.add(audio)
+            XCTAssertTrue(reader.startReading())
+            var output = [Float]()
+            while let buffer = audio.copyNextSampleBuffer() {
+                try Task.checkCancellation()
+                output += try XCTUnwrap(PCMSampleBufferBuilder.extractChannels(from: buffer)?.first)
+            }
+            XCTAssertEqual(reader.status, .completed)
+            return output
         }
     }
 
