@@ -65,7 +65,7 @@ mediaTest('each compressed clip comes from the identified source and is removed 
   const digest = createHash('sha256').update(original).digest('hex')
   expect(result).toEqual({
     recordingId: expect.any(String), sha256: digest, duration: 481,
-    analysisVersion: expect.any(String), candidates: [],
+    analysisVersion: expect.any(String), candidates: [], intervals: [],
   })
   expect(clips).toHaveLength(2)
   expect(clips.some(file => existsSync(file))).toBe(false)

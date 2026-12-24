@@ -17,7 +17,7 @@ type Detection = Omit<Candidate, 'category'> & {
   continuesAfter: boolean
 }
 
-function parse(text: string, duration: number): Detection[] {
+export function parseDetections(text: string, duration: number): Detection[] {
   let result
   try {
     result = JSON.parse(text)
@@ -48,7 +48,7 @@ export async function analyzeWindows(duration: number, read: (window: Window) =>
   const observed: (Detection & { windowStart: number })[] = []
   for (let start = 0; start < duration; start += 440) {
     const window = { start, duration: Math.min(480, duration - start) }
-    for (const item of parse(await read(window), window.duration)) {
+    for (const item of parseDetections(await read(window), window.duration)) {
       const from = start + item.start
       const to = start + item.end
       const matches = observed.filter(ad => ad.start < to && ad.end > from)

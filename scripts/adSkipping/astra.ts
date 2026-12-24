@@ -58,8 +58,9 @@ export async function analyzeClip(server: Server, threadId: string, path: string
 Report each clear paid spot or standalone host sponsor read separately, in clip-local seconds.
 Use 0 or ${duration} for a clipped edge and flag continuesBefore or continuesAfter only if cut off.
 Give confidence from 0 to 1 and brief supporting cues without quoting speech or including URLs.
-Exclude news, jokes, reviews, interviews, house mentions, disclosures and intertwined or ambiguous
-promotions. A brand name alone is editorial. Return an empty array when there are no ads.`
+Mark precise edges inside the ad. Never include legal disclosures, editorial clips, news, jokes,
+reviews, interviews, house mentions, ambiguous endorsements or promotions intertwined with commentary.
+Omit a read if these cannot be separated. A brand name alone is editorial. Return an empty array when there are no ads.`
   const response = await server.request('turn/start', {
     threadId, outputSchema,
     input: [{ type: 'text', text }, { type: 'localAudio', path }],
