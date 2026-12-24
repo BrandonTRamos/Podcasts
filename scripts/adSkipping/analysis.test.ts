@@ -81,3 +81,18 @@ mediaTest('rejects an MP3 truncated after its duration header even when its pref
   writeFileSync(source, audio.subarray(0, audio.length / 2))
   await expect(analyzeEpisode(source, () => replay(account, catalog, isolated))).rejects.toThrow(/truncated/i)
 })
+
+mediaTest('rejects a missing MP3 tail even when FFmpeg tolerates the small size mismatch', async ({ onTestFinished }) => {
+  const dir = mkdtempSync(join(tmpdir(), 'tail-'))
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
+  const source = join(dir, 'episode.mp3')
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=10', source])
+  const audio = readFileSync(source)
+  const connect = () => ({
+    ...replay(account, catalog, isolated, { turn: { id: 'response' } }),
+    async readTurn() { return '{"complete":true,"candidates":[]}' },
+  })
+  expect((await analyzeEpisode(source, connect)).duration).toBeCloseTo(10)
+  writeFileSync(source, audio.subarray(0, Math.floor(audio.length * 0.99)))
+  await expect(analyzeEpisode(source, connect)).rejects.toThrow(/truncated/i)
+})

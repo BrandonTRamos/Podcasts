@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { isListenerId, listenerIdOf, type ListenerEvent } from '../data/listener'
+import { isListenerId, listenerIdOf, type ListenerEvent } from '../data/listener.js'
 
 export interface Recording {
   recordingId: string
