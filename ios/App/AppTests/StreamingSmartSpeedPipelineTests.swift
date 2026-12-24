@@ -1149,7 +1149,8 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
         custom.callbacks.onFallbackToStandard = { _, _, _ in XCTFail("Unexpected fallback") }
         custom.load(source: source, at: 0, generation: 2)
         custom.play(atRate: 1)
-        try await waitUntil { sink.totalEnqueuedFrames > 0 }
+        // The worker pumps frames before dispatching readiness and duration to the main actor.
+        try await waitUntil { custom.isReady && custom.transportStatus == .playing && sink.totalEnqueuedFrames > 0 }
         XCTAssertEqual(try XCTUnwrap(custom.duration), 6, accuracy: 0.25)
         XCTAssertEqual((custom.chapterAsset as? AVURLAsset)?.url, source.url)
     }

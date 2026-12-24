@@ -99,7 +99,7 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
             guard AudioPlugin.commands.plugin === self, let owner, owner == StoredChanges.shared.episodeOwner else { return }
             let access = AudioPlugin.player.prepared
             guard let endpoint, let token else { access.lookup = nil; return }
-            access.configure(endpoint: endpoint, token: token)
+            access.configure(endpoint: endpoint, token: token, owner: owner, readSession: TokensPlugin.readForPlayback)
         }
     }
 

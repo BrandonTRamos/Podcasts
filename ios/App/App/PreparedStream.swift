@@ -49,16 +49,31 @@ typealias PreparedRequest = @Sendable (URLRequest) async throws -> (Data, HTTPUR
 final class PreparedAccess {
     typealias Lookup = @MainActor (String, PreparedManifest?) async throws -> PreparedGrant?
     private var revision = 0
+    private var credentials: PreparedSession?
     var lookup: Lookup? {
-        didSet { if lookup == nil { revision += 1 } }
+        didSet {
+            if lookup == nil {
+                revision += 1
+                credentials?.invalidate()
+                credentials = nil
+            }
+        }
     }
 
     private var send: PreparedRequest = PreparedHTTP.send
 
-    func configure(endpoint: URL, token: String, send: @escaping PreparedRequest = PreparedHTTP.send) {
-        guard endpoint.scheme == "https", !token.isEmpty else { lookup = nil; return }
+    func configure(endpoint: URL, token: String, owner: String,
+                   readSession: @escaping @MainActor () async throws -> String?,
+                   now: @escaping @MainActor () -> TimeInterval = { Date().timeIntervalSince1970 },
+                   send: @escaping PreparedRequest = PreparedHTTP.send) {
+        guard let session = PreparedSession(endpoint: endpoint, owner: owner, token: token, read: readSession,
+                                            now: now, send: send) else { lookup = nil; return }
+        if let credentials, !session.sameLogin(as: credentials) { lookup = nil }
+        credentials?.invalidate()
         self.send = send
-        lookup = { id, pin in
+        credentials = session
+        let configured = revision
+        lookup = { [weak self] id, pin in
             var variables = ["episodeId": id]
             if let pin {
                 variables["recordingId"] = pin.recordingId
@@ -72,6 +87,11 @@ final class PreparedAccess {
                 """
             var request = URLRequest(url: endpoint, timeoutInterval: pin == nil ? 2 : 8)
             request.httpMethod = "POST"
+            // A foreground eligibility check can renew the same login while the Keychain or Cognito is busy.
+            let result = try? await session.accessToken()
+            guard let self, self.revision == configured, let active = self.credentials else { return nil }
+            let token = session === active ? result : try await active.accessToken()
+            guard let token, self.credentials === active, !Task.isCancelled else { return nil }
             request.setValue(token, forHTTPHeaderField: "Authorization")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: ["query": query, "variables": variables])
@@ -92,7 +112,13 @@ final class PreparedAccess {
         let session = revision
         guard let grant = try? await lookup?(id, nil), session == revision,
               grant.usable, !Task.isCancelled else { return nil }
-        return PreparedStream(grant: grant, send: send) { [weak self] pin in
+        let range: PreparedRequest = { [weak self, send] request in
+            guard await self?.revision == session else { throw URLError(.userAuthenticationRequired) }
+            let response = try await send(request)
+            guard await self?.revision == session else { throw URLError(.userAuthenticationRequired) }
+            return response
+        }
+        return PreparedStream(grant: grant, send: range) { [weak self] pin in
             guard let self, session == self.revision,
                   let renewed = try await self.lookup?(id, pin), session == self.revision else {
                 throw URLError(.userAuthenticationRequired)

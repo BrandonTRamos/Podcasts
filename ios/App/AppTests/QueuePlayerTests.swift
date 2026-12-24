@@ -148,10 +148,10 @@ final class QueuePlayerTests: XCTestCase {
 
     func testPlayerRequestsAuthenticatedGrantAndReadsRenewedVersionSpecificRange() async throws {
         changes.episodeOwner = "A"
-        let token = UUID().uuidString
-        let endpoint = URL(string: "https://graphql.invalid/query")!
+        let token = LockedSession().token(expiry: 5000)
+        let endpoint = LockedSession().endpoint
         let digest = String(repeating: "a", count: 64)
-        player.prepared.configure(endpoint: endpoint, token: token) { request in
+        player.prepared.configure(endpoint: endpoint, token: token, owner: "A", readSession: { nil }, now: { 1000 }) { request in
             let url = try XCTUnwrap(request.url)
             if url == endpoint {
                 XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), token)
@@ -196,6 +196,268 @@ final class QueuePlayerTests: XCTestCase {
         }, onComplete: { error in XCTAssertNil(error) }))
         await fulfillment(of: [delivered], timeout: 3)
         withExtendedLifetime(task) {}
+    }
+
+    /// The page configures playback once, then sleeps. Only the Keychain and HTTPS remain available.
+    @MainActor
+    private final class LockedSession {
+        let endpoint = URL(string: "https://example.appsync-api.us-east-1.amazonaws.com/graphql")!
+        let refresh = UUID().uuidString
+        var now: TimeInterval = 1_000
+        var duringRefresh: (() -> Void)?
+        var didRead: (() -> Void)?
+        var signedOut = false
+        var revoked = false
+        var denyGrant = false
+        var savedExpiry = 1100
+        var savedOwner = "A"
+        var suspended: CheckedContinuation<Void, Never>?
+        var suspendNextRefresh = false
+        var renewals = 0
+        var grants = 0
+        var ranges = 0
+
+        func token(expiry: Int, owner: String = "A") -> String {
+            let payload = """
+                {"sub":"\(owner)","token_use":"access","client_id":"example","origin_jti":"fixture","exp":\(expiry),\
+                "iss":"https://cognito-idp.us-east-1.amazonaws.com/us-east-1_fixture"}
+                """
+            let body = Data(payload.utf8).base64EncodedString().replacingOccurrences(of: "=", with: "")
+                .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            return "fixture.\(body).invalid"
+        }
+
+        func item() -> String {
+            didRead?()
+            if signedOut { return #"{"version":1,"tokens":{},"clearing":"A"}"# }
+            let prefix = "CognitoIdentityServiceProvider.example"
+            return """
+                {"version":1,"owner":"A","tokens":{"\(prefix).LastAuthUser":"listener",\
+                "\(prefix).listener.accessToken":"\(token(expiry: savedExpiry, owner: savedOwner))","\(prefix).listener.refreshToken":"\(refresh)"}}
+                """
+        }
+
+        func respond(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            let url = try XCTUnwrap(request.url)
+            func reply(_ data: Data, _ status: Int = 200, _ fields: [String: String]? = nil) -> (Data, HTTPURLResponse) {
+                (data, HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: fields)!)
+            }
+            if url.host == "media.invalid" {
+                ranges += 1
+                XCTAssertEqual(url.query, "renewed=true")
+                XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Range"), "bytes=2-5")
+                return reply(Data([2, 3, 4, 5]), 206, ["Content-Range": "bytes 2-5/8", "x-amz-version-id": "v1"])
+            }
+            let body = try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any]
+            if url.absoluteString == "https://cognito-idp.us-east-1.amazonaws.com/" {
+                renewals += 1
+                if suspendNextRefresh {
+                    suspendNextRefresh = false
+                    await withCheckedContinuation { suspended = $0; duringRefresh?() }
+                } else { duringRefresh?() }
+                XCTAssertEqual(request.value(forHTTPHeaderField: "X-Amz-Target"), "AWSCognitoIdentityProviderService.InitiateAuth")
+                XCTAssertEqual(body?["AuthFlow"] as? String, "REFRESH_TOKEN_AUTH")
+                XCTAssertEqual(body?["ClientId"] as? String, "example")
+                XCTAssertEqual(body?["AuthParameters"] as? [String: String], ["REFRESH_TOKEN": refresh])
+                if revoked { return reply(Data(#"{"__type":"NotAuthorizedException"}"#.utf8), 400) }
+                return reply(try JSONSerialization.data(withJSONObject: ["AuthenticationResult": ["AccessToken": token(expiry: 5000)]]))
+            }
+            XCTAssertEqual(url, endpoint)
+            grants += 1
+            let variables = try XCTUnwrap(body?["variables"] as? [String: String])
+            let pinned = variables["recordingId"] != nil
+            let digest = String(repeating: "a", count: 64)
+            if pinned {
+                XCTAssertEqual(variables, ["episodeId": "one", "recordingId": "take", "digest": digest, "objectVersion": "v1"])
+            }
+            guard request.value(forHTTPHeaderField: "Authorization") == token(expiry: now < 1100 ? 1100 : 5000)
+            else { return reply(Data(), 401) }
+            if denyGrant { return reply(Data(#"{"data":{"preparedPlayback":null}}"#.utf8)) }
+            let grant: [String: Any] = [
+                "recordingId": "take", "objectVersion": "v1", "digest": digest, "version": 1,
+                "durationSeconds": 90, "size": 8, "format": "MP3", "analysisVersion": "test", "intervals": [],
+                "url": "https://media.invalid/audio?renewed=\(pinned)",
+                "expiresAt": Date().timeIntervalSince1970 + (pinned ? 300 : 5)
+            ]
+            let json = String(decoding: try JSONSerialization.data(withJSONObject: grant), as: UTF8.self)
+            return reply(try JSONSerialization.data(withJSONObject: ["data": ["preparedPlayback": json]]))
+        }
+    }
+
+    private func lockDuringPlayback(_ session: LockedSession) async throws -> PreparedStream {
+        changes.episodeOwner = "A"
+        player.prepared.configure(endpoint: session.endpoint, token: session.token(expiry: 1100),
+                                  owner: "A", readSession: { session.item() }, now: { session.now }) { request in
+            try await session.respond(request)
+        }
+        player.load(episode("one"), at: 0, play: true)
+        _ = try await waitForLoad(standard, count: 1)
+        _ = try play(standard, to: 39)
+        player.enterBackground()
+        session.now = 1200
+        return try XCTUnwrap(standard.loadedSources.last?.prepared)
+    }
+
+    func testLockedRangeRefreshesExpiredCognitoAccessAndStaysOnTheSameRecording() async throws {
+        let session = LockedSession()
+        let stream = try await lockDuringPlayback(session)
+        let bytes = try await stream.read(2..<6)
+        XCTAssertEqual(bytes, Data([2, 3, 4, 5]))
+        XCTAssertEqual(session.renewals, 1)
+        XCTAssertEqual(session.grants, 2)
+        XCTAssertEqual(standard.loadedGenerations.count, 1)
+    }
+
+    func testChangingAccountWhileLockedDiscardsTheOldRenewalBeforeRequestingAGrant() async throws {
+        let session = LockedSession()
+        let stream = try await lockDuringPlayback(session)
+        session.duringRefresh = { [self] in
+            player.prepared.lookup = nil
+            player.stop()
+            changes.episodeOwner = "B"
+        }
+        do {
+            _ = try await stream.read(2..<6)
+            XCTFail("The old account must not read any bytes")
+        } catch {
+            XCTAssertEqual(session.renewals, 1)
+            XCTAssertEqual(session.grants, 1)
+            XCTAssertEqual(session.ranges, 0)
+        }
+    }
+
+    func testOverlappingLockedRangesShareOneCognitoRefresh() async throws {
+        let session = LockedSession()
+        let stream = try await lockDuringPlayback(session)
+        let started = expectation(description: "Cognito is refreshing")
+        session.suspendNextRefresh = true
+        session.duringRefresh = { started.fulfill() }
+        let first = Task { try await stream.read(2..<6) }
+        await fulfillment(of: [started], timeout: 3)
+        let overlapping = expectation(description: "Both ranges need access")
+        session.didRead = { overlapping.fulfill() }
+        let second = Task { try await stream.read(2..<6) }
+        await fulfillment(of: [overlapping], timeout: 3)
+        session.didRead = nil
+        try XCTUnwrap(session.suspended).resume()
+        let bytes = try await [first.value, second.value]
+        XCTAssertEqual(bytes, [Data([2, 3, 4, 5]), Data([2, 3, 4, 5])])
+        XCTAssertEqual(session.renewals, 1)
+    }
+
+    func testClearingKeychainWhileCognitoRespondsCannotRestoreAccess() async throws {
+        let session = LockedSession()
+        let stream = try await lockDuringPlayback(session)
+        session.duringRefresh = { [weak session] in session?.signedOut = true }
+        do {
+            _ = try await stream.read(2..<6)
+            XCTFail("Sign-out has already removed the credential")
+        } catch {
+            XCTAssertEqual(session.renewals, 1)
+            XCTAssertEqual(session.grants, 1)
+            XCTAssertEqual(session.ranges, 0)
+        }
+    }
+
+    func testRevokedLoginStopsLockedRenewalEvenWhenThePlayerRetries() async throws {
+        let session = LockedSession()
+        let stream = try await lockDuringPlayback(session)
+        session.revoked = true
+        for _ in 0..<2 {
+            do {
+                _ = try await stream.read(2..<6)
+                XCTFail("A revoked login must return no private audio")
+            } catch {
+                XCTAssertEqual((error as? URLError)?.code, .userAuthenticationRequired)
+            }
+        }
+        XCTAssertEqual(session.renewals, 1)
+        XCTAssertEqual(session.grants, 1)
+        XCTAssertEqual(session.ranges, 0)
+    }
+
+    func testLockedPlayerReusesAmplifysNewerAccessForTheSameLogin() async throws {
+        let session = LockedSession()
+        let stream = try await lockDuringPlayback(session)
+        session.savedExpiry = 5000
+        let bytes = try await stream.read(2..<6)
+        XCTAssertEqual(bytes, Data([2, 3, 4, 5]))
+        XCTAssertEqual(session.renewals, 0)
+    }
+
+    func testReplacementListenerCannotUseAStillFreshRangeFromThePreviousSession() async throws {
+        let session = LockedSession()
+        let stream = try await lockDuringPlayback(session)
+        _ = try await stream.read(2..<6)
+        player.prepared.lookup = nil
+        player.stop()
+        changes.episodeOwner = "B"
+        do {
+            _ = try await stream.read(2..<6)
+            XCTFail("The outgoing stream cannot outlive its account")
+        } catch {
+            XCTAssertEqual(session.ranges, 1)
+        }
+    }
+
+    func testConcurrentForegroundRefreshKeepsThePinnedStreamPlaying() async throws {
+        let session = LockedSession()
+        let stream = try await lockDuringPlayback(session)
+        session.duringRefresh = { [weak session, weak self] in
+            guard let session, let self else { return }
+            session.savedExpiry = 5000
+            player.prepared.configure(endpoint: session.endpoint, token: session.token(expiry: 5000),
+                                      owner: "A", readSession: { session.item() }, now: { session.now }) { request in
+                try await session.respond(request)
+            }
+        }
+        let bytes = try await stream.read(2..<6)
+        XCTAssertEqual(bytes, Data([2, 3, 4, 5]))
+        XCTAssertEqual(session.renewals, 1)
+        XCTAssertEqual(session.grants, 2)
+    }
+
+    func testFreshCognitoAccessCannotOverrideRevokedPilotEligibility() async throws {
+        let session = LockedSession()
+        let stream = try await lockDuringPlayback(session)
+        session.denyGrant = true
+        do {
+            _ = try await stream.read(2..<6)
+            XCTFail("Every new grant requires server authorization")
+        } catch {
+            XCTAssertEqual(session.renewals, 1)
+            XCTAssertEqual(session.grants, 2)
+            XCTAssertEqual(session.ranges, 0)
+        }
+    }
+
+    func testKeychainFromAnotherListenerCannotRenewTheLockedRecording() async throws {
+        let session = LockedSession()
+        let stream = try await lockDuringPlayback(session)
+        session.savedOwner = "B"
+        do {
+            _ = try await stream.read(2..<6)
+            XCTFail("A different subject cannot renew the recording")
+        } catch {
+            XCTAssertEqual(session.renewals, 0)
+            XCTAssertEqual(session.grants, 1)
+            XCTAssertEqual(session.ranges, 0)
+        }
+    }
+
+    func testRemovedLoginCannotMintMoreGrantsWithTheCachedNativeAccessToken() async throws {
+        let session = LockedSession()
+        let stream = try await lockDuringPlayback(session)
+        _ = try await stream.read(2..<6)
+        session.signedOut = true
+        do {
+            try await stream.refresh()
+            XCTFail("The cached token cannot survive sign-out")
+        } catch {
+            XCTAssertEqual(session.renewals, 1)
+            XCTAssertEqual(session.grants, 2)
+        }
     }
 
     func testPreparedInterruptionRetriesPinnedThenOffersPublisherFromZeroWithoutLosingPlace() async throws {
