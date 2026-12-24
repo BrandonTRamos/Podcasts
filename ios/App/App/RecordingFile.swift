@@ -1,6 +1,14 @@
 import Foundation
 
 extension QueuePlayer {
+    /// Delivered before any queue advancement, including for the last break. Recovery
+    /// must refer to this recording even if another item is playing by then.
+    struct AdSkip {
+        let episode: Item
+        let manifest: PreparedManifest
+        let interval: PreparedManifest.Interval
+    }
+
     struct Item: QueueItem {
         let id: String
         let podcastId: String

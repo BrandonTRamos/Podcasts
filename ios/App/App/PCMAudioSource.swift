@@ -106,6 +106,8 @@ protocol PCMAudioSource: AnyObject {
     var format: PCMFormat? { get }
     var duration: Double? { get }
     var isReady: Bool { get }
+    /// False if reading past the ordinary render buffer could block on the network.
+    var canPrepareAdBreak: Bool { get }
 
     /// Invoked on the decode queue when asynchronous data arrives (e.g. stream startup or refill after `.waiting`).
     var onDataAvailable: (() -> Void)? { get set }
@@ -134,6 +136,8 @@ protocol PCMAudioSource: AnyObject {
 }
 
 extension PCMAudioSource {
+    var canPrepareAdBreak: Bool { true }
+
     func pollOpen(requestedStartSeconds: Double) -> PCMSourceOpenResult {
         if isReady, let format {
             return .ready(format: format, duration: duration, actualStartSeconds: requestedStartSeconds)

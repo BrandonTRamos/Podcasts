@@ -2,7 +2,6 @@ import AVFoundation
 import CoreAudioTypes
 import CoreMedia
 import Foundation
-import Synchronization
 
 /// Apple-frameworks-only sample-buffer PCM playback engine conforming to `PlaybackEngine`.
 ///
@@ -25,7 +24,7 @@ final class SampleBufferPlaybackEngine: PlaybackEngine {
 
     private let decodeQueue = DispatchQueue(label: "com.tincan.audio.sample-buffer.decode", qos: .userInitiated)
     private let sink: any SampleBufferSink
-    private let shared = SharedState()
+    private let shared = SampleBufferState()
     private let worker: DecodeWorker
 
     private var currentSource: PlaybackEngineSource?
@@ -260,9 +259,17 @@ final class SampleBufferPlaybackEngine: PlaybackEngine {
                 self.callbacks.onPeriodicPosition?(generation, seconds)
             }
         }
-        worker.onEnded = { [weak self] generation, at in
+        worker.onAdSkipped = { [weak self] generation, epoch, interval in
+            DispatchQueue.main.async {
+                guard let self, generation == self.currentGeneration, self.hasLoadedMedia,
+                      self.shared.isCurrent(epoch) else { return }
+                self.callbacks.onAdSkipped?(generation, interval)
+            }
+        }
+        worker.onEnded = { [weak self] generation, cutEpoch, at in
             DispatchQueue.main.async {
                 guard let self else { return }
+                if let cutEpoch, generation == self.currentGeneration, !self.shared.isCurrent(cutEpoch) { return }
                 if generation == self.currentGeneration {
                     self.transportStatus = .paused
                     self.isOutOfAudio = false
@@ -307,148 +314,6 @@ final class SampleBufferPlaybackEngine: PlaybackEngine {
     }
 }
 
-// MARK: - Thread-safe shared timeline & stretch summary state
-
-private final class SharedState: @unchecked Sendable {
-    private let lock = NSLock()
-    private var activeEpoch: UInt64 = 0
-    private var timelineMap = RenderTimelineMap()
-    private var anchorMediaTime: Double = 0
-    private var _bufferedSeconds: Double?
-    private var activeSource: (any PCMAudioSource)?
-
-    private var stats = SmartSpeedStats()
-    private let dataAvailablePending = Atomic<Bool>(false)
-    private let wantsDataAvailable = Atomic<Bool>(true)
-
-    func setWantsDataAvailable(_ wants: Bool) {
-        wantsDataAvailable.store(wants, ordering: .releasing)
-    }
-
-    /// Returns true if a decode-queue wakeup should be dispatched (coalesced to at most one in-flight).
-    func shouldScheduleDataAvailable() -> Bool {
-        guard wantsDataAvailable.load(ordering: .acquiring) else { return false }
-        return !dataAvailablePending.exchange(true, ordering: .acquiringAndReleasing)
-    }
-
-    func clearDataAvailablePending() {
-        dataAvailablePending.store(false, ordering: .releasing)
-    }
-
-    var bufferedSeconds: Double? {
-        lock.withLock { _bufferedSeconds }
-    }
-
-    func setActiveSource(_ source: (any PCMAudioSource)?) {
-        lock.withLock {
-            activeSource = source
-        }
-    }
-
-    func cancelActiveSourceIO() {
-        let source = lock.withLock { activeSource }
-        source?.cancelPendingIO()
-    }
-
-    func cancelActiveSourceSeekIO() {
-        let source = lock.withLock { activeSource }
-        source?.cancelPendingSeekIO()
-    }
-
-    @discardableResult
-    func beginEpoch(anchorMediaTime: Double) -> UInt64 {
-        lock.withLock {
-            activeEpoch &+= 1
-            timelineMap.clear()
-            self.anchorMediaTime = anchorMediaTime.isFinite ? max(anchorMediaTime, 0) : 0
-            return activeEpoch
-        }
-    }
-
-    func updateAnchor(_ mediaTime: Double, ifEpoch epoch: UInt64) {
-        lock.withLock {
-            guard epoch == activeEpoch, mediaTime.isFinite else { return }
-            anchorMediaTime = max(mediaTime, 0)
-        }
-    }
-
-    func appendTimeline(
-        renderStartFrame: Int64,
-        frameCount: Int64,
-        mediaStartFrame: Int64,
-        sampleRate: Double,
-        epoch: UInt64
-    ) {
-        lock.withLock {
-            guard epoch == activeEpoch else { return }
-            timelineMap.append(
-                renderStartFrame: renderStartFrame,
-                frameCount: frameCount,
-                mediaStartFrame: mediaStartFrame,
-                sampleRate: sampleRate
-            )
-        }
-    }
-
-    func pruneTimeline(beforeRenderTime renderTime: Double, epoch: UInt64) {
-        lock.withLock {
-            guard epoch == activeEpoch else { return }
-            timelineMap.prune(beforeRenderTime: renderTime, keepMarginSeconds: 5.0)
-        }
-    }
-
-    /// Pure non-mutating lookup used for automatic-flush recovery and live Voice Boost re-anchoring.
-    func mediaTime(forRenderTime renderTime: Double) -> Double {
-        lock.withLock {
-            timelineMap.mediaTime(forRenderTime: renderTime) ?? anchorMediaTime
-        }
-    }
-
-    /// Monotonic playback query used by `currentTime` and periodic position ticks.
-    func monotonicMediaTime(forRenderTime renderTime: Double) -> Double {
-        lock.withLock {
-            timelineMap.monotonicMediaTime(forRenderTime: renderTime) ?? anchorMediaTime
-        }
-    }
-
-    func setBufferedSeconds(_ value: Double?) {
-        lock.withLock {
-            _bufferedSeconds = value
-        }
-    }
-
-    func recordPlayed() {
-        lock.withLock {
-            stats.recordPlayed(engine: .sampleBuffer)
-        }
-    }
-
-    func recordTrim(trimmedFrames: Int64, sampleRate: Double, cuts: Int) {
-        guard trimmedFrames > 0 || cuts > 0 else { return }
-        lock.withLock {
-            stats.recordTrim(trimmedFrames: trimmedFrames, sampleRate: sampleRate, cuts: cuts)
-        }
-    }
-
-    func recordUnderrun() {
-        lock.withLock {
-            stats.recordUnderrun()
-        }
-    }
-
-    func recordAutoFlush() {
-        lock.withLock {
-            stats.recordAutoFlush()
-        }
-    }
-
-    func takeStretchSummary() -> PlaybackEngineStretchSummary? {
-        lock.withLock {
-            stats.takeSummary()
-        }
-    }
-}
-
 // MARK: - Background serial decode, trim, Voice Boost, and enqueue worker
 
 private final class DecodeWorker: @unchecked Sendable {
@@ -458,7 +323,7 @@ private final class DecodeWorker: @unchecked Sendable {
     private let queue: DispatchQueue
     private let sink: any SampleBufferSink
     private let sourceFactory: PCMAudioSourceFactory
-    private let shared: SharedState
+    private let shared: SampleBufferState
     private let targetBufferDepthSeconds: Double
     private let periodicIntervalSeconds: Double
 
@@ -466,6 +331,10 @@ private final class DecodeWorker: @unchecked Sendable {
     private var loadedEngineSource: PlaybackEngineSource?
     private var isLocalFile: Bool = false
     private var suppressNextReadyCallback: Bool = false
+    private var skipAds = false
+    private var adReader: AdBreakReader?
+    private var pendingSkips: [(time: CMTime, interval: PreparedManifest.Interval, token: Any?)] = []
+    private var rebuildCutsOnPlay = false
     private var trimmer: LookaheadSilenceTrimmer?
     private let voiceBoost = VoiceBoostProcessor()
     private var isVoiceBoostPrepared: Bool = false
@@ -502,7 +371,8 @@ private final class DecodeWorker: @unchecked Sendable {
     var onDurationChanged: ((Int, Double) -> Void)?
     var onStatusChanged: ((Int, PlaybackEngineTransportStatus, Bool, Bool, Date) -> Void)?
     var onPeriodicPosition: ((Int, Double) -> Void)?
-    var onEnded: ((Int, Date) -> Void)?
+    var onAdSkipped: ((Int, UInt64, PreparedManifest.Interval) -> Void)?
+    var onEnded: ((Int, UInt64?, Date) -> Void)?
     var onFailed: ((Int, Error?, Date) -> Void)?
     var onStalled: ((Int, Date) -> Void)?
     var onNetworkError: ((Int, Failure, Date) -> Void)?
@@ -513,7 +383,7 @@ private final class DecodeWorker: @unchecked Sendable {
         queue: DispatchQueue,
         sink: any SampleBufferSink,
         sourceFactory: @escaping PCMAudioSourceFactory,
-        shared: SharedState,
+        shared: SampleBufferState,
         targetBufferDepthSeconds: Double,
         periodicIntervalSeconds: Double
     ) {
@@ -557,6 +427,7 @@ private final class DecodeWorker: @unchecked Sendable {
         self.baseSpeed = baseSpeed
         voiceBoostEnabled = effects.voiceBoost
         smartSpeedEnabled = effects.smartSpeed
+        skipAds = effects.skipsAds(in: engineSource)
         loadedEngineSource = engineSource
         isLocalFile = engineSource.isCopy || engineSource.url.isFileURL
         openSource(engineSource, at: position, generation: generation, epoch: epoch, replay: false)
@@ -609,6 +480,10 @@ private final class DecodeWorker: @unchecked Sendable {
         }
         isPlayingWanted = true
         shared.recordPlayed()
+        if rebuildCutsOnPlay {
+            reanchorAndRefill(atMediaTime: shared.mediaTime(forRenderTime: sink.currentTime.seconds))
+            return
+        }
 
         if source == nil, hasEmittedEOF, loadedEngineSource != nil {
             let epoch = shared.beginEpoch(anchorMediaTime: 0)
@@ -639,17 +514,25 @@ private final class DecodeWorker: @unchecked Sendable {
             return
         }
 
-        guard !isSynchronizerPlaying else { return }
+        guard !isSynchronizerPlaying, !hasEmittedEOF else { return }
         if nextRenderFrame > 0 || reachedSourceEOF {
             isSynchronizerPlaying = true
             sink.setRate(baseSpeed, time: .invalid)
             armRefillTimerIfNeeded(generation: generation, epoch: activeEpoch)
-            onStatusChanged?(generation, .playing, false, false, Date())
+            startedPlaying(generation)
         }
+    }
+
+    private func startedPlaying(_ generation: Int) {
+        onStatusChanged?(generation, .playing, false, false, Date())
+        reportSkips(through: sink.currentTime)
     }
 
     func pause() {
         let wasActive = isPlayingWanted || isSynchronizerPlaying
+        if wasActive && !hasEmittedEOF && (!pendingSkips.isEmpty || adReader?.isPreparing == true) {
+            rebuildCutsOnPlay = true
+        }
         let generation = activeGeneration
         isPlayingWanted = false
         isSynchronizerPlaying = false
@@ -732,6 +615,10 @@ private final class DecodeWorker: @unchecked Sendable {
         nextRenderFrame = 0
         sink.setRate(0, time: CMTime(value: 0, timescale: renderTimescale))
         shared.updateAnchor(seconds, ifEpoch: epoch)
+        if skipAds, source?.canPrepareAdBreak == true,
+           let manifest = loadedEngineSource?.manifest, let format = currentFormat {
+            adReader = AdBreakReader(manifest: manifest, format: format)
+        }
     }
 
     func setBaseSpeed(_ speed: Float) {
@@ -746,6 +633,13 @@ private final class DecodeWorker: @unchecked Sendable {
     func setAudioEffects(_ effects: PlaybackEngineEffects, voiceBoostChanged: Bool) {
         voiceBoostEnabled = effects.voiceBoost
         smartSpeedEnabled = effects.smartSpeed
+        if let loadedEngineSource, skipAds != effects.skipsAds(in: loadedEngineSource) {
+            skipAds = effects.skipsAds(in: loadedEngineSource)
+            if isSourceReady && !hasEmittedEOF {
+                reanchorAndRefill(atMediaTime: shared.mediaTime(forRenderTime: sink.currentTime.seconds))
+            }
+            return
+        }
         guard voiceBoostChanged, isSourceReady, source != nil, currentFormat != nil else { return }
 
         if isLocalFile {
@@ -838,7 +732,7 @@ private final class DecodeWorker: @unchecked Sendable {
                 isSynchronizerPlaying = true
                 sink.setRate(baseSpeed, time: .invalid)
                 armRefillTimerIfNeeded(generation: generation, epoch: activeEpoch)
-                onStatusChanged?(generation, .playing, false, false, Date())
+                startedPlaying(generation)
             }
         }
     }
@@ -892,7 +786,7 @@ private final class DecodeWorker: @unchecked Sendable {
             isSynchronizerPlaying = true
             sink.setRate(baseSpeed, time: CMTime(value: 0, timescale: renderTimescale))
             armRefillTimerIfNeeded(generation: generation, epoch: epoch)
-            onStatusChanged?(generation, .playing, false, false, Date())
+            startedPlaying(generation)
         } else if isWaitingForSource && !isSynchronizerPlaying {
             onStatusChanged?(generation, .waiting, true, false, Date())
         }
@@ -946,7 +840,19 @@ private final class DecodeWorker: @unchecked Sendable {
               !reachedSourceEOF,
               iterations < Self.maxPullIterationsPerPump {
             iterations += 1
-            switch source.read(maxFrames: SampleBufferPlaybackEngine.readChunkFrames) {
+            let result: PCMSourceReadResult
+            if let adReader {
+                let safe = !isSynchronizerPlaying || enqueuedAheadSeconds() > 0.25 * Double(baseSpeed)
+                let step = adReader.read(canPrepare: safe) {
+                    source.read(maxFrames: SampleBufferPlaybackEngine.readChunkFrames)
+                }
+                if let interval = step.skipped { scheduleSkip(interval, generation: generation, epoch: epoch) }
+                guard let output = step.output else { continue }
+                result = output
+            } else {
+                result = source.read(maxFrames: SampleBufferPlaybackEngine.readChunkFrames)
+            }
+            switch result {
             case .frames(let chunk):
                 isWaitingForSource = false
                 let blocks = smartSpeedEnabled ? trimmer.process(chunk) : [TrimmedPCMBlock.passthrough(chunk)]
@@ -967,6 +873,8 @@ private final class DecodeWorker: @unchecked Sendable {
                 stopRequestingMediaDataIfNeeded()
                 cancelRefillTimer()
                 scheduleEOFObserver(generation: generation, epoch: epoch)
+                // A long opening cut can finish decoding in a later pump, after play() returned.
+                if skipAds && !hasEmittedEOF { resumeAfterRefill(generation: generation, epoch: epoch) }
                 return
 
             case .waiting:
@@ -1013,7 +921,7 @@ private final class DecodeWorker: @unchecked Sendable {
             isSynchronizerPlaying = true
             sink.setRate(baseSpeed, time: .invalid)
             armRefillTimerIfNeeded(generation: generation, epoch: epoch)
-            onStatusChanged?(generation, .playing, false, false, Date())
+            startedPlaying(generation)
         }
     }
 
@@ -1124,9 +1032,12 @@ private final class DecodeWorker: @unchecked Sendable {
         }
     }
 
-    private func handlePeriodicTick(at renderTime: CMTime) {
+    private func handlePeriodicTick(at tick: CMTime) {
         guard isSynchronizerPlaying, activeGeneration > 0, !hasEmittedEOF else { return }
+        // A tick queued before a seek may still carry the old render clock.
+        let renderTime = skipAds ? sink.currentTime : tick
         let renderSeconds = renderTime.seconds.isFinite ? max(renderTime.seconds, 0) : 0
+        reportSkips(through: renderTime)
         let mediaSeconds = shared.monotonicMediaTime(forRenderTime: renderSeconds)
         shared.setBufferedSeconds(source?.bufferedSeconds(from: mediaSeconds))
         shared.pruneTimeline(beforeRenderTime: renderSeconds, epoch: activeEpoch)
@@ -1150,6 +1061,33 @@ private final class DecodeWorker: @unchecked Sendable {
         onStalled?(generation, now)
     }
 
+    private func scheduleSkip(_ interval: PreparedManifest.Interval, generation: Int, epoch: UInt64) {
+        let time = CMTime(value: nextRenderFrame, timescale: renderTimescale)
+        var token: Any?
+        if nextRenderFrame == 0 {
+            shared.preparingOpening(epoch: epoch)
+        } else if interval.end != loadedEngineSource?.manifest?.durationSeconds {
+            token = sink.addBoundaryTimeObserver(forTime: time, queue: queue) { [weak self] in
+                guard let self, self.activeGeneration == generation, self.activeEpoch == epoch,
+                      self.isSynchronizerPlaying else { return }
+                self.reportSkips(through: time)
+            }
+        }
+        pendingSkips.append((time, interval, token))
+    }
+
+    /// Decode can be well ahead of playback. Only the running renderer (or its actual
+    /// EOF boundary) can publish a skip. Paused preroll must never advance a checkpoint.
+    private func reportSkips(through time: CMTime) {
+        guard isPlayingWanted, time.isValid else { return }
+        while let first = pendingSkips.first, CMTimeCompare(first.time, time) <= 0 {
+            pendingSkips.removeFirst()
+            if let token = first.token { sink.removeTimeObserver(token) }
+            shared.skipped(to: first.interval.end, epoch: activeEpoch)
+            onAdSkipped?(activeGeneration, activeEpoch, first.interval)
+        }
+    }
+
     private func scheduleEOFObserver(generation: Int, epoch: UInt64) {
         removeBoundaryObserver()
         let finalRenderEnd = CMTime(value: nextRenderFrame, timescale: renderTimescale)
@@ -1170,6 +1108,11 @@ private final class DecodeWorker: @unchecked Sendable {
 
     private func emitEOF(generation: Int, epoch: UInt64, finalRenderEnd: CMTime) {
         guard generation == activeGeneration, epoch == activeEpoch, !hasEmittedEOF else { return }
+        if !pendingSkips.isEmpty && !isPlayingWanted {
+            eofPendingOnPlay = true
+            return
+        }
+        reportSkips(through: finalRenderEnd)
         hasEmittedEOF = true
         isPlayingWanted = false
         isSynchronizerPlaying = false
@@ -1177,7 +1120,7 @@ private final class DecodeWorker: @unchecked Sendable {
         removeBoundaryObserver()
         sink.setRate(0, time: finalRenderEnd)
         releaseFinishedStreamSourceIfNeeded()
-        onEnded?(generation, Date())
+        onEnded?(generation, skipAds ? epoch : nil, Date())
     }
 
     /// Closes and deletes the finished remote stream's temporary cache file immediately on EOF
@@ -1275,6 +1218,10 @@ private final class DecodeWorker: @unchecked Sendable {
         isWaitingForSource = false
         hasEmittedEOF = false
         eofPendingOnPlay = false
+        adReader = nil
+        for cut in pendingSkips { if let token = cut.token { sink.removeTimeObserver(token) } }
+        pendingSkips.removeAll()
+        rebuildCutsOnPlay = false
         trimmer?.reset()
         voiceBoost.reset()
     }

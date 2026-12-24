@@ -75,10 +75,11 @@ final class QueuePlayerTests: XCTestCase {
                          title: id, episode: ["id": id, "title": id])
     }
 
-    private func grant(_ take: String = "a", expiry: TimeInterval = Date().timeIntervalSince1970 + 300) -> PreparedGrant {
+    private func grant(_ take: String = "a", expiry: TimeInterval = Date().timeIntervalSince1970 + 300,
+                       intervals: [PreparedManifest.Interval] = [.init(start: 2, end: 4)]) -> PreparedGrant {
         let manifest = PreparedManifest(version: 1, recordingId: take, digest: String(repeating: take, count: 64),
             objectVersion: "v1", size: 8, format: "MP3", durationSeconds: 90, analysisVersion: "fixture",
-            intervals: [.init(start: 2, end: 4)])
+            intervals: intervals)
         return PreparedGrant(manifest: manifest, url: URL(string: "https://fixture.invalid/\(take)?signature=private")!,
                              expiresAt: expiry)
     }
@@ -1193,6 +1194,106 @@ extension QueuePlayerTests {
                        checkpoints.dropFirst().compactMap { $0["id"] as? String })
         XCTAssertFalse(pending.contains { $0["synced"] as? Bool == true })
         XCTAssertTrue(try reopened.read(owner: "second").isEmpty)
+    }
+
+    func testTrailingSkipFinishesOnceAndTakesTheLatestManualQueueWhileLocked() async throws {
+        changes.episodeOwner = "A"
+        let prepared = grant(intervals: [.init(start: 60, end: 90)])
+        player.prepared.lookup = { id, _ in id == "one" ? prepared : nil }
+        player.setAutomaticAdSkipping(true)
+        var events = [QueuePlayer.AdSkip]()
+        player.onAdSkipped = { events.append($0) }
+        player.load(episode("one"), at: 0, play: true)
+        player.setQueue([.init(item: episode("old"), position: 2)], known: [])
+        _ = try await waitForLoad(custom, count: 1)
+        let generation = try play(custom, to: 59)
+        player.enterBackground()
+        player.setQueue([.init(item: episode("new"), position: 13)], known: [])
+        custom.currentTime = 90
+        custom.callbacks.onAdSkipped?(generation, .init(start: 60, end: 90))
+        XCTAssertEqual(player.lockScreen.now?.position, 90)
+        XCTAssertEqual(player.loadedId, "one")
+        let end = Date()
+        custom.callbacks.onEnded?(generation, end)
+        custom.callbacks.onEnded?(generation, end)
+        custom.callbacks.onAdSkipped?(generation, .init(start: 60, end: 90))
+        _ = try await waitForLoad(standard, count: 1)
+        XCTAssertEqual(player.loadedId, "new")
+        XCTAssertEqual(standard.loadedPositions.last, 13)
+        XCTAssertEqual(events.count, 1)
+        XCTAssertEqual(events.first?.episode.id, "one")
+        XCTAssertEqual(events.first?.manifest, prepared.manifest)
+        XCTAssertEqual(events.first?.interval, .init(start: 60, end: 90))
+        XCTAssertEqual(try journal("finished").compactMap { $0["position"] as? Double }, [90])
+        XCTAssertEqual(try journal("taken").compactMap { $0["episodeId"] as? String }, ["new"])
+    }
+
+    func testTrailingResumeBeforeFirstTickCompletesSequenceWithoutTakingManualQueue() async throws {
+        changes.episodeOwner = "A"
+        let prepared = grant(intervals: [.init(start: 60, end: 90)])
+        player.prepared.lookup = { _, _ in prepared }
+        player.setAutomaticAdSkipping(true)
+        player.setQueue([.init(item: episode("manual"), position: 5)], known: [])
+        player.load(episode("last"), at: 70, play: true, following: [])
+        player.enterBackground()
+        let generation = try await waitForLoad(custom, count: 1)
+        custom.duration = 90
+        custom.isReady = true
+        custom.callbacks.onReady?(generation, PlaybackEngineReadyInfo(duration: 90, isPositionedAtStart: true), Date())
+        custom.currentTime = 90
+        custom.callbacks.onAdSkipped?(generation, .init(start: 70, end: 90))
+        custom.callbacks.onEnded?(generation, Date())
+        custom.callbacks.onEnded?(generation, Date())
+        XCTAssertEqual(player.loadedId, "last")
+        XCTAssertEqual(player.state["queued"] as? Int, 1)
+        XCTAssertEqual(try journal("finished").count, 1)
+        XCTAssertTrue(try journal("taken").isEmpty)
+        let boundary = try XCTUnwrap(try journal("sequence").last)
+        XCTAssertEqual(boundary["sequenceState"] as? String, "caughtUp")
+        XCTAssertEqual(boundary["position"] as? Double, 90)
+    }
+
+    func testDisablingCancelsCutsAndDecoderFallbackKeepsTheSamePreparedStream() async throws {
+        changes.episodeOwner = "A"
+        let prepared = grant()
+        player.prepared.lookup = { _, _ in prepared }
+        player.onAdSkipped = { _ in XCTFail("Stale cut") }
+        player.load(episode("one"), at: 0, play: true)
+        _ = try await waitForLoad(standard, count: 1)
+        let pin = try XCTUnwrap(standard.loadedSources.last?.prepared)
+        player.setAutomaticAdSkipping(true)
+        let generation = try play(custom, to: 1)
+        player.setAutomaticAdSkipping(false)
+        XCTAssertTrue(standard.loadedSources.last?.prepared === pin)
+        XCTAssertEqual(standard.loadedPositions.last, 1)
+        custom.callbacks.onAdSkipped?(generation, .init(start: 2, end: 4))
+        player.setAutomaticAdSkipping(true)
+        let retry = try play(custom, to: 1.5)
+        custom.callbacks.onFallbackToStandard?(retry, .unsupportedFormat, Date())
+        XCTAssertTrue(standard.loadedSources.last?.prepared === pin)
+        XCTAssertEqual(standard.loadedPositions.last, 1.5)
+        player.setAudioEffects(voiceBoost: true, smartSpeed: false)
+        XCTAssertEqual(custom.loadedGenerations.count, 2)
+        XCTAssertTrue(try journal("finished").isEmpty)
+    }
+
+    func testInterruptionJustAfterCrossingABreakKeepsSourceTimeBeforeTheNextTick() async throws {
+        changes.episodeOwner = "A"
+        let prepared = grant(intervals: [.init(start: 10, end: 55)])
+        player.prepared.lookup = { _, _ in prepared }
+        player.setAutomaticAdSkipping(true)
+        player.load(episode("one"), at: 0, play: true)
+        _ = try await waitForLoad(custom, count: 1)
+        _ = try play(custom, to: 9.9)
+        player.enterBackground()
+        custom.currentTime = 55.1
+        player.session.tell(.interrupted(isClear: true), Date())
+        XCTAssertEqual(player.lockScreen.now?.position, 55.1)
+        XCTAssertEqual(try journal("position").last?["position"] as? Double, 55.1)
+        player.lockScreen.use(.seek(to: 72))
+        XCTAssertEqual(custom.currentTime, 72)
+        XCTAssertEqual(player.lockScreen.now?.position, 72)
+        XCTAssertTrue(try journal("finished").isEmpty)
     }
 
     func testSequenceFinishesInBackgroundWithoutTakingTheQueue() async throws {

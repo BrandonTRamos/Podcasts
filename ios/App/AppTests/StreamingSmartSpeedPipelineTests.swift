@@ -284,7 +284,7 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
                     return LocalFilePCMSource(url: source.url)
                 }
                 return StreamingPCMSource(
-                    url: source.url,
+                    url: source.prepared?.cacheURL ?? source.url,
                     transport: transport,
                     cacheDirectory: cacheDir,
                     startupBytesThreshold: startupBytesThreshold
@@ -1114,12 +1114,12 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
 
     // MARK: - 10. Cache cleanup across episode switch, Preview stop, and stream-to-download swap
 
-    func testBothEnginesOpenTheSamePrivateRecordingUsingOnlySignedRanges() async throws {
+    private func preparedFixture(intervals: [PreparedManifest.Interval]) throws -> PlaybackEngineSource {
         let bytes = try SyntheticAudioFixtures.cbr96kMP3Data()
         let manifest = PreparedManifest(version: 1, recordingId: "cbr96k",
             digest: "0115608910118bf692e3379efafe3776457b901c50c63092032e152bb888c5a1",
             objectVersion: "original", size: Int64(bytes.count), format: "MP3", durationSeconds: 6,
-            analysisVersion: "fixture", intervals: [])
+            analysisVersion: "fixture", intervals: intervals)
         let url = URL(string: "https://media.invalid/audio?private=fixture")!
         let grant = PreparedGrant(manifest: manifest, url: url, expiresAt: Date().timeIntervalSince1970 + 300)
         let stream = PreparedStream(grant: grant, send: { request in
@@ -1134,7 +1134,72 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
             return (bytes.subdata(in: offsets[0]..<(offsets[1] + 1)),
                     HTTPURLResponse(url: url, statusCode: 206, httpVersion: nil, headerFields: fields)!)
         }, renew: { _ in throw URLError(.userAuthenticationRequired) })
-        let source = PlaybackEngineSource(prepared: stream)
+        return PlaybackEngineSource(prepared: stream)
+    }
+
+    func testPinnedStreamCutsOnlyBufferedAdsAndKeepsEveryOtherSample() async throws {
+        let source = try preparedFixture(intervals: [.init(start: 0, end: 0.25), .init(start: 2, end: 4)])
+        let sink = StreamingTestSampleBufferSink()
+        let engine = SampleBufferPlaybackEngine(sink: sink, targetBufferDepthSeconds: 10)
+        defer { engine.unload() }
+        var skips = [PreparedManifest.Interval]()
+        engine.callbacks.onAdSkipped = { _, interval in skips.append(interval) }
+        engine.setAudioEffects(PlaybackEngineEffects())
+        engine.load(source: source, at: 0, generation: 1)
+        try await waitUntil { engine.isReady && sink.latestBoundaryTime != nil }
+        let unedited = try XCTUnwrap(sink.snapshotEnqueuedChannels().first)
+        XCTAssertGreaterThan(unedited.count, 176_400)
+        engine.unload()
+        engine.setAudioEffects(PlaybackEngineEffects(automaticAdSkipping: true))
+        engine.load(source: source, at: 0, generation: 2)
+        try await waitUntil { engine.isReady && (sink.latestBoundaryTime?.seconds ?? 0) > 3 }
+        let expected = Array(unedited[11_025..<88_200]) + Array(unedited[176_400...])
+        XCTAssertTrue(sink.snapshotEnqueuedChannels().first == expected)
+        XCTAssertTrue(skips.isEmpty)
+        engine.play(atRate: 1)
+        try await waitUntil { engine.transportStatus == .playing }
+        sink.advanceClock(to: 2)
+        try await waitUntil { skips.count == 2 }
+        XCTAssertEqual(engine.currentTime, 4.25, accuracy: 0.0001)
+        XCTAssertEqual(skips, source.manifest?.intervals)
+
+        // The same decoder runs out of bytes inside the second break. Play the whole
+        // break and all later speech, without waiting for a speculative range request.
+        let bytes = try SyntheticAudioFixtures.cbr96kMP3Data()
+        let transport = ScriptedHTTPByteTransport()
+        let slowSink = StreamingTestSampleBufferSink()
+        let slow = makeEngine(sink: slowSink, transport: transport)
+        defer { slow.unload() }
+        var heard = [PreparedManifest.Interval]()
+        slow.callbacks.onAdSkipped = { _, interval in heard.append(interval) }
+        slow.setAudioEffects(PlaybackEngineEffects(automaticAdSkipping: true))
+        slow.load(source: source, at: 0, generation: 3)
+        slow.play(atRate: 1)
+        try await waitUntil { transport.tasks.count == 1 }
+        let task = transport.tasks[0]
+        let url = try XCTUnwrap(source.prepared?.cacheURL)
+        let split = 36 * 1024
+        transport.dispatch {
+            task.sendResponse(HTTPByteResponse(statusCode: 200, finalURL: url, contentLength: Int64(bytes.count),
+                                               acceptsRanges: true, contentType: "audio/mpeg"))
+            task.sendData(bytes.subdata(in: 0..<split))
+        }
+        try await waitUntil { slowSink.totalEnqueuedFrames > 88_200 && slow.transportStatus == .playing }
+        transport.dispatch {
+            task.sendData(bytes.subdata(in: split..<bytes.count))
+            task.finish()
+        }
+        try await waitUntil { slowSink.latestBoundaryTime != nil }
+        XCTAssertTrue(slowSink.snapshotEnqueuedChannels().first == Array(unedited.dropFirst(11_025)))
+        let boundary = try XCTUnwrap(slowSink.latestBoundaryTime)
+        slowSink.advanceClock(to: boundary.seconds)
+        try await waitUntil { slow.transportStatus == .paused }
+        XCTAssertEqual(heard, [.init(start: 0, end: 0.25)])
+        XCTAssertEqual(transport.tasks.count, 1)
+    }
+
+    func testBothEnginesOpenTheSamePrivateRecordingUsingOnlySignedRanges() async throws {
+        let source = try preparedFixture(intervals: [])
         let standard = AVQueuePlaybackEngine()
         defer { standard.unload() }
         standard.load(source: source, at: 0, generation: 1)

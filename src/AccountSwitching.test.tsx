@@ -93,6 +93,24 @@ it('offers automatic ad skipping only to the pilot, on by default, even with ide
   expect(screen.queryByRole('switch', skipping)).toBeNull()
 })
 
+it('applies the current Listener’s pilot access and choice to native playback', async () => {
+  let allowed = true
+  const { user, native, device } = await phone(undefined, async () => allowed)
+  await user.click(screen.getByRole('button', { name: 'Settings' }))
+  const toggle = await screen.findByRole('switch', skipping)
+  expect(native.audio.automaticAdSkipping).toBe(true)
+  await user.click(toggle)
+  expect(native.audio.automaticAdSkipping).toBe(false)
+  await user.click(toggle)
+  expect(native.audio.automaticAdSkipping).toBe(true)
+  allowed = false
+  act(() => {
+    device.goOffline()
+    device.goOnline()
+  })
+  await waitFor(() => expect(native.audio.automaticAdSkipping).toBe(false))
+})
+
 it('keeps the pilot’s choice offline without changing downloads, queue or listening state', async () => {
   const app = await phone(undefined, async () => true)
   const { user, one, device } = app

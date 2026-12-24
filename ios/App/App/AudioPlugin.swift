@@ -15,6 +15,7 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "AudioPlugin"
     public let jsName = "Audio"
     public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "setAutomaticAdSkipping", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "configurePrepared", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "bindAccount", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "loadBook", returnType: CAPPluginReturnPromise),
@@ -82,10 +83,22 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
             if owner == nil || changes.episodeOwner != owner {
                 player.prepared.lookup = nil
                 player.stop()
+                player.setAutomaticAdSkipping(false)
                 player.setQueue([], known: [])
                 player.lockScreen.resetControls()
                 changes.episodeOwner = owner
             }
+        }
+    }
+
+    /// The last eligibility result and local preference apply to verified copies offline too.
+    @objc func setAutomaticAdSkipping(_ call: CAPPluginCall) {
+        let owner = call.getString("owner")
+        let enabled = call.getBool("enabled") == true
+        DispatchQueue.main.async {
+            defer { call.resolve() }
+            guard AudioPlugin.commands.plugin === self, let owner, owner == StoredChanges.shared.episodeOwner else { return }
+            AudioPlugin.player.setAutomaticAdSkipping(enabled)
         }
     }
 
@@ -98,7 +111,11 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
             defer { call.resolve() }
             guard AudioPlugin.commands.plugin === self, let owner, owner == StoredChanges.shared.episodeOwner else { return }
             let access = AudioPlugin.player.prepared
-            guard let endpoint, let token else { access.lookup = nil; return }
+            guard let endpoint, let token else {
+                access.lookup = nil
+                AudioPlugin.player.setAutomaticAdSkipping(false)
+                return
+            }
             access.configure(endpoint: endpoint, token: token, owner: owner, readSession: TokensPlugin.readForPlayback)
         }
     }

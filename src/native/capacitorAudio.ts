@@ -10,6 +10,7 @@ interface AudioPlugin extends Omit<NativeAudio, 'onState'> {
 export function capacitorAudio(): NativeAudio {
   const plugin = registerPlugin<AudioPlugin>('Audio')
   return {
+    setAutomaticAdSkipping: options => plugin.setAutomaticAdSkipping(options),
     configurePrepared: (options) => plugin.configurePrepared(options),
     bindAccount: (options) => plugin.bindAccount(options),
     loadBook: (options) => plugin.loadBook(options),
