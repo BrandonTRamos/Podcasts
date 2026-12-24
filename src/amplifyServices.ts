@@ -1,9 +1,11 @@
 import { sequenceOf } from '../amplify/feeds/sequence'
 import { generateClient } from 'aws-amplify/data'
-import { confirmResetPassword, fetchAuthSession, getCurrentUser, resetPassword, signIn, signOut, updatePassword } from 'aws-amplify/auth'
+import { confirmResetPassword, fetchAuthSession, getCurrentUser, resetPassword, signOut, updatePassword } from 'aws-amplify/auth'
 import { newestFirst, timestamp } from '../amplify/data/latestEpisodes'
 import { listAll, type GraphQLErrors, type Page } from '../amplify/data/pages'
-import { beginSignIn, finishSignInStep, newPasswordChallenge } from './amplifyFirstLogin'
+import { Amplify } from 'aws-amplify'
+import type { NativeAudio } from './native/audio'
+import { beginSignIn, finishSignInStep, newPasswordChallenge, signInClearingStaleSession } from './amplifyFirstLogin'
 import { isInProgress } from './episodes'
 import type { Schema } from '../amplify/data/resource'
 import {
@@ -51,8 +53,10 @@ const categoryFields = ['id', 'name'] as const
 export type LatestFailed = (call: 'query' | 'new' | 'changed' | 'deleted', reason: unknown) => void
 
 /** Production auth and data: Cognito for auth, the AppSync data API for data. `onLatestFailed` only looks on. */
-export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, 'auth' | 'data'> {
+export function amplifyServices(onLatestFailed?: LatestFailed, configurePrepared?: NativeAudio['configurePrepared']):
+  Pick<Services, 'auth' | 'data'> {
   const client = generateClient<Schema>()
+  let eligibilityRequest = 0
 
   type StateFilter = NonNullable<Parameters<typeof client.models.EpisodeState.list>[0]>['filter']
 
@@ -81,9 +85,16 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
   return {
     auth: {
       async adSkippingEligible(stillSignedIn) {
-        const { authToken } = await listenerCredentials(stillSignedIn)
+        const request = ++eligibilityRequest
+        const { authToken, subject: owner } = await listenerCredentials(stillSignedIn)
         const { data, errors } = await client.queries.adSkippingEligible({ authToken })
-        return !errors?.length && data === true
+        const eligible = !errors?.length && data === true
+        if (configurePrepared && request === eligibilityRequest && stillSignedIn(owner)) {
+          const endpoint = Amplify.getConfig().API?.GraphQL?.endpoint
+          const access = eligible && endpoint ? { owner, endpoint, token: authToken } : { owner }
+          await configurePrepared(access).catch(() => {}) // A closed page cannot configure native audio.
+        }
+        return eligible
       },
       async originalListener() {
         const { data, errors } = await client.models.LibraryUpgrade.get({ id: 'legacy-v1' })
@@ -786,15 +797,4 @@ function required<T>({ data, errors }: { data: T; errors?: GraphQLErrors }, miss
 
 function throwIfErrors(errors: GraphQLErrors | undefined) {
   if (errors?.length) throw new Error(errors.map((e) => e.message).join('; '), { cause: errors })
-}
-
-/** Signs in; if leftover tokens make Cognito think a session exists, drops them and retries once. */
-async function signInClearingStaleSession(email: string, password: string) {
-  try {
-    return await signIn({ username: email, password })
-  } catch (error) {
-    if (!(error instanceof Error && error.name === 'UserAlreadyAuthenticatedException')) throw error
-    await signOut()
-    return signIn({ username: email, password })
-  }
 }

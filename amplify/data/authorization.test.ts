@@ -81,6 +81,12 @@ describe('the data API', () => {
     expect(operations()).toContainEqual(expect.stringMatching(/^adSkippingEligible: Boolean! @function/))
   })
 
+  it('accepts only an episode and optional recording pin for prepared playback', () => {
+    expect(operations()).toContainEqual(expect.stringMatching(
+      /^preparedPlayback\(episodeId: String!, recordingId: String, digest: String, objectVersion: String\): String @function/,
+    ))
+  })
+
   it('has no rule but those two', () => {
     const rules = compiled().schema.match(/@auth\(.*?\]\)/g) ?? []
 

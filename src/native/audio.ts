@@ -21,6 +21,8 @@ import type { PlayableEpisode, SkipSeconds } from '../services'
  * one hears of changes, and a command from any other is refused.
  */
 export interface NativeAudio {
+  /** In-memory authorization for new grants. Owner alone revokes access. */
+  configurePrepared(options: { owner: string; endpoint?: string; token?: string }): Promise<void>
   /** A surviving player can be joined only by the same listener. No owner stops and empties it. */
   bindAccount(options: Command & { owner?: string }): Promise<NativeAudioState>
   /** The native shelf resolves the opaque ID. Reopening a loaded book keeps its playback intent. */
@@ -46,7 +48,7 @@ export interface NativeAudio {
    * afresh, where it was, if it failed. If there is a stored copy that isn't
    * what is loaded, that is loaded in its place.
    */
-  play(options: ForItem & Copy): Promise<NativeAudioState>
+  play(options: ForItem & Copy & { publisher?: boolean }): Promise<NativeAudioState>
   /** Whatever is loaded, even if JavaScript hadn't heard that native code moved on to it: the listener wants silence. */
   pause(options: Command): Promise<NativeAudioState>
   seek(options: ForItem & { position: number }): Promise<NativeAudioState>
@@ -171,6 +173,7 @@ export type NativeLoaded = (
   /** After a clear, only an explicit new selection can resume queue advancement. */
   stopsAfterCurrent?: boolean
   caughtUp?: boolean
+  offerPublisher?: boolean
   bookProblem?: BookPlaybackProblem
   /** The latest failure's domain and code, which hold no address. Missing if there was none. */
   error?: string

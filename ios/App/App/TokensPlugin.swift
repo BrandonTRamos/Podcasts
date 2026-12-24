@@ -2,8 +2,8 @@ import Capacitor
 import Foundation
 import UIKit
 
-/// Gives JavaScript's sign-in code, and nothing else, the item its tokens are kept in, as `src/native/tokens.ts`
-/// describes it. Never log a call, its options or its answer.
+/// JavaScript sign-in owns the item described in `src/native/tokens.ts`. Native playback can read it
+/// for renewal while the page sleeps. Never log a call, its options or its answer.
 @objc(TokensPlugin)
 public class TokensPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "TokensPlugin"
@@ -20,6 +20,15 @@ public class TokensPlugin: CAPPlugin, CAPBridgedPlugin {
     private let item = TokenItem(keychain: .phone)
     /// The latest try failed, and that has been logged. Those after it are not, as JavaScript tries again and again.
     private var isFailing = false
+
+    /// Serialize with sign-out. A missing or unreadable item never authorizes a renewal.
+    static func readForPlayback() async throws -> String? {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async {
+                continuation.resume(with: Result { try TokenItem(keychain: .phone).read(isUnlocked: false) })
+            }
+        }
+    }
 
     @objc func read(_ call: CAPPluginCall) {
         perform(call, orLog: "keychain not read") { item, isUnlocked in

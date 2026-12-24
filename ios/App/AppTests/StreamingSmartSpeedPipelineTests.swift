@@ -264,7 +264,7 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
         while !condition() {
             if Date() >= deadline {
                 XCTFail("Timed out waiting for condition")
-                return
+                throw URLError(.timedOut)
             }
             try await Task.sleep(nanoseconds: 15_000_000)
         }
@@ -1114,6 +1114,79 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
 
     // MARK: - 10. Cache cleanup across episode switch, Preview stop, and stream-to-download swap
 
+    func testBothEnginesOpenTheSamePrivateRecordingUsingOnlySignedRanges() async throws {
+        let bytes = try SyntheticAudioFixtures.cbr96kMP3Data()
+        let manifest = PreparedManifest(version: 1, recordingId: "cbr96k",
+            digest: "0115608910118bf692e3379efafe3776457b901c50c63092032e152bb888c5a1",
+            objectVersion: "original", size: Int64(bytes.count), format: "MP3", durationSeconds: 6,
+            analysisVersion: "fixture", intervals: [])
+        let url = URL(string: "https://media.invalid/audio?private=fixture")!
+        let grant = PreparedGrant(manifest: manifest, url: url, expiresAt: Date().timeIntervalSince1970 + 300)
+        let stream = PreparedStream(grant: grant, send: { request in
+            XCTAssertEqual(request.url, url)
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            let header = try XCTUnwrap(request.value(forHTTPHeaderField: "Range"))
+            let offsets = header.dropFirst(6).split(separator: "-").compactMap { Int($0) }
+            guard offsets.count == 2, offsets[0] >= 0, offsets[1] >= offsets[0], offsets[1] < bytes.count else {
+                throw URLError(.badServerResponse)
+            }
+            let fields = ["x-amz-version-id": "original", "Content-Range": "bytes \(offsets[0])-\(offsets[1])/\(bytes.count)"]
+            return (bytes.subdata(in: offsets[0]..<(offsets[1] + 1)),
+                    HTTPURLResponse(url: url, statusCode: 206, httpVersion: nil, headerFields: fields)!)
+        }, renew: { _ in throw URLError(.userAuthenticationRequired) })
+        let source = PlaybackEngineSource(prepared: stream)
+        let standard = AVQueuePlaybackEngine()
+        defer { standard.unload() }
+        standard.load(source: source, at: 0, generation: 1)
+        try await waitUntil { standard.isReady || standard.hasFailedLoad }
+        XCTAssertTrue(standard.isReady)
+        XCTAssertEqual(standard.loadedURL, source.url)
+        standard.unload()
+
+        let sink = StreamingTestSampleBufferSink()
+        let custom = SampleBufferPlaybackEngine(sink: sink)
+        defer { custom.unload() }
+        custom.callbacks.onFallbackToStandard = { _, _, _ in XCTFail("Unexpected fallback") }
+        custom.load(source: source, at: 0, generation: 2)
+        custom.play(atRate: 1)
+        // The worker pumps frames before dispatching readiness and duration to the main actor.
+        try await waitUntil { custom.isReady && custom.transportStatus == .playing && sink.totalEnqueuedFrames > 0 }
+        XCTAssertEqual(try XCTUnwrap(custom.duration), 6, accuracy: 0.25)
+        XCTAssertEqual((custom.chapterAsset as? AVURLAsset)?.url, source.url)
+    }
+
+    func testStartupPollCannotCombineAnEmptyPrefixWithLaterEOF() throws {
+        let transport = ScriptedHTTPByteTransport()
+        let url = URL(string: "https://fixture.invalid/start.mp3")!
+        let source = StreamingPCMSource(url: url, transport: transport, cacheDirectory: tempCacheDir)
+        defer { source.close() }
+        guard case .pending = source.open(at: 0) else { return XCTFail("Expected a pending open") }
+        let before = source.byteSource.startup
+        let task = try XCTUnwrap(transport.tasks.first)
+        let bytes = try SyntheticAudioFixtures.cbr96kMP3Data()
+        task.sendResponse(HTTPByteResponse(statusCode: 200, finalURL: url,
+            contentLength: Int64(bytes.count), acceptsRanges: true, contentType: "audio/mpeg"))
+        task.sendData(bytes)
+        task.finish()
+        guard case .pending = source.pollOpen(startup: before) else { return XCTFail("Mixed startup observations") }
+        guard case .ready = source.pollOpen(requestedStartSeconds: 0) else { return XCTFail("Unexpected fallback") }
+        XCTAssertEqual(cacheFileNames().count, 1)
+    }
+
+    func testGenuinelyEmptyStreamStillFallsBackAtEOF() throws {
+        let transport = ScriptedHTTPByteTransport()
+        let url = URL(string: "https://fixture.invalid/empty.mp3")!
+        let source = StreamingPCMSource(url: url, transport: transport, cacheDirectory: tempCacheDir)
+        guard case .pending = source.open(at: 0) else { return XCTFail("Expected a pending open") }
+        let task = try XCTUnwrap(transport.tasks.first)
+        task.sendResponse(HTTPByteResponse(statusCode: 200, finalURL: url, contentType: "audio/mpeg"))
+        task.finish()
+        guard case .fallback(.unsupportedFormat) = source.pollOpen(requestedStartSeconds: 0) else {
+            return XCTFail("Empty EOF should fall back")
+        }
+        XCTAssertTrue(cacheFileNames().isEmpty)
+    }
+
     func testCacheCleanupOnEpisodeSwitchStopAndStreamToDownloadSwap() async throws {
         let mp3Data = try SyntheticAudioFixtures.cbr96kMP3Data()
         let localCopyURL = try SyntheticAudioFixtures.writeMonoMP3()
@@ -1151,6 +1224,7 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
         }
 
         var readyGenerations: [Int] = []
+        coordinator.onFallbackLogged = { _, _ in XCTFail("Unexpected engine fallback") }
         coordinator.callbacks.onReady = { gen, _, _ in readyGenerations.append(gen) }
         _ = coordinator.setAudioEffects(PlaybackEngineEffects(voiceBoost: false, smartSpeed: true))
 
@@ -1162,7 +1236,7 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
 
         let filesAfterEp1 = cacheFileNames()
         XCTAssertEqual(filesAfterEp1.count, 1)
-        let ep1CacheFile = filesAfterEp1[0]
+        let ep1CacheFile = try XCTUnwrap(filesAfterEp1.first)
 
         // 2. Switch to Episode 2 stream -> Episode 1 cache file is deleted immediately; only 1 cache file exists!
         let ep2URL = URL(string: "https://cdn.example.com/subscribed/ep-2.mp3")!
@@ -1172,7 +1246,7 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
 
         let filesAfterEp2 = cacheFileNames()
         XCTAssertEqual(filesAfterEp2.count, 1)
-        XCTAssertNotEqual(filesAfterEp2[0], ep1CacheFile)
+        XCTAssertNotEqual(try XCTUnwrap(filesAfterEp2.first), ep1CacheFile)
 
         // 3. Stream-to-download swap (`swapSource`) -> deletes stream cache file and plays local copy offline!
         let swapLoad = coordinator.swapSource(to: PlaybackEngineSource(url: localCopyURL, isCopy: true), at: 1.0)
@@ -1185,6 +1259,7 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
         try await waitUntil { readyGenerations.contains(ep3Load.generation) }
         XCTAssertEqual(cacheFileNames().count, 1)
 
+        XCTAssertTrue(standard.loadedSources.isEmpty)
         coordinator.unload()
         try await waitUntil { self.cacheFileNames().isEmpty }
     }

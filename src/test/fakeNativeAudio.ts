@@ -98,6 +98,7 @@ export class FakeNativeAudio {
       return this.#state()
     }
     return {
+      configurePrepared: async () => {},
       bindAccount: ({ command: id, owner }) =>
         command('bindAccount', id, () => {
           if (!owner || this.#changes.episodeOwner !== owner) {
@@ -148,7 +149,13 @@ export class FakeNativeAudio {
             this.#play(localCopy)
           }
         }),
-      play: ({ command: id, localCopy, ...item }) => command('play', id, () => this.#play(localCopy), ...target(item)),
+      play: ({ command: id, localCopy, publisher, ...item }) => command('play', id, () => {
+        if (publisher) {
+          if (!this.loaded?.offerPublisher || this.loaded.status !== 'failed') return
+          this.#change({ position: 0, offerPublisher: undefined })
+        }
+        this.#play(localCopy)
+      }, ...target(item)),
       pause: ({ command: id }) =>
         command('pause', id, () => {
           this.#storePlace()
@@ -347,9 +354,9 @@ export class FakeNativeAudio {
   }
 
   /** Native code gives up on the file. */
-  fail(error = 'NSURLErrorDomain -1100') {
+  fail(error = 'NSURLErrorDomain -1100', offerPublisher?: boolean) {
     this.#storePlace()
-    this.#report({ status: 'failed', error })
+    this.#report({ status: 'failed', error, offerPublisher })
   }
 
   /** The next call of this name is not done, and rejects. */

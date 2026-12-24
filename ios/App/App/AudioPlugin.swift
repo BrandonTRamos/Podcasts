@@ -15,6 +15,7 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "AudioPlugin"
     public let jsName = "Audio"
     public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "configurePrepared", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "bindAccount", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "loadBook", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "load", returnType: CAPPluginReturnPromise),
@@ -79,11 +80,26 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
         perform("bindAccount", call) { player in
             let changes = StoredChanges.shared
             if owner == nil || changes.episodeOwner != owner {
+                player.prepared.lookup = nil
                 player.stop()
                 player.setQueue([], known: [])
                 player.lockScreen.resetControls()
                 changes.episodeOwner = owner
             }
+        }
+    }
+
+    /// Configuration is not a transport command. Keep the current command watermark intact.
+    @objc func configurePrepared(_ call: CAPPluginCall) {
+        let owner = call.getString("owner")
+        let endpoint = call.getString("endpoint").flatMap { URL(string: $0) }
+        let token = call.getString("token")
+        DispatchQueue.main.async {
+            defer { call.resolve() }
+            guard AudioPlugin.commands.plugin === self, let owner, owner == StoredChanges.shared.episodeOwner else { return }
+            let access = AudioPlugin.player.prepared
+            guard let endpoint, let token else { access.lookup = nil; return }
+            access.configure(endpoint: endpoint, token: token, owner: owner, readSession: TokensPlugin.readForPlayback)
         }
     }
 
@@ -178,8 +194,10 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func play(_ call: CAPPluginCall) {
-        performForItem("play", call) {
-            $0.play(by: "app")
+        if call.getBool("publisher") == true {
+            performForEpisode("play", call) { $0.playPublisher() }
+        } else {
+            performForItem("play", call) { $0.play(by: "app") }
         }
     }
 

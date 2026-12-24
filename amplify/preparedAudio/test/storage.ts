@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { test } from 'node:test'
 import { CreateBucketCommand, DeleteObjectCommand, PutBucketVersioningCommand, S3Client } from '@aws-sdk/client-s3'
-import { CreateTableCommand, DynamoDBClient } from '@aws-sdk/client-dynamodb'
+import { CreateTableCommand, DynamoDBClient, PutItemCommand } from '@aws-sdk/client-dynamodb'
 import { createPreparedAudio } from '../audio'
 import { awsAudioStorage } from '../aws'
 
@@ -61,6 +61,48 @@ test('publication serves exactly the analyzed bytes via a five-minute signed GET
   const range = await fetch(url, { headers: { Range: 'bytes=2-6' } })
   assert.equal(range.status, 206)
   assert.deepEqual(Buffer.from(await range.arrayBuffer()), bytes.subarray(2, 7))
+})
+
+test('the playback resolver checks the live gate and Episode ownership for lookup and renewal', async () => {
+  Object.assign(process.env, {
+    AWS_ENDPOINT_URL_DYNAMODB: config.endpoint, AWS_ENDPOINT_URL_S3: config.endpoint,
+    AWS_REGION: config.region, AWS_ACCESS_KEY_ID: 'fixture', AWS_SECRET_ACCESS_KEY: 'fixture',
+    PREPARED_AUDIO_BUCKET: Bucket, PREPARED_AUDIO_TABLE: TableName,
+    PLAYBACK_EPISODES_TABLE: 'Episodes', AD_SKIPPING_GATE_TABLE: 'Gate',
+  })
+  const { handler } = await import('../../functions/prepared-playback/handler')
+  for (const name of ['Gate', 'Episodes']) {
+    await db.send(new CreateTableCommand({
+      TableName: name, BillingMode: 'PAY_PER_REQUEST', AttributeDefinitions: [{ AttributeName: 'id', AttributeType: 'S' }],
+      KeySchema: [{ AttributeName: 'id', KeyType: 'HASH' }],
+    }))
+  }
+  const other = '22222222-2222-2222-2222-222222222222'
+  const gate = (enabled: boolean) => db.send(new PutItemCommand({ TableName: 'Gate',
+    Item: { id: { S: 'pilot' }, owner: { S: owner }, enabled: { BOOL: enabled } } }))
+  const episode = (listenerId: string) => db.send(new PutItemCommand({ TableName: 'Episodes',
+    Item: { id: { S: 'episode' }, listenerId: { S: listenerId } } }))
+  const request = { ...caller, arguments: { episodeId: 'episode' } }
+  await episode(owner)
+  assert.equal(await handler(request), null)
+  await gate(true)
+  assert.equal(await handler({ ...request, identity: { sub: other, claims: { sub: other } } }), null)
+  const result = await handler(request)
+  assert(result)
+  const { recordingId, digest, objectVersion, size, format, url } = JSON.parse(result)
+  assert.equal(size, bytes.length)
+  assert.equal(format, 'WAV')
+  assert.equal(new URL(url).origin, config.endpoint)
+  assert.deepEqual(Buffer.from(await (await fetch(url)).arrayBuffer()), bytes)
+  const renew = { ...caller, arguments: { episodeId: 'episode', recordingId, digest, objectVersion } }
+  assert(await handler(renew))
+  assert.equal(await handler({ ...caller, arguments: { episodeId: 'episode', recordingId } }), null)
+  assert.equal(await handler({ ...caller, arguments: { ...renew.arguments, digest: '0'.repeat(64) } }), null)
+  await episode(other)
+  assert.equal(await handler(renew), null)
+  await episode(owner)
+  await gate(false)
+  assert.equal(await handler(renew), null)
 })
 
 test('a deleted recording is unavailable even while the ready row remains', async () => {

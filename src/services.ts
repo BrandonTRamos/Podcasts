@@ -478,6 +478,7 @@ export type LoadedState = (
    * position has not moved yet: it is playing in name only, and shown as loading.
    */
   loading: boolean
+  offerPublisher?: boolean
   bookProblem?: BookPlaybackProblem
   bookFinished?: boolean
   /** Which list controls advancement. A detached episode stops without consuming the queue. */
@@ -606,17 +607,15 @@ export interface Player {
   selection(): number
   restoreInOrder(episode: PlayableEpisode, following: PlayableEpisode[]): void
   /**
-   * Loads this episode's file, paused at `startAt` seconds, so that it starts
-   * within a moment when played. `startAt` is where the app would open it now.
-   * The player first gives the app the changes it holds, then goes by
-   * `resumeFrom`, and not by `startAt`. Played, it plays on as loaded, unless a
-   * stored copy has turned up since: that is loaded instead, at the same
-   * place. Seeking moves where it will start. A file that fails before it is
-   * played shows no failure and saves nothing: it is loaded again when played.
-   * Does nothing if an episode is already loaded.
+   * Cue only when nothing is loaded. After handing over native changes, use
+   * resumeFrom rather than the earlier startAt estimate. Seeking changes the start.
+   * Ordinary streams can adopt a new stored copy at that place. Prepared
+   * streams stay pinned. A failed cue saves nothing and retries on Play.
    */
   cue(episode: PlayableEpisode, startAt: number): void
   resume(): void
+  /** Explicitly abandon a failed prepared stream and start the enclosure from zero. */
+  playPublisher(): void
   pause(): void
   seekTo(seconds: number): void
   skipBack(): void

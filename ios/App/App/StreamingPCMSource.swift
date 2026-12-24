@@ -170,30 +170,24 @@ final class StreamingPCMSource: PCMAudioSource {
             self.requestedStartSeconds = max(requestedStartSeconds, 0)
         }
 
-        if let reason = byteSource.fallbackReason {
+        return pollOpen(startup: byteSource.startup)
+    }
+
+    func pollOpen(startup: ProgressiveHTTPByteSource.Startup) -> PCMSourceOpenResult {
+        if let reason = startup.fallback {
             close()
             return .fallback(reason)
         }
 
-        let initialAvailable = byteSource.availableBytes(from: 0)
-        let eof = byteSource.isAtSequentialEOF
-        if initialAvailable == 0 {
-            if let error = byteSource.terminalError {
+        // Wait for the startup window (~32 KB) or EOF. Only a genuinely empty EOF is unsupported.
+        if startup.prefix == 0 || (fileStreamID == nil && startup.prefix < Int64(startupBytesThreshold) && !startup.eof) {
+            if let error = startup.error {
                 close()
                 return .failure(error)
             }
-            if eof {
+            if startup.eof {
                 close()
                 return .fallback(.unsupportedFormat)
-            }
-            return .pending
-        }
-
-        // Wait until initial startup window (~32 KB) or EOF arrives before opening/parsing the stream.
-        if fileStreamID == nil && initialAvailable < Int64(startupBytesThreshold) && !eof {
-            if let error = byteSource.terminalError {
-                close()
-                return .failure(error)
             }
             return .pending
         }

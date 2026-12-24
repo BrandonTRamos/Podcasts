@@ -179,6 +179,7 @@ export function createIphonePlayer(
       duration: fileDuration ?? (loaded.book ? loaded.book.duration || null : loaded.episode.durationSeconds),
       loading: silent(status === 'waiting'),
       failed,
+      offerPublisher: loaded.offerPublisher,
       bookProblem: loaded.bookProblem,
       bookFinished: loaded.bookFinished,
       mode: playbackMode(loaded),
@@ -514,6 +515,12 @@ export function createIphonePlayer(
         if (!state.episode && !state.book) load(episode, app?.resumeFrom(episode.id) ?? 0, false)
       }),
     resume: () => whenJoined(playOn),
+    playPublisher: () => whenJoined(() => {
+      if (!state.episode || !state.failed || !state.offerPublisher) return
+      const episodeId = state.episode.id
+      hasPlayed = false
+      void send('play', command => audio.play({ ...command, episodeId, publisher: true, localCopy: null }))
+    }),
     pause: () =>
       whenJoined(() => {
         if ((!state.episode && !state.book) || state.failed) return

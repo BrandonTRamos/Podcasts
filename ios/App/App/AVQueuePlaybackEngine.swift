@@ -27,6 +27,7 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
 
     /// Made again if iOS restarts media services.
     private var player: AVQueuePlayer
+    private var preparedLoader: BookResourceLoader?
     private var bookLoader: BookResourceLoader?
     private var bookFailed = false
     private var lastBookPosition = 0.0
@@ -115,12 +116,16 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
     func load(source: PlaybackEngineSource, at position: Double, generation: Int) {
         unload()
         let file: AVPlayerItem
-        if let book = source.book {
-            let loader = BookResourceLoader(book)
-            bookLoader = loader
-            lastBookPosition = position
+        if let stream = source.book ?? source.prepared?.resource {
+            let loader = BookResourceLoader(stream)
+            if source.book != nil {
+                bookLoader = loader
+                lastBookPosition = position
+            } else {
+                preparedLoader = loader
+            }
             loader.onFailure = { [weak self, weak loader] problem in
-                guard let self, let loader, self.bookLoader === loader else { return }
+                guard let self, let loader, self.bookLoader === loader || self.preparedLoader === loader else { return }
                 self.failed(problem, at: Date())
             }
             let asset = AVURLAsset(url: source.url)
@@ -209,6 +214,8 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
     }
 
     func prepareForReplacement() {
+        preparedLoader?.cancel()
+        preparedLoader = nil
         bookLoader?.cancel()
         if let file = currentItem {
             retire(file, generation: currentGeneration)
@@ -219,6 +226,8 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
     }
 
     func unload() {
+        preparedLoader?.cancel()
+        preparedLoader = nil
         bookLoader?.cancel()
         bookLoader = nil
         bookFailed = false
