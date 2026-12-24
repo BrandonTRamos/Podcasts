@@ -8,6 +8,7 @@ import { forgetEpisodeOrder, type OrderedEpisode } from './episodeOrder'
 import { EpisodeScreen } from './EpisodeScreen'
 import { type LatestFilter, LatestScreen } from './LatestScreen'
 import type { Book } from './books'
+import type { BookFilter } from './Audiobooks'
 import { useBooks } from './useBooks'
 import { FAVORITES_SECTION, LibraryScreen, type LibraryView, type OpenSections } from './LibraryScreen'
 import { createListeningStore, resumePosition } from './listening'
@@ -104,6 +105,7 @@ export function SignedInApp({
   const [screen, setScreen] = useState<Screen>(restored?.screen ?? tabScreens.latest)
   // In memory only: a launch starts afresh, and signing out forgets it.
   const [latestFilter, setLatestFilter] = useState<LatestFilter>('all')
+  const [bookFilter, setBookFilter] = useState<BookFilter>('all')
   /** Now playing takes the place of the current screen; closing it goes back there. */
   const [nowPlayingOpen, setNowPlayingOpen] = useState<boolean | 'book'>(
     restored?.nowPlayingOpen && restored.bookLoaded ? 'book' : restored?.nowPlayingOpen ?? false,
@@ -551,6 +553,8 @@ export function SignedInApp({
           onPlay: playBook,
           onPause: player.pause,
         }}
+        bookFilter={bookFilter}
+        onSelectBookFilter={setBookFilter}
         view={libraryView}
         onSelectView={setLibraryView}
         podcasts={podcasts}

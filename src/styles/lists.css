@@ -38,6 +38,7 @@
 .book-connection,
 .with-tab-bar main > p,
 .with-tab-bar main > .directional-view > p,
+.with-tab-bar .books-view > p,
 .opml-import:has([role]) {
   margin-bottom: 0.75rem;
   padding: 0.875rem;
@@ -46,7 +47,8 @@
 }
 
 .with-tab-bar main > p,
-.with-tab-bar main > .directional-view > p {
+.with-tab-bar main > .directional-view > p,
+.with-tab-bar .books-view > p {
   padding: 0.75rem 1rem;
 }
 
