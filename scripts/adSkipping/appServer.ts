@@ -2,6 +2,15 @@ import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import type { Server } from './astra.ts'
 
+export class Throttled extends Error {}
+
+function checkLimit(error: unknown) {
+  if (!error) return
+  // RPC errors can wrap provider errors in data. Never log either.
+  if (/usageLimitExceeded|rateLimitExceeded|sessionBudgetExceeded|serverOverloaded|rate.limit|too many requests|\b429\b/i
+    .test(JSON.stringify(error))) throw new Throttled()
+}
+
 interface Packet {
   id?: number
   method?: string
@@ -11,13 +20,15 @@ interface Packet {
     threadId: string
     turnId?: string
     item?: { type: string, text?: string, phase?: string }
-    turn?: { id: string, status: string }
+    error?: unknown
+    tokenUsage?: { total?: { totalTokens?: number } }
+    turn?: { id: string, status: string, error?: unknown }
   }
 }
 
 // A private stdio connection with at most one request or turn in flight.
 // Never forward the worker's environment, server logs, or raw RPC errors.
-export async function connectCodex(): Promise<Server> {
+export async function connectCodex(recordTokens?: (count: number) => void): Promise<Server> {
   const { PATH, HOME, CODEX_HOME } = process.env
   const child = spawn('codex', [
     'app-server', '--forced-login-method', 'chatgpt', '-c', 'model_provider="openai"',
@@ -59,6 +70,7 @@ export async function connectCodex(): Promise<Server> {
     child.stdin.write(JSON.stringify({ id: ++id, method, params }) + '\n')
     return receive(packet => {
       if (packet.id !== id) return
+      checkLimit(packet.error)
       if (packet.error || packet.result === undefined) throw new Error('Codex failed ' + method)
       return packet.result
     }, 60_000)
@@ -66,17 +78,27 @@ export async function connectCodex(): Promise<Server> {
 
   async function readTurn(threadId: string, turnId: string) {
     let answer: string | undefined
+    let tokens: number | undefined
     return receive(({ method, params }) => {
       if (params?.threadId !== threadId) return
+      if (method === 'error' && params.turnId === turnId) checkLimit(params.error)
+      if (method === 'thread/tokenUsage/updated' && params.turnId === turnId) {
+        const total = params.tokenUsage?.total?.totalTokens
+        if (total !== undefined && Number.isSafeInteger(total) && total >= 0) tokens = total
+      }
       if (method === 'item/completed' && params.turnId === turnId
         && params.item?.type === 'agentMessage' && params.item.phase !== 'commentary') {
         answer = params.item.text
       }
       if (method === 'turn/completed' && params.turn?.id === turnId) {
+        checkLimit(params.turn.error)
         if (params.turn.status !== 'completed' || !answer) throw new Error('Incomplete Astra audio turn')
         return answer
       }
-    }, 10 * 60_000)
+    }, 10 * 60_000).finally(() => {
+      // Each clip has its own thread. Updates within a turn are cumulative.
+      if (tokens !== undefined) recordTokens?.(tokens)
+    })
   }
 
   try {
