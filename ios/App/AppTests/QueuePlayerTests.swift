@@ -13,8 +13,11 @@ final class PlaybackLog {
 
 final class Downloader {
     @MainActor var onRemoval: ((String) -> Void)?
+    var store: DownloadStore?
     var copies: [String: URL] = [:]
-    func copy(of id: String) -> URL? { copies[id] }
+    func copy(of id: String) -> DownloadCopy? {
+        store?.localCopy(of: id) ?? copies[id].map { DownloadCopy(url: $0, manifest: nil) }
+    }
     func artwork(at url: URL) -> URL? { nil }
 }
 
@@ -81,6 +84,247 @@ final class QueuePlayerTests: XCTestCase {
             intervals: [.init(start: 2, end: 4)])
         return PreparedGrant(manifest: manifest, url: URL(string: "https://fixture.invalid/\(take)?signature=private")!,
                              expiresAt: expiry)
+    }
+
+    private var offlineEpisode: Download.Wanted {
+        Download.Wanted(episode: "one", details: Data(#"{"id":"one"}"#.utf8), address: episode("one").url!, artwork: nil)
+    }
+
+    private var offlineGrant: PreparedGrant {
+        let manifest = PreparedManifest(version: 1, recordingId: "original",
+            digest: "ef797c8118f02dfb649607dd5d3f8c7623048c9c063d532cc95c5ed7a898a64f",
+            objectVersion: "version-one", size: 8, format: "MP3", durationSeconds: 90,
+            analysisVersion: "fixture", intervals: [.init(start: 2, end: 4), .init(start: 13, end: 17)])
+        return PreparedGrant(manifest: manifest, url: grant().url, expiresAt: Date().timeIntervalSince1970 + 120)
+    }
+
+    private func offlineLibrary(_ owner: String = "A") throws -> DownloadLibraries {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let libraries = DownloadLibraries(in: root)
+        try libraries.bind(owner)
+        return libraries
+    }
+
+    private func deliver(_ task: DownloadTask, in store: DownloadStore,
+                         bytes: String = "12345678", status: Int = 200) throws -> DownloadStore.Outcome {
+        let temp = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        try Data(bytes.utf8).write(to: temp)
+        return store.finished(task, file: temp, answer: DownloadAnswer(
+            status: status, type: "audio/mpeg", address: offlineGrant.url, total: 8))
+    }
+
+    func testOfflinePreparedRelaunchKeepsTheExactRecordingAndBreaksAfterCloudExpiry() async throws {
+        let libraries = try offlineLibrary()
+        let store = try XCTUnwrap(libraries.active)
+        let start = try XCTUnwrap(store.start(offlineEpisode, prepared: offlineGrant))
+        store.hasStarted(start.task)
+        XCTAssertEqual(try deliver(start.task, in: store), .stored(bytes: 8))
+
+        try libraries.bind("B")
+        downloads.store = try XCTUnwrap(libraries.active)
+        changes.episodeOwner = "B"
+        player.networkChanged(isOnline: false)
+        player.load(episode("one"), at: 0, play: true)
+        XCTAssertEqual(standard.loadedURL, offlineEpisode.address)
+        XCTAssertNil(standard.loadedSources.last?.manifest)
+        player.stop()
+        try libraries.bind("A")
+        downloads.store = try XCTUnwrap(libraries.active)
+        _ = try downloads.store?.check()
+        changes.episodeOwner = "A"
+        player.prepared.lookup = { _, _ in XCTFail("Expired object must not be requested"); return nil }
+        player.networkChanged(isOnline: false)
+        player.load(episode("one"), at: 1, play: true, following: [episode("missing")])
+        let source = try XCTUnwrap(standard.loadedSources.last)
+        XCTAssertTrue(source.isCopy)
+        XCTAssertEqual(try Data(contentsOf: source.url), Data("12345678".utf8))
+        XCTAssertEqual(source.manifest, offlineGrant.manifest)
+        XCTAssertNil(source.prepared)
+        player.setAudioEffects(voiceBoost: true, smartSpeed: true)
+        XCTAssertEqual(custom.loadedSources.last?.manifest, offlineGrant.manifest)
+        let generation = try play(custom, to: 120)
+        custom.callbacks.onEnded?(generation, Date())
+        XCTAssertEqual(player.lockScreen.now?.title, "missing")
+        XCTAssertEqual((player.state["loaded"] as? [String: Any])?["status"] as? String, "failed")
+    }
+
+    func testOfflinePreparedRejectsWrongBytesAndAnEqualLengthReplacement() async throws {
+        let libraries = try offlineLibrary()
+        let store = try XCTUnwrap(libraries.active)
+        let first = try XCTUnwrap(store.start(offlineEpisode, prepared: offlineGrant))
+        XCTAssertEqual(try deliver(first.task, in: store, bytes: "87654321"), .failed(.unavailable))
+        XCTAssertNil(store.localCopy(of: "one"))
+        let retry = try XCTUnwrap(store.start(offlineEpisode, prepared: offlineGrant))
+        XCTAssertEqual(try deliver(retry.task, in: store), .stored(bytes: 8))
+        let saved = try XCTUnwrap(store.copy(of: "one"))
+        try Data("87654321".utf8).write(to: saved, options: .atomic)
+        XCTAssertNil(store.localCopy(of: "one"))
+        try libraries.bind("A")
+        downloads.store = try XCTUnwrap(libraries.active)
+        _ = try downloads.store?.check()
+        changes.episodeOwner = "A"
+        player.load(episode("one"), at: 0, play: true)
+        XCTAssertEqual(standard.loadedURL, offlineEpisode.address)
+        XCTAssertNil(standard.loadedSources.last?.manifest)
+    }
+
+    func testOfflinePreparedInterruptionReauthorizesOnlyThePinnedVersionAndResumesCompleteBytes() async throws {
+        let libraries = try offlineLibrary()
+        let store = try XCTUnwrap(libraries.active)
+        let available = offlineGrant
+        var pins: [PreparedManifest?] = []
+        player.prepared.lookup = { id, pin in
+            XCTAssertEqual(id, "one")
+            pins.append(pin)
+            return available
+        }
+        let request = try XCTUnwrap(libraries.request(offlineEpisode))
+        let firstGrant = await request.resolve(using: player.prepared)
+        let first = try XCTUnwrap(libraries.startPodcast(request, grant: firstGrant))
+        XCTAssertEqual(first.address, available.url)
+        store.hasStarted(first.transfer.task)
+        let resume = Data(available.url.absoluteString.utf8)
+        XCTAssertEqual(store.stopped(first.transfer.task, Failure(URLError(.networkConnectionLost)),
+            isCancelled: false, bytes: 3, resumeData: resume), .interrupted)
+        XCTAssertNil(store.localCopy(of: "one"))
+
+        let next = try XCTUnwrap(libraries.request(offlineEpisode))
+        let replacement = grant("b")
+        player.prepared.lookup = { _, _ in replacement }
+        let wrong = await next.resolve(using: player.prepared)
+        XCTAssertNil(wrong)
+        XCTAssertNil(try libraries.startPodcast(next, grant: wrong))
+        player.prepared.lookup = { _, pin in pins.append(pin); return available }
+        let resumed = try XCTUnwrap(libraries.request(offlineEpisode))
+        let renewed = await resumed.resolve(using: player.prepared)
+        let retry = try XCTUnwrap(libraries.startPodcast(resumed, grant: renewed))
+        XCTAssertEqual(pins, [nil, available.manifest])
+        XCTAssertEqual(retry.resumeData, resume)
+        store.hasStarted(retry.transfer.task)
+        XCTAssertEqual(try deliver(first.transfer.task, in: store, bytes: "87654321"), .none)
+        XCTAssertEqual(try deliver(retry.transfer.task, in: store, status: 206), .stored(bytes: 8))
+        downloads.store = store
+        changes.episodeOwner = "A"
+        player.networkChanged(isOnline: false)
+        player.load(episode("one"), at: 0, play: true)
+        XCTAssertEqual(standard.loadedSources.last?.manifest, available.manifest)
+    }
+
+    func testOfflinePreparedLateGrantAndFileCannotEnterAnotherLibraryOrSurviveSignOut() async throws {
+        let libraries = try offlineLibrary()
+        let first = try XCTUnwrap(libraries.request(offlineEpisode))
+        let available = offlineGrant
+        player.prepared.lookup = { _, _ in available }
+        let approved = await first.resolve(using: player.prepared)
+        let active = try XCTUnwrap(libraries.startPodcast(first, grant: approved))
+        let transfer = try XCTUnwrap(libraries.transfer(active.transfer.description))
+        XCTAssertTrue(transfer.task.prepared)
+        XCTAssertEqual(try XCTUnwrap(libraries.active).cutOff(transfer.task), .interrupted)
+        let pending = try XCTUnwrap(libraries.request(offlineEpisode))
+        try libraries.clear("A")
+        try libraries.bind("B")
+        XCTAssertNil(libraries.forReport(transfer))
+        XCTAssertNil(try libraries.startPodcast(pending, grant: approved))
+        let store = try XCTUnwrap(libraries.active)
+        let ordinary = try XCTUnwrap(store.start(offlineEpisode))
+        XCTAssertEqual(try deliver(ordinary.task, in: store, bytes: "87654321"), .stored(bytes: 8))
+        XCTAssertNil(try libraries.request(offlineEpisode))
+        downloads.store = store
+        changes.episodeOwner = "B"
+        player.networkChanged(isOnline: false)
+        player.load(episode("one"), at: 0, play: true)
+        XCTAssertTrue(standard.loadedSources.last?.isCopy == true)
+        XCTAssertNil(standard.loadedSources.last?.manifest)
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(standard.loadedURL)), Data("87654321".utf8))
+        try libraries.bind("A")
+        XCTAssertNil(libraries.forReport(transfer))
+        XCTAssertNil(libraries.active?.localCopy(of: "one"))
+    }
+
+    func testOfflinePreparedDeletionCancelsPendingLookupAndNeverLabelsANewOrdinaryCopy() async throws {
+        let libraries = try offlineLibrary()
+        let store = try XCTUnwrap(libraries.active)
+        let pending = try XCTUnwrap(libraries.request(offlineEpisode))
+        _ = try libraries.remove("one")
+        XCTAssertNil(try libraries.startPodcast(pending, grant: offlineGrant))
+
+        let first = try XCTUnwrap(store.start(offlineEpisode, prepared: offlineGrant))
+        XCTAssertEqual(try deliver(first.task, in: store), .stored(bytes: 8))
+        let saved = try XCTUnwrap(store.localCopy(of: "one"))
+        XCTAssertNil(try libraries.request(offlineEpisode))
+        _ = try libraries.remove("one")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: saved.url.path))
+        XCTAssertNil(store.localCopy(of: "one"))
+
+        let request = try XCTUnwrap(libraries.request(offlineEpisode))
+        let ordinary = try XCTUnwrap(libraries.startPodcast(request, grant: nil))
+        XCTAssertEqual(ordinary.address, offlineEpisode.address)
+        XCTAssertEqual(try deliver(first.task, in: store), .none)
+        XCTAssertEqual(try deliver(ordinary.transfer.task, in: store), .stored(bytes: 8))
+        try libraries.bind("A")
+        changes.episodeOwner = "A"
+        downloads.store = libraries.active
+        _ = try downloads.store?.check()
+        player.networkChanged(isOnline: false)
+        player.load(episode("one"), at: 0, play: true)
+        XCTAssertTrue(standard.loadedSources.last?.isCopy == true)
+        XCTAssertNil(standard.loadedSources.last?.manifest)
+    }
+
+    func testOfflinePreparedReplacementAtTheSamePathDiscardsPrefetchedAudio() async throws {
+        let libraries = try offlineLibrary()
+        let store = try XCTUnwrap(libraries.active)
+        let ordinary = try XCTUnwrap(store.start(offlineEpisode))
+        XCTAssertEqual(try deliver(ordinary.task, in: store, bytes: "87654321"), .stored(bytes: 8))
+        let original = try XCTUnwrap(store.copy(of: "one"))
+        downloads.store = store
+        downloads.copies["current"] = URL(filePath: "/offline.mp3")
+        changes.episodeOwner = "A"
+        player.networkChanged(isOnline: false)
+        player.load(episode("current"), at: 0, play: true, following: [episode("one")])
+        _ = try play(standard, to: 110)
+        XCTAssertNotNil(standard.prefetchedToken)
+        try FileManager.default.removeItem(at: original)
+        let retry = try XCTUnwrap(store.start(offlineEpisode, prepared: offlineGrant))
+        XCTAssertEqual(try deliver(retry.task, in: store), .stored(bytes: 8))
+        player.lockScreen.use(.next)
+        XCTAssertTrue(standard.promotedTokens.isEmpty)
+        XCTAssertEqual(standard.loadedSources.last?.manifest, offlineGrant.manifest)
+    }
+
+    func testOfflinePreparedExpiredTransferRetriesOnceWithTheSamePinAfterRelaunch() async throws {
+        let libraries = try offlineLibrary()
+        let store = try XCTUnwrap(libraries.active)
+        let first = try XCTUnwrap(store.start(offlineEpisode, prepared: offlineGrant))
+        XCTAssertEqual(try deliver(first.task, in: store, bytes: "123"), .interrupted)
+        XCTAssertNil(store.localCopy(of: "one"))
+        let held = try XCTUnwrap(store.start(offlineEpisode, prepared: offlineGrant))
+        store.hasStarted(held.task)
+        let sensitive = Data(offlineGrant.url.absoluteString.utf8)
+        XCTAssertEqual(store.stopped(held.task, Failure(URLError(.networkConnectionLost)),
+            isCancelled: false, bytes: 3, resumeData: sensitive), .interrupted)
+        try libraries.bind("A")
+        let reopened = try XCTUnwrap(libraries.active)
+        XCTAssertEqual(try reopened.downloads().first?.wanted.address, offlineEpisode.address)
+        let request = try XCTUnwrap(libraries.request(offlineEpisode))
+        let resumed = try XCTUnwrap(libraries.startPodcast(request, grant: offlineGrant))
+        XCTAssertNil(resumed.resumeData)
+        XCTAssertEqual(try deliver(resumed.transfer.task, in: reopened, status: 403), .interrupted)
+        let renewal = try XCTUnwrap(libraries.request(offlineEpisode))
+        let fresh = PreparedGrant(manifest: offlineGrant.manifest, url: grant("renewed").url,
+                                  expiresAt: Date().timeIntervalSince1970 + 300)
+        player.prepared.lookup = { _, pin in
+            XCTAssertEqual(pin, fresh.manifest)
+            return fresh
+        }
+        let renewedGrant = await renewal.resolve(using: player.prepared)
+        let retry = try XCTUnwrap(libraries.startPodcast(renewal, grant: renewedGrant))
+        XCTAssertEqual(retry.address, fresh.url)
+        XCTAssertNil(retry.resumeData)
+        XCTAssertEqual(try deliver(retry.transfer.task, in: reopened, status: 403), .failed(.unavailable))
+        XCTAssertNil(reopened.localCopy(of: "one"))
     }
 
     private func waitForLoad(_ engine: FakePlaybackEngine, count: Int) async throws -> Int {

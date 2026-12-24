@@ -51,15 +51,19 @@ struct PlaybackEngineSource: Equatable, Sendable {
     let isCopy: Bool
     let book: BookStream?
     let prepared: PreparedStream?
+    /// Immutable timeline shared by authenticated streams and verified on-device files.
+    let manifest: PreparedManifest?
 
     init(prepared: PreparedStream) {
         url = URL(string: "tincan-prepared://audio/\(UUID().uuidString).\(prepared.manifest.format.lowercased())")!
         self.prepared = prepared
+        manifest = prepared.manifest
         isCopy = false
         book = nil
     }
 
-    init(url: URL, isCopy: Bool) {
+    init(url: URL, isCopy: Bool, manifest: PreparedManifest? = nil) {
+        self.manifest = isCopy ? manifest : nil
         self.url = url
         prepared = nil
         self.isCopy = isCopy
@@ -70,11 +74,12 @@ struct PlaybackEngineSource: Equatable, Sendable {
         url = URL(string: "tincan-book://audio/\(UUID().uuidString).\(book.format.lowercased())")!
         isCopy = false
         prepared = nil
+        manifest = nil
         self.book = book
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.url == rhs.url && lhs.isCopy == rhs.isCopy
+        lhs.url == rhs.url && lhs.isCopy == rhs.isCopy && lhs.manifest == rhs.manifest
     }
 
     /// Sanitized source word for the playback log.

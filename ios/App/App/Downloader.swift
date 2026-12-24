@@ -168,12 +168,24 @@ final class Downloader: NSObject, @unchecked Sendable {
 
     func start(_ wanted: Download.Wanted, binding id: String, _ answer: @escaping Answer) {
         queue.async {
-            answer(Result {
-                let store = try self.current(id)
-                self.check(store)
-                try self.startTask(for: wanted, in: store)
-                return try self.state(id)
-            })
+            do {
+                self.check(try self.current(id))
+                guard let request = try self.libraries.request(wanted) else {
+                    return answer(Result { try self.state(id) })
+                }
+                Task { @MainActor in
+                    let grant = await AudioPlugin.downloadGrant(request)
+                    self.queue.async {
+                        answer(Result {
+                            let store = try self.current(id)
+                            try self.startTask(for: request, grant: grant, in: store)
+                            return try self.state(id)
+                        })
+                    }
+                }
+            } catch {
+                answer(.failure(error))
+            }
         }
     }
 
@@ -182,7 +194,7 @@ final class Downloader: NSObject, @unchecked Sendable {
             guard let store = try? self.current(id) else { return answer(.failure(DownloadAccess.replaced)) }
             self.check(store)
             do {
-                if let removal = try store.remove(episode) {
+                if let removal = try self.libraries.remove(episode) {
                     self.tell(of: removal, for: episode)
                     DispatchQueue.main.async { self.onRemoval?(episode) }
                 }
@@ -206,8 +218,8 @@ final class Downloader: NSObject, @unchecked Sendable {
     // MARK: - For the player
 
     /// The episode's stored copy, if it has one now.
-    func copy(of episode: String) -> URL? {
-        queue.sync { (try? current(binding))?.copy(of: episode) }
+    func copy(of episode: String) -> DownloadCopy? {
+        queue.sync { (try? current(binding))?.localCopy(of: episode) }
     }
 
     /// The picture at this address, if it was kept with a download.
@@ -217,19 +229,19 @@ final class Downloader: NSObject, @unchecked Sendable {
 
     // MARK: - Everything from here on is only called on `queue`, but `protect`
 
-    private func startTask(for wanted: Download.Wanted, in store: DownloadStore) throws {
-        guard let library = libraries.library else { throw DownloadAccess.replaced }
-        guard let (name, resumeData) = try store.start(wanted) else { return }
+    private func startTask(for selection: PodcastRequest, grant: PreparedGrant?, in store: DownloadStore) throws {
+        guard let (transfer, address, resumeData) = try libraries.startPodcast(selection, grant: grant) else { return }
+        let name = transfer.task
         let task: URLSessionDownloadTask
         if let resumeData {
             task = session.downloadTask(withResumeData: resumeData)
         } else {
-            var request = URLRequest(url: wanted.address)
+            var request = URLRequest(url: address)
             // Compressed, its length as sent would not be the file's.
             request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
             task = session.downloadTask(with: request)
         }
-        task.taskDescription = DownloadTransfer(library, name).description
+        task.taskDescription = transfer.description
         task.resume()
         store.hasStarted(name)
         record("download started", about: name.episode, ["resuming": .flag(resumeData != nil)])

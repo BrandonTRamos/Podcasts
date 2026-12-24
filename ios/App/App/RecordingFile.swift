@@ -86,6 +86,7 @@ final class RecordingFile {
         let item: QueuePlayer.Item
         /// Which of the episode's files it is.
         let source: EpisodeSource
+        let manifest: PreparedManifest?
         /// Token matching the engine's prefetched item.
         let token: Int
         /// Where the file was moved to, in seconds.
@@ -144,11 +145,8 @@ final class RecordingFile {
 
     /// Only the active native store can supply a file, including the next
     /// episode while the page is asleep. A stale page may still know its URL.
-    var storedCopy: URL? { current?.recording.episode.flatMap { storedCopy(of: $0) } }
-
-    private func storedCopy(of item: QueuePlayer.Item) -> URL? {
-        downloads.copy(of: item.id).map { URL(filePath: $0.path) }
-    }
+    private var local: DownloadCopy? { current?.recording.episode.flatMap { downloads.copy(of: $0.id) } }
+    var storedCopy: URL? { local?.url }
 
     /// There is now a stored copy to play in place of the stream.
     var shouldChangeToCopy: Bool {
@@ -221,7 +219,8 @@ final class RecordingFile {
             }
             return
         }
-        let copy = current?.publisherOnly == true ? nil : storedCopy
+        let stored = current?.publisherOnly == true ? nil : local
+        let copy = stored?.url
         if current?.resolved == false, isOnline, prepared.lookup != nil,
            current?.source.shouldChange(to: copy) == false, let id = recording.episode?.id {
             resolving = Task { [weak self, prepared] in
@@ -248,7 +247,7 @@ final class RecordingFile {
             owner.onFail(URLError(.notConnectedToInternet))
             return
         }
-        install(PlaybackEngineSource(url: url, isCopy: isCopy), resetFallback: resetFallback)
+        install(PlaybackEngineSource(url: url, isCopy: isCopy, manifest: stored?.manifest), resetFallback: resetFallback)
     }
 
     private func install(_ source: PlaybackEngineSource, resetFallback: Bool) {
@@ -299,13 +298,14 @@ final class RecordingFile {
         if let ahead, !isSame(ahead.item, as: next) { removeAhead() }
         guard ahead == nil, let due else { return nil }
         // A prefetched enclosure would bypass the authorized choice when the queue advances.
-        guard prepared.lookup == nil || storedCopy(of: due.item) != nil else { return nil }
+        guard prepared.lookup == nil || downloads.copy(of: due.item.id) != nil else { return nil }
         return fetch(due, from: EpisodeSource(stream: due.item.url))
     }
 
     private func fetch(_ entry: UpcomingQueue<QueuePlayer.Item>.Entry, from source: EpisodeSource) -> String? {
         var source = source
-        guard let url = source.choose(copy: storedCopy(of: entry.item)) else {
+        let stored = downloads.copy(of: entry.item.id)
+        guard let url = source.choose(copy: stored?.url) else {
             // It fails when its turn comes, as any other does.
             return entry.item.id
         }
@@ -313,9 +313,9 @@ final class RecordingFile {
         let start = entry.position.isFinite ? max(entry.position, 0) : 0
         nextAheadToken += 1
         let token = nextAheadToken
-        let engineSource = PlaybackEngineSource(url: url, isCopy: source.isCopy)
+        let engineSource = PlaybackEngineSource(url: url, isCopy: source.isCopy, manifest: stored?.manifest)
         guard coordinator.prefetchNext(source: engineSource, at: start, token: token) else { return nil }
-        ahead = Ahead(item: entry.item, source: source, token: token, position: start)
+        ahead = Ahead(item: entry.item, source: source, manifest: engineSource.manifest, token: token, position: start)
         log.record("fetching ahead", about: .episode(entry.item.id), [
             "from": source.isCopy ? "stored" : "stream", "at": .seconds(start)
         ])
@@ -334,7 +334,7 @@ final class RecordingFile {
 
     /// Its copy has been removed, and may take up its space for as long as it is open.
     func removeAheadIfCopyIsGone() {
-        if let ahead, ahead.source.isCopy, storedCopy(of: ahead.item) == nil { removeAhead() }
+        if let ahead, ahead.source.isCopy, downloads.copy(of: ahead.item.id) == nil { removeAhead() }
     }
 
     /// Makes the file fetched ahead the loaded episode's, if it is the one to play and hasn't failed. If not, it is to
@@ -342,12 +342,15 @@ final class RecordingFile {
     /// nowhere to move to first. `ready` is there if it is ready already: it may have been for some time.
     func takeAhead() -> (generation: Int, isAtStart: Bool, ready: PlaybackEngineReadyInfo?)? {
         // A stored copy can have come, or gone, since it was fetched.
-        let copy = storedCopy
+        let stored = local
+        let copy = stored?.url
         guard let fetched = ahead, prepared.lookup == nil || fetched.source.isCopy, isSame(fetched.item, as: current?.recording.episode),
               !owner.isInOrder() || isOnline || fetched.source.isCopy,
               let url = fetched.source.current, !fetched.source.shouldChange(to: copy),
               copy != nil || !fetched.source.isCopy else { return nil }
-        let engineSource = PlaybackEngineSource(url: url, isCopy: fetched.source.isCopy)
+        let engineSource = PlaybackEngineSource(url: url, isCopy: fetched.source.isCopy, manifest: stored?.manifest)
+        // Download again can reuse the path while the engine still holds the old file.
+        guard fetched.manifest == engineSource.manifest else { return nil }
         let currentPosition = owner.position()
         guard let promoted = coordinator.promotePrefetchedNext(
             token: fetched.token,

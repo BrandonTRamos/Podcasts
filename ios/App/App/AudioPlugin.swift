@@ -61,6 +61,11 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
         notifyListeners("state", data: AudioPlugin.state)
     }
 
+    @MainActor static func downloadGrant(_ request: PodcastRequest) async -> PreparedGrant? {
+        guard request.owner == StoredChanges.shared.episodeOwner else { return nil }
+        return await request.resolve(using: player.prepared)
+    }
+
     /// The page may not yet know what is playing when it disconnects the shelf.
     @MainActor static func stopBook() {
         if player.bookId != nil { player.stop() }
