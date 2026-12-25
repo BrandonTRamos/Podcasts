@@ -1,7 +1,7 @@
 import { type ReactNode, useMemo, useState } from 'react'
 import { ExternalLink } from './ExternalLink'
 import { Loading } from './Loading'
-import { DirectionalView } from './Motion'
+import { DirectionalView } from './MotionViews'
 import { type NoteLink, sanitiseMarkup } from './sanitiseMarkup'
 import { TimestampControlsContext } from './timestampContext'
 import { safeHref, shortAddress } from './webAddresses'

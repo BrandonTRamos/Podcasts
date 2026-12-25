@@ -6,6 +6,11 @@ name: iPhone web code
 
 on:
   workflow_call:
+    outputs:
+      artifact:
+        value: ${{ jobs.web.outputs.artifact }}
+      digest:
+        value: ${{ jobs.web.outputs.digest }}
     inputs:
       production:
         description: Build with production's configuration, and fail without it
@@ -22,6 +27,9 @@ permissions:
 jobs:
   web:
     name: Build and sync
+    outputs:
+      artifact: ${{ steps.bundle.outputs.artifact-id }}
+      digest: ${{ steps.bundle.outputs.artifact-digest }}
     runs-on: ubuntu-latest
     timeout-minutes: 55
     steps:
@@ -51,7 +59,8 @@ jobs:
             test "$value" != undefined
             grep -qrF -- "$value" ios/App/App/public/assets
           done
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - id: bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: iphone-web
           # What sync generates, which git ignores. Paths in it start at ios/App/App.
