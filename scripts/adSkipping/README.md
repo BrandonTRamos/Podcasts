@@ -79,7 +79,9 @@ To stop, disable the server gate and run `systemctl --user disable --now tincan-
 
 Version `astra-6.3-v5` uses every complete paid spot or standalone sponsor read that Astra scores at least 0.90 on the first pass. It uses the reported edges even over continuous speech or music. There is no second listen or silence check. Confidence is a model estimate. Incorrect classifications or timestamps can skip speech. Undo Skip and manual replay use the intact recording.
 
-The worker validates every window and converts clip times to source seconds. It joins matching fragments only when they span the overlap and supply both outer edges, using the lowest confidence among those fragments. An unresolved fragment cannot create a skip. An analysis with only unresolved ad fragments fails. Missing coverage or malformed predictions also fail the analysis.
+The worker validates every window and converts clip times to source seconds. For an ad split across windows, the worker ignores fragments below 0.90 and editorial labels. It joins qualifying fragments when they unambiguously span the full overlap and supply both outer edges. The labels can differ between paid spot and sponsor read. The resulting confidence is the lowest score among the joined fragments.
+
+An unresolved fragment cannot create a skip. If any qualifying fragment remains unresolved and no qualifying ad is complete, analysis fails to avoid publishing a misleading empty result. Detections exclusively below 0.90 can yield an empty result. Missing coverage or malformed predictions always fail the analysis.
 
 A lower score, partial detection or editorial label in another window cannot veto a complete qualifying ad. Editorial labels never create or extend a skip. Overlapping or touching qualifying ads produce one skip. Every positive gap stays audible, even silence.
 

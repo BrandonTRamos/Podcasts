@@ -1,3 +1,5 @@
+const minimumConfidence = 0.9
+
 export interface Window {
   start: number
   duration: number
@@ -51,6 +53,17 @@ function parseDetections(text: string, duration: number): Detection[] {
 
 export type Interval = Pick<Candidate, 'start' | 'end'>
 
+// Exact repeats provide one edge. Distinct qualifying edges leave the stitch ambiguous.
+function uniqueFragment(items: Detection[]) {
+  let best: Detection | undefined
+  for (const item of items) {
+    if (best && (item.start !== best.start || item.end !== best.end
+      || item.continuesBefore !== best.continuesBefore || item.continuesAfter !== best.continuesAfter)) return
+    if (!best || item.confidence > best.confidence) best = item
+  }
+  return best
+}
+
 export async function analyzeWindows(duration: number, read: (window: Window) => Promise<string>) {
   if (!Number.isFinite(duration) || duration <= 0) throw new Error('Invalid recording duration')
   const candidates: Candidate[] = []
@@ -60,21 +73,20 @@ export async function analyzeWindows(duration: number, read: (window: Window) =>
     const window = { start, duration: Math.min(480, duration - start) }
     const ads = parseDetections(await read(window), window.duration)
       .filter(item => item.category !== 'editorial')
+      .filter(item => item.confidence >= minimumConfidence || (!item.continuesBefore && !item.continuesAfter))
       .map(item => ({ ...item, start: start + item.start, end: start + item.end }))
 
     // Only stitch complementary fragments that cover the whole overlap.
     // A complete detection never depends on what the other window heard.
-    const incoming = ads.filter(ad => ad.continuesBefore)
-    const [next] = incoming
-    if (pending && incoming.length === 1 && pending.category === next.category
-      && pending.start < next.start && pending.end < next.end) {
+    const next = uniqueFragment(ads.filter(ad => ad.continuesBefore))
+    const outgoing = uniqueFragment(ads.filter(ad => ad.continuesAfter))
+    if (pending && next && pending.start < next.start && pending.end < next.end) {
       next.start = pending.start
       next.continuesBefore = false
       next.confidence = Math.min(pending.confidence, next.confidence)
       if (pending.evidence !== next.evidence) next.evidence = pending.evidence + ' / ' + next.evidence
     }
-    const outgoing = ads.filter(ad => ad.continuesAfter)
-    pending = outgoing.length === 1 && !outgoing[0].continuesBefore ? outgoing[0] : undefined
+    pending = outgoing?.continuesBefore ? undefined : outgoing
     for (const { start, end, category, confidence, evidence, continuesBefore, continuesAfter } of ads) {
       if (continuesBefore || continuesAfter) sawPartial = true
       else if (category !== 'editorial') candidates.push({ start, end, category, confidence, evidence })
@@ -82,7 +94,7 @@ export async function analyzeWindows(duration: number, read: (window: Window) =>
     if (start + window.duration >= duration) break
   }
   // Do not classify a recording with only partial evidence as ad-free.
-  if (sawPartial && !candidates.length) throw new Error('Unresolved ad')
+  if (sawPartial && !candidates.some(ad => ad.confidence >= minimumConfidence)) throw new Error('Unresolved ad')
   return candidates.sort((a, b) => a.start - b.start || a.end - b.end)
 }
 
@@ -95,7 +107,7 @@ export function selectIntervals(duration: number, candidates: readonly Predictio
     if (!validPrediction(ad, duration)
       || ('continuesBefore' in ad && ad.continuesBefore !== false)
       || ('continuesAfter' in ad && ad.continuesAfter !== false)) throw new Error('Invalid source candidate')
-    return ad.category !== 'editorial' && ad.confidence >= 0.9
+    return ad.category !== 'editorial' && ad.confidence >= minimumConfidence
   })
   for (const { start, end } of qualified.sort((a, b) => a.start - b.start)) {
     const last = intervals.at(-1)

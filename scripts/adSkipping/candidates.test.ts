@@ -127,3 +127,43 @@ test('applying saved source candidates validates the whole set and never selects
   }
   expect(selectIntervals(20, [{ ...spot, category: 'editorial' }])).toEqual([])
 })
+
+test('a weak duplicate on either side cannot veto two qualifying fragments', async () => {
+  const left = { ...spot, start: 420, end: 480, continuesAfter: true }
+  const right = { ...spot, end: 60, continuesBefore: true }
+  for (const [first, second] of [
+    [recorded(spot, left, { ...left, confidence: 0.2 }), recorded(right)],
+    [recorded(spot, left), recorded({ ...right, confidence: 0.2 }, right)],
+  ]) {
+    const result = await analyzeWindows(520, async ({ start }) => start ? second : first)
+    expect(selectIntervals(520, result)).toEqual([{ start: 0, end: 16.2 }, { start: 420, end: 500 }])
+  }
+})
+
+test('qualifying fragments can disagree on the kind of ad but must span the full overlap', async () => {
+  const first = recorded(spot, { ...spot, start: 420, end: 480, continuesAfter: true })
+  const right = { ...spot, end: 60, continuesBefore: true, category: 'sponsor-read', confidence: 0.9 }
+  const resolve = async (second: string) =>
+    selectIntervals(520, await analyzeWindows(520, async ({ start }) => start ? second : first))
+  expect(await resolve(recorded(right))).toEqual([{ start: 0, end: 16.2 }, { start: 420, end: 500 }])
+  expect(await resolve(recorded({ ...right, category: 'editorial' }))).toEqual([{ start: 0, end: 16.2 }])
+  expect(await resolve(recorded({ ...right, end: 30 }))).toEqual([{ start: 0, end: 16.2 }])
+  expect(await resolve(recorded(right, { ...right, end: 70 }))).toEqual([{ start: 0, end: 16.2 }])
+})
+
+test('unresolved strong evidence cannot look ad-free because of an unrelated low score', async () => {
+  const weak = { ...spot, confidence: 0.2 }
+  const fragment = { ...spot, start: 420, end: 480, continuesAfter: true }
+  await expect(analyzeWindows(480, async () => recorded(weak, fragment))).rejects.toThrow(/unresolved/i)
+  for (const response of [recorded(weak), recorded({ ...fragment, confidence: 0.89 })]) {
+    expect(selectIntervals(480, await analyzeWindows(480, async () => response))).toEqual([])
+  }
+})
+
+test('exact repeated fragments supply a single pair of outer edges', async () => {
+  const left = { ...spot, start: 420, end: 480, continuesAfter: true }
+  const right = { ...spot, end: 60, continuesBefore: true }
+  const result = await analyzeWindows(520, async ({ start }) =>
+    start ? recorded(right, { ...right, confidence: 0.9 }) : recorded(left, left))
+  expect(result).toMatchObject([{ start: 420, end: 500, confidence: 0.98 }])
+})
