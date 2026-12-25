@@ -49,7 +49,7 @@ DAILY_TURNS=160
 
 Set the activation timestamp once when enabling the pilot. Keep it across restarts. Only dated releases from that instant through the start of each poll qualify. The local subject must match the enabled server gate.
 
-All shows default to excluded. The Library has no reliable privacy classification. Adding a Podcast ID to `APPROVED_SHOWS` explicitly approves external analysis, including for private and paid shows. Use only IDs, never URLs. For example, `APPROVED_SHOWS='{"approved-id":"ordinary","tested-id":"curl"}'`. Select curl only for shows with evidence from prior download tests. A failed curl transfer or invalid recording falls back to ordinary HTTP retrieval. HTTP 429 waits for retry instead. Both paths require a public IPv4 destination and check each redirect. Every playable recording goes through analysis regardless of length.
+All shows default to excluded. The Library has no reliable privacy classification. Adding a Podcast ID to `APPROVED_SHOWS` explicitly approves external analysis, including for private and paid shows. Use only IDs, never URLs. For example, `APPROVED_SHOWS='{"approved-id":"ordinary","tested-id":"curl"}'`. Select curl only for shows with evidence from prior download tests. A failed curl transfer or invalid recording falls back to ordinary HTTP retrieval. HTTP 429 waits for retry instead. Both paths require a public IPv4 destination and check each redirect. The worker accepts MP3, WAV and M4A recordings of any length. It checks the container and decodes the complete source before spending a model turn.
 
 ## Operate after pilot approval
 

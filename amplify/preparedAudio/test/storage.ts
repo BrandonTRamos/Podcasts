@@ -150,5 +150,6 @@ test('unknown audio cannot be published under an MP3 label', async () => {
   const body = Buffer.from('OggS-unknown-format')
   const source = { ...recording, recordingId: 'unknown', digest: createHash('sha256').update(body).digest('hex') }
   await assert.rejects(audio.publish(owner, 'unknown', body, source, { ...manifest, ...source }), /Unsupported/)
+  await assert.rejects(audio.publish(owner, 'unknown', body, { ...source, format: 'MP3' }, { ...manifest, ...source }), /Unsupported/)
   assert.equal(await audio.grant(caller, 'unknown'), null)
 })

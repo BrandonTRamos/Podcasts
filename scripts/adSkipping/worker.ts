@@ -142,7 +142,7 @@ export async function runSchedule(config: Schedule, { db, s3, connect, resolve, 
         })
         const recording = { recordingId: result.recordingId, digest: result.sha256, durationSeconds: result.duration }
         const body = await readFile(path)
-        await audio.publish(owner, id, body, recording, {
+        await audio.publish(owner, id, body, { ...recording, format: result.format }, {
           ...recording, version: 1, analysisVersion: result.analysisVersion, intervals: result.intervals,
         })
         counts.bytes += body.length

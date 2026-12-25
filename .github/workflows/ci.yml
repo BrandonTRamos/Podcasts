@@ -1,6 +1,7 @@
-# Lint, typecheck and tests on every pull request and every push to main. A
-# failing step marks the check red. Production deploys (amplify.yml) run the same
-# lockfile check, `npm run check` and `npm run build`.
+# Pull requests and pushes to main run the app checks and a separate
+# Disposable worker and storage job using synthetic audio and local services.
+# Production deploys (amplify.yml) repeat the lockfile check, npm run check
+# and npm run build.
 name: CI
 
 on:

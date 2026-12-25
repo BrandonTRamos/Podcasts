@@ -4,28 +4,17 @@ import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3ServiceExcepti
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { marshall, unmarshall } from '@aws-sdk/util-dynamodb'
 import type { AudioStorage, StoredRecording } from './audio.js'
-
-function recordingFormat(body: Uint8Array) {
-  const header = Buffer.from(body.subarray(0, 12)).toString('latin1')
-  if (header.startsWith('RIFF') && header.endsWith('WAVE')) return 'WAV'
-  if (header.slice(4, 8) === 'ftyp') return 'M4A'
-  // ID3 tags can also precede AAC. Require an MPEG Layer III frame after the tag.
-  let offset = 0
-  if (header.startsWith('ID3')) {
-    for (const byte of body.subarray(6, 10)) offset = offset * 128 + (byte & 127)
-    offset += 10
-  }
-  const flags = body[offset + 1]
-  if (body[offset] === 0xff && (flags & 0xe6) === 0xe2 && (flags & 0x18) !== 8) return 'MP3'
-  throw new Error('Unsupported audio format')
-}
+import { recordingHeader } from './format.js'
 
 export function awsAudioStorage({ s3, db, Bucket, TableName }: {
   s3: S3Client, db: DynamoDBClient, Bucket: string, TableName: string
 }): AudioStorage {
   return {
     async upload(Key, Body, recording) {
-      const format = recordingFormat(Body)
+      // Validate the uploaded bytes independently, even for a caller supplying a label.
+      const header = await recordingHeader(async offset => Buffer.from(Body.subarray(offset, offset + 4096)))
+      const format = recording.format ?? header.format
+      if (format !== header.format) throw new Error('Unsupported audio format')
       try {
         await s3.send(new PutObjectCommand({
           Bucket, Key, Body, StorageClass: 'STANDARD', IfNoneMatch: '*',

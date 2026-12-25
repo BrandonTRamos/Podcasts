@@ -54,11 +54,14 @@ const original = readFileSync(wav)
 const downloads: string[] = []
 const requests: string[] = []
 const offline = new Set<string>()
+const formats = new Map<string, Buffer>()
 const publisher = createServer((req, res) => {
   downloads.push(req.url!)
   if (req.url === '/spots' || req.url === '/review') {
     return res.end(readFileSync(new URL('./pilot' + req.url + '.mp3', import.meta.url)))
   }
+  const fixture = formats.get(req.url!)
+  if (fixture) return res.end(fixture)
   if (offline.has(req.url!)) return req.socket.destroy()
   const curl = req.headers['user-agent']?.startsWith('curl/')
   requests.push((curl ? 'curl' : 'ordinary') + req.url)
@@ -563,4 +566,32 @@ void test('owner pilot delivers the two speech fixtures to native playback and r
   t.diagnostic(JSON.stringify({ elapsedMs: first.elapsedMs + second.elapsedMs,
     turns: second.turnsToday, audioMinutes: first.audioMinutes + second.audioMinutes,
     bytes: first.bytes + second.bytes, modelTokens: second.modelTokens }))
+})
+
+void test('an unsupported but decodable recording spends no model turns and never grants playback', async () => {
+  formats.set('/flac', execFileSync('ffmpeg', ['-v', 'error', '-i', wav, '-f', 'flac', '-']))
+  await release('flac', 'unsupported')
+  turns.push([])
+  const result = await poll('unsupported')
+  assert.partialDeepStrictEqual(result, { failed: 1, published: 0, audioMinutes: 0 })
+  assert.equal(await grant('flac'), null)
+  assert.equal(turns.length, 1)
+  turns.length = 0
+})
+
+void test('MP3s with two ID3 tags or padding after the tag keep their format and exact bytes', async () => {
+  const mp3 = execFileSync('ffmpeg', ['-v', 'error', '-i', wav, '-id3v2_version', '0', '-f', 'mp3', '-'])
+  const tag = Buffer.from([73, 68, 51, 4, 0, 0, 0, 0, 0, 0])
+  for (const [id, extra] of [['double-tag', tag], ['padded', Buffer.alloc(1)]] as const) {
+    formats.set('/' + id, Buffer.concat([tag, extra, mp3]))
+    await release(id, 'tagged')
+    turns.push([])
+  }
+  assert.partialDeepStrictEqual(await poll('tagged'), { published: 2, failed: 0 })
+  for (const id of ['double-tag', 'padded']) {
+    const result = await grant(id)
+    assert(result)
+    assert.equal(result.format, 'MP3')
+    assert.deepEqual(Buffer.from(await (await fetch(result.url)).arrayBuffer()), formats.get('/' + id))
+  }
 })

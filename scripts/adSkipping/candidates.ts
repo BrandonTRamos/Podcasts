@@ -43,9 +43,9 @@ export function parseDetections(text: string, duration: number): Detection[] {
   return result.candidates
 }
 
-type Span = Pick<Candidate, 'start' | 'end'>
+export type Interval = Pick<Candidate, 'start' | 'end'>
 
-function overlaps(a: Span, b: Span) {
+export function overlaps(a: Interval, b: Interval) {
   return a.start < b.end && b.start < a.end
 }
 
@@ -75,7 +75,7 @@ function closest(items: Detection[], score: (item: Detection) => number) {
 }
 
 export async function analyzeWindows(duration: number, read: (window: Window) => Promise<string>,
-  protectedAudio: Span[] = []) {
+  protectedAudio: Interval[] = []) {
   if (!Number.isFinite(duration) || duration <= 0) throw new Error('Invalid recording duration')
   const observed: Detection[] = []
   for (let start = 0; start < duration; start += 440) {

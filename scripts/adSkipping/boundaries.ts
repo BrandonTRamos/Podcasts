@@ -1,10 +1,9 @@
 import { open, type FileHandle } from 'node:fs/promises'
-import { parseDetections, type Candidate, type Window } from './candidates.ts'
+import { overlaps, parseDetections, type Candidate, type Interval, type Window } from './candidates.ts'
 
 export const sampleRate = 16000
 export const bytesPerSecond = sampleRate * 2
 const minimumConfidence = 0.9
-type Interval = Pick<Candidate, 'start' | 'end'>
 
 // Inspect a second of FFmpeg's mono s16le waveform around the agreed edge.
 // A continuous quiet run (peak below -46 dBFS for 120 ms) excludes brief
@@ -74,7 +73,7 @@ async function recheck(ad: Candidate, duration: number, read: ReadClip, protecte
 // Positive gaps need affirmative evidence. Require digital silence across
 // every sample, including a margin for rounding, even for very short gaps.
 async function silentGap(file: FileHandle, from: number, to: number, protectedAudio: Interval[]) {
-  if (to <= from || to - from > 0.125 || protectedAudio.some(p => p.start < to && p.end > from)) return false
+  if (to <= from || to - from > 0.125 || protectedAudio.some(p => overlaps(p, { start: from, end: to }))) return false
   const offset = Math.floor((from - 0.01) * sampleRate)
   if (offset < 0) return false
   const samples = Buffer.alloc((Math.ceil((to + 0.01) * sampleRate) - offset) * 2)
@@ -96,7 +95,7 @@ export async function refineIntervals(decoded: string, duration: number, candida
   try {
     const confirmed: Interval[] = []
     for (const check of checked) {
-      if (protectedAudio.some(item => item.start < check.end && item.end > check.start)) continue
+      if (protectedAudio.some(item => overlaps(item, check))) continue
       const last = confirmed.at(-1)
       if (last && (last.end === check.start || await silentGap(file, last.end, check.start, protectedAudio))) {
         last.end = check.end

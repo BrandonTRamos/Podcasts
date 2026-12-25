@@ -53,10 +53,11 @@ final class Downloader: NSObject, @unchecked Sendable {
     /// Cached JSON objects for `download.wanted.details` so 250ms progress updates don't re-parse unchanged episodes.
     private var parsedDetails: [String: (details: Data, object: Any)] = [:]
     private var onChange: (@MainActor ([String: Any]) -> Void)?
-    /// The app is in the background. Unlike the rest, this is the main queue's, and changes there as the app leaves or
-    /// comes back. So what is about to be sent from there can't be sent in the background.
+    /// Resolves a prepared recording for a podcast download on behalf of the active Listener.
     @MainActor var downloadGrant: (@MainActor (PodcastRequest) async -> PreparedGrant?)?
     @MainActor var onRemoval: ((String) -> Void)?
+    /// The app is in the background. Unlike the rest, this is the main queue's, and changes there as the app leaves or
+    /// comes back. So what is about to be sent from there can't be sent in the background.
     @MainActor private var isAway = true
     @MainActor private lazy var observers = Observers()
 
