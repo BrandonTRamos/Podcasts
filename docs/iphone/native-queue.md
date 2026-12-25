@@ -9,7 +9,11 @@
 - **A queued episode that can't be played shows as failed, and nothing takes its place**. It left the queue when its turn came, so next or play is up to the listener. If it fails while being fetched ahead, it stays next, and is loaded again when its turn comes. If the network is at fault, an episode that followed an end is tried again (`isMovedOnTo`), as nobody may be looking.
 - **What stopped the last one leaves the next one paused** (`Place.End.isToPlayOn`), but for the player's own pause at the end. `interruptions.md` has the rest. A skip is the listener's own play, so it plays even from a pause.
 
-**The next file is fetched ahead**, once 2 minutes of listening or less are left, or the length isn't known. Earlier, a redirected address could stop working before its turn. It is moved to its place before the player has it, with no completion handler. Once it is ready, it plays only if it says that it is within 0.5 s of its place. If not, it is moved first. A stored copy that has come or gone since means loading it afresh. Artwork isn't fetched ahead. While native code moves on (`isMovingOn`), nothing is fetched or dropped: the next one has already left the queue, so its file would look like one no longer wanted. Until the review, each skip while playing threw that file away.
+**The next file is normally fetched ahead**, once 2 minutes of listening or less are left, or the length isn't known. Earlier, a redirected address could stop working before its turn. It is moved to its place before the player has it, with no completion handler. Once it is ready, it plays only if it says that it is within 0.5 s of its place. If not, it is moved first. A stored copy that has come or gone since means loading it afresh. Artwork isn't fetched ahead. While native code moves on (`isMovingOn`), nothing is fetched or dropped: the next one has already left the queue, so its file would look like one no longer wanted. Until the review, each skip while playing threw that file away.
+
+With prepared access, a streamed successor waits for selection at advancement. Prefetching its enclosure could bypass the authorized recording. A stored successor can still be fetched ahead. A slow lookup or network can leave a gap, especially while locked.
+
+**Undo Skip after a closing break** keeps the completed recording for 15 seconds. Replaying it suspends the successor. When replay ends, the player returns to the successor at its interrupted position without taking another queue entry or writing another completion. With no successor it stops.
 
 **A new queue from JavaScript**
 - `giveQueue` (`iphoneQueueSync.ts`) is called only at the end of `takeChanges`, once all that is stored has been read and taken. If that can't be read, native code keeps the queue it has, and gets the new one at the next reading that works. The same goes if the command fails. Signing out empties it without waiting.
@@ -66,5 +70,5 @@ Found before ticket 10 and not used: zero tolerance [can take longer](https://de
 | `not done, as another item is loaded command=…` | JavaScript asked for this before it heard that native code had moved on. Episode commands name the episode. Book commands omit the ID. It should be rare: if not, look at why JavaScript hears so late |
 | `asked for the next by=remote\|app` | The listener pressed next |
 | `taken from the queue` | One line for each episode, named, with those passed over too |
-| `moved on after=end\|skip fetched-ahead=…` | **One for each advance.** It names the new episode, and `t` is where it starts |
+| `moved on after=end\|skip\|replay fetched-ahead=…` | **One for each advance.** It names the new episode, and `t` is where it starts. `after=replay` marks the return from Undo Skip |
 | `player moved on by itself, so paused` | Should never appear |

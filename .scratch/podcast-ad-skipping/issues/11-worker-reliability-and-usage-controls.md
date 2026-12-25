@@ -11,7 +11,7 @@
 - [x] Report backlog, audio minutes, elapsed time, retries, failures, bytes and available model usage. Redact sensitive data. Clean up abandoned temporary media and prevent publication after revocation.
 - [x] Automate crash-and-restart, concurrent timer, partial upload, offline recovery, expired lease, exhausted budget and rate-limit tests. Verify the operator can resume work without reprocessing ready episodes.
 
-## Verification
+## Comments
 
 `uv run scripts/adSkipping/test/local.py` passed 17 scheduled-worker scenarios with a private temporary home, synthetic publisher, real FFmpeg, recorded model responses, SQLite and disposable DynamoDB and S3. They cover process death and lease takeover, concurrent timers, late discovery and expiry, offline recovery, partial publication and lost acknowledgement, revocation at commit, retry and usage caps, throttling and operator resume. The harness excludes the real Codex executable from the worker's PATH.
 

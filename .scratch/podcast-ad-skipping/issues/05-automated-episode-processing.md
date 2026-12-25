@@ -12,7 +12,7 @@
 - [x] Run analysis and boundary refinement on one recording and publish its original bytes and manifest together. Deduplicate repeated discovery, clean up temporary files and leave failures unavailable for prepared playback.
 - [x] Automate a complete scheduled run with fixture releases, recorded model responses and disposable storage. Verify repeat runs, a zero-ad release, invalid media and revocation during analysis.
 
-## Verification
+## Comments
 
 [Worker installation and local verification](../../../scripts/adSkipping/README.md) cover the systemd user units, explicit approval by Podcast ID and the shared prepared playback configuration. The Library does not classify privacy, so the default approval list is empty. No live timer, deployment, real subscription or model call was used.
 

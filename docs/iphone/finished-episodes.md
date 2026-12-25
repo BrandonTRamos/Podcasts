@@ -18,10 +18,12 @@
 
 | `End` | When | What happens |
 |---|---|---|
-| `here` | It played to its end, or the listener moved it there | It is finished, and the next one starts |
+| `here` | It played to its end, or the listener moved it there | It is finished, and the next one starts. A trailing Undo replay returns to its successor without another finish |
 | `since` | It ended, and was moved before native code heard of it | It is finished, with the place it had before it was moved. It plays on from where the listener moved it, and the next one doesn't start |
 | `elsewhere` | It was already being moved, and not to within 1 s of its end | Nothing is stored. It plays on from where it was being moved |
-| `unplayed` | Nothing had played there (below) | It isn't finished |
+| `unplayed` | Nothing had played there (below) | An ordinary episode stays unfinished. A pinned replay with no seek pending may end before its first tick and return to the interrupted episode |
+
+A trailing Undo replay never records a second completion, including for `since`. It does not take another item from either queue. Without an interrupted successor the replay stops at its end.
 
 **Playing on after a move** (`playOnWhereMoved`): the player pauses at each end, and a move doesn't start it again. So native code marks that pause as its own, keeps the episode wanted and starts it through `startIfAble`, once any move has been made. It doesn't if something known had stopped the episode (`Place.End.isToPlayOn`). Until the review, that pause was taken for one that nobody asked for, and left the episode paused. This is only compiled.
 

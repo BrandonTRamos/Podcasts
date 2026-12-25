@@ -11,7 +11,7 @@
 - [x] Remove associated data on deletion and isolate caches across accounts. Reject stale transfer completions after sign-out. Do not replace a download automatically.
 - [x] Automate download-to-offline-playback tests with fixtures, interrupted and resumed transfers, incorrect bytes, cloud expiry, deletion and account switching. Verify the player receives the correct intervals independently of skip execution.
 
-## Verification
+## Comments
 
 Implemented for the integration branch. Delivery to main follows the integration pull request. Ticket 08 owns automatic skipping. The player exposes the same manifest on verified local and streamed sources.
 

@@ -11,7 +11,7 @@
 - [x] Combine adjacent commercials only when no protected content lies between them. Return bounded source times for opening, mid-roll and closing breaks.
 - [x] Automate tests on known speech markers, continuous music, closely spaced ads, noisy transitions and imprecise model times. Verify retained speech by rendering the proposed skips against fixtures. No safe cut must yield an empty list.
 
-## Verification
+## Comments
 
 [analyzeEpisode](../../../scripts/adSkipping/analysis.ts) returns review candidates and separate `intervals` in source seconds. Publish only the intervals. Version `astra-6.3-v2` requires at least 0.90 confidence on both passes and at most two seconds of edge disagreement. Short clips cover the entire candidate. Only exactly touching confirmed spots can join.
 
