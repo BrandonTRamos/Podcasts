@@ -554,6 +554,177 @@ final class ProgressiveHTTPByteSourceTests: XCTestCase {
         }
     }
 
+    func testPreparedRewindAfterTimeoutReadsThePrefixThenRestartsOnlyAtTheGap() throws {
+        let transport = ScriptedHTTPByteTransport()
+        let url = try XCTUnwrap(URL(string: "https://prepared.invalid/audio.mp3"))
+        let source = ProgressiveHTTPByteSource(url: url, transport: transport, cacheDirectory: tempCacheDir)
+        defer { source.close() }
+        source.start()
+        let initial = try XCTUnwrap(transport.tasks.first)
+        initial.sendResponse(.init(statusCode: 200, finalURL: url, contentLength: 16, acceptsRanges: true))
+        initial.sendData(Data([0, 1, 2, 3]))
+        XCTAssertEqual(source.prepareForRead(at: 12), .rangeRequested)
+        let seek = try XCTUnwrap(transport.tasks.last)
+        seek.sendResponse(.init(statusCode: 206, finalURL: url, contentLength: 4,
+                                contentRange: .init(start: 12, end: 15, totalLength: 16), acceptsRanges: true))
+        seek.sendData(Data([12, 13]))
+        seek.finish(error: URLError(.timedOut))
+        source.cancelPendingRange()
+        // Ordinary seeks and polling cannot trigger retries.
+        XCTAssertEqual(source.prepareForRead(at: 0), .cached)
+        XCTAssertEqual(source.prepareForRead(at: 4), .failure(URLError(.timedOut)))
+        source.clearPreparedNetworkError()
+        XCTAssertEqual(source.prepareForRead(at: 0), .cached)
+        guard case .bytes(let prefix) = source.readCached(at: 0, maxLength: 16) else { return XCTFail("Lost prefix") }
+        XCTAssertEqual(prefix, Data([0, 1, 2, 3]))
+        XCTAssertEqual(transport.requests.count, 2)
+        guard case .waiting = source.readCached(at: 4, maxLength: 8) else { return XCTFail("Timeout stayed sticky") }
+        let resumed = try XCTUnwrap(transport.tasks.last)
+        XCTAssertEqual(resumed.request.byteRange, HTTPByteRange(start: 4, end: nil))
+        seek.callbacks.onComplete(URLError(.timedOut))
+        guard case .waiting = source.readCached(at: 4, maxLength: 8) else { return XCTFail("Stale timeout took effect") }
+        resumed.sendResponse(.init(statusCode: 206, finalURL: url, contentLength: 12,
+                                   contentRange: .init(start: 4, end: 15, totalLength: 16), acceptsRanges: true))
+        resumed.sendData(Data([4, 5]))
+        resumed.finish(error: URLError(.timedOut))
+        guard case .bytes(let bytes) = source.readCached(at: 4, maxLength: 8) else { return XCTFail("Missing resumed bytes") }
+        XCTAssertEqual(bytes, Data([4, 5]))
+        guard case .failure = source.readCached(at: 6, maxLength: 8) else { return XCTFail("Unbounded retry") }
+        XCTAssertEqual(transport.requests.count, 3)
+    }
+
+    func testPreparedSeekNeverReopensClosedOrDeniedTransfers() throws {
+        for code in [URLError.Code.userAuthenticationRequired, .badServerResponse, .timedOut] {
+            let transport = ScriptedHTTPByteTransport()
+            let url = try XCTUnwrap(URL(string: "https://prepared.invalid/audio.mp3"))
+            let source = ProgressiveHTTPByteSource(url: url, transport: transport, cacheDirectory: tempCacheDir)
+            defer { source.close() }
+            source.start()
+            let initial = try XCTUnwrap(transport.tasks.first)
+            initial.sendResponse(.init(statusCode: 200, finalURL: url, contentLength: 16, acceptsRanges: true))
+            initial.sendData(Data([0, 1]))
+            initial.finish(error: URLError(code, userInfo: [NSUnderlyingErrorKey: URLError(.timedOut)]))
+            if code == .timedOut { source.cancelAll() }
+            source.clearPreparedNetworkError()
+            source.prefetchPreparedGap(from: 0)
+            XCTAssertEqual(source.prepareForRead(at: 2), .failure(URLError(code == .timedOut ? .cancelled : code)))
+            XCTAssertEqual(transport.requests.count, 1)
+        }
+    }
+
+    func testPreparedPrefetchAvoidsExistingTransfersIslandsAndStaleCallbacks() throws {
+        let transport = ScriptedHTTPByteTransport()
+        let url = try XCTUnwrap(URL(string: "https://prepared.invalid/audio.mp3"))
+        let source = ProgressiveHTTPByteSource(url: url, transport: transport, cacheDirectory: tempCacheDir)
+        defer { source.close() }
+        source.start()
+        let initial = try XCTUnwrap(transport.tasks.first)
+        initial.sendResponse(.init(statusCode: 200, finalURL: url, contentLength: 16, acceptsRanges: true))
+        initial.sendData(Data([0, 1]))
+        source.prefetchPreparedGap(from: 1)
+        XCTAssertEqual(transport.requests.count, 1)
+        XCTAssertEqual(source.prepareForRead(at: 8), .rangeRequested)
+        let stale = try XCTUnwrap(transport.tasks.last)
+        stale.sendResponse(.init(statusCode: 206, finalURL: url, contentLength: 8,
+                                 contentRange: .init(start: 8, end: 15, totalLength: 16), acceptsRanges: true))
+        stale.sendData(Data([8, 9]))
+        XCTAssertEqual(source.prepareForRead(at: 0), .cached)
+        XCTAssertTrue(stale.isCancelled)
+        source.prefetchPreparedGap(from: 1)
+        guard transport.requests.count == 3 else { return XCTFail("Expected one early gap request") }
+        let prefetch = transport.tasks[2]
+        XCTAssertEqual(prefetch.request.byteRange, .init(start: 2, end: 7))
+        source.prefetchPreparedGap(from: 1)
+        stale.callbacks.onData(Data([0xff]))
+        stale.callbacks.onComplete(URLError(.timedOut))
+        guard case .waiting = source.readCached(at: 2, maxLength: 10) else { return XCTFail("Lost active gap") }
+        XCTAssertEqual(transport.requests.count, 3)
+        prefetch.sendResponse(.init(statusCode: 206, finalURL: url, contentLength: 6,
+                                    contentRange: .init(start: 2, end: 7, totalLength: 16), acceptsRanges: true))
+        prefetch.sendData(Data([2, 3, 4, 5, 6, 7]))
+        prefetch.finish()
+        guard case .bytes(let bytes) = source.readCached(at: 0, maxLength: 16) else { return XCTFail("Missing audio") }
+        XCTAssertEqual(bytes, Data(0..<10))
+        XCTAssertNil(source.terminalError)
+    }
+
+    func testTransientPrefetchFailureLeavesOneDemandReadAtTheGap() throws {
+        let transport = ScriptedHTTPByteTransport()
+        let url = try XCTUnwrap(URL(string: "https://prepared.invalid/audio.mp3"))
+        let source = ProgressiveHTTPByteSource(url: url, transport: transport, cacheDirectory: tempCacheDir)
+        defer { source.close() }
+        source.start()
+        let initial = try XCTUnwrap(transport.tasks.first)
+        initial.sendResponse(.init(statusCode: 200, finalURL: url, contentLength: 92_894_474, acceptsRanges: true))
+        initial.sendData(Data(repeating: 1, count: 1_480_144))
+        initial.finish(error: URLError(.timedOut))
+        source.prefetchPreparedGap(from: 16_384)
+        XCTAssertEqual(transport.tasks.count, 1)
+        source.clearPreparedNetworkError()
+        source.prefetchPreparedGap(from: 16_384)
+        XCTAssertEqual(transport.requests.last?.byteRange, .init(start: 1_480_144, end: nil))
+        transport.tasks.last?.finish(error: URLError(.timedOut))
+        source.prefetchPreparedGap(from: 16_384)
+        XCTAssertEqual(transport.tasks.count, 2)
+        XCTAssertNil(source.terminalError)
+        guard case .waiting = source.readCached(at: 1_480_144, maxLength: 16_384) else {
+            return XCTFail("A transient prefetch failure prevented the demand read")
+        }
+        XCTAssertEqual(transport.requests.last?.byteRange, .init(start: 1_480_144, end: nil))
+        transport.tasks.last?.finish(error: URLError(.timedOut))
+        guard case .failure = source.readCached(at: 1_480_144, maxLength: 16_384) else {
+            return XCTFail("A demand failure must reach playback")
+        }
+        XCTAssertEqual(transport.tasks.count, 3)
+    }
+
+    func testAnotherDeliberateResumeCanRestartATimedOutPrefetch() throws {
+        let transport = ScriptedHTTPByteTransport()
+        let url = try XCTUnwrap(URL(string: "https://prepared.invalid/audio.mp3"))
+        let source = ProgressiveHTTPByteSource(url: url, transport: transport, cacheDirectory: tempCacheDir)
+        defer { source.close() }
+        source.start()
+        let initial = try XCTUnwrap(transport.tasks.first)
+        initial.sendResponse(.init(statusCode: 200, finalURL: url, contentLength: 16, acceptsRanges: true))
+        initial.sendData(Data([0, 1]))
+        initial.finish(error: URLError(.timedOut))
+        XCTAssertTrue(source.clearPreparedNetworkError())
+        source.prefetchPreparedGap(from: 0)
+        transport.tasks.last?.finish(error: URLError(.timedOut))
+        XCTAssertNil(source.terminalError)
+        source.prefetchPreparedGap(from: 0)
+        XCTAssertEqual(transport.requests.count, 2)
+        XCTAssertTrue(source.clearPreparedNetworkError())
+        XCTAssertFalse(source.clearPreparedNetworkError())
+        source.prefetchPreparedGap(from: 0)
+        XCTAssertEqual(transport.requests.count, 3)
+        XCTAssertEqual(transport.requests.last?.byteRange, .init(start: 2, end: nil))
+    }
+
+    func testPreparedPrefetchDenialOrInvalidResponseStopsFurtherReads() throws {
+        for code in [URLError.Code.userAuthenticationRequired, .badServerResponse] {
+            let transport = ScriptedHTTPByteTransport()
+            let url = try XCTUnwrap(URL(string: "https://prepared.invalid/audio.mp3"))
+            let source = ProgressiveHTTPByteSource(url: url, transport: transport, cacheDirectory: tempCacheDir)
+            defer { source.close() }
+            source.start()
+            let initial = try XCTUnwrap(transport.tasks.first)
+            initial.sendResponse(.init(statusCode: 200, finalURL: url, contentLength: 16, acceptsRanges: true))
+            initial.sendData(Data([0, 1]))
+            initial.finish(error: URLError(.timedOut))
+            source.clearPreparedNetworkError()
+            source.prefetchPreparedGap(from: 0)
+            transport.tasks.last?.finish(error: URLError(code, userInfo: [NSUnderlyingErrorKey: URLError(.timedOut)]))
+            source.clearPreparedNetworkError()
+            source.prefetchPreparedGap(from: 0)
+            guard case .failure(let failure) = source.readCached(at: 2, maxLength: 8) else {
+                return XCTFail("Invalid response triggered another request")
+            }
+            XCTAssertEqual((failure as? URLError)?.code, code)
+            XCTAssertEqual(transport.tasks.count, 2)
+        }
+    }
+
     // MARK: - Regression tests: gap fetch after forward+backward seek, isAtEndOfStream, readBlocking fast-fail
 
     func testBackwardSeekIntoCachedPrefixAfterForwardRangeSeekFetchesMiddleGapToTrueEOF() throws {

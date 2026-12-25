@@ -17,7 +17,12 @@ final class AdBreakReader {
 
     private let maxFrames: Int64
     private let lookaheadFrames: Int64
+    private(set) var manualOverride = false
     var isPreparing: Bool { !held.isEmpty }
+    var hasReadFailure: Bool {
+        if case .failure? = terminal { return true }
+        return false
+    }
     private var held = [PCMChunk]()
     private var replay = ArraySlice<PCMChunk>()
     private var remainder: PCMChunk?
@@ -48,7 +53,10 @@ final class AdBreakReader {
                 intervals.removeFirst()
             }
             // Suppress the entire contiguous break, including through a renderer refill.
-            if let manualPosition, entry.start <= manualPosition, manualPosition < limit { continue }
+            if let manualPosition, entry.start <= manualPosition, manualPosition < limit {
+                manualOverride = true
+                continue
+            }
             guard let start = Int64(exactly: (entry.start * rate).rounded(.up)),
                   let end = Int64(exactly: (limit * rate).rounded(.down)),
                   start >= 0, start < end else { continue }
@@ -59,30 +67,43 @@ final class AdBreakReader {
     }
 
     private var hasOutput = false
-    private var waitingForOpening = false
-    private let openingWaitSeconds: TimeInterval = 2
-    var onOpeningWait: ((TimeInterval) -> Void)?
+    private enum Deadline { case none, armed, elapsed }
+    private var deadline = Deadline.none
+    private var waitingForBytes = false
+    var onWait: ((TimeInterval, Int64) -> Void)?
+    var onLog: ((StaticString, Date, LogDetails) -> Void)?
     var playbackWanted = false {
         didSet {
-            if playbackWanted && !oldValue && waitingForOpening { onOpeningWait?(openingWaitSeconds) }
+            // Play pumps again with fresh renderer headroom for midrolls.
+            if playbackWanted && !oldValue && !hasOutput && waitingForBytes, let ad = breaks.first {
+                armWait(seconds: 2, start: ad.lowerBound)
+            }
         }
     }
 
-    // The engine starts the timeout only when a missing range delays Play. It wakes
-    // the pump so the original samples can play even if no more data arrives.
-    func expireOpeningWait() -> Bool {
-        guard playbackWanted, waitingForOpening else { return false }
-        _ = abandon()
+    private func armWait(seconds: TimeInterval, start: Int64) {
+        guard deadline == .none else { return }
+        deadline = .armed
+        onWait?(seconds, start)
+    }
+
+    // Several breaks can share an epoch. Once bytes arrive a timer may no longer
+    // interrupt decoding, but a second gap cannot spend the same headroom twice.
+    func expireWait(for start: Int64, playableSeconds: Double = .nan) -> Bool {
+        guard playbackWanted, deadline == .armed, breaks.first?.lowerBound == start else { return false }
+        deadline = .elapsed
+        guard waitingForBytes else { return false }
+        _ = abandon("deadline", queued: playableSeconds)
         return true
     }
 
-    func read(canPrepare: Bool, pull: () -> PCMSourceReadResult) -> Output {
-        let step = advance(canPrepare: canPrepare, pull: pull)
+    func read(canPrepare: Bool, playableSeconds: Double = 0, pull: () -> PCMSourceReadResult) -> Output {
+        let step = advance(canPrepare: canPrepare, playableSeconds: playableSeconds, pull: pull)
         if case .frames? = step.output { hasOutput = true }
         return step
     }
 
-    private func advance(canPrepare: Bool, pull: () -> PCMSourceReadResult) -> Output {
+    private func advance(canPrepare: Bool, playableSeconds: Double, pull: () -> PCMSourceReadResult) -> Output {
         let input: PCMSourceReadResult
         if let tail = remainder {
             remainder = nil
@@ -98,13 +119,15 @@ final class AdBreakReader {
 
         guard case .frames(let chunk) = input else {
             guard !held.isEmpty, let ad = breaks.first else { return (input, nil) }
-            // On a stall, retry the source after the retained samples have drained.
             if case .waiting = input {
-                guard !hasOutput, canPrepare else { return abandon() }
-                if !waitingForOpening {
-                    waitingForOpening = true
-                    if playbackWanted { onOpeningWait?(openingWaitSeconds) }
-                }
+                // Leave the existing 250 ms playback guard and 50 ms to enqueue the
+                // retained samples. Repeated network callbacks never extend the deadline.
+                waitingForBytes = true
+                guard playbackWanted else { return (input, nil) }
+                guard deadline != .elapsed else { return abandon("deadline", queued: playableSeconds) }
+                let seconds = hasOutput ? playableSeconds - 0.30 : 2
+                guard canPrepare, seconds.isFinite, seconds > 0 else { return abandon("low-buffer", queued: playableSeconds) }
+                armWait(seconds: seconds, start: ad.lowerBound)
                 return (input, nil)
             }
             terminal = input
@@ -116,9 +139,12 @@ final class AdBreakReader {
                 }
                 if end > ad.upperBound { return commit(ad) }
             }
-            return abandon()
+            if case .eof = input { return abandon("short-tail", queued: playableSeconds) }
+            if case .fallback = input { return abandon("fallback", queued: playableSeconds) }
+            return abandon("read-error", queued: playableSeconds)
         }
 
+        waitingForBytes = false
         let start = chunk.mediaStartFrame
         if held.isEmpty {
             while let ad = breaks.first, ad.upperBound <= start { breaks.removeFirst() }
@@ -132,7 +158,9 @@ final class AdBreakReader {
         let contiguous = held.last.map { $0.mediaEndFrame == start } ?? true
         held.append(chunk)
         let first = held[0].mediaStartFrame
-        guard contiguous, canPrepare, ad.upperBound - first <= maxFrames else { return abandon() }
+        guard contiguous else { return abandon("discontinuity", queued: playableSeconds) }
+        guard canPrepare else { return abandon("low-buffer", queued: playableSeconds) }
+        guard ad.upperBound - first <= maxFrames else { return abandon("size", queued: playableSeconds) }
         // Require a little playable audio after the cut, or the full intervening
         // passage if another break follows closely. EOF can prove a shorter tail.
         let next = breaks.dropFirst().first?.lowerBound ?? Int64.max
@@ -141,9 +169,14 @@ final class AdBreakReader {
         return commit(ad)
     }
 
-    private func abandon() -> Output {
-        waitingForOpening = false
-        breaks.removeFirst()
+    private func abandon(_ reason: StaticString, queued: Double) -> Output {
+        deadline = .none
+        waitingForBytes = false
+        let ad = breaks.removeFirst()
+        onLog?("ad retained", Date(), [
+            "start": .seconds(Double(held[0].mediaStartFrame) / rate),
+            "end": .seconds(Double(ad.upperBound) / rate), "why": .word(reason), "queued": .number(queued)
+        ])
         replay = held[...] + replay
         held.removeAll()
         return (nil, nil)
@@ -151,7 +184,8 @@ final class AdBreakReader {
 
     private func commit(_ ad: Range<Int64>, closing: Bool = false) -> Output {
         let interval = Interval(start: Double(held[0].mediaStartFrame) / rate, end: closing ? duration : Double(ad.upperBound) / rate)
-        waitingForOpening = false
+        deadline = .none
+        waitingForBytes = false
         breaks.removeFirst()
         let tail = held.drop(while: { $0.mediaEndFrame <= ad.upperBound })
         if let first = tail.first {
@@ -216,5 +250,33 @@ final class BufferedStreamFrames {
         replayStart = frame
         replay = tail
         return true
+    }
+}
+
+extension AdBreakReader {
+    /// Install one reader per clock epoch. Arm waits on the decode queue and let
+    /// the worker reject stale callbacks before touching the current reader.
+    static func prepare(
+        engine: PlaybackEngineSource?, source: (any PCMAudioSource)?, at seconds: Double, format: PCMFormat?,
+        effects: PlaybackEngineEffects, speed: Float, playing: Bool, queue: DispatchQueue,
+        log: ((StaticString, Date, LogDetails) -> Void)?, wake: @escaping @Sendable (Int64) -> Void
+    ) -> AdBreakReader? {
+        guard let engine, let manifest = engine.manifest, let source, let format else { return nil }
+        var reader: AdBreakReader?
+        if effects.skipsAds(in: engine) && source.canPrepareAdBreak {
+            reader = AdBreakReader(manifest: manifest, format: format, baseSpeed: speed,
+                                   smartSpeed: effects.smartSpeed, manualPosition: effects.manualPosition)
+            reader?.onLog = log
+            reader?.playbackWanted = playing
+            reader?.onWait = { delay, start in
+                queue.asyncAfter(deadline: .now() + delay) { wake(start) }
+            }
+        }
+        log?("ad playback", Date(), [
+            "from": .word(engine.fromWord), "at": .seconds(seconds), "intervals": .whole(manifest.intervals.count),
+            "enabled": .flag(effects.automaticAdSkipping), "exact": .flag((source as? StreamingPCMSource)?.exactPosition ?? true),
+            "reader": .flag(reader != nil), "manual": .flag(reader?.manualOverride == true)
+        ])
+        return reader
     }
 }

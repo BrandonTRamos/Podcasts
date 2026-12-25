@@ -55,8 +55,8 @@ async function phone(beforeUnsubscribing?: Promise<void>, pilot?: () => Promise<
       device, native, data,
     })
     const { unmount } = render(<App services={services} />)
-    return () => {
-      const next = native.endApp()
+    return ({ pageOnly = false } = {}) => {
+      const next = pageOnly ? native : native.endApp()
       unmount()
       launch(next)
     }
@@ -159,6 +159,44 @@ it('applies the current Listener’s pilot access and choice to native playback'
   await waitFor(() => expect(native.audio.automaticAdSkipping).toBe(false))
 })
 
+it.each([true, false])('restores skipping=%s after native playback rejects the cached choice on page load', async enabled => {
+  const pilot = vi.fn(async () => true)
+  const app = await phone(undefined, pilot)
+  const { user, native } = app
+  await user.click(screen.getByRole('button', { name: 'Settings' }))
+  const toggle = await screen.findByRole('switch', skipping)
+  if (!enabled) await user.click(toggle)
+
+  // The web page restarts while the player survives with the wrong setting.
+  native.audio.automaticAdSkipping = !enabled
+  native.audio.refuseNext('setAutomaticAdSkipping')
+  let resolve!: (allowed: boolean) => void
+  pilot.mockReturnValueOnce(new Promise<boolean>(done => { resolve = done }))
+  app.restart({ pageOnly: true })
+  await user.click(await screen.findByRole('button', { name: 'Settings' }))
+  expect(await screen.findByRole('switch', { ...skipping, checked: enabled })).toBeVisible()
+  expect(native.audio.automaticAdSkipping).toBe(!enabled)
+
+  await act(async () => resolve(true))
+  expect(native.audio.automaticAdSkipping).toBe(enabled)
+})
+
+it('retries the choice made while the eligibility check was in flight', async () => {
+  const pilot = vi.fn(async () => true)
+  const { user, device, native } = await phone(undefined, pilot)
+  await user.click(screen.getByRole('button', { name: 'Settings' }))
+  const toggle = await screen.findByRole('switch', skipping)
+  let resolve!: (allowed: boolean) => void
+  pilot.mockReturnValueOnce(new Promise<boolean>(done => { resolve = done }))
+  await act(async () => device.goOnline())
+  native.audio.refuseNext('setAutomaticAdSkipping')
+  await user.click(toggle)
+  expect(toggle).not.toBeChecked()
+  expect(native.audio.automaticAdSkipping).toBe(true)
+  await act(async () => resolve(true))
+  expect(native.audio.automaticAdSkipping).toBe(false)
+})
+
 it('keeps the pilot’s choice offline without changing downloads, queue or listening state', async () => {
   const app = await phone(undefined, async () => true)
   const { user, one, device } = app
@@ -215,6 +253,7 @@ it('ignores an older eligibility reply after a pull to refresh revokes the pilot
   await waitFor(() => expect(screen.queryByRole('switch', skipping)).toBeNull())
   await act(async () => resolve(true))
   expect(screen.queryByRole('switch', skipping)).toBeNull()
+  expect(app.native.audio.automaticAdSkipping).toBe(false)
 })
 
 it('preserves opting out when the keychain reveals the pilot only after launch', async () => {
@@ -243,6 +282,7 @@ it('discards the pilot’s choice and an in-flight grant when switching accounts
   await app.signOut()
   await app.login(other)
   await act(async () => resolve(true))
+  expect(app.native.audio.automaticAdSkipping).toBe(false)
   act(() => app.device.goOffline())
   app.restart()
   await app.user.click(await screen.findByRole('button', { name: 'Settings' }))
