@@ -514,8 +514,34 @@ final class PreparedMP3Start {
     private var deadline: DispatchTime?
     private var wakeup: DispatchWorkItem?
 
-    func canParse(offset: Int64, packets: Int, wake: @escaping () -> Void) -> Bool {
-        guard offset <= 3 * 1024 * 1024 - 16 * 1024, packets < 8192 else { return false }
+    static let chunkBytes = 16 * 1024
+
+    static func supports(_ seconds: Double, manifest: PreparedManifest) -> Bool {
+        seconds > 0 && seconds <= 90 && seconds < manifest.durationSeconds && !manifest.intervals.isEmpty
+    }
+
+    /// A seek only scans the prefix that was already cached. Opening may wait once.
+    /// Return nil to finish normally or use the ordinary packet seek if the prefix fell short.
+    func scan(cache: ProgressiveHTTPByteSource, through target: Int64, cachedEnd: Int64?,
+              progress: () -> (Int64, UInt64, Int), wake: @escaping () -> Void,
+              parse: (Data) -> Bool) -> PCMSourceOpenResult? {
+        while true {
+            let (offset, frames, packets) = progress()
+            guard frames <= UInt64(target), offset < (cachedEnd ?? Int64.max),
+                  canParse(offset: offset, packets: packets, wake: wake) else { return nil }
+            switch cache.readCached(at: offset, maxLength: Self.chunkBytes) {
+            case .bytes(let bytes):
+                guard !bytes.isEmpty, parse(bytes) else { return .fallback(.decoderFailure) }
+            case .waiting: return cachedEnd == nil ? .pending : nil
+            case .eof: return nil
+            case .fallback(let reason): return .fallback(reason)
+            case .failure(let error): return .failure(error)
+            }
+        }
+    }
+
+    private func canParse(offset: Int64, packets: Int, wake: @escaping () -> Void) -> Bool {
+        guard offset <= 3 * 1024 * 1024 - Self.chunkBytes, packets < 8192 else { return false }
         if let deadline { return DispatchTime.now() < deadline }
         let limit = DispatchTime.now() + 1.5
         deadline = limit

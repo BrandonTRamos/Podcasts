@@ -1374,6 +1374,53 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
         XCTAssertEqual(chunk.mediaStartFrame, 2_685_690)
         XCTAssertTrue(source.canPrepareAdBreak)
         XCTAssertEqual(transport.tasks.count, 1)
+
+        guard case .ready(let back) = source.seek(to: 45.9),
+              case .frames(let rewound) = source.read(maxFrames: 4096) else { return XCTFail("Missing rewind") }
+        XCTAssertEqual(back, 45.9, accuracy: 1 / 44_100)
+        XCTAssertEqual(rewound.mediaStartFrame, 2_024_190)
+        XCTAssertTrue(source.canPrepareAdBreak)
+        XCTAssertEqual(transport.tasks.count, 1, "A 15-second rewind should reuse cached packets")
+
+        // A queued decoder read can start another range after the main actor cancels.
+        XCTAssertEqual(source.byteSource.prepareForRead(at: 800_000), .rangeRequested)
+        source.cancelPendingSeekIO()
+        XCTAssertEqual(source.byteSource.prepareForRead(at: 805_000), .rangeRequested)
+        let stale = try XCTUnwrap(transport.tasks.last)
+        let total = Int64(bytes.count)
+        stale.sendResponse(.init(statusCode: 206, finalURL: url, contentLength: total - 805_000,
+                                 contentRange: .init(start: 805_000, end: total - 1, totalLength: total),
+                                 acceptsRanges: true))
+        XCTAssertTrue(task.isCancelled, "The accepted range superseded the sequential transfer")
+        XCTAssertFalse(stale.isCancelled)
+        guard case .ready = source.seek(to: 0) else { return XCTFail("Missing restart") }
+        XCTAssertTrue(stale.isCancelled)
+        stale.callbacks.onComplete(URLError(.timedOut))
+        XCTAssertNil(source.byteSource.terminalError)
+        XCTAssertTrue(source.canPrepareAdBreak)
+    }
+
+    func testPreparedResumePropagatesPrefixFailureBeforePlayback() throws {
+        let bytes = try SyntheticAudioFixtures.cbr96kMP3Data()
+        let transport = ScriptedHTTPByteTransport()
+        let url = URL(string: "https://fixture.invalid/interrupted.mp3")!
+        let source = StreamingPCMSource(url: url, transport: transport, manifest: vbrManifest(bytes),
+                                        cacheDirectory: tempCacheDir)
+        defer { source.close() }
+        source.preferExactStart = true
+        guard case .pending = source.open(at: 5.2) else { return XCTFail("Expected a pending open") }
+        let task = try XCTUnwrap(transport.tasks.first)
+        task.sendResponse(HTTPByteResponse(statusCode: 200, finalURL: url, contentLength: Int64(bytes.count),
+                                           acceptsRanges: true, contentType: "audio/mpeg"))
+        task.sendData(Data(bytes.prefix(32 * 1024)))
+        guard case .pending = source.pollOpen(requestedStartSeconds: 5.2) else { return XCTFail("Missing wait") }
+        task.finish(error: URLError(.networkConnectionLost))
+        guard case .failure(let error) = source.pollOpen(requestedStartSeconds: 5.2) else {
+            return XCTFail("A failed prefix must not become a successful packet seek")
+        }
+        XCTAssertEqual((error as? URLError)?.code, .networkConnectionLost)
+        XCTAssertFalse(source.isReady)
+        XCTAssertEqual(transport.tasks.count, 1)
     }
 
     func testPreparedResumeDeadlineWakesAnOpenWithNoMoreData() async throws {
