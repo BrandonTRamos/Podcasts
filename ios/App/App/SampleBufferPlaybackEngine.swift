@@ -339,6 +339,12 @@ private final class DecodeWorker: @unchecked Sendable {
     private var streamFrames: BufferedStreamFrames?
     private var pendingSkips: [(time: CMTime, interval: PreparedManifest.Interval, token: Any?)] = []
     private var rebuildCutsOnPlay = false
+    private var pausedForResume = false
+    private var preparedMP3: StreamingPCMSource? {
+        guard skipAds, loadedEngineSource?.prepared?.manifest.format == "MP3",
+              let stream = source as? StreamingPCMSource, stream.isReady, stream.exactPosition else { return nil }
+        return stream
+    }
     private var trimmer: LookaheadSilenceTrimmer?
     private let voiceBoost = VoiceBoostProcessor()
     private var isVoiceBoostPrepared: Bool = false
@@ -443,7 +449,6 @@ private final class DecodeWorker: @unchecked Sendable {
     ) -> Bool {
         shared.setWantsDataAvailable(true)
         let newSource = sourceFactory(engineSource)
-        (newSource as? StreamingPCMSource)?.preferExactStart = skipAds
         source = newSource
         shared.setActiveSource(newSource)
         attachSourceCallbacks(to: newSource, generation: generation)
@@ -479,6 +484,10 @@ private final class DecodeWorker: @unchecked Sendable {
     func play(atRate speed: Float, generation: Int) {
         guard generation == activeGeneration else { return }
         let rateChanged = updateSpeed(speed)
+        let starting = !isPlayingWanted
+        let recovering = pausedForResume && preparedMP3?.byteSource.clearPreparedNetworkError() == true
+        pausedForResume = false
+        if recovering && adReader?.hasReadFailure == true { rebuildCutsOnPlay = true }
         isPlayingWanted = true
         shared.recordPlayed()
         if rebuildCutsOnPlay || (rateChanged && skipAds && isSourceReady && !hasEmittedEOF) {
@@ -503,6 +512,7 @@ private final class DecodeWorker: @unchecked Sendable {
             return
         }
 
+        if starting, let stream = preparedMP3 { stream.byteSource.prefetchPreparedGap(from: stream.parseByteOffset) }
         if !reachedSourceEOF {
             startRequestingMediaDataIfNeeded(generation: generation, epoch: activeEpoch)
             pumpBuffers(generation: generation, epoch: activeEpoch)
@@ -532,6 +542,7 @@ private final class DecodeWorker: @unchecked Sendable {
     func pause() {
         if isSynchronizerPlaying { reportSkips(through: sink.currentTime) }
         let wasActive = isPlayingWanted || isSynchronizerPlaying
+        if wasActive { pausedForResume = true }
         if wasActive && !hasEmittedEOF && (!pendingSkips.isEmpty || adReader?.isPreparing == true) {
             rebuildCutsOnPlay = true
         }
@@ -587,7 +598,7 @@ private final class DecodeWorker: @unchecked Sendable {
         flushOutput()
         shared.setWantsDataAvailable(true)
         if userSeek, loadedEngineSource?.prepared != nil {
-            (source as? StreamingPCMSource)?.byteSource.resumeAfterPreparedSeek()
+            (source as? StreamingPCMSource)?.byteSource.clearPreparedNetworkError()
         }
         let result: PCMSourceSeekResult
         if !userSeek || source.canPrepareAdBreak, let format = currentFormat,
@@ -600,6 +611,7 @@ private final class DecodeWorker: @unchecked Sendable {
         }
         switch result {
         case .ready(let actual):
+            if isPlayingWanted, let stream = preparedMP3 { stream.byteSource.prefetchPreparedGap(from: stream.parseByteOffset) }
             resetClock(at: actual, epoch: epoch)
             if userSeek { shared.setBufferedSeconds(source.bufferedSeconds(from: actual)) }
             startRequestingMediaDataIfNeeded(generation: generation, epoch: epoch)
@@ -628,27 +640,13 @@ private final class DecodeWorker: @unchecked Sendable {
         if streamFrames == nil, let prepared = loadedEngineSource?.prepared, !prepared.manifest.intervals.isEmpty {
             streamFrames = BufferedStreamFrames()
         }
-        guard let source, let engine = loadedEngineSource, let manifest = engine.manifest, let format = currentFormat else { return }
-        if skipAds && source.canPrepareAdBreak {
-            adReader = AdBreakReader(manifest: manifest, format: format, baseSpeed: baseSpeed,
-                                     smartSpeed: effects.smartSpeed, manualPosition: effects.manualPosition)
-            adReader?.onLog = onLog
-            adReader?.playbackWanted = isPlayingWanted
-            adReader?.onWait = { [weak self] seconds, start in
-                guard let self else { return }
-                let generation = self.activeGeneration, epoch = self.activeEpoch
-                self.queue.asyncAfter(deadline: .now() + seconds) { [weak self] in
-                    guard let self, self.activeGeneration == generation, self.activeEpoch == epoch,
-                          self.adReader?.expireWait(for: start, playableSeconds: self.queuedPlaybackSeconds) == true else { return }
-                    self.handleSourceDataAvailable(generation: generation)
-                }
-            }
+        adReader = AdBreakReader.prepare(engine: loadedEngineSource, source: source, at: seconds, format: currentFormat,
+            effects: effects, speed: baseSpeed, playing: isPlayingWanted, queue: queue, log: onLog
+        ) { [weak self, generation = activeGeneration] start in
+            guard let self, self.activeGeneration == generation, self.activeEpoch == epoch,
+                  self.adReader?.expireWait(for: start, playableSeconds: self.queuedPlaybackSeconds) == true else { return }
+            self.handleSourceDataAvailable(generation: generation)
         }
-        onLog?("ad playback", Date(), [
-            "from": .word(engine.fromWord), "at": .seconds(seconds), "intervals": .whole(manifest.intervals.count),
-            "enabled": .flag(effects.automaticAdSkipping), "exact": .flag((source as? StreamingPCMSource)?.exactPosition ?? true),
-            "reader": .flag(adReader != nil), "manual": .flag(adReader?.manualOverride == true)
-        ])
     }
 
     private func updateSpeed(_ speed: Float) -> Bool {
@@ -1183,6 +1181,7 @@ private final class DecodeWorker: @unchecked Sendable {
     }
 
     private func closeSource() {
+        pausedForResume = false
         streamFrames = nil
         shared.setActiveSource(nil)
         source?.onDataAvailable = nil

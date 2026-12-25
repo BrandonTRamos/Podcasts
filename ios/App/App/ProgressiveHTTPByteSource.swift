@@ -142,16 +142,8 @@ extension PlaybackEngineSupport {
     ]
 
     private static let unsupportedMIMETypes: Set<String> = [
-        "text/html",
-        "text/plain",
-        "text/xml",
-        "text/css",
-        "text/javascript",
-        "application/xhtml+xml",
-        "application/json",
-        "application/xml",
-        "application/javascript",
-        "video/mp2t"
+        "text/html", "text/plain", "text/xml", "text/css", "text/javascript",
+        "application/xhtml+xml", "application/json", "application/xml", "application/javascript", "video/mp2t"
     ]
 
     static func isHLSMIMEType(_ contentType: String?) -> Bool {
@@ -392,13 +384,8 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
         return .waiting
     }
 
-    /// Prepares the byte cache for reading from `offset` (used on seeks).
-    ///
-    /// - If `offset` is already cached on disk: returns `.cached` with ZERO HTTP requests.
-    /// - If `offset` is uncached and the host advertised `Accept-Ranges: bytes`: issues a single open-ended
-    ///   `Range` request carrying `If-Range` (when a validator is available), keeping the sequential task
-    ///   alive until `206` is confirmed so validator mismatches degrade cleanly without corrupting frames.
-    /// - On non-Range hosts: waits for sequential arrival if sequential is still progressing.
+    /// A cached seek cancels stale ranges. A missing byte starts one open-ended If-Range
+    /// request where supported. Keep sequential delivery until a matching 206 arrives.
     func prepareForRead(at offset: Int64) -> RangePrepareResult {
         let offset = max(offset, 0)
         var afterUnlock: (() -> Void)?
@@ -501,9 +488,9 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
 
     /// Stage the new request atomically. Cancellation and transport callbacks can run
     /// synchronously, so the caller runs the returned work only after unlocking.
-    private func prepareRangeLocked(from start: Int64, through end: Int64? = nil) -> () -> Void {
+    private func prepareRangeLocked(from start: Int64, through end: Int64? = nil, prefetch: Bool = false) -> () -> Void {
         rangeGeneration &+= 1
-        let id = Transfer(generation: generation, range: rangeGeneration)
+        let id = Transfer(generation: generation, range: rangeGeneration, prefetch: prefetch)
         let previous = rangeTask
         rangeTask = nil
         _rangeError = nil
@@ -538,14 +525,33 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
         return task
     }
 
-    /// Explicit prepared seek only. Keep cached bytes and let the next gap start one pinned range.
-    func resumeAfterPreparedSeek() {
+    /// A prepared MP3 can cover a long prefix after its original transfer ended.
+    /// Resume the original transfer up to the next cached island or the end.
+    func prefetchPreparedGap(from offset: Int64) {
+        let launch: (() -> Void)? = withLock {
+            guard !isClosed, _acceptsRanges, _terminalError == nil, _rangeError == nil, _fallbackReason == nil,
+                  !isRangeActive, !isSequentialActive, let total = _totalLength,
+                  offset >= 0, offset < total, let gap = cachedRanges.firstGap(in: offset..<total) else { return nil }
+            let next = cachedRanges.ranges.first { $0.lowerBound > gap }
+            return prepareRangeLocked(from: gap, through: next.map { $0.lowerBound - 1 }, prefetch: true)
+        }
+        launch?()
+    }
+
+    private func transient(_ error: Error) -> Bool {
+        let ns = error as NSError
+        return ns.domain == NSURLErrorDomain &&
+            [NSURLErrorTimedOut, NSURLErrorNetworkConnectionLost, NSURLErrorNotConnectedToInternet].contains(ns.code)
+    }
+
+    /// A deliberate prepared seek or resume can recover once. Authentication failures stay terminal.
+    @discardableResult
+    func clearPreparedNetworkError() -> Bool {
         withLock {
-            guard !isClosed, _acceptsRanges, let error = _terminalError as NSError?, error.domain == NSURLErrorDomain,
-                  [NSURLErrorTimedOut, NSURLErrorNetworkConnectionLost, NSURLErrorNotConnectedToInternet].contains(error.code)
-            else { return }
+            guard !isClosed, _acceptsRanges, let error = _terminalError, transient(error) else { return false }
             _terminalError = nil
             _rangeError = nil
+            return true
         }
     }
 
@@ -601,6 +607,7 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
     private struct Transfer: Sendable {
         let generation: UInt64
         let range: UInt64?
+        var prefetch = false
     }
 
     private func activeLocked(_ id: Transfer) -> Bool {
@@ -738,7 +745,8 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
         if let error {
             if (error as? URLError)?.code != .cancelled {
                 if id.range != nil { _rangeError = error }
-                if !isSequentialActive { _terminalError = error }
+                // A failed speculative request must leave one ordinary demand read at the gap.
+                if !isSequentialActive && !(id.prefetch && transient(error)) { _terminalError = error }
                 let failure = Failure(error)
                 if failure.isNetwork { networkFailure = failure }
             }
@@ -780,16 +788,8 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
     // MARK: - Lock & callback helpers
 
     private func isAtEndOfStreamLocked(offset: Int64) -> Bool {
-        if let total = _totalLength, offset >= total {
-            return true
-        }
-        if isSequentialEOF && offset >= sequentialCursor {
-            return true
-        }
-        if openEndedRangeHitEOF && offset >= rangeCursor {
-            return true
-        }
-        return false
+        if let total = _totalLength, offset >= total { return true }
+        return (isSequentialEOF && offset >= sequentialCursor) || (openEndedRangeHitEOF && offset >= rangeCursor)
     }
 
     private func withLock<T>(_ body: () -> T) -> T {

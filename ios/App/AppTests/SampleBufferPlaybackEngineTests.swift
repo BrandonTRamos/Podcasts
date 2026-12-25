@@ -480,6 +480,49 @@ final class SampleBufferPlaybackEngineTests: XCTestCase {
         XCTAssertTrue(skips.isEmpty)
     }
 
+    func testPlayAfterPausedPreparedTimeoutPrefetchesOnceWithoutSeeking() async throws {
+        let bytes = try SyntheticAudioFixtures.cbr96kMP3Data()
+        let size = Int64(bytes.count)
+        let manifest = PreparedManifest(version: 1, recordingId: "fixture", digest: String(repeating: "a", count: 64),
+            objectVersion: "v1", size: size, format: "MP3", durationSeconds: 96_549.0 / 16_000,
+            analysisVersion: "fixture", intervals: [.init(start: 3.5, end: 4.5)])
+        let grant = PreparedGrant(manifest: manifest, url: try XCTUnwrap(URL(string: "https://example.invalid/")),
+                                  expiresAt: Date().timeIntervalSince1970 + 60)
+        let stream = PreparedStream(grant: grant, send: { _ in throw URLError(.unsupportedURL) },
+                                    renew: { _ in throw URLError(.unsupportedURL) })
+        let transport = ScriptedHTTPByteTransport()
+        let sink = FakeSampleBufferSink()
+        let engine = SampleBufferPlaybackEngine(sink: sink, sourceFactory: { source in
+            StreamingPCMSource(url: stream.cacheURL, transport: transport, manifest: source.manifest)
+        })
+        defer { engine.unload() }
+        engine.setAudioEffects(.init(automaticAdSkipping: true))
+        engine.load(source: .init(prepared: stream), at: 0, generation: 1)
+        try await waitUntil { !transport.tasks.isEmpty }
+        let initial = try XCTUnwrap(transport.tasks.first)
+        initial.sendResponse(.init(statusCode: 200, finalURL: stream.cacheURL, contentLength: size,
+                                   acceptsRanges: true, contentType: "audio/mpeg"))
+        initial.sendData(bytes.prefix(40_000))
+        try await waitUntil { engine.isReady }
+        engine.play(atRate: 1)
+        try await waitUntil { sink.rate == 1 }
+        engine.pause()
+        try await waitUntil { sink.rate == 0 }
+        initial.finish(error: URLError(.timedOut))
+        sink.drainRendererQueue()
+        XCTAssertEqual(transport.requests.count, 1)
+        let frames = sink.totalEnqueuedFrames
+        engine.play(atRate: 1)
+        try await waitUntil { sink.rate == 1 }
+        sink.drainRendererQueue()
+        XCTAssertEqual(sink.totalEnqueuedFrames, frames)
+        XCTAssertEqual(transport.requests.last?.byteRange, .init(start: 40_000, end: nil))
+        transport.tasks.last?.finish(error: URLError(.timedOut))
+        engine.play(atRate: 1)
+        sink.drainRendererQueue()
+        XCTAssertEqual(transport.requests.count, 2, "Redundant Play retried the same failed transfer")
+    }
+
     func testMissingMidrollRangeWakesPlaybackBeforeSpeechRunsOutWithoutANetworkCallback() async throws {
         let manifest = PreparedManifest(version: 1, recordingId: "fixture", digest: String(repeating: "a", count: 64),
             objectVersion: "v1", size: 60_000, format: "MP3", durationSeconds: 3, analysisVersion: "fixture",

@@ -19,6 +19,10 @@ final class AdBreakReader {
     private let lookaheadFrames: Int64
     private(set) var manualOverride = false
     var isPreparing: Bool { !held.isEmpty }
+    var hasReadFailure: Bool {
+        if case .failure? = terminal { return true }
+        return false
+    }
     private var held = [PCMChunk]()
     private var replay = ArraySlice<PCMChunk>()
     private var remainder: PCMChunk?
@@ -246,5 +250,33 @@ final class BufferedStreamFrames {
         replayStart = frame
         replay = tail
         return true
+    }
+}
+
+extension AdBreakReader {
+    /// Install one reader per clock epoch. Arm waits on the decode queue and let
+    /// the worker reject stale callbacks before touching the current reader.
+    static func prepare(
+        engine: PlaybackEngineSource?, source: (any PCMAudioSource)?, at seconds: Double, format: PCMFormat?,
+        effects: PlaybackEngineEffects, speed: Float, playing: Bool, queue: DispatchQueue,
+        log: ((StaticString, Date, LogDetails) -> Void)?, wake: @escaping @Sendable (Int64) -> Void
+    ) -> AdBreakReader? {
+        guard let engine, let manifest = engine.manifest, let source, let format else { return nil }
+        var reader: AdBreakReader?
+        if effects.skipsAds(in: engine) && source.canPrepareAdBreak {
+            reader = AdBreakReader(manifest: manifest, format: format, baseSpeed: speed,
+                                   smartSpeed: effects.smartSpeed, manualPosition: effects.manualPosition)
+            reader?.onLog = log
+            reader?.playbackWanted = playing
+            reader?.onWait = { delay, start in
+                queue.asyncAfter(deadline: .now() + delay) { wake(start) }
+            }
+        }
+        log?("ad playback", Date(), [
+            "from": .word(engine.fromWord), "at": .seconds(seconds), "intervals": .whole(manifest.intervals.count),
+            "enabled": .flag(effects.automaticAdSkipping), "exact": .flag((source as? StreamingPCMSource)?.exactPosition ?? true),
+            "reader": .flag(reader != nil), "manual": .flag(reader?.manualOverride == true)
+        ])
+        return reader
     }
 }
