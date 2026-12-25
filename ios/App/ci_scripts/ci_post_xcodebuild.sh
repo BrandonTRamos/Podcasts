@@ -6,7 +6,12 @@ case "${TINCAN_MODE:?}:${CI_XCODEBUILD_ACTION:?}" in
   checks:test-without-building)
     # A successful xcodebuild can still mean no tests ran.
     xcrun xcresulttool get test-results summary --path "${CI_RESULT_BUNDLE_PATH:?}" |
-      python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin)["passedTests"] > 0 else 1)'
+      python3 -c '
+import json, sys
+summary = json.load(sys.stdin)
+passed, failed = summary["passedTests"], summary["failedTests"]
+print(f"Swift tests passed: {passed}, failed: {failed}")
+sys.exit(0 if passed > 0 and failed == 0 else 1)'
     ;;
   release:archive)
     cd "${CI_PRIMARY_REPOSITORY_PATH:?}"
