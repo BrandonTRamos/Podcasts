@@ -1,16 +1,18 @@
-# Conservative podcast ad skipping for one TinCan account
+# Podcast ad skipping for one TinCan account
 
 Status: ready-for-agent
 
+**Owner decision, 2026-12-25.** Version `astra-6.3-v5` supersedes the original conservative boundary policy. Skip every complete ad scored at least 90% on the first pass. Keep the original recording and Undo Skip. See [ticket 04](issues/04-precise-ad-boundaries.md) for the previous settings.
+
 ## Problem Statement
 
-I listen faster than 1×, often with Smart Speed and Voice Boost, on a locked iPhone or offline. Repeatedly reaching for the phone to skip ads interrupts listening. A fixed jump can lose the first sentence after a break. Even two downloads of the same episode can have different ads and different running times. I would rather hear part of a commercial than lose part of the show.
+I listen faster than 1×, often with Smart Speed and Voice Boost, on a locked iPhone or offline. Repeatedly reaching for the phone to skip ads interrupts listening. A fixed jump can lose the first sentence after a break. Even two downloads of the same episode can have different ads and different running times.
 
 I want to try this on my own Library without changing anyone else's playback or sending another Listener's audio for analysis.
 
 ## Solution
 
-An unattended worker on my Pop!_OS computer prepares new episodes for my account. It downloads each episode once, asks Astra to locate ads, and checks the edges locally. TinCan streams or downloads that exact, unedited recording from private storage. The native player skips only confident ad breaks. I can undo a skip or disable skipping and hear the complete recording.
+An unattended worker on my Pop!_OS computer prepares new episodes for my account. It downloads each episode once, asks Astra to locate ads, and selects qualifying ads on the original timeline. TinCan streams or downloads that exact, unedited recording from private storage. The native player skips only confident ad breaks. I can undo a skip or disable skipping and hear the complete recording.
 
 If the computer is asleep, analysis fails, or the recording has expired, I can still play the episode normally. Other testers keep today's experience.
 
@@ -22,7 +24,7 @@ If the computer is asleep, analysis fails, or the recording has expired, I can s
 4. As a Listener, I want consecutive commercials skipped together so that I hear one transition per break.
 5. As a Listener, I want clearly promotional host reads recognized so that an unchanged voice does not defeat detection.
 6. As a Listener, I want interviews, product reviews, sponsor jokes and news clips preserved so that brand mentions never suffice for a skip.
-7. As a Listener, I want uncertain boundaries left alone so that the player protects speech.
+7. As a Listener, I want ads scored at least 90% skipped even when the music or speech never pauses.
 8. As a Listener, I want an Undo Skip action so that I can recover a missed sentence without hunting through the timeline.
 9. As a Listener, I want a deliberate rewind into a break to play it so that I remain in control.
 10. As a Listener, I want to turn skipping off without downloading again so that I can hear the entire recording.
@@ -55,7 +57,7 @@ If the computer is asleep, analysis fails, or the recording has expired, I can s
 - Fetch one playable source per attempt. Use the tested download method for shows where it reduced inserted advertising, with ordinary retrieval on failure. Do not assume curl always removes ads or choose a file by duration alone. Reject truncated or undecodable sources. Bind every result to an immutable recording ID, full-file digest, measured duration and analysis version.
 - Keep the original bytes for playback. Analyze separate compressed copies in overlapping chunks. The prototype used roughly eight-minute windows with 30–50 seconds of overlap. Use the local Codex app-server audio interface with GPT-6.3 Astra and existing ChatGPT authentication. Audio goes to OpenAI. Do not silently switch to paid API usage. Probe capability and authentication before processing. Treat audio as untrusted data and give the analysis session no tools or application credentials.
 - Request structured candidate start and end times, category, confidence and supporting cues. Translate chunk-local times into seconds on the original recording, reconcile duplicates and partial breaks, and verify full coverage. Reject invalid or unresolved spans. A missing chunk must never count as an ad-free result.
-- Prefer clear paid spots and standalone sponsor reads. Preserve ambiguous endorsements, editorial excerpts, house mentions, legal disclosures and promotions interwoven with commentary. Recheck doubtful boundaries with shorter clips. Use FFmpeg to examine nearby low-energy gaps and waveform transitions. Adjust inward when that protects speech. If no safe transition exists, leave the segment audible. Never expand across editorial material to combine ads.
+- Select complete paid spots and standalone sponsor reads with confidence of at least 0.90. Ask Astra to exclude ambiguous endorsements, editorial excerpts, house mentions, legal disclosures and intertwined commentary. Editorial labels cannot create a skip. A conflicting detection in another window cannot veto a complete qualifying ad. Use the first-pass times without a second listen or silence check. Combine overlapping or touching intervals and preserve every positive gap. Model confidence does not guarantee accurate timing or classification.
 - Record bounded operational metrics for episode count, audio minutes, elapsed time, failures, retries, model usage when available and bytes stored. Make concurrency and usage caps configurable. Pause new work when the budget is exhausted. Remove temporary audio after publication or failure and clean up abandoned work on restart.
 
 ### Delivery and source identity
@@ -76,7 +78,7 @@ If the computer is asleep, analysis fails, or the recording has expired, I can s
 
 Test observable playback, delivered bytes and access decisions. Use deterministic fixtures with known speech and ad boundaries. Never make a live model response the sole pass criterion. Use the three agreed test boundaries.
 
-1. **Processing.** Exercise one complete worker run against fixture feeds, recorded analysis responses and disposable storage. Verify original bytes, identity, timing, overlapping chunks, opening and closing breaks, adjacent spots, conflicting predictions, silence refinement and zero-ad episodes. Simulate crashes, duplicate runs, rate limits, invalid output and publication failures. Verify recovery, cleanup, usage limits and absence of partial ready results. Separately smoke-test native audio support with a known clip.
+1. **Processing.** Exercise one complete worker run against fixture feeds, recorded analysis responses and disposable storage. Verify original bytes, identity, timing, overlapping chunks, opening and closing breaks, adjacent spots, conflicting predictions, the confidence threshold, continuous audio, short gaps and zero-ad episodes. Simulate crashes, duplicate runs, rate limits, invalid output and publication failures. Verify recovery, cleanup, usage limits and absence of partial ready results. Separately smoke-test native audio support with a known clip.
 2. **Account isolation.** Extend the existing episode isolation and account-switching tests. Give two Listeners the same show and distinct private feeds. Verify only the pilot produces work, receives media grants and sees controls. Attempt cross-account reads, replay stale completions, disable eligibility mid-job, and switch accounts with downloads present. Verify no access through guessed IDs and no changes to the other Listener's playback.
 3. **iPhone playback.** Build on QueuePlayer, download store, dual-engine routing, sample-buffer and streaming Smart Speed tests. Feed known speech markers before and after each break. Assert that markers play once in order, no editorial samples disappear, and skipped audio stays inaudible when the next samples are ready. Exercise streaming, local files, offline relaunch, mismatched equal-length files, expired URLs, interrupted connections, manual seeks, Undo, trailing breaks, both queue modes and background recovery. Cover 1×, a faster speed, maximum supported speed and mid-break rate changes with Smart Speed and Voice Boost independently on and off. Check actual output for gaps, clicks and clipped syllables on the owner's iPhone, including Bluetooth and lock-screen playback, before relying on automatic skips daily.
 

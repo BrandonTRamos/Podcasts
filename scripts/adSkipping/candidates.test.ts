@@ -1,8 +1,8 @@
 import { expect, test } from 'vitest'
-import { analyzeWindows } from './candidates.ts'
+import { analyzeWindows, selectIntervals } from './candidates.ts'
 
 const spot = {
-  start: 0, end: 16.2, category: 'paid-spot', confidence: 0.98,
+  start: 0, end: 16.2, category: 'paid-spot' as const, confidence: 0.98,
   evidence: 'Discount code and purchase instructions.', continuesBefore: false, continuesAfter: false,
 }
 
@@ -51,11 +51,11 @@ test('invalid predictions invalidate the whole result even after a good window',
   }
 })
 
-test('duplicates use the common interval and lower confidence, leaving adjacent spots separate', async () => {
-  const first = recorded({ ...spot, start: 445, end: 458 })
-  const next = recorded({ ...spot, start: 6, end: 19, confidence: 0.8 }, { ...spot, start: 19, end: 32 })
+test('a lower score and clipped spillover cannot shorten or veto complete ads in either window', async () => {
+  const first = recorded({ ...spot, start: 445, end: 458 }, { ...spot, start: 460, end: 480, continuesAfter: true })
+  const next = recorded({ ...spot, start: 6, end: 19, confidence: 0.8 }, { ...spot, start: 19, end: 42 })
   const result = await analyzeWindows(500, async ({ start }) => start ? next : first)
-  expect(result).toMatchObject([{ start: 446, end: 458, confidence: 0.8 }, { start: 459, end: 472 }])
+  expect(selectIntervals(500, result)).toEqual([{ start: 445, end: 458 }, { start: 459, end: 482 }])
 })
 
 test('a sponsor read spanning the overlap uses the two observed edges only once', async () => {
@@ -66,19 +66,24 @@ test('a sponsor read spanning the overlap uses the two observed edges only once'
     .toMatchObject([{ start: 412, end: 502, category: 'sponsor-read' }])
 })
 
-test('unresolved partials, contradictory boundaries and conflicting editorial predictions fail closed', async () => {
+test('unresolved fragments cannot be published as complete ads or empty results', async () => {
   const edge = { ...spot, start: 450, end: 480, continuesAfter: true }
   for (const [first, last] of [
     [recorded(edge), recorded()],
     [recorded(), recorded({ ...spot, continuesBefore: true })],
-    [recorded(edge), recorded({ ...spot, start: 10, end: 20 })],
     [recorded(edge), recorded({ ...spot, start: 10, end: 60, category: 'editorial' })],
-    [recorded(edge), recorded({ ...spot, start: 10, end: 60, category: 'sponsor-read' })],
-    [recorded(spot, { ...spot, start: 3 }), recorded()],
+    [recorded(edge), recorded({ ...spot, end: 60, continuesBefore: true, category: 'sponsor-read' })],
     [recorded({ ...spot, continuesAfter: true }), recorded()],
   ]) {
     await expect(analyzeWindows(500, async ({ start }) => start ? last : first)).rejects.toThrow()
   }
+})
+
+test('a fully bounded spot can cover the recording, while a truncated one cannot', async () => {
+  const full = { ...spot, end: 20 }
+  const complete = await analyzeWindows(20, async () => recorded(full))
+  expect(selectIntervals(20, complete)).toEqual([{ start: 0, end: 20 }])
+  await expect(analyzeWindows(20, async () => recorded({ ...full, continuesAfter: true }))).rejects.toThrow(/unresolved/i)
 })
 
 // Recorded from the authenticated smoke test with a 17.85 s synthetic garden show.
@@ -94,18 +99,31 @@ test('Astra native audio response retains its supporting cues', async () => {
   }])
 })
 
-test('overlap jitter keeps the inner edges of both spots and isolates a separate conflict', async () => {
-  const first = recorded(spot, { ...spot, start: 442, end: 455 }, { ...spot, start: 455, end: 468 },
+test('qualifying overlaps and duplicates skip once, keeping even a 10ms gap and ignoring a conflicting label', async () => {
+  const first = recorded({ ...spot, start: 442, end: 455 }, { ...spot, start: 455, end: 468 },
     { ...spot, start: 470, end: 479 })
-  const next = recorded({ ...spot, start: 2, end: 15.1 }, { ...spot, start: 15.1, end: 28 },
+  const next = recorded({ ...spot, start: 2, end: 15 }, { ...spot, start: 14, end: 29.99 },
     { ...spot, start: 30, end: 39, category: 'editorial' })
-  expect(await analyzeWindows(500, async ({ start }) => start ? next : first)).toMatchObject([
-    { start: 0, end: 16.2 }, { start: 442, end: 455 }, { start: 455.1, end: 468 },
-  ])
+  const result = await analyzeWindows(500, async ({ start }) => start ? next : first)
+  const expected = [{ start: 442, end: 469.99 }, { start: 470, end: 479 }]
+  expect(selectIntervals(500, result)).toEqual(expected)
+  expect(selectIntervals(500, result.toReversed())).toEqual(expected)
 })
 
 test('a contradicted continuation cannot erase a resolved earlier break or authorize the partial one', async () => {
   const first = recorded(spot, { ...spot, start: 450, end: 480, continuesAfter: true })
   const next = recorded({ ...spot, start: 10, end: 60, category: 'editorial' })
   expect(await analyzeWindows(500, async ({ start }) => start ? next : first)).toMatchObject([{ start: 0, end: 16.2 }])
+})
+
+test('applying saved source candidates validates the whole set and never selects an editorial label', () => {
+  for (const duration of [0, Infinity, NaN]) expect(() => selectIntervals(duration, [spot])).toThrow()
+  for (const invalid of [
+    { start: -1 }, { end: 21 }, { start: NaN }, { end: Infinity }, { end: 0 }, { confidence: NaN },
+    { confidence: 1.01 }, { confidence: -0.01 }, { evidence: ' ' }, { continuesBefore: true },
+    { end: 20, continuesAfter: true },
+  ]) {
+    expect(() => selectIntervals(20, [spot, { ...spot, ...invalid }])).toThrow(/invalid/i)
+  }
+  expect(selectIntervals(20, [{ ...spot, category: 'editorial' }])).toEqual([])
 })

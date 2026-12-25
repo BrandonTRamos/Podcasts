@@ -8,7 +8,6 @@ import { awsAudioStorage } from '../../amplify/preparedAudio/aws.ts'
 import { analyzeEpisode, InvalidSource } from './analysis.ts'
 import { connectCodex, Throttled } from './appServer.ts'
 import type { Server } from './astra.ts'
-import { boundaryCounts } from './boundaries.ts'
 import { download, PublisherThrottled } from './download.ts'
 
 export interface Schedule {
@@ -63,7 +62,7 @@ export async function runSchedule(config: Schedule, { db, s3, connect, resolve, 
   const { owner, episodes, Bucket, TableName } = config
   const started = performance.now()
   const counts = { published: 0, failed: 0, retries: 0, bytes: 0 }
-  const boundaries = boundaryCounts()
+  const boundaries = { candidates: 0, skips: 0 }
   let seconds = 0
   let modelTokens: number | null = null
   const server = connect ?? (() => connectCodex(tokens => { modelTokens = (modelTokens ?? 0) + tokens }))
@@ -142,9 +141,8 @@ export async function runSchedule(config: Schedule, { db, s3, connect, resolve, 
           if (method !== 'curl' || !(error instanceof InvalidSource)) throw error
           return analyze('ordinary')
         })
-        for (const key of Object.keys(boundaries) as (keyof typeof boundaries)[]) {
-          boundaries[key] += result.boundaries[key]
-        }
+        boundaries.candidates += result.candidates.length
+        boundaries.skips += result.intervals.length
         const recording = { recordingId: result.recordingId, digest: result.sha256, durationSeconds: result.duration }
         const body = await readFile(path)
         await audio.publish(owner, id, body, { ...recording, format: result.format }, {
