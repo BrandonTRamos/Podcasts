@@ -33,6 +33,8 @@ final class StreamingPCMSource: PCMAudioSource {
 
     let url: URL
     let byteSource: ProgressiveHTTPByteSource
+    private let manifest: PreparedManifest?
+    private var gapless: PreparedMP3Frames?
     private let startupBytesThreshold: Int
     private let callbackReadTimeout: TimeInterval
 
@@ -117,11 +119,13 @@ final class StreamingPCMSource: PCMAudioSource {
     init(
         url: URL,
         transport: any HTTPByteTransport = URLSessionHTTPByteTransport.shared,
+        manifest: PreparedManifest? = nil,
         cacheDirectory: URL = StreamCacheStorage.defaultDirectory,
         startupBytesThreshold: Int = StreamingPCMSource.defaultStartupBytesThreshold,
         callbackReadTimeout: TimeInterval = 15.0
     ) {
         self.url = url
+        self.manifest = manifest
         self.byteSource = ProgressiveHTTPByteSource(
             url: url,
             transport: transport,
@@ -168,7 +172,8 @@ final class StreamingPCMSource: PCMAudioSource {
             return .failure(URLError(.cancelled))
         }
         if isReady, let format {
-            return .ready(format: format, duration: duration, actualStartSeconds: Double(currentMediaFrame) / format.sampleRate)
+            let position = max(0, currentMediaFrame - (gapless?.leading ?? 0))
+            return .ready(format: format, duration: duration, actualStartSeconds: Double(position) / format.sampleRate)
         }
         if requestedStartSeconds.isFinite {
             self.requestedStartSeconds = max(requestedStartSeconds, 0)
@@ -258,6 +263,8 @@ final class StreamingPCMSource: PCMAudioSource {
         }
 
         format = outputFormat
+        gapless = PreparedMP3Frames(manifest: manifest, rate: outputFormat.sampleRate, cache: byteSource,
+                                    firstPacket: packetQueue.first?.data)
         refreshDurationEstimate(notifyIfChanged: false)
         mode = .audioFileStream
         isReady = true
@@ -310,7 +317,8 @@ final class StreamingPCMSource: PCMAudioSource {
         case .opening:
             return .waiting
         case .audioFileStream:
-            return readFromAudioFileStream(maxFrames: max(maxFrames, 1), format: format)
+            func pull() -> PCMSourceReadResult { readFromAudioFileStream(maxFrames: max(maxFrames, 1), format: format) }
+            return gapless?.read(pull) ?? pull()
         case .callbackExtAudioFile:
             return readFromCallbackExtAudioFile(maxFrames: max(maxFrames, 1), format: format)
         }
@@ -369,6 +377,7 @@ final class StreamingPCMSource: PCMAudioSource {
         scratch.release()
         format = nil
         duration = nil
+        gapless = nil
         isReady = false
         isAtEOF = false
         currentMediaFrame = 0
@@ -484,7 +493,8 @@ final class StreamingPCMSource: PCMAudioSource {
         }
 
         let framesPerPacket = Double(max(inputASBD.mFramesPerPacket, 1))
-        let targetFrame = Int64((targetSeconds * format.sampleRate).rounded())
+        let leading = gapless?.leading ?? 0
+        let targetFrame = targetSeconds > 0 ? Int64((targetSeconds * format.sampleRate).rounded()) + leading : 0
         let targetPacket = max(Int64((Double(targetFrame) / framesPerPacket).rounded(.down)), 0)
 
         var outByteOffset: Int64 = 0
@@ -492,23 +502,20 @@ final class StreamingPCMSource: PCMAudioSource {
         let seekStatus = AudioFileStreamSeek(streamID, targetPacket, &outByteOffset, &seekFlags)
 
         let absByteOffset: Int64
-        let actualStartSeconds: Double
+        let packetStart = Int64(Double(targetPacket) * framesPerPacket)
+        let actualStartSeconds = Double(max(0, packetStart - leading)) / format.sampleRate
 
         if seekStatus == noErr, outByteOffset >= 0 {
             absByteOffset = dataOffset + outByteOffset
-            actualStartSeconds = Double(targetPacket) * framesPerPacket / format.sampleRate
         } else if targetSeconds == 0 {
             absByteOffset = dataOffset
-            actualStartSeconds = 0
         } else if bitRate > 0 {
             let estimatedDataOffset = Int64((targetSeconds * Double(bitRate) / 8.0).rounded())
             absByteOffset = dataOffset + max(estimatedDataOffset, 0)
-            actualStartSeconds = Double(targetPacket) * framesPerPacket / format.sampleRate
         } else if let total = byteSource.totalLength, let duration, duration > 0 {
             let audioBytes = max(total - dataOffset, 0)
             let estimatedDataOffset = Int64((Double(audioBytes) * min(targetSeconds / duration, 1.0)).rounded())
             absByteOffset = dataOffset + max(estimatedDataOffset, 0)
-            actualStartSeconds = Double(targetPacket) * framesPerPacket / format.sampleRate
         } else {
             return .fallback(.unsupportedRangeSeek)
         }
@@ -529,7 +536,7 @@ final class StreamingPCMSource: PCMAudioSource {
         nextParseNeedsDiscontinuity = true
         isStreamAtEOF = false
         isAtEOF = false
-        currentMediaFrame = Int64((actualStartSeconds * format.sampleRate).rounded())
+        currentMediaFrame = packetStart
 
         switch byteSource.prepareForRead(at: parseByteOffset) {
         case .cached:
@@ -1135,7 +1142,9 @@ final class StreamingPCMSource: PCMAudioSource {
 
     private func refreshDurationEstimate(notifyIfChanged: Bool) {
         var computed: Double?
-        if audioDataPacketCount > 0, inputASBD.mFramesPerPacket > 0, inputASBD.mSampleRate > 0 {
+        if let gapless, let format {
+            computed = Double(gapless.count) / format.sampleRate
+        } else if audioDataPacketCount > 0, inputASBD.mFramesPerPacket > 0, inputASBD.mSampleRate > 0 {
             computed = Double(audioDataPacketCount) * Double(inputASBD.mFramesPerPacket) / inputASBD.mSampleRate
         } else if bitRate > 0 {
             let audioBytes: Double?
@@ -1179,25 +1188,17 @@ final class StreamingPCMSource: PCMAudioSource {
     private static func fileTypeHint(contentType: String?, url: URL) -> AudioFileTypeID {
         if let mime = contentType?.lowercased() {
             switch mime {
-            case "audio/mpeg", "audio/mp3":
-                return kAudioFileMP3Type
-            case "audio/mp4", "audio/x-m4a", "audio/m4a", "video/mp4":
-                return kAudioFileM4AType
-            case "audio/aac", "audio/aacp", "audio/x-aac":
-                return kAudioFileAAC_ADTSType
-            default:
-                break
+            case "audio/mpeg", "audio/mp3": return kAudioFileMP3Type
+            case "audio/mp4", "audio/x-m4a", "audio/m4a", "video/mp4": return kAudioFileM4AType
+            case "audio/aac", "audio/aacp", "audio/x-aac": return kAudioFileAAC_ADTSType
+            default: break
             }
         }
         switch url.pathExtension.lowercased() {
-        case "mp3":
-            return kAudioFileMP3Type
-        case "m4a", "m4b", "mp4":
-            return kAudioFileM4AType
-        case "aac":
-            return kAudioFileAAC_ADTSType
-        default:
-            return 0
+        case "mp3": return kAudioFileMP3Type
+        case "m4a", "m4b", "mp4": return kAudioFileM4AType
+        case "aac": return kAudioFileAAC_ADTSType
+        default: return 0
         }
     }
 

@@ -88,8 +88,10 @@ final class SampleBufferPlaybackEngine: PlaybackEngine {
     /// Default source factory: local downloaded files use `LocalFilePCMSource`; remote `https` streams
     /// use `StreamingPCMSource` backed by `ProgressiveHTTPByteSource`.
     nonisolated static let defaultSourceFactory: PCMAudioSourceFactory = { source in
-        if let stream = source.prepared { return StreamingPCMSource(url: stream.cacheURL, transport: stream) }
-        if source.isCopy || source.url.isFileURL { return LocalFilePCMSource(url: source.url) }
+        if let stream = source.prepared {
+            return StreamingPCMSource(url: stream.cacheURL, transport: stream, manifest: stream.manifest)
+        }
+        if source.isCopy || source.url.isFileURL { return LocalFilePCMSource(url: source.url, manifest: source.manifest) }
         return StreamingPCMSource(url: source.url)
     }
 

@@ -1264,12 +1264,54 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
             let manifest = PreparedManifest(version: 1, recordingId: id, digest: digest,
                 objectVersion: "original", size: Int64(bytes.count), format: "MP3", durationSeconds: duration,
                 analysisVersion: "fixture", intervals: [.init(start: 5, end: duration)])
-            let source = PlaybackEngineSource(url: url, isCopy: true, manifest: manifest)
-            let raw = try await pilotPCM(source, skipping: false, seconds: duration)
-            let kept = try await pilotPCM(source, skipping: true, seconds: 5)
-            XCTAssertEqual(kept.count, 5 * 44_100, id)
-            XCTAssertTrue(kept.elementsEqual(raw.prefix(5 * 44_100)), id)
+            let grant = PreparedGrant(manifest: manifest, url: URL(string: "https://media.invalid/audio.mp3")!,
+                                      expiresAt: Date().timeIntervalSince1970 + 300)
+            let local = PlaybackEngineSource(url: url, isCopy: true, manifest: manifest)
+            let stream = PlaybackEngineSource(prepared: fixtureStream(grant, bytes: bytes))
+            for source in [local, stream] {
+                let raw = try await pilotPCM(source, skipping: false, seconds: duration)
+                let kept = try await pilotPCM(source, skipping: true, seconds: 5)
+                let label = id + (source.isCopy ? " local" : " stream")
+                XCTAssertEqual(kept.count, 5 * 44_100, label)
+                XCTAssertTrue(kept.elementsEqual(raw.prefix(5 * 44_100)), label)
+                XCTAssertEqual(raw.count, id == "vbr" ? 264_600 : 266_112, label)
+                if source.isCopy && id == "vbr" {
+                    verifyGaplessDownload(local, reference: raw)
+                }
+            }
         }
+    }
+
+    private func verifyGaplessDownload(_ local: PlaybackEngineSource, reference: [Float]) {
+        // Compare against an ordinary decode, independently of the prepared playback path.
+        // FFprobe reports 1,105 priming and 407 trailing frames on this exact file.
+        let ordinary = SampleBufferPlaybackEngine.defaultSourceFactory(.init(url: local.url, isCopy: true))
+        defer { ordinary.close() }
+        guard case .ready = ordinary.open(at: 0) else { return XCTFail("Expected ordinary MP3") }
+        var samples = [Float]()
+        while case .frames(let chunk) = ordinary.read(maxFrames: 4096) { samples += chunk.channels[0] }
+        if samples.count == 264_600 {
+            XCTAssertTrue(reference == samples, "Decoder already removed padding")
+        } else {
+            XCTAssertEqual(samples.count, 266_112)
+            XCTAssertTrue(reference.elementsEqual(samples.dropFirst(1105).dropLast(407)))
+        }
+
+        let prepared = SampleBufferPlaybackEngine.defaultSourceFactory(local)
+        defer { prepared.close() }
+        guard case .ready = prepared.open(at: 0),
+              case .ready(let actual) = prepared.seek(to: 4),
+              case .frames(let resumed) = prepared.read(maxFrames: 4096) else {
+            return XCTFail("Prepared MP3 seek failed")
+        }
+        XCTAssertEqual(actual, 4, accuracy: 1 / 44_100)
+        XCTAssertEqual(resumed.mediaStartFrame, 176_400)
+        var end = resumed.mediaEndFrame
+        while case .frames(let chunk) = prepared.read(maxFrames: 4096) {
+            XCTAssertEqual(chunk.mediaStartFrame, end)
+            end = chunk.mediaEndFrame
+        }
+        XCTAssertEqual(end, 264_600)
     }
 
     private func preparedFixture(intervals: [PreparedManifest.Interval]) throws -> PlaybackEngineSource {

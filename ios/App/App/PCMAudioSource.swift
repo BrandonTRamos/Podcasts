@@ -267,3 +267,115 @@ final class PCMScratchBuffer {
         bufferListChannelCount = 0
     }
 }
+
+/// The worker decodes MP3s on FFmpeg's gapless timeline. Core Audio can instead
+/// return whole MPEG packets. Normalize before seeking, buffering or applying cuts,
+/// and only when the recorded duration corroborates the encoder's exact bounds.
+struct PreparedMP3Frames {
+    let leading: Int64
+    let count: Int64
+    private let decodedEnd: Int64
+
+    init?(manifest: PreparedManifest?, rate: Double, cache: ProgressiveHTTPByteSource, firstPacket: Data?) {
+        guard let manifest, manifest.format == "MP3", let firstPacket else { return nil }
+        self.init(duration: manifest.durationSeconds, rate: rate, decoder: .packets(firstPacket)) { offset in
+            guard cache.availableBytes(from: offset) > 0,
+                  case .bytes(let data) = cache.readCached(at: offset, maxLength: 4096) else { return nil }
+            return data
+        }
+    }
+
+    init?(manifest: PreparedManifest?, rate: Double, fileURL: URL, decodedFrames: Int64) {
+        guard let manifest, manifest.format == "MP3", let file = try? FileHandle(forReadingFrom: fileURL) else { return nil }
+        defer { try? file.close() }
+        self.init(duration: manifest.durationSeconds, rate: rate, decoder: .file(decodedFrames)) { offset in
+            do {
+                try file.seek(toOffset: UInt64(offset))
+                return try file.read(upToCount: 4096)
+            } catch { return nil }
+        }
+    }
+
+    private enum Decoder {
+        case file(Int64)
+        case packets(Data)
+    }
+
+    private init?(duration: Double, rate: Double, decoder: Decoder, read: (Int64) -> Data?) {
+        guard let frame = Self.firstFrame(read), frame.count >= 12,
+              frame[0] == 0xff, frame[1] & 0xe6 == 0xe2, frame[1] & 0x18 != 8 else { return nil }
+        let mpeg1 = frame[1] & 0x18 == 0x18
+        let mono = frame[3] & 0xc0 == 0xc0
+        let tag = 4 + (mpeg1 ? (mono ? 17 : 32) : (mono ? 9 : 17))
+        guard frame.count >= tag + 12,
+              ["Xing", "Info"].contains(String(decoding: frame[tag..<(tag + 4)], as: UTF8.self)) else { return nil }
+        let flags = frame[tag + 7]
+        guard flags & 1 != 0 else { return nil }
+        let packets = frame[(tag + 8)..<(tag + 12)].reduce(Int64(0)) { ($0 << 8) + Int64($1) }
+        let samplesPerPacket: Int64 = mpeg1 ? 1152 : 576
+        let raw = packets * samplesPerPacket
+        var encoder = tag + 12
+        if flags & 2 != 0 { encoder += 4 }   // stream size
+        if flags & 4 != 0 { encoder += 100 } // seek table
+        if flags & 8 != 0 { encoder += 4 }   // quality
+        guard frame.count >= encoder + 24,
+              ["LAME", "Lavc", "Lavf"].contains(String(decoding: frame[encoder..<(encoder + 4)], as: UTF8.self))
+        else { return nil }
+
+        // FFmpeg libavformat/mp3dec.c splits the two 12-bit fields around
+        // the Layer III decoder delay. It excludes the tag packet itself.
+        let delays = frame[(encoder + 21)..<(encoder + 24)].reduce(Int64(0)) { ($0 << 8) + Int64($1) }
+        let priming = (delays >> 12) + 529
+        let padding = (delays & 4095) - 529
+        count = raw - priming - padding
+        guard padding >= 0, count > 0, abs(Double(count) / rate - duration) <= 1 / 16_000 + 1 / rate else { return nil }
+
+        switch decoder {
+        case .file(let decodedFrames):
+            // ExtAudioFile may have already removed the padding.
+            guard decodedFrames == raw else { return nil }
+            leading = priming
+        case .packets(let firstPacket):
+            // AudioConverter gets whole packets. Some parsers pass through
+            // the Xing packet as well, so check the actual first packet.
+            leading = priming + (firstPacket.starts(with: frame.prefix(tag + 12)) ? samplesPerPacket : 0)
+        }
+        decodedEnd = leading + count + padding
+    }
+
+    private static func firstFrame(_ read: (Int64) -> Data?) -> Data? {
+        var offset: Int64 = 0
+        var tags = 0, padding = 0
+        while let header = read(offset), !header.isEmpty {
+            if header.count >= 10, header.starts(with: "ID3".utf8) {
+                tags += 1
+                guard tags <= 32 else { return nil }
+                offset += 10 + header[6..<10].reduce(Int64(0)) { ($0 << 7) + Int64($1 & 127) }
+            } else if tags > 0, header.first == 0 {
+                let zeros = header.prefix(while: { $0 == 0 }).count
+                padding += zeros
+                guard padding <= 64 * 1024 else { return nil }
+                offset += Int64(zeros)
+            } else {
+                return header
+            }
+        }
+        return nil
+    }
+
+    func read(_ pull: () -> PCMSourceReadResult) -> PCMSourceReadResult {
+        while true {
+            let result = pull()
+            guard case .frames(let chunk) = result else { return result }
+            let start = max(leading, chunk.mediaStartFrame)
+            let end = min(leading + count, chunk.mediaEndFrame)
+            // Drain padding through real EOF. If the packet count was wrong,
+            // refuse the cut and let the standard engine recover.
+            guard chunk.mediaEndFrame <= decodedEnd else { return .fallback(.decoderFailure) }
+            guard start < end else { continue }
+            let range = Int(start - chunk.mediaStartFrame)..<Int(end - chunk.mediaStartFrame)
+            let channels = range.count == chunk.frameCount ? chunk.channels : chunk.channels.map { Array($0[range]) }
+            return .frames(PCMChunk(channels: channels, mediaStartFrame: start - leading, format: chunk.format))
+        }
+    }
+}
