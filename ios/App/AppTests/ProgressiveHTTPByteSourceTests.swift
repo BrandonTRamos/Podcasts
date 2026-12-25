@@ -554,6 +554,63 @@ final class ProgressiveHTTPByteSourceTests: XCTestCase {
         }
     }
 
+    func testPreparedRewindAfterTimeoutReadsThePrefixThenRestartsOnlyAtTheGap() throws {
+        let transport = ScriptedHTTPByteTransport()
+        let url = try XCTUnwrap(URL(string: "https://prepared.invalid/audio.mp3"))
+        let source = ProgressiveHTTPByteSource(url: url, transport: transport, cacheDirectory: tempCacheDir)
+        defer { source.close() }
+        source.start()
+        let initial = try XCTUnwrap(transport.tasks.first)
+        initial.sendResponse(.init(statusCode: 200, finalURL: url, contentLength: 16, acceptsRanges: true))
+        initial.sendData(Data([0, 1, 2, 3]))
+        XCTAssertEqual(source.prepareForRead(at: 12), .rangeRequested)
+        let seek = try XCTUnwrap(transport.tasks.last)
+        seek.sendResponse(.init(statusCode: 206, finalURL: url, contentLength: 4,
+                                contentRange: .init(start: 12, end: 15, totalLength: 16), acceptsRanges: true))
+        seek.sendData(Data([12, 13]))
+        seek.finish(error: URLError(.timedOut))
+        source.cancelPendingRange()
+        // Ordinary seeks and polling cannot trigger retries.
+        XCTAssertEqual(source.prepareForRead(at: 0), .cached)
+        XCTAssertEqual(source.prepareForRead(at: 4), .failure(URLError(.timedOut)))
+        source.resumeAfterPreparedSeek()
+        XCTAssertEqual(source.prepareForRead(at: 0), .cached)
+        guard case .bytes(let prefix) = source.readCached(at: 0, maxLength: 16) else { return XCTFail("Lost prefix") }
+        XCTAssertEqual(prefix, Data([0, 1, 2, 3]))
+        XCTAssertEqual(transport.requests.count, 2)
+        guard case .waiting = source.readCached(at: 4, maxLength: 8) else { return XCTFail("Timeout stayed sticky") }
+        let resumed = try XCTUnwrap(transport.tasks.last)
+        XCTAssertEqual(resumed.request.byteRange, HTTPByteRange(start: 4, end: nil))
+        seek.callbacks.onComplete(URLError(.timedOut))
+        guard case .waiting = source.readCached(at: 4, maxLength: 8) else { return XCTFail("Stale timeout took effect") }
+        resumed.sendResponse(.init(statusCode: 206, finalURL: url, contentLength: 12,
+                                   contentRange: .init(start: 4, end: 15, totalLength: 16), acceptsRanges: true))
+        resumed.sendData(Data([4, 5]))
+        resumed.finish(error: URLError(.timedOut))
+        guard case .bytes(let bytes) = source.readCached(at: 4, maxLength: 8) else { return XCTFail("Missing resumed bytes") }
+        XCTAssertEqual(bytes, Data([4, 5]))
+        guard case .failure = source.readCached(at: 6, maxLength: 8) else { return XCTFail("Unbounded retry") }
+        XCTAssertEqual(transport.requests.count, 3)
+    }
+
+    func testPreparedSeekNeverReopensClosedOrDeniedTransfers() throws {
+        for code in [URLError.Code.userAuthenticationRequired, .badServerResponse, .timedOut] {
+            let transport = ScriptedHTTPByteTransport()
+            let url = try XCTUnwrap(URL(string: "https://prepared.invalid/audio.mp3"))
+            let source = ProgressiveHTTPByteSource(url: url, transport: transport, cacheDirectory: tempCacheDir)
+            defer { source.close() }
+            source.start()
+            let initial = try XCTUnwrap(transport.tasks.first)
+            initial.sendResponse(.init(statusCode: 200, finalURL: url, contentLength: 16, acceptsRanges: true))
+            initial.sendData(Data([0, 1]))
+            initial.finish(error: URLError(code, userInfo: [NSUnderlyingErrorKey: URLError(.timedOut)]))
+            if code == .timedOut { source.cancelAll() }
+            source.resumeAfterPreparedSeek()
+            XCTAssertEqual(source.prepareForRead(at: 2), .failure(URLError(code == .timedOut ? .cancelled : code)))
+            XCTAssertEqual(transport.requests.count, 1)
+        }
+    }
+
     // MARK: - Regression tests: gap fetch after forward+backward seek, isAtEndOfStream, readBlocking fast-fail
 
     func testBackwardSeekIntoCachedPrefixAfterForwardRangeSeekFetchesMiddleGapToTrueEOF() throws {

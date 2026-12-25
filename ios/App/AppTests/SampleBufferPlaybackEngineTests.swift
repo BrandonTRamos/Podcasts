@@ -251,6 +251,38 @@ private final class FakeSampleBufferSink: SampleBufferSink, @unchecked Sendable 
     }
 }
 
+/// One second of PCM, then a missing range that never sends a data callback.
+private final class InterruptedRangeSource: PCMAudioSource {
+    private let pcm = PCMFormat(sampleRate: 48_000, channelCount: 1)
+    private var frame = 0
+    var format: PCMFormat? { pcm }
+    var duration: Double? { 3 }
+    var isReady: Bool { true }
+    var onDataAvailable: (() -> Void)?
+    var onDurationUpdated: ((Double) -> Void)?
+    var onNetworkError: ((Failure) -> Void)?
+
+    func open(at seconds: Double) -> PCMSourceOpenResult {
+        .ready(format: pcm, duration: duration, actualStartSeconds: seconds)
+    }
+
+    func seek(to seconds: Double) -> PCMSourceSeekResult {
+        frame = Int((seconds * pcm.sampleRate).rounded())
+        return .ready(actualSeconds: seconds)
+    }
+
+    func read(maxFrames: Int) -> PCMSourceReadResult {
+        guard frame < 48_000 else { return .waiting }
+        let count = min(maxFrames, 48_000 - frame)
+        defer { frame += count }
+        return .frames(PCMChunk(channels: [Array(repeating: 0.25, count: count)],
+                                mediaStartFrame: Int64(frame), format: pcm))
+    }
+
+    func bufferedSeconds(from mediaSeconds: Double) -> Double? { max(1 - mediaSeconds, 0) }
+    func close() {}
+}
+
 @MainActor
 final class SampleBufferPlaybackEngineTests: XCTestCase {
     private func waitUntil(
@@ -448,6 +480,33 @@ final class SampleBufferPlaybackEngineTests: XCTestCase {
         XCTAssertTrue(skips.isEmpty)
     }
 
+    func testMissingMidrollRangeWakesPlaybackBeforeSpeechRunsOutWithoutANetworkCallback() async throws {
+        let manifest = PreparedManifest(version: 1, recordingId: "fixture", digest: String(repeating: "a", count: 64),
+            objectVersion: "v1", size: 60_000, format: "MP3", durationSeconds: 3, analysisVersion: "fixture",
+            intervals: [.init(start: 0.8, end: 2)])
+        let grant = PreparedGrant(manifest: manifest, url: try XCTUnwrap(URL(string: "https://example.invalid/")),
+                                  expiresAt: Date().timeIntervalSince1970 + 60)
+        let stream = PreparedStream(grant: grant, send: { _ in throw URLError(.unsupportedURL) },
+                                    renew: { _ in throw URLError(.unsupportedURL) })
+        let sink = FakeSampleBufferSink()
+        let engine = SampleBufferPlaybackEngine(sink: sink, sourceFactory: { _ in InterruptedRangeSource() })
+        defer { engine.unload() }
+        var logs = [String]()
+        engine.callbacks.onLog = { what, _, fields in logs.append("\(what)\(fields.text)") }
+        engine.callbacks.onAdSkipped = { _, _ in XCTFail("Skipped without post-break audio") }
+        engine.setAudioEffects(.init(automaticAdSkipping: true))
+        engine.setBaseSpeed(1.15)
+        engine.load(source: .init(prepared: stream), at: 0, generation: 1)
+        try await waitUntil { engine.isReady && !logs.isEmpty }
+        XCTAssertEqual(sink.totalEnqueuedFrames, 38_400)
+        XCTAssertEqual(logs, ["ad playback from=stream at=0.0 intervals=1 enabled=true exact=true reader=true manual=false"])
+        engine.play(atRate: 1.15)
+        try await waitUntil { sink.totalEnqueuedFrames == 48_000 && logs.count == 2 }
+        XCTAssertEqual(logs.last, "ad retained start=0.8 end=2.0 why=deadline queued=0.70")
+        XCTAssertEqual(sink.rate, 1.15)
+        XCTAssertFalse(engine.isOutOfAudio)
+    }
+
     func testPreparedCopyRendersOnlySpeechAndReportsCutsAtPlaybackNotDuringPreroll() async throws {
         let url = try SyntheticAudioFixtures.writeCAF(segments:
             [120, 250, 300, 400, 550, 600].map { (0.5, -18, Double($0)) })
@@ -462,11 +521,16 @@ final class SampleBufferPlaybackEngineTests: XCTestCase {
         defer { engine.unload() }
         var skips = [PreparedManifest.Interval]()
         var ends = [Int]()
+        var plans = [String]()
+        engine.callbacks.onLog = { what, _, details in
+            if "\(what)" == "ad playback" { plans.append(details.text) }
+        }
         engine.callbacks.onAdSkipped = { _, interval in skips.append(interval) }
         engine.callbacks.onEnded = { generation, _ in ends.append(generation) }
         engine.setAudioEffects(PlaybackEngineEffects(automaticAdSkipping: true))
         engine.load(source: source, at: 0, generation: 1)
-        try await waitUntil { engine.isReady && sink.latestBoundaryTime != nil }
+        try await waitUntil { engine.isReady && sink.latestBoundaryTime != nil && !plans.isEmpty }
+        XCTAssertEqual(plans, [" from=stored at=0.0 intervals=4 enabled=true exact=true reader=true manual=false"])
         let file = try AVAudioFile(forReading: url)
         let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 144_000))
         try file.read(into: buffer)
@@ -1289,26 +1353,55 @@ final class AdBreakOutputTests: XCTestCase {
                             mediaStartFrame: 1000, format: format)
         var now: TimeInterval = 0
         var deadline: TimeInterval?
-        decoder.onOpeningWait = { deadline = now + $0 }
+        decoder.onWait = { seconds, _ in deadline = now + seconds }
         XCTAssertNil(decoder.read(canPrepare: true) { .frames(opening) }.output)
         _ = decoder.read(canPrepare: true) { .waiting }
         now = 10
         XCTAssertNil(deadline)
-        XCTAssertFalse(decoder.expireOpeningWait())
+        XCTAssertFalse(decoder.expireWait(for: 0))
         decoder.playbackWanted = true
         XCTAssertEqual(deadline, 12)
         now = 11
         _ = decoder.read(canPrepare: true) { .waiting }
         XCTAssertEqual(deadline, 12)
         XCTAssertEqual(decoder.read(canPrepare: true) { .frames(next) }.skipped, .init(start: 0, end: 2))
-        XCTAssertFalse(decoder.expireOpeningWait())
+        XCTAssertFalse(decoder.expireWait(for: 0))
         guard case .frames(let speech)? = decoder.read(canPrepare: true, pull: { .eof }).output else {
             return XCTFail("Missing speech after the paused opening")
         }
         XCTAssertEqual(speech.channels, [Array(repeating: 2, count: 300)])
     }
 
-    func testReaderOpeningTimeoutReplaysOnceAndMidstreamNeverWaits() {
+    func testMidrollRefillKeepsBothSpeechMarkersAndSkipsOnlyTheAd() {
+        let format = PCMFormat(sampleRate: 1000, channelCount: 1)
+        let decoder = reader(1000, .init(start: 1, end: 2), duration: 3)
+        decoder.playbackWanted = true
+        let prefix = PCMChunk(channels: [Array(repeating: 2, count: 1000)], mediaStartFrame: 0, format: format)
+        let ad = PCMChunk(channels: [Array(repeating: 1, count: 500)], mediaStartFrame: 1000, format: format)
+        let ending = PCMChunk(channels: [Array(repeating: 1, count: 500) + Array(repeating: 3, count: 500)],
+                              mediaStartFrame: 1500, format: format)
+        guard case .frames(let speech)? = decoder.read(canPrepare: true, pull: { .frames(prefix) }).output else {
+            return XCTFail("Missing speech before the break")
+        }
+        XCTAssertEqual(speech, prefix)
+        XCTAssertNil(decoder.read(canPrepare: true) { .frames(ad) }.output)
+        var waits = [TimeInterval]()
+        decoder.onWait = { seconds, _ in waits.append(seconds) }
+        guard case .waiting? = decoder.read(canPrepare: true, playableSeconds: 1, pull: { .waiting }).output else {
+            return XCTFail("Released the ad while there was still speech to play")
+        }
+        _ = decoder.read(canPrepare: true, playableSeconds: 0.9) { .waiting }
+        XCTAssertEqual(waits, [0.7])
+        XCTAssertEqual(decoder.read(canPrepare: true) { .frames(ending) }.skipped, .init(start: 1, end: 2))
+        XCTAssertFalse(decoder.expireWait(for: 1000))
+        guard case .frames(let tail)? = decoder.read(canPrepare: true, pull: { .eof }).output else {
+            return XCTFail("Missing speech after the break")
+        }
+        XCTAssertEqual(tail.mediaStartFrame, 2000)
+        XCTAssertEqual(tail.channels, [Array(repeating: 3, count: 500)])
+    }
+
+    func testReaderOpeningTimeoutReplaysOnceAndUnknownMidrollHeadroomNeverWaits() {
         let format = PCMFormat(sampleRate: 1000, channelCount: 1)
         for opening in [true, false] {
             let start: Int64 = opening ? 0 : 1000
@@ -1317,20 +1410,112 @@ final class AdBreakOutputTests: XCTestCase {
             if !opening { _ = decoder.read(canPrepare: true) { .frames(prefix) } }
             let held = PCMChunk(channels: [Array(repeating: 1, count: 500)], mediaStartFrame: start, format: format)
             var timers = 0
-            decoder.onOpeningWait = { _ in timers += 1 }
+            decoder.onWait = { _, _ in timers += 1 }
             decoder.playbackWanted = true
             _ = decoder.read(canPrepare: true) { .frames(held) }
             _ = decoder.read(canPrepare: true) { .waiting }
             if opening { _ = decoder.read(canPrepare: true) { .waiting } }
             XCTAssertEqual(timers, opening ? 1 : 0)
-            XCTAssertEqual(decoder.expireOpeningWait(), opening)
-            XCTAssertFalse(decoder.expireOpeningWait())
+            XCTAssertEqual(decoder.expireWait(for: 0), opening)
+            XCTAssertFalse(decoder.expireWait(for: 0))
             guard case .frames(let original)? = decoder.read(canPrepare: true, pull: { .eof }).output else {
                 return XCTFail("Lost held audio")
             }
             XCTAssertEqual(original, held)
             guard case .eof? = decoder.read(canPrepare: true, pull: { .eof }).output else {
                 return XCTFail("Replayed the same range twice")
+            }
+        }
+    }
+
+    func testRefillCanFinishDecodingPastTheFirstDeadlineButCannotStartANewWait() {
+        let format = PCMFormat(sampleRate: 1000, channelCount: 1)
+        func chunk(_ start: Int64) -> PCMChunk {
+            PCMChunk(channels: [Array(repeating: 1, count: 500)], mediaStartFrame: start, format: format)
+        }
+        for secondGap in [false, true] {
+            let decoder = reader(1000, .init(start: 0.5, end: 1.8), duration: 3)
+            var timers = 0
+            decoder.onWait = { _, _ in timers += 1 }
+            decoder.playbackWanted = true
+            _ = decoder.read(canPrepare: true) { .frames(chunk(0)) }
+            _ = decoder.read(canPrepare: true) { .frames(chunk(500)) }
+            _ = decoder.read(canPrepare: true, playableSeconds: 0.5) { .waiting }
+            _ = decoder.read(canPrepare: true, playableSeconds: 0.4) { .frames(chunk(1000)) }
+            XCTAssertFalse(decoder.expireWait(for: 500), "A stale timer interrupted active decoding")
+            if secondGap {
+                _ = decoder.read(canPrepare: true, playableSeconds: 0.4) { .waiting }
+                guard case .frames(let original)? = decoder.read(canPrepare: true, pull: { .eof }).output else {
+                    return XCTFail("Waiting past the original guard")
+                }
+                XCTAssertEqual(original, chunk(500))
+            } else {
+                let result = decoder.read(canPrepare: true, playableSeconds: 0.28) { .frames(chunk(1500)) }
+                XCTAssertEqual(result.skipped, .init(start: 0.5, end: 1.8))
+            }
+            XCTAssertEqual(timers, 1)
+        }
+    }
+
+    func testShortPausedPrerollCanRefillUntilPlayThenReplaysImmediatelyIfStillMissing() {
+        let format = PCMFormat(sampleRate: 1000, channelCount: 1)
+        let speech = PCMChunk(channels: [Array(repeating: 1, count: 100)], mediaStartFrame: 0, format: format)
+        let ad = PCMChunk(channels: [Array(repeating: 2, count: 500)], mediaStartFrame: 100, format: format)
+        let tail = PCMChunk(channels: [Array(repeating: 3, count: 600)], mediaStartFrame: 600, format: format)
+        for refilled in [false, true] {
+            let decoder = reader(1000, .init(start: 0.1, end: 1), duration: 2)
+            decoder.onWait = { _, _ in XCTFail("No safe time for a wait during playback") }
+            _ = decoder.read(canPrepare: true) { .frames(speech) }
+            _ = decoder.read(canPrepare: true) { .frames(ad) }
+            guard case .waiting? = decoder.read(canPrepare: true, playableSeconds: 0.1, pull: { .waiting }).output else {
+                return XCTFail("Paused preroll abandoned the ad prematurely")
+            }
+            if refilled {
+                XCTAssertEqual(decoder.read(canPrepare: true) { .frames(tail) }.skipped, .init(start: 0.1, end: 1))
+            } else {
+                decoder.playbackWanted = true
+                _ = decoder.read(canPrepare: true, playableSeconds: 0.1) { .waiting }
+                guard case .frames(let replay)? = decoder.read(canPrepare: true, pull: { .eof }).output else {
+                    return XCTFail("Held audio did not resume")
+                }
+                XCTAssertEqual(replay, ad)
+            }
+        }
+    }
+
+    func testMidrollDeadlineLowBufferAndReadFailureReplayOnceWithSafeReason() {
+        let format = PCMFormat(sampleRate: 1000, channelCount: 1)
+        let prefix = PCMChunk(channels: [Array(repeating: 2, count: 1000)], mediaStartFrame: 0, format: format)
+        let held = PCMChunk(channels: [Array(repeating: 1, count: 500)], mediaStartFrame: 1000, format: format)
+        for reason in ["deadline", "low-buffer", "read-error"] {
+            let decoder = reader(1000, .init(start: 1, end: 2), duration: 3)
+            var details = [String]()
+            var deadlines = [Double]()
+            decoder.onLog = { what, _, fields in details.append("\(what)\(fields.text)") }
+            decoder.onWait = { seconds, _ in deadlines.append(seconds) }
+            decoder.playbackWanted = true
+            _ = decoder.read(canPrepare: true) { .frames(prefix) }
+            _ = decoder.read(canPrepare: true) { .frames(held) }
+            if reason == "read-error" {
+                _ = decoder.read(canPrepare: true, playableSeconds: 1) { .failure(URLError(.timedOut)) }
+            } else {
+                _ = decoder.read(canPrepare: true, playableSeconds: reason == "low-buffer" ? 0.3 : 1) { .waiting }
+            }
+            XCTAssertEqual(deadlines, reason == "deadline" ? [0.7] : [])
+            XCTAssertFalse(decoder.expireWait(for: 0))
+            XCTAssertEqual(decoder.expireWait(for: 1000, playableSeconds: 0.29), reason == "deadline")
+            XCTAssertFalse(decoder.expireWait(for: 1000))
+            guard case .frames(let replay)? = decoder.read(canPrepare: true, pull: { .eof }).output else {
+                return XCTFail("Lost the original audio")
+            }
+            XCTAssertEqual(replay, held)
+            let queued = reason == "deadline" ? "0.29" : reason == "low-buffer" ? "0.30" : "1.00"
+            XCTAssertEqual(details, ["ad retained start=1.0 end=2.0 why=\(reason) queued=\(queued)"])
+            let next = decoder.read(canPrepare: true) { .eof }
+            if reason == "read-error" {
+                guard case .failure? = next.output else { return XCTFail("Lost the source error") }
+            } else {
+                guard case .eof? = next.output else { return XCTFail("Duplicated retained audio") }
             }
         }
     }

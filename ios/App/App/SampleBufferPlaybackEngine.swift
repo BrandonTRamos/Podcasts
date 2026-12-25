@@ -334,7 +334,7 @@ private final class DecodeWorker: @unchecked Sendable {
     private var isLocalFile: Bool = false
     private var suppressNextReadyCallback: Bool = false
     private var skipAds = false
-    private var manualPosition: Double?
+    private var effects = PlaybackEngineEffects(smartSpeed: true)
     private var adReader: AdBreakReader?
     private var streamFrames: BufferedStreamFrames?
     private var pendingSkips: [(time: CMTime, interval: PreparedManifest.Interval, token: Any?)] = []
@@ -349,8 +349,6 @@ private final class DecodeWorker: @unchecked Sendable {
     private var activeGeneration: Int = 0
     private var activeEpoch: UInt64 = 0
     private var baseSpeed: Float = 1.0
-    private var voiceBoostEnabled: Bool = false
-    private var smartSpeedEnabled: Bool = true
 
     private var isSourceReady: Bool = false
     private var isPlayingWanted: Bool = false {
@@ -431,10 +429,8 @@ private final class DecodeWorker: @unchecked Sendable {
         activeGeneration = generation
         activeEpoch = epoch
         self.baseSpeed = baseSpeed
-        voiceBoostEnabled = effects.voiceBoost
-        smartSpeedEnabled = effects.smartSpeed
+        self.effects = effects
         skipAds = effects.skipsAds(in: engineSource)
-        manualPosition = effects.manualPosition
         loadedEngineSource = engineSource
         isLocalFile = engineSource.isCopy || engineSource.url.isFileURL
         openSource(engineSource, at: position, generation: generation, epoch: epoch, replay: false)
@@ -447,6 +443,7 @@ private final class DecodeWorker: @unchecked Sendable {
     ) -> Bool {
         shared.setWantsDataAvailable(true)
         let newSource = sourceFactory(engineSource)
+        (newSource as? StreamingPCMSource)?.preferExactStart = skipAds
         source = newSource
         shared.setActiveSource(newSource)
         attachSourceCallbacks(to: newSource, generation: generation)
@@ -558,7 +555,7 @@ private final class DecodeWorker: @unchecked Sendable {
             completion(false)
             return
         }
-        if source == nil {
+        guard let source else {
             guard hasEmittedEOF, loadedEngineSource != nil else {
                 completion(false)
                 return
@@ -577,10 +574,6 @@ private final class DecodeWorker: @unchecked Sendable {
             completion(true)
             return
         }
-        guard let source else {
-            completion(false)
-            return
-        }
         completion(reposition(source, to: targetSeconds, generation: generation, epoch: epoch, userSeek: true))
     }
 
@@ -593,6 +586,9 @@ private final class DecodeWorker: @unchecked Sendable {
         activeEpoch = epoch
         flushOutput()
         shared.setWantsDataAvailable(true)
+        if userSeek, loadedEngineSource?.prepared != nil {
+            (source as? StreamingPCMSource)?.byteSource.resumeAfterPreparedSeek()
+        }
         let result: PCMSourceSeekResult
         if !userSeek || source.canPrepareAdBreak, let format = currentFormat,
            let frame = Int64(exactly: (target * format.sampleRate).rounded()),
@@ -632,23 +628,27 @@ private final class DecodeWorker: @unchecked Sendable {
         if streamFrames == nil, let prepared = loadedEngineSource?.prepared, !prepared.manifest.intervals.isEmpty {
             streamFrames = BufferedStreamFrames()
         }
-        if skipAds, source?.canPrepareAdBreak == true,
-           let manifest = loadedEngineSource?.manifest, let format = currentFormat {
-            adReader = AdBreakReader(
-                manifest: manifest, format: format, baseSpeed: baseSpeed,
-                smartSpeed: smartSpeedEnabled, manualPosition: manualPosition
-            )
+        guard let source, let engine = loadedEngineSource, let manifest = engine.manifest, let format = currentFormat else { return }
+        if skipAds && source.canPrepareAdBreak {
+            adReader = AdBreakReader(manifest: manifest, format: format, baseSpeed: baseSpeed,
+                                     smartSpeed: effects.smartSpeed, manualPosition: effects.manualPosition)
+            adReader?.onLog = onLog
             adReader?.playbackWanted = isPlayingWanted
-            adReader?.onOpeningWait = { [weak self] seconds in
+            adReader?.onWait = { [weak self] seconds, start in
                 guard let self else { return }
                 let generation = self.activeGeneration, epoch = self.activeEpoch
                 self.queue.asyncAfter(deadline: .now() + seconds) { [weak self] in
                     guard let self, self.activeGeneration == generation, self.activeEpoch == epoch,
-                          self.adReader?.expireOpeningWait() == true else { return }
+                          self.adReader?.expireWait(for: start, playableSeconds: self.queuedPlaybackSeconds) == true else { return }
                     self.handleSourceDataAvailable(generation: generation)
                 }
             }
         }
+        onLog?("ad playback", Date(), [
+            "from": .word(engine.fromWord), "at": .seconds(seconds), "intervals": .whole(manifest.intervals.count),
+            "enabled": .flag(effects.automaticAdSkipping), "exact": .flag((source as? StreamingPCMSource)?.exactPosition ?? true),
+            "reader": .flag(adReader != nil), "manual": .flag(adReader?.manualOverride == true)
+        ])
     }
 
     private func updateSpeed(_ speed: Float) -> Bool {
@@ -668,10 +668,8 @@ private final class DecodeWorker: @unchecked Sendable {
     }
 
     func setAudioEffects(_ effects: PlaybackEngineEffects, voiceBoostChanged: Bool) {
-        let smartChanged = smartSpeedEnabled != effects.smartSpeed
-        manualPosition = effects.manualPosition
-        voiceBoostEnabled = effects.voiceBoost
-        smartSpeedEnabled = effects.smartSpeed
+        let smartChanged = self.effects.smartSpeed != effects.smartSpeed
+        self.effects = effects
         guard let loadedEngineSource else { return }
         let previouslySkipping = skipAds
         skipAds = effects.skipsAds(in: loadedEngineSource)
@@ -886,12 +884,13 @@ private final class DecodeWorker: @unchecked Sendable {
             iterations += 1
             let result: PCMSourceReadResult
             if let adReader {
-                let safe = !isSynchronizerPlaying || enqueuedAheadSeconds() > 0.25 * Double(baseSpeed)
-                let step = adReader.read(canPrepare: safe, pull: pull)
+                let playable = queuedPlaybackSeconds
+                let step = adReader.read(canPrepare: !isSynchronizerPlaying || playable > 0.25,
+                                         playableSeconds: playable, pull: pull)
                 if let interval = step.skipped {
                     // A source jump resets analysis. Emit the last partial speech window
                     // first, so neither the cut clock nor silence savings include the ad.
-                    if smartSpeedEnabled {
+                    if effects.smartSpeed {
                         for block in trimmer.flush() {
                             enqueueBlock(block, format: format, generation: generation, epoch: epoch)
                         }
@@ -906,7 +905,7 @@ private final class DecodeWorker: @unchecked Sendable {
             switch result {
             case .frames(let chunk):
                 isWaitingForSource = false
-                let blocks = smartSpeedEnabled ? trimmer.process(chunk) : [TrimmedPCMBlock.passthrough(chunk)]
+                let blocks = effects.smartSpeed ? trimmer.process(chunk) : [TrimmedPCMBlock.passthrough(chunk)]
                 for block in blocks {
                     guard generation == activeGeneration, epoch == activeEpoch else { return }
                     enqueueBlock(block, format: format, generation: generation, epoch: epoch)
@@ -916,7 +915,7 @@ private final class DecodeWorker: @unchecked Sendable {
                 reachedSourceEOF = true
                 isWaitingForSource = false
                 shared.setWantsDataAvailable(false)
-                let tailBlocks = smartSpeedEnabled ? trimmer.flush() : []
+                let tailBlocks = effects.smartSpeed ? trimmer.flush() : []
                 for block in tailBlocks {
                     guard generation == activeGeneration, epoch == activeEpoch else { return }
                     enqueueBlock(block, format: format, generation: generation, epoch: epoch)
@@ -994,7 +993,7 @@ private final class DecodeWorker: @unchecked Sendable {
         let pts = CMTime(value: nextRenderFrame, timescale: renderTimescale)
         do {
             let sampleBuffer: CMSampleBuffer
-            if voiceBoostEnabled && isVoiceBoostPrepared {
+            if effects.voiceBoost && isVoiceBoostPrepared {
                 guard let bufferList = scratch.load(channels: block.channels, frameCount: frameCount) else { return }
                 voiceBoost.process(
                     bufferList: bufferList,
@@ -1291,9 +1290,11 @@ private final class DecodeWorker: @unchecked Sendable {
         shared.setBufferedSeconds(nil)
     }
 
-    private func enqueuedAheadSeconds() -> Double {
+    private var queuedPlaybackSeconds: Double { enqueuedAheadSeconds(requireClock: true) / Double(baseSpeed) }
+    private func enqueuedAheadSeconds(requireClock: Bool = false) -> Double {
         guard let format = currentFormat, format.sampleRate > 0 else { return 0 }
         let current = sink.currentTime.seconds
+        if requireClock && !current.isFinite { return .nan }
         let currentSeconds = current.isFinite ? max(current, 0) : 0
         let enqueuedSeconds = Double(nextRenderFrame) / format.sampleRate
         return max(enqueuedSeconds - currentSeconds, 0)

@@ -347,7 +347,7 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
         }
         condition.broadcast()
         condition.unlock()
-        fireBytesAvailable()
+        onBytesAvailable?()
     }
 
     func availableBytes(from offset: Int64) -> Int64 {
@@ -538,6 +538,17 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
         return task
     }
 
+    /// Explicit prepared seek only. Keep cached bytes and let the next gap start one pinned range.
+    func resumeAfterPreparedSeek() {
+        withLock {
+            guard !isClosed, _acceptsRanges, let error = _terminalError as NSError?, error.domain == NSURLErrorDomain,
+                  [NSURLErrorTimedOut, NSURLErrorNetworkConnectionLost, NSURLErrorNotConnectedToInternet].contains(error.code)
+            else { return }
+            _terminalError = nil
+            _rangeError = nil
+        }
+    }
+
     /// Thread-safely cancels any in-flight range request and wakes blocked `readBlocking` calls
     /// without destroying the cache file or sequential stream (used when a rapid seek supersedes an older seek).
     func cancelPendingRange() {
@@ -633,7 +644,7 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
         condition.broadcast()
         condition.unlock()
         cancel?.cancel()
-        if notify { fireBytesAvailable() }
+        if notify { onBytesAvailable?() }
     }
 
     private func acceptSequentialLocked(_ response: HTTPByteResponse) -> (any HTTPByteTask)? {
@@ -710,7 +721,7 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
         condition.broadcast()
         condition.unlock()
         cancel?.cancel()
-        fireBytesAvailable()
+        onBytesAvailable?()
     }
 
     private func complete(_ id: Transfer, error: Error?) {
@@ -744,8 +755,8 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
         }
         condition.broadcast()
         condition.unlock()
-        if let networkFailure { fireNetworkError(networkFailure) }
-        fireBytesAvailable()
+        if let networkFailure { onNetworkError?(networkFailure) }
+        onBytesAvailable?()
     }
 
     // MARK: - Disk I/O (must hold `condition`)
@@ -785,15 +796,5 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
         condition.lock()
         defer { condition.unlock() }
         return body()
-    }
-
-    private func fireBytesAvailable() {
-        let handler = withLock { _onBytesAvailable }
-        handler?()
-    }
-
-    private func fireNetworkError(_ failure: Failure) {
-        let handler = withLock { _onNetworkError }
-        handler?(failure)
     }
 }

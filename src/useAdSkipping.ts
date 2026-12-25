@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Device } from './services'
 
 export interface AdSkipping {
@@ -10,19 +10,26 @@ export interface AdSkipping {
 
 /** Both records live in the mounted library. Only the local controls may rely
  * on the last answer while offline. Media grants always require a server check. */
-export function useAdSkipping({ storage, isOnline, watchConnectivity }: Device, read?: () => Promise<boolean>): AdSkipping {
-  const [eligible, setEligible] = useState(() => storage.get('adSkippingEligible') === 'yes')
+export function useAdSkipping(
+  { storage, isOnline, watchConnectivity }: Device,
+  apply: (enabled: boolean) => void,
+  read?: () => Promise<boolean>,
+): AdSkipping {
+  const [access, setAccess] = useState(() => ({ eligible: storage.get('adSkippingEligible') === 'yes' }))
   // The keychain can reveal the library after mount. Don't lock in the
   // default before its saved choice is readable.
   const [choice, setChoice] = useState<boolean>()
   const enabled = choice ?? storage.get('automaticAdSkipping') !== 'off'
+  // Reapply the current choice after each accepted access refresh. Native playback
+  // may have rejected the cached setting even when eligibility hasn't changed.
+  useLayoutEffect(() => apply(access.eligible && enabled), [apply, access, enabled])
   const revision = useRef(0)
   const refresh = useCallback(() => {
     const request = ++revision.current
     if (!read || !isOnline()) return
     void read().then((allowed) => {
       if (request !== revision.current) return
-      setEligible(allowed)
+      setAccess({ eligible: allowed })
       if (allowed) storage.set('adSkippingEligible', 'yes')
       else storage.remove('adSkippingEligible')
     }).catch(() => {
@@ -43,5 +50,5 @@ export function useAdSkipping({ storage, isOnline, watchConnectivity }: Device, 
       // As for theme, keep the choice for this session when storage is full.
     }
   }
-  return { eligible, enabled, choose, refresh }
+  return { eligible: access.eligible, enabled, choose, refresh }
 }

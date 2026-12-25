@@ -394,7 +394,9 @@ struct StreamPacketSeek {
           dataOffset: Int64, total: Int64?, duration: Double?) {
         if let reported, reported >= 0 {
             offset = dataOffset + reported
-            exact = !estimated
+            // A rewind to packet zero at the audio origin needs no byte estimate.
+            // A zero offset for any later packet is still only a guess.
+            exact = !estimated || (packetSeconds == 0 && reported == 0)
         } else if packetSeconds == 0 {
             offset = dataOffset
             exact = true
@@ -407,6 +409,142 @@ struct StreamPacketSeek {
             exact = false
         } else {
             return nil
+        }
+    }
+}
+
+/// Count compressed frames before handing them to AudioConverter. On an early prepared
+/// resume the parser starts at byte zero, so this count stays independent of MP3 bitrate.
+struct StreamPacketQueue {
+    struct QueuedPacket {
+        let data: Data
+        let framesPerPacket: UInt32
+    }
+
+    private var packetQueue: [QueuedPacket] = []
+    private var packetReadIndex = 0
+    private var contiguous = true
+    private(set) var queuedFrames: UInt64 = 0
+
+    mutating func clear(keepingCapacity: Bool = true) {
+        packetQueue.removeAll(keepingCapacity: keepingCapacity)
+        packetReadIndex = 0
+        contiguous = true
+        queuedFrames = 0
+    }
+
+    var isEmpty: Bool { packetReadIndex >= packetQueue.count }
+    var firstData: Data? { packetQueue.first?.data }
+    var count: Int { packetQueue.count - packetReadIndex }
+
+    mutating func append(
+        inputASBD: AudioStreamBasicDescription,
+        numberBytes: UInt32,
+        numberPackets: UInt32,
+        inputData: UnsafeRawPointer,
+        packetDescriptions: UnsafeMutablePointer<AudioStreamPacketDescription>?
+    ) {
+        guard numberBytes > 0, numberPackets > 0 else { return }
+
+        // The parser owns inputData only for this callback. Keep one owned copy
+        // of the batch and slice it into packets for the converter.
+        let batch = Data(bytes: inputData, count: Int(numberBytes))
+        let fixedSize = inputASBD.mBytesPerPacket > 0
+            ? Int(inputASBD.mBytesPerPacket) : Int(numberBytes / numberPackets)
+        for i in 0..<Int(numberPackets) {
+            let start: Int
+            let size: Int
+            var frames = inputASBD.mFramesPerPacket
+            if let packetDescriptions {
+                let desc = packetDescriptions[i]
+                start = Int(desc.mStartOffset)
+                size = Int(desc.mDataByteSize)
+                guard start >= 0, size > 0, start <= batch.count - size else {
+                    contiguous = false
+                    continue
+                }
+                if desc.mVariableFramesInPacket > 0 { frames = desc.mVariableFramesInPacket }
+            } else {
+                start = i * fixedSize
+                size = min(fixedSize, batch.count - start)
+                guard size > 0 else {
+                    contiguous = false
+                    break
+                }
+            }
+            packetQueue.append(QueuedPacket(data: batch[start..<(start + size)], framesPerPacket: frames))
+            queuedFrames += UInt64(frames)
+        }
+    }
+
+    mutating func popFirst() -> QueuedPacket? {
+        guard !isEmpty else { return nil }
+        let packet = packetQueue[packetReadIndex]
+        // Release the consumed batch slice immediately instead of pinning it until compaction.
+        packetQueue[packetReadIndex] = QueuedPacket(data: Data(), framesPerPacket: 0)
+        packetReadIndex += 1
+        queuedFrames -= UInt64(packet.framesPerPacket)
+        if packetReadIndex > 64 && packetReadIndex * 2 >= packetQueue.count {
+            packetQueue.removeFirst(packetReadIndex)
+            packetReadIndex = 0
+        }
+
+        return packet
+    }
+
+    /// Keep a second of whole packets for MP3 reservoir and synthesis warmup.
+    /// Only a contiguous, unconsumed run from the actual origin can establish a position.
+    mutating func startFrame(for target: Int64, sampleRate: Double) -> Int64? {
+        guard target >= 0, contiguous, packetReadIndex == 0, UInt64(target) < queuedFrames,
+              let frames = packetQueue.first?.framesPerPacket, frames == 1152 || frames == 576,
+              packetQueue.allSatisfy({ $0.framesPerPacket == frames }) else { return nil }
+        let limit = target - Int64(sampleRate)
+        var start: Int64 = 0
+        while !isEmpty, start + Int64(packetQueue[packetReadIndex].framesPerPacket) <= limit,
+              let packet = popFirst() {
+            start += Int64(packet.framesPerPacket)
+        }
+        return start
+    }
+}
+
+/// One fixed startup budget, even when a slow stream wakes the open repeatedly.
+/// Network callbacks only request another poll on the decode queue.
+final class PreparedMP3Start {
+    private var deadline: DispatchTime?
+    private var wakeup: DispatchWorkItem?
+
+    func canParse(offset: Int64, packets: Int, wake: @escaping () -> Void) -> Bool {
+        guard offset <= 3 * 1024 * 1024 - 16 * 1024, packets < 8192 else { return false }
+        if let deadline { return DispatchTime.now() < deadline }
+        let limit = DispatchTime.now() + 1.5
+        deadline = limit
+        let work = DispatchWorkItem(block: wake)
+        wakeup = work
+        DispatchQueue.global().asyncAfter(deadline: limit, execute: work)
+        return true
+    }
+
+    func reset() {
+        wakeup?.cancel()
+        wakeup = nil
+        deadline = nil
+    }
+
+    deinit { wakeup?.cancel() }
+}
+
+extension PCMChunk {
+    /// Untagged streams have no encoder delay, but still need to trim the decoder warmup.
+    static func read(from frame: Int64, _ pull: () -> PCMSourceReadResult) -> PCMSourceReadResult {
+        while true {
+            let input = pull()
+            guard case .frames(let chunk) = input else { return input }
+            if chunk.mediaEndFrame <= frame { continue }
+            guard chunk.mediaStartFrame < frame else { return input }
+            let skip = Int(frame - chunk.mediaStartFrame)
+            return .frames(PCMChunk(channels: chunk.channels.map { Array($0.dropFirst(skip)) },
+                                    mediaStartFrame: frame, format: chunk.format))
         }
     }
 }

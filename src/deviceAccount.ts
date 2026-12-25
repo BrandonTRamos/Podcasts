@@ -85,7 +85,10 @@ export function openLibrary(services: Services) {
   const eligible = services.auth.refreshPreparedAccess
   return {
     setAutomaticAdSkipping(enabled: boolean) {
-      if (active() && owner) void services.setAutomaticAdSkipping?.({ owner, enabled }).catch(() => {})
+      if (!active() || !owner) return
+      void services.setAutomaticAdSkipping?.({ owner, enabled }).catch(() => {
+        if (active()) device.playbackLog.record('native setAutomaticAdSkipping rejected')
+      })
     },
     refreshPreparedAccess: eligible && (() => inSession(() => eligible(sameListener))),
     device,

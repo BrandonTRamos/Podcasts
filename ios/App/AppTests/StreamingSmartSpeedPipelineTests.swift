@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreMedia
 import Foundation
+import Synchronization
 import XCTest
 
 /// Deterministic in-memory `SampleBufferSink` for end-to-end streaming pipeline tests.
@@ -1273,6 +1274,129 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
         let byLength = try seek(nil, bitRate: 0)
         XCTAssertFalse(byLength.exact)
         XCTAssertEqual(byLength.offset, 2545)
+    }
+
+    func testRewindingToTheAudioOriginRestoresCutsAfterAnEstimatedResume() throws {
+        func position(_ seconds: Double, reported: Int64?) throws -> StreamPacketSeek {
+            try XCTUnwrap(StreamPacketSeek(reported: reported, estimated: true, packetSeconds: seconds,
+                                           bitRate: 128_000, dataOffset: 633, total: nil, duration: 4643.004))
+        }
+        XCTAssertFalse(try position(60.9, reported: 974_358).exact)
+        XCTAssertFalse(try position(60.9, reported: 0).exact)
+        XCTAssertFalse(try position(0, reported: 418).exact)
+        let rewind = try position(0, reported: 0)
+        XCTAssertEqual(rewind.offset, 633)
+        XCTAssertTrue(rewind.exact)
+        XCTAssertTrue(try position(0, reported: nil).exact)
+    }
+
+    func testPreparedMP3ResumePastFirstParserChunkAndRewindKeepSpeechAndCuts() async throws {
+        let recordings = [
+            ("vbr", try SyntheticAudioFixtures.vbrMP3Data(), 6.0),
+            ("cbr96k", try SyntheticAudioFixtures.cbr96kMP3Data(), 96_549.0 / 16_000)
+        ]
+        for (id, bytes, duration) in recordings {
+            let manifest = PreparedManifest(version: 1, recordingId: id, digest: String(repeating: "a", count: 64),
+                objectVersion: "original", size: Int64(bytes.count), format: "MP3", durationSeconds: duration,
+                analysisVersion: "fixture", intervals: [.init(start: 3.5, end: 4.5), .init(start: 5, end: 5.5)])
+            let grant = PreparedGrant(manifest: manifest, url: URL(string: "https://media.invalid/audio.mp3")!,
+                                      expiresAt: Date().timeIntervalSince1970 + 300)
+            let source = PlaybackEngineSource(prepared: fixtureStream(grant, bytes: bytes))
+            let raw = try await pilotPCM(source, skipping: false, seconds: duration)
+            guard raw.count > 242_550 else { return XCTFail("Incomplete MP3") }
+            let resumed = Array(raw[198_450..<220_500]) + Array(raw[242_550...])
+            let expected = Array(raw[..<154_350]) + resumed
+            let sink = StreamingTestSampleBufferSink()
+            let engine = SampleBufferPlaybackEngine(sink: sink, targetBufferDepthSeconds: 10)
+            defer { engine.unload() }
+            var skips = [PreparedManifest.Interval]()
+            var plans = [String]()
+            engine.callbacks.onLog = { what, _, details in
+                if "\(what)" == "ad playback" { plans.append(details.text) }
+            }
+            engine.callbacks.onAdSkipped = { _, interval in skips.append(interval) }
+            engine.callbacks.onFallbackToStandard = { _, _, _ in XCTFail("Unexpected rewind fallback") }
+            engine.setAudioEffects(.init(automaticAdSkipping: true))
+            // ffprobe places the first packet after 4 s at 17,521 and 48,319 bytes respectively.
+            engine.load(source: source, at: 4, generation: 1)
+            try await waitUntil { engine.isReady && (sink.latestBoundaryTime?.seconds ?? 0) > 0.9 && !plans.isEmpty }
+            XCTAssertEqual(plans, [" from=stream at=4.0 intervals=2 enabled=true exact=true reader=true manual=false"])
+            XCTAssertTrue(sink.snapshotEnqueuedChannels().first == resumed, id)
+            engine.play(atRate: 1)
+            try await waitUntil { sink.rate == 1 && skips.count == 1 }
+            XCTAssertEqual(skips, [.init(start: 4, end: 4.5)])
+            engine.pause()
+            try await waitUntil { sink.rate == 0 }
+            skips.removeAll()
+            engine.setAudioEffects(.init(automaticAdSkipping: true, manualPosition: 0))
+            var finished = false
+            engine.seek(to: 0) { finished = $0 }
+            try await waitUntil { finished && (sink.latestBoundaryTime?.seconds ?? 0) > 4 && plans.count == 2 }
+            XCTAssertEqual(plans.last, " from=stream at=0.0 intervals=2 enabled=true exact=true reader=true manual=false")
+            XCTAssertTrue(sink.snapshotEnqueuedChannels().first == expected, id)
+            XCTAssertTrue(skips.isEmpty)
+            engine.play(atRate: 1)
+            try await waitUntil { sink.rate == 1 }
+            sink.advanceClock(to: 4)
+            try await waitUntil { skips.count == 2 }
+            XCTAssertEqual(skips, manifest.intervals, id)
+        }
+    }
+
+    func testPreparedMP3CountsPacketsAcrossRangesToResumeAtSixtySeconds() throws {
+        // Repeat the 231 MPEG packets without repeating the 45-byte ID3 prefix.
+        let fixture = try SyntheticAudioFixtures.cbr96kMP3Data()
+        var bytes = fixture
+        for _ in 1..<12 { bytes.append(fixture.dropFirst(45)) }
+        let manifest = PreparedManifest(version: 1, recordingId: "long", digest: String(repeating: "a", count: 64),
+            objectVersion: "original", size: Int64(bytes.count), format: "MP3", durationSeconds: 12 * 266_112.0 / 44_100,
+            analysisVersion: "fixture", intervals: [.init(start: 50.5, end: 65)])
+        let transport = ScriptedHTTPByteTransport()
+        let url = URL(string: "https://fixture.invalid/long.mp3")!
+        let source = StreamingPCMSource(url: url, transport: transport, manifest: manifest, cacheDirectory: tempCacheDir)
+        defer { source.close() }
+        source.preferExactStart = true
+        guard case .pending = source.open(at: 60.9) else { return XCTFail("Expected a pending open") }
+        let task = try XCTUnwrap(transport.tasks.first)
+        task.sendResponse(HTTPByteResponse(statusCode: 200, finalURL: url, contentLength: Int64(bytes.count),
+                                           acceptsRanges: true, contentType: "audio/mpeg"))
+        let block = 256 * 1024
+        for start in [0, block] {
+            task.sendData(bytes.subdata(in: start..<(start + block)))
+            guard case .pending = source.pollOpen(requestedStartSeconds: 60.9) else {
+                return XCTFail("The prefix does not yet contain the resume point")
+            }
+        }
+        task.sendData(bytes.subdata(in: 2 * block..<3 * block))
+        guard case .ready(_, _, let actual) = source.pollOpen(requestedStartSeconds: 60.9),
+              case .frames(let chunk) = source.read(maxFrames: 4096) else { return XCTFail("Missing resume") }
+        XCTAssertEqual(actual, 60.9, accuracy: 1 / 44_100)
+        XCTAssertEqual(chunk.mediaStartFrame, 2_685_690)
+        XCTAssertTrue(source.canPrepareAdBreak)
+        XCTAssertEqual(transport.tasks.count, 1)
+    }
+
+    func testPreparedResumeDeadlineWakesAnOpenWithNoMoreData() async throws {
+        let bytes = try SyntheticAudioFixtures.cbr96kMP3Data()
+        let transport = ScriptedHTTPByteTransport()
+        let url = URL(string: "https://fixture.invalid/slow.mp3")!
+        let source = StreamingPCMSource(url: url, transport: transport, manifest: vbrManifest(bytes),
+                                        cacheDirectory: tempCacheDir)
+        defer { source.close() }
+        source.preferExactStart = true
+        guard case .pending = source.open(at: 5.2) else { return XCTFail("Expected a pending open") }
+        let task = try XCTUnwrap(transport.tasks.first)
+        task.sendResponse(HTTPByteResponse(statusCode: 200, finalURL: url, contentLength: Int64(bytes.count),
+                                           acceptsRanges: true, contentType: "audio/mpeg"))
+        task.sendData(Data(bytes.prefix(32 * 1024)))
+        let woke = Atomic(false)
+        source.onDataAvailable = { woke.store(true, ordering: .releasing) }
+        guard case .pending = source.pollOpen(requestedStartSeconds: 5.2) else { return XCTFail("Missing wait") }
+        try await waitUntil(timeout: 4) { woke.load(ordering: .acquiring) }
+        source.onDataAvailable = nil
+        guard case .ready = source.pollOpen(requestedStartSeconds: 5.2) else {
+            return XCTFail("A stalled prefix must return to normal packet seeking")
+        }
     }
 
     func testTaggedStreamOpensAndSeeksOnExactSpeechBeforeAClosingBreak() async throws {

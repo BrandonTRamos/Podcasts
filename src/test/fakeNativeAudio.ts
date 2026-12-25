@@ -79,17 +79,19 @@ export class FakeNativeAudio {
   forPage(page: { open: boolean }): NativeAudio {
     const target = (item: { episodeId?: string; bookId?: string }) => [item.episodeId, item.bookId] as const
     const gone = () => new Promise<NativeAudioState>(() => {})
+    const checkRefusal = (name: string) => {
+      if (this.#failNext !== name) return
+      this.#failNext = null
+      // Whatever an error says, an address among it, must stay out of the log.
+      throw Object.assign(new Error('Not done: https://media.example.com/ep1.mp3'), { code: 'UNAVAILABLE' })
+    }
     /** `episodeId` is which episode it is for, if it is for just one: checked when the command arrives, as native code does. */
     const command = async (name: string, id: string, act: () => void, episodeId?: string, bookId?: string) => {
       const heldCommands = this.#heldCommands
       if (heldCommands) await new Promise<void>((resolve) => heldCommands.push(resolve))
       if (!page.open) return gone()
       this.calls.push(name)
-      if (this.#failNext === name) {
-        this.#failNext = null
-        // Whatever an error says, an address among it, must stay out of the log.
-        throw Object.assign(new Error('Not done: https://media.example.com/ep1.mp3'), { code: 'UNAVAILABLE' })
-      }
+      checkRefusal(name)
       this.#command = id
       if (
         bookId !== undefined
@@ -101,6 +103,7 @@ export class FakeNativeAudio {
     }
     return {
       setAutomaticAdSkipping: async ({ owner, enabled }) => {
+        checkRefusal('setAutomaticAdSkipping')
         if (page.open && this.#changes.episodeOwner === owner) this.automaticAdSkipping = enabled
       },
       configurePrepared: async () => {},
@@ -381,7 +384,7 @@ export class FakeNativeAudio {
   }
 
   /** The next call of this name is not done, and rejects. */
-  refuseNext(name: 'load' | 'play' | 'pause' | 'seek' | 'setQueue' | 'setAudioEffects') {
+  refuseNext(name: 'load' | 'play' | 'pause' | 'seek' | 'setQueue' | 'setAudioEffects' | 'setAutomaticAdSkipping') {
     this.#failNext = name
   }
 

@@ -26,16 +26,14 @@ final class StreamingPCMSource: PCMAudioSource {
         case callbackExtAudioFile
     }
 
-    private struct QueuedPacket {
-        let data: Data
-        let framesPerPacket: UInt32
-    }
-
     let url: URL
     let byteSource: ProgressiveHTTPByteSource
     private let manifest: PreparedManifest?
+    var preferExactStart = false
+    private let startBudget = PreparedMP3Start()
+    private var packetQueue = StreamPacketQueue()
     private var gapless: PreparedMP3Frames?
-    private var exactPosition = true
+    private(set) var exactPosition = true
     private var decodeFrom: Int64 = 0
     private let startupBytesThreshold: Int
     private let callbackReadTimeout: TimeInterval
@@ -90,16 +88,6 @@ final class StreamingPCMSource: PCMAudioSource {
     private var parseByteOffset: Int64 = 0
     private var nextParseNeedsDiscontinuity: Bool = false
     private var isStreamAtEOF: Bool = false
-
-    private var packetQueue: [QueuedPacket] = []
-    private var packetReadIndex = 0
-    private var queuedFrames: UInt64 = 0
-
-    private func clearPackets(keepingCapacity: Bool = true) {
-        packetQueue.removeAll(keepingCapacity: keepingCapacity)
-        packetReadIndex = 0
-        queuedFrames = 0
-    }
 
     private var audioConverter: AudioConverterRef?
     private var converterInputBuffer: UnsafeMutableRawPointer?
@@ -256,21 +244,54 @@ final class StreamingPCMSource: PCMAudioSource {
             }
         }
 
-        // `AudioFileStream` is ready! Create `AudioConverter` and finalize open.
+        // The first packet identifies whether the parser passed through the Xing tag.
+        // Read only a bounded prefix for automatic skipping, never a guessed byte range.
+        if inputASBD.mSampleRate == 0, let streamID = fileStreamID { refreshStreamMetadata(from: streamID) }
+        let rate = inputASBD.mSampleRate
+        gapless = PreparedMP3Frames(manifest: manifest, rate: rate, cache: byteSource, firstPacket: packetQueue.firstData)
+        var resume: Int64?
+        if preferExactStart, let manifest, manifest.format == "MP3", !manifest.intervals.isEmpty,
+           requestedStartSeconds > 0, requestedStartSeconds <= 90, requestedStartSeconds < manifest.durationSeconds,
+           inputASBD.mFormatID == kAudioFormatMPEGLayer3, rate > 0, rate <= 48_000 {
+            let frame = Int64((requestedStartSeconds * rate).rounded())
+            let target = frame + (gapless?.leading ?? 0)
+            while packetQueue.queuedFrames <= UInt64(target),
+                  startBudget.canParse(offset: parseByteOffset, packets: packetQueue.count,
+                                       wake: { [weak self] in self?.onDataAvailable?() }) {
+                let result = byteSource.readCached(at: parseByteOffset, maxLength: Self.parseChunkBytes)
+                if case .waiting = result { return .pending }
+                guard case .bytes(let bytes) = result else { break }
+                guard parseStreamBytes(bytes, isDiscontinuity: false) == noErr else {
+                    close()
+                    return .fallback(.decoderFailure)
+                }
+                parseByteOffset += Int64(bytes.count)
+            }
+            if rate == inputASBD.mSampleRate, let start = packetQueue.startFrame(for: target, sampleRate: rate) {
+                currentMediaFrame = start
+                resume = frame
+            }
+        }
+        startBudget.reset()
         guard let outputFormat = buildOutputFormatAndConverter() else {
             close()
             return .fallback(.decoderFailure)
         }
 
         format = outputFormat
-        gapless = PreparedMP3Frames(manifest: manifest, rate: outputFormat.sampleRate, cache: byteSource,
-                                    firstPacket: packetQueue.first?.data)
         refreshDurationEstimate(notifyIfChanged: false)
         mode = .audioFileStream
         isReady = true
-        currentMediaFrame = 0
         isAtEOF = false
-
+        if let resume {
+            guard rate == outputFormat.sampleRate else {
+                close()
+                return .fallback(.decoderFailure)
+            }
+            decodeFrom = resume
+            return .ready(format: outputFormat, duration: duration, actualStartSeconds: Double(resume) / rate)
+        }
+        currentMediaFrame = 0
         if self.requestedStartSeconds > 0 {
             switch seek(to: self.requestedStartSeconds) {
             case .ready(let actual):
@@ -300,6 +321,24 @@ final class StreamingPCMSource: PCMAudioSource {
             return .pending(targetSeconds: clampedSeconds)
 
         case .audioFileStream:
+            if clampedSeconds == 0, manifest?.format == "MP3" {
+                // Replay the cached header with a fresh parser so Xing handling, delay and
+                // packet zero match a cold open even if the parser would guess an offset.
+                closeAudioFileStreamOnly()
+                mode = .opening
+                isReady = false
+                exactPosition = true
+                isStreamAtEOF = false
+                nextParseNeedsDiscontinuity = false
+                parseByteOffset = 0
+                decodeFrom = 0
+                switch pollOpen(requestedStartSeconds: 0) {
+                case .ready(let reopened, _, _) where reopened == format: return .ready(actualSeconds: 0)
+                case .failure(let error): return .failure(error)
+                case .fallback(let reason): return .fallback(reason)
+                default: return .fallback(.decoderFailure)
+                }
+            }
             return seekAudioFileStream(to: clampedSeconds, format: format)
 
         case .callbackExtAudioFile:
@@ -318,7 +357,8 @@ final class StreamingPCMSource: PCMAudioSource {
             return .waiting
         case .audioFileStream:
             func pull() -> PCMSourceReadResult { readFromAudioFileStream(maxFrames: max(maxFrames, 1), format: format) }
-            return gapless?.read(exact: exactPosition, from: decodeFrom, pull) ?? pull()
+            if let gapless { return gapless.read(exact: exactPosition, from: decodeFrom, pull) }
+            return decodeFrom == 0 ? pull() : PCMChunk.read(from: decodeFrom, pull)
         case .callbackExtAudioFile:
             return readFromCallbackExtAudioFile(maxFrames: max(maxFrames, 1), format: format)
         }
@@ -335,7 +375,7 @@ final class StreamingPCMSource: PCMAudioSource {
             return nil
         case .audioFileStream:
             let bytesAhead = byteSource.availableBytes(from: parseByteOffset)
-            let queuedSec = format.map { Double(queuedFrames) / $0.sampleRate } ?? 0
+            let queuedSec = format.map { Double(packetQueue.queuedFrames) / $0.sampleRate } ?? 0
             if bitRate > 0 {
                 return queuedSec + (Double(bytesAhead) * 8.0) / Double(bitRate)
             }
@@ -365,6 +405,7 @@ final class StreamingPCMSource: PCMAudioSource {
 
     func close() {
         isClosed = true
+        startBudget.reset()
         callbackLock.withLock {
             _onDataAvailable = nil
             _onDurationUpdated = nil
@@ -410,7 +451,7 @@ final class StreamingPCMSource: PCMAudioSource {
         audioDataByteCount = 0
         audioDataPacketCount = 0
         bitRate = 0
-        clearPackets()
+        packetQueue.clear()
         return true
     }
 
@@ -420,7 +461,7 @@ final class StreamingPCMSource: PCMAudioSource {
             fileStreamID = nil
         }
         streamReadyToProducePackets = false
-        clearPackets(keepingCapacity: false)
+        packetQueue.clear(keepingCapacity: false)
     }
 
     private func closeAudioConverter() {
@@ -489,7 +530,7 @@ final class StreamingPCMSource: PCMAudioSource {
         if let duration, duration > 0, targetSeconds >= duration {
             isAtEOF = true
             isStreamAtEOF = true
-            clearPackets()
+            packetQueue.clear()
             currentMediaFrame = Int64((duration * format.sampleRate).rounded())
             return .ready(actualSeconds: duration)
         }
@@ -501,7 +542,7 @@ final class StreamingPCMSource: PCMAudioSource {
         // the packet queue. Never decode a long prefix or fetch it for a seek.
         let ahead = targetFrame - currentMediaFrame
         if gapless != nil, exactPosition, !isAtEOF, ahead >= 0,
-           Double(ahead) <= 2 * format.sampleRate, UInt64(ahead) < queuedFrames {
+           Double(ahead) <= 2 * format.sampleRate, UInt64(ahead) < packetQueue.queuedFrames {
             decodeFrom = max(0, targetFrame - leading)
             return .ready(actualSeconds: Double(decodeFrom) / format.sampleRate)
         }
@@ -523,13 +564,13 @@ final class StreamingPCMSource: PCMAudioSource {
             let endSec = duration ?? actualStartSeconds
             isAtEOF = true
             isStreamAtEOF = true
-            clearPackets()
+            packetQueue.clear()
             currentMediaFrame = Int64((endSec * format.sampleRate).rounded())
             return .ready(actualSeconds: endSec)
         }
 
         // Reset packet queue & AudioConverter, and flag next parse as discontinuity.
-        clearPackets()
+        packetQueue.clear()
         _ = AudioConverterReset(converter)
         exactPosition = manifest == nil || seek.exact
         decodeFrom = 0
@@ -567,7 +608,7 @@ final class StreamingPCMSource: PCMAudioSource {
             iteration += 1
 
             // Ensure packets are queued (or EOF reached) before pulling from AudioConverter.
-            if packetReadIndex >= packetQueue.count && !isStreamAtEOF {
+            if packetQueue.isEmpty && !isStreamAtEOF {
                 switch feedMoreStreamPackets() {
                 case .producedPackets:
                     break
@@ -627,7 +668,7 @@ final class StreamingPCMSource: PCMAudioSource {
 
     private func feedMoreStreamPackets() -> FeedOutcome {
         var reads = 0
-        while packetReadIndex >= packetQueue.count && reads < Self.maxDecodeIterations {
+        while packetQueue.isEmpty && reads < Self.maxDecodeIterations {
             reads += 1
             switch byteSource.readCached(at: parseByteOffset, maxLength: Self.parseChunkBytes) {
             case .bytes(let chunk):
@@ -656,7 +697,7 @@ final class StreamingPCMSource: PCMAudioSource {
                 return .failure(error)
             }
         }
-        return packetReadIndex < packetQueue.count ? .producedPackets : .waiting
+        return !packetQueue.isEmpty ? .producedPackets : .waiting
     }
 
     // MARK: - Mode B (Non-optimized M4A via `AudioFileOpenWithCallbacks` + `ExtAudioFileWrapAudioFileID`)
@@ -885,7 +926,8 @@ final class StreamingPCMSource: PCMAudioSource {
 
     private static let packetsProc: AudioFileStream_PacketsProc = { clientData, numberBytes, numberPackets, inputData, packetDescriptions in
         let source = Unmanaged<StreamingPCMSource>.fromOpaque(clientData).takeUnretainedValue()
-        source.handleStreamPackets(
+        source.packetQueue.append(
+            inputASBD: source.inputASBD,
             numberBytes: numberBytes,
             numberPackets: numberPackets,
             inputData: inputData,
@@ -970,60 +1012,17 @@ final class StreamingPCMSource: PCMAudioSource {
         }
     }
 
-    private func handleStreamPackets(
-        numberBytes: UInt32,
-        numberPackets: UInt32,
-        inputData: UnsafeRawPointer,
-        packetDescriptions: UnsafeMutablePointer<AudioStreamPacketDescription>?
-    ) {
-        guard numberBytes > 0, numberPackets > 0 else { return }
-
-        // The parser owns inputData only for this callback. Keep one owned copy
-        // of the batch and slice it into packets for the converter.
-        let batch = Data(bytes: inputData, count: Int(numberBytes))
-        let fixedSize = inputASBD.mBytesPerPacket > 0
-            ? Int(inputASBD.mBytesPerPacket) : Int(numberBytes / numberPackets)
-        for i in 0..<Int(numberPackets) {
-            let start: Int
-            let size: Int
-            var frames = inputASBD.mFramesPerPacket
-            if let packetDescriptions {
-                let desc = packetDescriptions[i]
-                start = Int(desc.mStartOffset)
-                size = Int(desc.mDataByteSize)
-                guard start >= 0, size > 0, start <= batch.count - size else { continue }
-                if desc.mVariableFramesInPacket > 0 { frames = desc.mVariableFramesInPacket }
-            } else {
-                start = i * fixedSize
-                size = min(fixedSize, batch.count - start)
-                guard size > 0 else { break }
-            }
-            packetQueue.append(QueuedPacket(data: batch[start..<(start + size)], framesPerPacket: frames))
-            queuedFrames += UInt64(frames)
-        }
-    }
-
     private func provideConverterPacket(
         ioNumberDataPackets: UnsafeMutablePointer<UInt32>,
         ioData: UnsafeMutablePointer<AudioBufferList>,
         outDataPacketDescription: UnsafeMutablePointer<UnsafeMutablePointer<AudioStreamPacketDescription>?>?
     ) -> OSStatus {
-        guard packetReadIndex < packetQueue.count else {
+        guard let packet = packetQueue.popFirst() else {
             ioNumberDataPackets.pointee = 0
             ioData.pointee.mNumberBuffers = 1
             ioData.pointee.mBuffers.mDataByteSize = 0
             ioData.pointee.mBuffers.mData = nil
             return isStreamAtEOF ? noErr : Self.needMoreDataStatus
-        }
-
-        let packet = packetQueue[packetReadIndex]
-        // Release the consumed batch slice immediately instead of pinning it until compaction.
-        packetQueue[packetReadIndex] = QueuedPacket(data: Data(), framesPerPacket: 0)
-        packetReadIndex += 1
-        queuedFrames -= UInt64(packet.framesPerPacket)
-        if packetReadIndex > 64 && packetReadIndex * 2 >= packetQueue.count {
-            packetQueue.removeFirst(packetReadIndex)
-            packetReadIndex = 0
         }
 
         let byteCount = packet.data.count

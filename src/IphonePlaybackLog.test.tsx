@@ -46,6 +46,17 @@ function clock(at: string) {
 
 const fromNative = (lines: string[]) => lines.filter((line) => line.includes(' native '))
 
+it('reports a rejected ad skipping setting without copying the bridge error', async () => {
+  const native = new FakeNativeBridge()
+  native.audio.refuseNext('setAutomaticAdSkipping')
+  const { user } = await launch(fakeDataApi(), native)
+  const lines = said(await copied(user))
+  expect(lines.filter(line => line.includes('setAutomaticAdSkipping'))).toEqual([
+    'native setAutomaticAdSkipping rejected ep=none',
+  ])
+  expect(lines.join('\n')).not.toMatch(/media\.example\.com|UNAVAILABLE/)
+})
+
 describe('lines that native code writes', () => {
   it('are copied from Settings in order, each with when it happened and its episode', async () => {
     const { native, user } = await signedIn()
