@@ -77,7 +77,9 @@ To stop, disable the server gate and run `systemctl --user disable --now tincan-
 
 ### Skip selection
 
-Version `astra-6.3-v5` uses every complete paid spot or standalone sponsor read that Astra scores at least 0.90 on the first pass. It uses the reported edges even over continuous speech or music. There is no second listen or silence check. Confidence is a model estimate. Incorrect classifications or timestamps can skip speech. Undo Skip and manual replay use the intact recording.
+Version `astra-6.3-v6` asks Astra for one continuous interval and one confidence score per whole paid spot or standalone sponsor read. Include the ad's own disclaimers, fine print, required terms, safety and legal notices, intervening copy and closing call to action. Flag clipped edges even in the middle of a disclosure. Leave standalone legal disclosures, editorial clips, news, jokes, reviews, interviews, house mentions, ambiguous endorsements and promotions intertwined with commentary audible.
+
+The worker uses every complete ad scoring at least 0.90 on the first pass, even over continuous speech or music. There is no second listen or silence check. Confidence is a model estimate. Incorrect classifications or timestamps can skip speech. Undo Skip and manual replay use the intact recording.
 
 The worker validates every window and converts clip times to source seconds. For an ad split across windows, the worker ignores fragments below 0.90 and editorial labels. It joins qualifying fragments when they unambiguously span the full overlap and supply both outer edges. The labels can differ between paid spot and sponsor read. The resulting confidence is the lowest score among the joined fragments.
 
@@ -103,3 +105,20 @@ await audio.correct(owner, episodeId, {
 The gated write creates a separate record with the original expiry. Duplicate and conflicting writes fail. If acknowledgement is uncertain, check a fresh grant before taking further action. Verify the new logical recording ID and intervals, unchanged digest and object version, and renewal of both pins. Keep signed URLs and identifiers private.
 
 New grants use the correction when available. Original streams and interrupted downloads retain their original pins. Completed downloads keep their stored manifests. Verify with a newly loaded online stream and keep existing downloads intact. If the correction cannot be read or validated, a fresh grant uses the original empty result and a corrected pin cannot renew. Both grants require the original recording and live authorization.
+
+### Extend existing v5 spots
+
+After deploying the playback resolver with `extendSpots`, an operator can issue one v6 revision for an approved episode with existing v5 skips. The scheduled worker leaves ready episodes alone.
+
+1. Confirm pilot eligibility, ownership and show approval as above. Obtain the current `astra-6.3-v5` grant, including its logical recording ID (which may already be a correction). Verify the unexpired object version, digest and duration against the exact stored recording. Keep the existing object and ready row in place.
+2. Review only qualifying v6 candidates that overlap a v5 skip. Keep the old skip unchanged if no candidate matches or the difference is just timing jitter. Verify every added range belongs to the same commercial. Never bridge a gap based on distance or add a standalone spot to an existing episode.
+3. Union the verified extensions with **all** v5 intervals in source seconds. Merge overlapping or touching intervals and keep every remaining gap. Compare the result against v5 and confirm each intended change. Stop if no spot expands.
+4. Submit the ordered, disjoint intervals once with the existing grant identity. The revision cannot be amended. Duplicate and conflicting writes fail.
+
+```ts
+await audio.extendSpots(owner, episodeId, {
+  ...v5Grant, analysisVersion: 'astra-6.3-v6', intervals,
+})
+```
+
+Verify a fresh grant returns the new pin and intervals with the same digest and object version. Check that the original and any previous correction still renew with their own intervals. Existing downloads keep their manifests. No audio upload is required.

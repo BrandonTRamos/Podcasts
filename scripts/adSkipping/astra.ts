@@ -55,10 +55,15 @@ const outputSchema = {
 
 export async function analyzeClip(server: Server, threadId: string, path: string, duration: number) {
   const text = `Listen to this entire ${duration}-second clip. Set complete only if you heard it all.
-Report each clear paid spot or standalone host sponsor read separately, in clip-local seconds.
-Use 0 or ${duration} for a clipped edge and flag continuesBefore or continuesAfter only if cut off.
-Give confidence from 0 to 1 and brief supporting cues without quoting speech or including URLs.
-Mark precise edges inside the ad. Never include legal disclosures, editorial clips, news, jokes,
+Report each clear paid spot or standalone host sponsor read as one continuous interval in clip-local
+seconds. Give one confidence score from 0 to 1 for the whole ad, from its first sound to its last.
+Include the ad's own disclaimers, fine print, required terms, safety and legal notices wherever
+they occur, along with all intervening copy and the closing call to action. Keep these together
+even if the speaker, pace or music changes. Never bridge unrelated material between ads.
+If a clip edge cuts through the ad, even during a disclosure, report the full audible portion.
+Use 0 and continuesBefore for a clipped start, ${duration} and continuesAfter for a clipped end.
+Set each flag only when cut off. Give brief supporting cues without quoting speech or including URLs.
+Mark precise edges. Exclude standalone legal disclosures, editorial clips, news, jokes,
 reviews, interviews, house mentions, ambiguous endorsements or promotions intertwined with commentary.
 Omit a read if these cannot be separated. A brand name alone is editorial. Return an empty array when there are no ads.`
   const response = await server.request('turn/start', {
