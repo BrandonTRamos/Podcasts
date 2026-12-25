@@ -27,7 +27,8 @@ export interface PinnedRecording {
 export interface StoredRecording {
   listenerId: string
   episodeId: string
-  status: 'ready'
+  status: 'ready' | 'correction'
+  correctionFor?: string
   manifest: Manifest
   objectVersion: string
   expires: number
@@ -72,6 +73,10 @@ function expiry(created: number) {
   return Math.floor(created / 1000) + retentionDays * 86400
 }
 
+function fingerprint(...parts: unknown[]) {
+  return createHash('sha256').update(JSON.stringify(parts)).digest('hex')
+}
+
 /** The worker supplies its verified subject and measurement of the original file.
  * Delivery takes only the identity from the AppSync event. Expiry is in Unix seconds. */
 export function createPreparedAudio(
@@ -81,6 +86,22 @@ export function createPreparedAudio(
 ) {
   async function allowed(listenerId: string, episodeId: string) {
     return isListenerId(listenerId) && await eligible(listenerId) && (await getEpisode(episodeId))?.listenerId === listenerId
+  }
+
+  async function original(listenerId: string, episodeId: string) {
+    if (!await allowed(listenerId, episodeId)) return null
+    const row = await storage.read(listenerId, episodeId)
+    if (row?.status !== 'ready' || row.listenerId !== listenerId || row.episodeId !== episodeId ||
+        !validId(row.manifest?.recordingId)) return null
+    const key = listenerId + '/' + row.manifest.recordingId
+    const object = await storage.inspect(key)
+    if (!object?.version || object.version !== row.objectVersion ||
+        object.size <= 0 || expiry(object.created) !== row.expires || !(row.expires > Date.now() / 1000)) return null
+    const manifest = validated(row.manifest, object)
+    if (!manifest) return null
+    // Feed Episode IDs contain a colon. Bind this separate key to the complete original result.
+    const correctionKey = 'correction-' + fingerprint(listenerId, episodeId, manifest, object.version, row.expires)
+    return { key, object, manifest, expires: row.expires, correctionKey }
   }
 
   return {
@@ -101,24 +122,39 @@ export function createPreparedAudio(
       await storage.save({ listenerId, episodeId, status: 'ready', manifest, objectVersion: object.version, expires })
     },
 
+    /** Operator only. Supply verified intervals measured on the original object. */
+    async correct(listenerId: string, episodeId: string, input: Manifest & PinnedRecording) {
+      const source = await original(listenerId, episodeId)
+      const manifest = source && validated(input, source.object)
+      if (!source || source.manifest.intervals.length || !manifest?.intervals.length ||
+          source.object.version !== input.objectVersion || !await allowed(listenerId, episodeId)) {
+        throw new Error('Cannot correct recording')
+      }
+      await storage.save({ listenerId, episodeId: source.correctionKey, status: 'correction', correctionFor: episodeId,
+        manifest, objectVersion: source.object.version, expires: source.expires })
+    },
+
     async grant(event: ListenerEvent, episodeId: string, pin?: PinnedRecording) {
       const listenerId = listenerIdOf(event)
+      const source = await original(listenerId, episodeId)
+      if (!source) return null
+      const { key, object, manifest, expires, correctionKey } = source
+      if (pin !== undefined && (pin?.digest !== manifest.digest || pin.objectVersion !== object.version)) return null
+      let clean = manifest
+      if (!manifest.intervals.length && pin?.recordingId !== manifest.recordingId) {
+        const row = await storage.read(listenerId, correctionKey).catch(() => undefined)
+        if (row?.status === 'correction' && row.correctionFor === episodeId && row.listenerId === listenerId &&
+            row.episodeId === correctionKey && row.objectVersion === object.version && row.expires === expires && row.manifest) {
+          const corrected = validated(row.manifest, object)
+          // Only the public pin changes. Both grants sign the original key and version.
+          if (corrected?.intervals.length) clean = { ...corrected, recordingId: 'review-' + fingerprint(correctionKey, corrected) }
+        }
+      }
+      if (pin !== undefined && pin.recordingId !== clean.recordingId) return null
       if (!await allowed(listenerId, episodeId)) return null
-      const row = await storage.read(listenerId, episodeId)
-      if (row?.status !== 'ready' || row.listenerId !== listenerId || row.episodeId !== episodeId || !row.manifest) return null
-      const manifest = row.manifest
-      if (pin !== undefined && (pin?.recordingId !== manifest.recordingId ||
-          pin.digest !== manifest.digest || pin.objectVersion !== row.objectVersion)) return null
-      if (!validId(manifest.recordingId)) return null
-      const key = listenerId + '/' + manifest.recordingId
-      const object = await storage.inspect(key)
-      if (!object?.version || object.version !== row.objectVersion ||
-          object.size <= 0 || expiry(object.created) !== row.expires || !(row.expires > Date.now() / 1000)) return null
-      const clean = validated(manifest, object)
-      if (!clean || !await allowed(listenerId, episodeId)) return null
       const signingDate = new Date()
       const now = Math.floor(signingDate.getTime() / 1000)
-      const seconds = Math.min(300, row.expires - now)
+      const seconds = Math.min(300, expires - now)
       if (!(seconds > 0)) return null
       const url = await storage.sign(key, object.version, seconds, signingDate)
       return { ...clean, size: object.size, format: object.format, objectVersion: object.version, url, expiresAt: now + seconds }

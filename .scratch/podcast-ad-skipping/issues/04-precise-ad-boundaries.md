@@ -1,6 +1,8 @@
 # 04: Precise ad boundaries
 
-**What to build:** Turn candidate ads into conservative, replayable skip intervals, preserving words immediately before and after each break.
+**Owner decision, 2026-12-25.** Version `astra-6.3-v5` supersedes the original requirements and versions below. Skip every complete paid spot or sponsor read at 0.90 confidence or higher from the first pass, including over continuous audio. Remove focused rechecks and waveform requirements. A conflicting label, lower score or partial observation cannot cancel a qualifying detection. Join only overlapping or touching skips. Keep every positive gap, Undo Skip and the original bytes. See [skip selection](../../../scripts/adSkipping/README.md#skip-selection).
+
+**Original scope:** Turn candidate ads into conservative, replayable skip intervals, preserving words immediately before and after each break.
 
 **Blocked by:** 02 Native audio analysis
 
@@ -20,3 +22,5 @@ Local checks use the FFmpeg-decoded waveform. Each interior edge requires one qu
 Run `npm test -- scripts/adSkipping` with FFmpeg, libmp3lame and Flite for all fixtures. The tests replay model responses, render skips with FFmpeg and compare retained words and markers against the source samples. No live model call or real recording is needed.
 
 Version `astra-6.3-v3` also joins confirmed neighboring spots across gaps of at most 250 ms when the gap and a 10 ms margin on each side lie in one quiet run (at least 120 ms below −46 dBFS). Activity must bound that run on both sides. Protected material vetoes the join. The outer edges still require the same inward checks.
+
+Version `astra-6.3-v4` accepts a unique focused match when a neighbor touches only the coarse estimate. If a local cut fails, an isolated pause can preserve a smaller skip at least two seconds inside both estimates, up to four seconds or 20% of the confirmed span per edge, whichever is smaller. Ambiguous pauses and protected material still veto the skip.

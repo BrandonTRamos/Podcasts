@@ -69,7 +69,37 @@ Each claim lasts 30 minutes and renews during analysis and before publication. A
 The example limits above are the defaults. Use integer values in the environment file and let any active run finish before changing them.
 
 - `CONCURRENCY` allows one to four simultaneous jobs. `MAX_ATTEMPTS` includes the first attempt. Failures wait 15 minutes, doubling up to 24 hours. Publisher HTTP 429 counts as a failed attempt for that episode without blocking other shows. Only a model provider limit pauses new jobs for an hour without charging the failure allowance. Daily usage still counts. New work precedes retries, then the oldest due retry goes first. Raise the attempt limit to retry exhausted jobs once due.
-- `DAILY_JOBS` caps claimed attempts. `DAILY_TURNS` caps model turns, including overlapping clips and boundary checks. Reservations count even if the worker dies. Set either to zero to pause. Raise the cap or wait until midnight UTC to resume. A partially analyzed recording consumes an attempt and must restart, so allow enough turns for a full episode. A model rate or usage limit pauses new claims and turns for one hour.
+- `DAILY_JOBS` caps claimed attempts. `DAILY_TURNS` caps model turns, one per overlapping analysis window. Reservations count even if the worker dies. Set either to zero to pause. Raise the cap or wait until midnight UTC to resume. A partially analyzed recording consumes an attempt and must restart, so allow enough turns for a full episode. A model rate or usage limit pauses new claims and turns for one hour.
 - Journal output is aggregate JSON. `backlog` counts pending and retryable jobs for approved shows. Processing, ready, exhausted and expired counts are separate. `jobsToday` and `turnsToday` cover the Listener. `paused` includes `throttled`. Each run reports publications, failures, retries, elapsed milliseconds, clip minutes including overlap, bytes of published recordings and available token counts (null if unavailable). Identical recordings can share stored bytes.
+- `boundaries` counts completed analyses, including those whose publication later failed. `candidates` counts complete ad detections before the confidence threshold, including duplicates from overlapping windows. `skips` counts final intervals. The worker logs only counts, without cue text, timestamps or recording identifiers.
 
 To stop, disable the server gate and run `systemctl --user disable --now tincan-worker.timer`. The worker rechecks the gate before sending each clip and before publication. A clip already sent cannot be recalled. For local configuration changes, let an active run finish before restarting the timer.
+
+### Skip selection
+
+Version `astra-6.3-v5` uses every complete paid spot or standalone sponsor read that Astra scores at least 0.90 on the first pass. It uses the reported edges even over continuous speech or music. There is no second listen or silence check. Confidence is a model estimate. Incorrect classifications or timestamps can skip speech. Undo Skip and manual replay use the intact recording.
+
+The worker validates every window and converts clip times to source seconds. For an ad split across windows, the worker ignores fragments below 0.90 and editorial labels. It joins qualifying fragments when they unambiguously span the full overlap and supply both outer edges. The labels can differ between paid spot and sponsor read. The resulting confidence is the lowest score among the joined fragments.
+
+An unresolved fragment cannot create a skip. If any qualifying fragment remains unresolved and no qualifying ad is complete, analysis fails to avoid publishing a misleading empty result. Detections exclusively below 0.90 can yield an empty result. Missing coverage or malformed predictions always fail the analysis.
+
+A lower score, partial detection or editorial label in another window cannot veto a complete qualifying ad. Editorial labels never create or extend a skip. Overlapping or touching qualifying ads produce one skip. Every positive gap stays audible, even silence.
+
+### One-time correction of an empty skip manifest
+
+The scheduled worker never corrects a ready episode. An operator can add one immutable correction for an approved episode after deploying the playback resolver that supports corrections. Keep the original ready row, audio and worker journal intact.
+
+1. Confirm the enabled pilot owner, Episode ownership and show approval. Use the worker's storage, current Episode ownership lookup and live eligibility check with [createPreparedAudio](../../amplify/preparedAudio/audio.ts).
+2. Read the original ready row and verify its unexpired object version, digest and duration against the exact audio being reviewed. A fresh enclosure download can contain different ads. Use [selectIntervals](candidates.ts) with the verified duration and complete source-relative candidates for those same bytes. Stop if the original already contains intervals or no breaks qualify.
+3. Call the internal method once with the original identity, reviewed analysis version and confirmed source-second intervals.
+
+```ts
+await audio.correct(owner, episodeId, {
+  ...original.manifest, objectVersion: original.objectVersion,
+  analysisVersion, intervals,
+})
+```
+
+The gated write creates a separate record with the original expiry. Duplicate and conflicting writes fail. If acknowledgement is uncertain, check a fresh grant before taking further action. Verify the new logical recording ID and intervals, unchanged digest and object version, and renewal of both pins. Keep signed URLs and identifiers private.
+
+New grants use the correction when available. Original streams and interrupted downloads retain their original pins. Completed downloads keep their stored manifests. Verify with a newly loaded online stream and keep existing downloads intact. If the correction cannot be read or validated, a fresh grant uses the original empty result and a corrected pin cannot renew. Both grants require the original recording and live authorization.

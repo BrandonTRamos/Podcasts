@@ -8,8 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { analyzeClip, preflight, startThread, type Server } from './astra.ts'
-import { bytesPerSecond, refineIntervals, sampleRate } from './boundaries.ts'
-import { analyzeWindows, type Interval, type Window } from './candidates.ts'
+import { analysisVersion, analyzeWindows, selectIntervals, type Window } from './candidates.ts'
 
 async function ffmpeg(...args: string[]) {
   try {
@@ -23,6 +22,8 @@ async function ffmpeg(...args: string[]) {
 
 // Decode once to a sample-addressable timeline. Do not trust container duration
 // or repeated seeks into variable-bitrate media.
+const sampleRate = 16000
+const bytesPerSecond = sampleRate * 2
 const pcm = ['-f', 's16le', '-ar', String(sampleRate), '-ac', '1']
 
 export class InvalidSource extends Error {}
@@ -78,10 +79,9 @@ async function analyzeSource(path: string, dir: string, server: Server, firstThr
     await beforeClip?.(window.duration)
     return analyzeClip(server, thread, clip, window.duration)
   }
-  const protectedAudio: Interval[] = []
-  const candidates = await analyzeWindows(duration, read, protectedAudio)
-  const intervals = await refineIntervals(decoded, duration, candidates, read, protectedAudio)
-  return { recordingId: 'sha256-' + sha256, sha256, duration, format, analysisVersion: 'astra-6.3-v3', candidates, intervals }
+  const candidates = await analyzeWindows(duration, read)
+  const intervals = selectIntervals(duration, candidates)
+  return { recordingId: 'sha256-' + sha256, sha256, duration, format, analysisVersion, candidates, intervals }
 }
 
 export async function analyzeEpisode(

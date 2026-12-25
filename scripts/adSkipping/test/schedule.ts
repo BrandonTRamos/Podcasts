@@ -48,8 +48,9 @@ const put = (TableName: string, row: object) => db.send(new PutItemCommand({ Tab
 const gate = (enabled: boolean) => put('pilot-gate', { id: 'pilot', owner, enabled })
 await gate(true)
 const wav = process.env.TMPDIR + '/fixture.wav'
-execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=8',
-  '-af', "volume=enable='between(t,1.75,2.25)':volume=0", wav])
+execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=8', wav])
+const twoWindows = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=481:sample_rate=16000',
+  '-b:a', '16k', '-f', 'mp3', '-'], { maxBuffer: 2_000_000 })
 const original = readFileSync(wav)
 const downloads: string[] = []
 const requests: string[] = []
@@ -104,19 +105,18 @@ const run = async (approvedShows: Record<string, 'ordinary' | 'curl'>) => {
   return { published, failed }
 }
 
-void test('a scheduled run serves the exact approved recording with a rechecked opening break', async () => {
+void test('a scheduled run serves the exact approved recording with an opening break over continuous audio', async () => {
   await release('first', 'news')
   const ad = { start: 0, end: 2, category: 'paid-spot', confidence: 0.99,
     evidence: 'Purchase instructions', continuesBefore: false, continuesAfter: false }
-  turns.push([ad], [ad])
+  turns.push([ad])
   assert.deepEqual(await run({ news: 'ordinary' }), { published: 1, failed: 0 })
   const result = await grant('first')
   assert(result)
   assert.equal(result.durationSeconds, 8)
   assert.equal(result.digest, createHash('sha256').update(original).digest('hex'))
-  assert.equal(result.intervals.length, 1)
-  assert.equal(result.intervals[0].start, 0)
-  assert(Math.abs(result.intervals[0].end - 2) < 0.1)
+  assert.deepEqual(result.intervals, [{ start: 0, end: 2 }])
+  assert.equal(turns.length, 0)
   assert.equal(new URL(result.url).origin, process.env.AWS_ENDPOINT_URL)
   assert.deepEqual(Buffer.from(await (await fetch(result.url)).arrayBuffer()), original)
 })
@@ -144,6 +144,7 @@ void test('only subscribed owner releases since activation and explicitly approv
 
 void test('revocation during the first pass prevents another audio turn, publication and further downloads', async () => {
   downloads.length = 0
+  formats.set('/revoked', twoWindows)
   await release('revoked', 'interviews')
   await release('next', 'interviews', { publishedAt: '2026-01-02T00:00:00.000Z' })
   turns.push([{ start: 0, end: 2, category: 'paid-spot', confidence: 0.99,
@@ -419,6 +420,7 @@ void test('a throttled publisher backs off without an immediate fallback request
 
 void test('a second turn cannot exceed the cap or restart the same partial analysis forever', async () => {
   downloads.length = 0
+  formats.set('/two-turns', twoWindows)
   await release('two-turns', 'multi')
   const ad = { start: 0, end: 2, category: 'paid-spot', confidence: 0.99,
     evidence: 'Purchase instructions', continuesBefore: false, continuesAfter: false }
@@ -433,7 +435,7 @@ void test('a second turn cannot exceed the cap or restart the same partial analy
   now += day
   assert.equal((await poll('multi', options)).exhausted, 1)
   assert.equal(downloads.length, 2)
-  turns.push([ad], [ad])
+  turns.push([ad], [])
   assert.equal((await poll('multi', { maxAttempts: 3, dailyTurns: 2 })).published, 1)
   assert.equal((await grant('two-turns'))?.intervals.length, 1)
 })
@@ -488,15 +490,18 @@ void test('owner pilot delivers the two speech fixtures to native playback and r
   await put(podcasts, { id: 'their-pilot', listenerId: other, feedUrl: origin + '/feed/pilot' })
   await put(podcasts, { id: 'their-private', listenerId: other, feedUrl: origin + '/feed/their-private' })
 
-  // First pass, then four clip-local replies. The presenter voices the review and sponsor read.
-  turns.push([spot(0, 2), review, spot(5, 8, 'sponsor-read'), spot(11, 12.96), spot(13.04, 15)],
-    [spot(0, 2)], [spot(4, 7, 'sponsor-read')], [spot(4, 5.95)], [spot(4.05, 6)])
+  // The presenter voices both the review and sponsor read. The final two offers touch.
+  turns.push([spot(0, 2), review, spot(5, 8, 'sponsor-read'), spot(11, 13), spot(13, 15)])
   const first = await poll('pilot')
   await release('review', 'pilot', { publishedAt: new Date(now - 1000).toISOString() })
   turns.push([{ ...review, start: 0, end: 18 }])
   const second = await poll('pilot')
   assert.equal(first.published, 1)
   assert.equal(second.published, 1)
+  assert.equal(second.turnsToday, 2)
+  assert.deepEqual(first.boundaries, { candidates: 4, skips: 3 })
+  assert(Object.values(first.boundaries).every(Number.isSafeInteger))
+  assert(Object.values(second.boundaries).every(count => count === 0))
   assert.equal(turns.length, 0)
   assert.deepEqual(downloads, ['/spots', '/review'])
   assert.equal(await lookup(owner, 'mine'), null)

@@ -62,6 +62,7 @@ export async function runSchedule(config: Schedule, { db, s3, connect, resolve, 
   const { owner, episodes, Bucket, TableName } = config
   const started = performance.now()
   const counts = { published: 0, failed: 0, retries: 0, bytes: 0 }
+  const boundaries = { candidates: 0, skips: 0 }
   let seconds = 0
   let modelTokens: number | null = null
   const server = connect ?? (() => connectCodex(tokens => { modelTokens = (modelTokens ?? 0) + tokens }))
@@ -83,7 +84,7 @@ export async function runSchedule(config: Schedule, { db, s3, connect, resolve, 
   const { openQueue, BudgetPaused } = await import('./queue.ts')
   const queue = openQueue(config, now)
   const report = () => ({
-    ...counts, ...queue.report(), modelTokens, audioMinutes: seconds / 60, elapsedMs: Math.ceil(performance.now() - started),
+    ...counts, ...queue.report(), boundaries, modelTokens, audioMinutes: seconds / 60, elapsedMs: Math.ceil(performance.now() - started),
   })
   try {
     await queue.recover()
@@ -140,6 +141,8 @@ export async function runSchedule(config: Schedule, { db, s3, connect, resolve, 
           if (method !== 'curl' || !(error instanceof InvalidSource)) throw error
           return analyze('ordinary')
         })
+        boundaries.candidates += result.candidates.length
+        boundaries.skips += result.intervals.length
         const recording = { recordingId: result.recordingId, digest: result.sha256, durationSeconds: result.duration }
         const body = await readFile(path)
         await audio.publish(owner, id, body, { ...recording, format: result.format }, {

@@ -18,7 +18,7 @@ On a Mac with Xcode 27 run the unsigned [AppTests scheme](../../docs/iphone/capa
 xcodebuild test -project ios/App/App.xcodeproj -scheme AppTests -destination 'platform=macOS'
 ```
 
-The [schedule suite](test/schedule.ts) discovers releases from the date index, downloads a synthetic publisher's bytes, replays analysis replies, refines edges with FFmpeg and publishes to versioned Moto S3 and DynamoDB. The playback resolver reads the episode owner and live fixture gate. Two signed 206 responses per take must match the version, byte ranges, entire MP3 and digest. This tests the application decision with synthetic AppSync identities. Moto does not prove AWS IAM or Cognito enforcement.
+The [schedule suite](test/schedule.ts) discovers releases from the date index, downloads a synthetic publisher's bytes, replays one analysis reply per recording, selects qualifying intervals and publishes to versioned Moto S3 and DynamoDB. The playback resolver reads the episode owner and live fixture gate. Two signed 206 responses per take must match the version, byte ranges, entire MP3 and digest. This tests the application decision with synthetic AppSync identities. Moto does not prove AWS IAM or Cognito enforcement.
 
 The [shared inputs](test/pilot/) are the handoff across operating systems. The suite compares each returned manifest to its JSON file, replacing only the random storage version with a fixture name and omitting the temporary URL and expiry. The native [pipeline tests](../../ios/App/AppTests/StreamingSmartSpeedPipelineTests.swift) decode the same manifest and MP3 through scripted 206 responses, verify the assembled file in the real download store and reopen the Library without network access. They compare playback with skipping on against independently authored windows of the uncut decoder output for each source. The sink captures PCM before the speaker. A separate mismatched transfer must fail even when the file size and duration match.
 
@@ -36,9 +36,9 @@ Both files are 18 s, mono, 44.1 kHz, 144,657 bytes. Listen once with skipping of
 | 15–18 s | Charlie, ending | Entire ending |
 | 0–18 s | review.mp3, Delta through Foxtrot | All words including the brand comparisons |
 
-The two adjacent spots are reported with slightly different fractional edges on the two listens. The 100 ms gap contains digital silence. The worker verifies that silence and the absence of protected material before joining them. Any signal in a positive gap stays audible. Continuous audio joins only at a shared, confirmed edge.
+The scripted Green and Gold offers share an edge at 13 seconds. They produce one skip. A [separate rendering test](boundaries.test.ts) checks that even a 100 ms silent gap between spots survives.
 
-### Reference result on Linux, 2026-12-24
+### Reference result on Linux, 2026-12-25 (`astra-6.3-v5`)
 
 | Measure | Observed scope |
 | --- | --- |
@@ -46,8 +46,8 @@ The two adjacent spots are reported with slightly different fractional edges on 
 | Editorial loss | 0 missing, repeated or altered samples in the 396,900 retained frames and 793,800 control frames. |
 | Timing | 0 frames of error against the authored windows at 44.1 kHz. The unedited source timeline remains 18 s. |
 | Buffering | All four loopback ranges arrived. Device startup delay, underruns, gaps, clicks and clipped syllables remain unmeasured. |
-| Processing time | 1,575 ms across two scheduled polls in one local run, including recorded replies. No live inference or queue delay measurement. |
-| Usage | Two jobs, 0.6 source minutes, 1.2 clip minutes including rechecks, six replay turns, 289,314 published bytes. Live tokens, cost and throughput unknown. |
+| Processing time | 883 ms across two scheduled polls in one local run, including recorded replies. No live inference or queue delay measurement. |
+| Usage | Two jobs, 0.6 source minutes, 0.6 clip minutes, two replay turns, 289,314 published bytes. Live tokens, cost and throughput unknown. |
 
 The loopback test renders the granted intervals with FFmpeg. A temporary Linux Swift check also exercised the range reader, delayed transfers, cold restore and native ad reader with 256, 1,152, 4,096 and 11,025 frame reads. It used Swift Crypto, Linux file metadata, FFmpeg decoding and in-memory PCM instead of Apple frameworks. Treat Mac CI and physical listening as separate evidence. Existing unit and integration cases cover opening and closing boundaries, stalled preparation, effects, rate changes, both queues, Undo and interruptions.
 

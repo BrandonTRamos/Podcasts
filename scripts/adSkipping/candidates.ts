@@ -1,3 +1,5 @@
+const minimumConfidence = 0.9
+
 export interface Window {
   start: number
   duration: number
@@ -11,13 +13,24 @@ export interface Candidate {
   evidence: string
 }
 
-type Detection = Omit<Candidate, 'category'> & {
+type Prediction = Omit<Candidate, 'category'> & {
   category: Candidate['category'] | 'editorial'
+}
+
+type Detection = Prediction & {
   continuesBefore: boolean
   continuesAfter: boolean
 }
 
-export function parseDetections(text: string, duration: number): Detection[] {
+function validPrediction(item: Prediction, duration: number) {
+  return item && Number.isFinite(item.start) && Number.isFinite(item.end)
+    && item.start >= 0 && item.end > item.start && item.end <= duration
+    && ['paid-spot', 'sponsor-read', 'editorial'].includes(item.category)
+    && Number.isFinite(item.confidence) && item.confidence >= 0 && item.confidence <= 1
+    && typeof item.evidence === 'string' && item.evidence.trim().length > 0
+}
+
+function parseDetections(text: string, duration: number): Detection[] {
   let result
   try {
     result = JSON.parse(text)
@@ -28,12 +41,7 @@ export function parseDetections(text: string, duration: number): Detection[] {
     throw new Error('Incomplete analysis')
   }
   for (const item of result.candidates) {
-    if (!item || Object.keys(item).length !== 7
-      || !Number.isFinite(item.start) || !Number.isFinite(item.end)
-      || item.start < 0 || item.end <= item.start || item.end > duration
-      || !['paid-spot', 'sponsor-read', 'editorial'].includes(item.category)
-      || !Number.isFinite(item.confidence) || item.confidence < 0 || item.confidence > 1
-      || typeof item.evidence !== 'string' || !item.evidence.trim()
+    if (!validPrediction(item, duration) || Object.keys(item).length !== 7
       || (item.continuesBefore && item.start !== 0)
       || (item.continuesAfter && item.end !== duration)
       || typeof item.continuesBefore !== 'boolean' || typeof item.continuesAfter !== 'boolean') {
@@ -45,82 +53,66 @@ export function parseDetections(text: string, duration: number): Detection[] {
 
 export type Interval = Pick<Candidate, 'start' | 'end'>
 
-export function overlaps(a: Interval, b: Interval) {
-  return a.start < b.end && b.start < a.end
-}
-
-// A small timing error can touch a neighbor as well. Pair only mutual best
-// matches, before moving any edges, so input order cannot change the result.
-function distance(left: Detection, right: Detection) {
-  if (!overlaps(left, right) || left.category !== right.category) return Infinity
-  const start = right.continuesBefore && left.start < right.start ? 0 : Math.abs(left.start - right.start)
-  const end = left.continuesAfter && right.end > left.end ? 0 : Math.abs(left.end - right.end)
-  if ((right.continuesBefore && left.start >= right.start) || (left.continuesAfter && right.end <= left.end)
-    || start > 2 || end > 2) return Infinity
-  return start + end
-}
-
-function closest(items: Detection[], score: (item: Detection) => number) {
+// Exact repeats provide one edge. Distinct qualifying edges leave the stitch ambiguous.
+function uniqueFragment(items: Detection[]) {
   let best: Detection | undefined
-  let min = Infinity
   for (const item of items) {
-    const value = score(item)
-    if (value === min) best = undefined
-    if (value < min) {
-      best = item
-      min = value
-    }
+    if (best && (item.start !== best.start || item.end !== best.end
+      || item.continuesBefore !== best.continuesBefore || item.continuesAfter !== best.continuesAfter)) return
+    if (!best || item.confidence > best.confidence) best = item
   }
   return best
 }
 
-export async function analyzeWindows(duration: number, read: (window: Window) => Promise<string>,
-  protectedAudio: Interval[] = []) {
+export async function analyzeWindows(duration: number, read: (window: Window) => Promise<string>) {
   if (!Number.isFinite(duration) || duration <= 0) throw new Error('Invalid recording duration')
-  const observed: Detection[] = []
+  const candidates: Candidate[] = []
+  let pending: Detection | undefined
+  let sawPartial = false
   for (let start = 0; start < duration; start += 440) {
     const window = { start, duration: Math.min(480, duration - start) }
-    const next = parseDetections(await read(window), window.duration)
+    const ads = parseDetections(await read(window), window.duration)
+      .filter(item => item.category !== 'editorial')
+      .filter(item => item.confidence >= minimumConfidence || (!item.continuesBefore && !item.continuesAfter))
       .map(item => ({ ...item, start: start + item.start, end: start + item.end }))
-      .sort((a, b) => a.start - b.start)
-    if (next.some((item, i) => i && item.start < next[i - 1].end)) throw new Error('Overlapping detections')
-    for (const item of next) {
-      // Keep the full original veto, even if a later window narrows the detection.
-      if (item.category === 'editorial') protectedAudio.push({ start: item.start, end: item.end })
+
+    // Only stitch complementary fragments that cover the whole overlap.
+    // A complete detection never depends on what the other window heard.
+    const next = uniqueFragment(ads.filter(ad => ad.continuesBefore))
+    const outgoing = uniqueFragment(ads.filter(ad => ad.continuesAfter))
+    if (pending && next && pending.start < next.start && pending.end < next.end) {
+      next.start = pending.start
+      next.continuesBefore = false
+      next.confidence = Math.min(pending.confidence, next.confidence)
+      if (pending.evidence !== next.evidence) next.evidence = pending.evidence + ' / ' + next.evidence
     }
-    const previous = observed.filter(ad => ad.end > start)
-    const pairs = next.map(item => {
-      const prior = closest(previous, ad => distance(ad, item))
-      return prior && closest(next, ad => distance(prior, ad)) === item ? prior : undefined
-    })
-    next.forEach((item, i) => {
-      const prior = pairs[i]
-      if (!prior) {
-        observed.push(item)
-        return
-      }
-      if (!item.continuesBefore) prior.start = Math.max(prior.start, item.start)
-      prior.end = prior.continuesAfter ? item.end : Math.min(prior.end, item.end)
-      prior.continuesAfter = item.continuesAfter
-      prior.confidence = Math.min(prior.confidence, item.confidence)
-      if (prior.evidence !== item.evidence) prior.evidence += ' / ' + item.evidence
-    })
+    pending = outgoing?.continuesBefore ? undefined : outgoing
+    for (const { start, end, category, confidence, evidence, continuesBefore, continuesAfter } of ads) {
+      if (continuesBefore || continuesAfter) sawPartial = true
+      else if (category !== 'editorial') candidates.push({ start, end, category, confidence, evidence })
+    }
     if (start + window.duration >= duration) break
   }
-
-  const candidates: Candidate[] = []
-  const partials = observed.filter(item => item.continuesBefore || item.continuesAfter)
-  protectedAudio.push(...partials)
-  for (const ad of observed) {
-    const { start, end, category, confidence, evidence } = ad
-    if (category === 'editorial') continue
-    if (observed.some(other => other !== ad && overlaps(other, ad)) || protectedAudio.some(p => overlaps(p, ad))) {
-      protectedAudio.push(ad)
-      continue
-    }
-    candidates.push({ start, end, category, confidence, evidence })
-  }
   // Do not classify a recording with only partial evidence as ad-free.
-  if (partials.length && !candidates.length) throw new Error('Unresolved ad')
-  return candidates.sort((a, b) => a.start - b.start)
+  if (sawPartial && !candidates.some(ad => ad.confidence >= minimumConfidence)) throw new Error('Unresolved ad')
+  return candidates.sort((a, b) => a.start - b.start || a.end - b.end)
+}
+
+export const analysisVersion = 'astra-6.3-v5'
+
+export function selectIntervals(duration: number, candidates: readonly Prediction[]): Interval[] {
+  if (!Number.isFinite(duration) || duration <= 0) throw new Error('Invalid recording duration')
+  const intervals: Interval[] = []
+  const qualified = candidates.filter(ad => {
+    if (!validPrediction(ad, duration)
+      || ('continuesBefore' in ad && ad.continuesBefore !== false)
+      || ('continuesAfter' in ad && ad.continuesAfter !== false)) throw new Error('Invalid source candidate')
+    return ad.category !== 'editorial' && ad.confidence >= minimumConfidence
+  })
+  for (const { start, end } of qualified.sort((a, b) => a.start - b.start)) {
+    const last = intervals.at(-1)
+    if (last && start <= last.end) last.end = Math.max(last.end, end)
+    else intervals.push({ start, end })
+  }
+  return intervals
 }
