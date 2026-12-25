@@ -20,3 +20,5 @@ Local checks use the FFmpeg-decoded waveform. Each interior edge requires one qu
 Run `npm test -- scripts/adSkipping` with FFmpeg, libmp3lame and Flite for all fixtures. The tests replay model responses, render skips with FFmpeg and compare retained words and markers against the source samples. No live model call or real recording is needed.
 
 Version `astra-6.3-v3` also joins confirmed neighboring spots across gaps of at most 250 ms when the gap and a 10 ms margin on each side lie in one quiet run (at least 120 ms below −46 dBFS). Activity must bound that run on both sides. Protected material vetoes the join. The outer edges still require the same inward checks.
+
+Version `astra-6.3-v4` accepts a unique focused match when a neighbor touches only the coarse estimate. If a local cut fails, an isolated pause can preserve a smaller skip at least two seconds inside both estimates, up to four seconds or 20% of the confirmed span per edge, whichever is smaller. Ambiguous pauses and protected material still veto the skip. See the [worker guide](../../../scripts/adSkipping/README.md#conservative-skip-boundaries) for aggregate diagnostics and guard requirements.

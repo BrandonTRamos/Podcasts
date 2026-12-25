@@ -92,6 +92,10 @@ mediaTest('only a confident standalone ad on both listens survives, even with cl
   ], [], [spot(4, 8, 'editorial')], [spot(4, 8, 'sponsor-read')],
   [spot(4, 8, 'paid-spot', 0.6)], [spot(4, 5.5), spot(5.5, 6, 'editorial'), spot(6, 8)])
   expect(result.intervals).toEqual([])
+  expect(result.boundaries).toMatchObject({
+    candidates: 6, rechecks: 5, noMatch: 1, lowConfidence: 2, confirmed: 0, skips: 0,
+  })
+  expect(Object.values(result.boundaries).every(Number.isSafeInteger)).toBe(true)
 })
 
 mediaTest('joins touching spots across music but renders a short intervening marker exactly once', async ctx => {
@@ -108,6 +112,17 @@ mediaTest('joins touching spots across music but renders a short intervening mar
   const played = render(result.source, result.duration, result.intervals)
   expect(played.includes(marker)).toBe(true)
   expect(played.length / bytes(1)).toBeCloseTo(0.6, 2)
+})
+
+mediaTest('rejects competing reads, editorial material and uncertain cues inside a focused spot', async ctx => {
+  const block = Buffer.concat([tone(5.8, 520), tone(0.4), tone(3.6, 870), tone(0.2)])
+  const result = await processFixture(ctx, Buffer.concat([block, block, block]),
+    [spot(6, 10), spot(16, 20), spot(26, 30)],
+    [spot(4, 8), spot(4.2, 4.4)],
+    [spot(4.2, 4.4, 'editorial'), spot(4, 8)],
+    [spot(4, 8), spot(4.2, 4.4, 'paid-spot', 0.55)])
+  expect(result.intervals).toEqual([])
+  expect(result.boundaries.multipleMatches).toBe(3)
 })
 
 mediaTest('leaves continuous music, noisy transitions and competing pauses audible', async ctx => {
@@ -144,6 +159,84 @@ test.skipIf(!hasFlite)('a long read needs consistent shorter clips and preserves
   expect(played.subarray(0, left.length).equals(left)).toBe(true)
   expect(played.subarray(-right.length).equals(right)).toBe(true)
   expect(played.subarray(left.length, -right.length).every(sample => sample === 0)).toBe(true)
+})
+
+mediaTest('keeps a disclosure between long consecutive spots while skipping their confirmed interiors', async ctx => {
+  const before = tone(10.3, 410)
+  const disclosure = tone(0.6, 520)
+  const after = tone(10.3, 630)
+  const audio = Buffer.concat([before, tone(0.4), tone(38.6, 850), tone(0.4), disclosure,
+    tone(0.4), tone(38.6, 930), tone(0.4), after])
+  // The first pass estimates the split at 50. Both focused listens place
+  // a protected disclosure from 49.5 to 50.5, outside the actual paid reads.
+  const result = await processFixture(ctx, audio, [spot(10, 50), spot(50, 90)],
+    [{ ...spot(4.5, 28), continuesAfter: true }],
+    [{ ...spot(0, 23.5), continuesBefore: true }, spot(23.5, 24.5, 'editorial')],
+    [spot(3.5, 4.5, 'editorial'), { ...spot(4.5, 28), continuesAfter: true }],
+    [{ ...spot(0, 23.5), continuesBefore: true }])
+  expect(result.intervals).toHaveLength(2)
+  const played = render(result.source, result.duration, result.intervals)
+  expect(played.subarray(0, before.length).equals(before)).toBe(true)
+  expect(played.includes(disclosure)).toBe(true)
+  expect(played.subarray(-after.length).equals(after)).toBe(true)
+  expect(played.length / bytes(1)).toBeCloseTo(22, 2)
+})
+
+mediaTest('falls inward to isolated pauses when confirmed outer edges leave too little quiet', async ctx => {
+  const before = Buffer.concat([tone(4.6, 410), tone(0.43), tone(3.67, 730)])
+  const after = Buffer.concat([tone(1.5, 850), tone(0.2), tone(0.66, 850), tone(0.4), tone(4.64, 520)])
+  const audio = Buffer.concat([before, tone(0.2), tone(13.5, 940), tone(0.2), after])
+  const result = await processFixture(ctx, audio, [spot(5, 25)], [spot(4, 24)])
+  expect(result.intervals).toHaveLength(1)
+  expect(result.intervals[0].start).toBeCloseTo(8.8, 3)
+  expect(result.intervals[0].end).toBeCloseTo(22.5, 3)
+  expect(result.boundaries.inwardSkips).toBe(1)
+  const played = render(result.source, result.duration, result.intervals)
+  expect(played.subarray(0, before.length).equals(before)).toBe(true)
+  expect(played.subarray(-after.length).equals(after)).toBe(true)
+  expect(played.subarray(before.length, -after.length).every(sample => sample === 0)).toBe(true)
+})
+
+mediaTest('an early estimate on both listens cannot skip opening editorial speech at a nearby pause', async ctx => {
+  const marker = tone(0.7, 520)
+  const audio = Buffer.concat([tone(10.6, 440), tone(0.2), marker, tone(18.4, 720), tone(0.2), tone(9.9, 430)])
+  const result = await processFixture(ctx, audio, [spot(10, 30)], [spot(4, 24)])
+  expect(render(result.source, result.duration, result.intervals).includes(marker)).toBe(true)
+  expect(result.intervals).toEqual([])
+})
+
+mediaTest('a late estimate on both listens cannot skip closing editorial speech at a nearby pause', async ctx => {
+  const marker = tone(0.6, 520)
+  const audio = Buffer.concat([tone(9.9, 440), tone(0.2), tone(18.4, 720), marker, tone(0.2), tone(10.7, 430)])
+  const result = await processFixture(ctx, audio, [spot(10, 30)], [spot(4, 24.8)])
+  expect(render(result.source, result.duration, result.intervals).includes(marker)).toBe(true)
+  expect(result.intervals).toEqual([])
+})
+
+mediaTest('inward cuts respect sample limits, competing pauses, clipped silence and short spots', async ctx => {
+  const audio = tone(215, 720)
+  function pause(start: number, end: number) {
+    // Bound the pause exactly, without a zero crossing extending it by a sample.
+    audio.fill(0, bytes(start), bytes(end))
+    audio.writeInt16LE(6000, bytes(start) - 2)
+    audio.writeInt16LE(6000, bytes(end))
+  }
+  const ads = [5, 35, 65, 95, 125, 155, 185].map(start => spot(start, start + (start === 155 ? 2 : 20)))
+  for (const ad of ads.slice(1)) pause(ad.end - 0.1, ad.end + 0.1)
+  pause(8.94, 9.06) // Exactly 120 ms, midpoint four seconds inside.
+  pause(22.94, 23.06) // Exactly two seconds inside.
+  pause(38.94 + 1 / 16000, 39.06 + 1 / 16000) // One sample past the limit.
+  pause(68.89, 69.01)
+  pause(69.44, 69.56) // Competing pause just outside the allowed cut range.
+  pause(94.7, 94.9)
+  pause(95.1, 95.3)
+  pause(97, 97.2) // Competing local pauses must still veto this later pause.
+  pause(128, 130) // No activity at the far side within the search window.
+  pause(155.6, 155.8) // Too far inside a two-second spot.
+  pause(186.94 - 1 / 16000, 187.06 - 1 / 16000) // One sample short of two seconds.
+  const result = await processFixture(ctx, audio, ads, ...ads.map(ad => [spot(4, 4 + ad.end - ad.start)]))
+  expect(result.intervals).toEqual([{ start: 9, end: 23 }])
+  expect(result.boundaries).toMatchObject({ confirmed: 7, unsafeStart: 6, inwardSkips: 1 })
 })
 
 mediaTest('never skips the entire recording even when every reported spot touches', async ctx => {

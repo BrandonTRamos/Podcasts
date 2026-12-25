@@ -64,6 +64,7 @@ mediaTest('each compressed clip comes from the identified source and is removed 
   expect(result).toEqual({
     recordingId: expect.any(String), sha256: digest, duration: 481, format: 'WAV',
     analysisVersion: expect.any(String), candidates: [], intervals: [],
+    boundaries: expect.objectContaining({ candidates: 0, rechecks: 0, confirmed: 0, skips: 0 }),
   })
   expect(clips).toHaveLength(2)
   expect(clips.some(file => existsSync(file))).toBe(false)

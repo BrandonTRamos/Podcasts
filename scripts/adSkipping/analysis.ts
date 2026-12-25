@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { analyzeClip, preflight, startThread, type Server } from './astra.ts'
-import { bytesPerSecond, refineIntervals, sampleRate } from './boundaries.ts'
+import { boundaryCounts, bytesPerSecond, refineIntervals, sampleRate } from './boundaries.ts'
 import { analyzeWindows, type Interval, type Window } from './candidates.ts'
 
 async function ffmpeg(...args: string[]) {
@@ -80,8 +80,10 @@ async function analyzeSource(path: string, dir: string, server: Server, firstThr
   }
   const protectedAudio: Interval[] = []
   const candidates = await analyzeWindows(duration, read, protectedAudio)
-  const intervals = await refineIntervals(decoded, duration, candidates, read, protectedAudio)
-  return { recordingId: 'sha256-' + sha256, sha256, duration, format, analysisVersion: 'astra-6.3-v3', candidates, intervals }
+  const boundaries = boundaryCounts()
+  const intervals = await refineIntervals(decoded, duration, candidates, read, protectedAudio, boundaries)
+  return { recordingId: 'sha256-' + sha256, sha256, duration, format, analysisVersion: 'astra-6.3-v4',
+    candidates, intervals, boundaries }
 }
 
 export async function analyzeEpisode(
