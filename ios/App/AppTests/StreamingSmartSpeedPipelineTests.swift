@@ -1794,7 +1794,9 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
                                                acceptsRanges: true, contentType: "audio/mpeg"))
             task.sendData(bytes.subdata(in: 0..<split))
         }
-        try await waitUntil { engine.isReady && sink.rate == 3 }
+        // Playback can start on the first second while the reader waits for more bytes.
+        // Keep the rest of the response withheld until the original marker is queued.
+        try await waitUntil { engine.isReady && sink.rate == 3 && sink.totalEnqueuedFrames >= 52_920 }
         XCTAssertNil(sink.latestBoundaryTime)
         let audio = try XCTUnwrap(sink.snapshotEnqueuedChannels().first)
         guard audio.count >= 52_920 else { return XCTFail("Playback stopped at the break") }
