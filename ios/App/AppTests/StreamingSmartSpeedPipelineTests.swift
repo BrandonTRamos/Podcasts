@@ -1343,7 +1343,9 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
         }
     }
 
-    private func longPreparedMP3(repeats: Int = 12, hasBreaks: Bool = true) throws -> (Data, PreparedManifest) {
+    private func longPreparedMP3(
+        repeats: Int = 12, intervals: [PreparedManifest.Interval] = [.init(start: 50.5, end: 65)]
+    ) throws -> (Data, PreparedManifest) {
         // Repeat the 231 MPEG packets without repeating the 45-byte ID3 prefix.
         let fixture = try SyntheticAudioFixtures.cbr96kMP3Data()
         var bytes = fixture
@@ -1351,7 +1353,7 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
         let manifest = PreparedManifest(version: 1, recordingId: "long", digest: String(repeating: "a", count: 64),
             objectVersion: "original", size: Int64(bytes.count), format: "MP3",
             durationSeconds: Double(repeats) * 266_112 / 44_100, analysisVersion: "fixture",
-            intervals: hasBreaks ? [.init(start: 50.5, end: 65)] : [])
+            intervals: intervals)
         return (bytes, manifest)
     }
 
@@ -1386,11 +1388,13 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
         XCTAssertEqual(skips.first, .init(start: 60.9, end: 65))
     }
 
-    func testPreparedOriginScanStopsAfterNinetySecondsAndExcludesOrdinaryOrEmptyStreams() throws {
-        let (bytes, manifest) = try longPreparedMP3(repeats: 18)
-        let (_, empty) = try longPreparedMP3(repeats: 18, hasBreaks: false)
+    func testPreparedOriginScanExtendsToTwoMinutesOnlyWithAnAdRemaining() throws {
+        let (bytes, manifest) = try longPreparedMP3(repeats: 22)
+        let (_, remaining) = try longPreparedMP3(repeats: 22, intervals: [.init(start: 121, end: 125)])
+        let (_, empty) = try longPreparedMP3(repeats: 22, intervals: [])
         let cases: [(PreparedManifest?, Double, Bool)] = [
-            (manifest, 90, true), (manifest, 90.1, false), (empty, 60.9, false), (nil, 60.9, false)
+            (manifest, 90, true), (manifest, 90.1, false), (remaining, 120, true), (remaining, 120.1, false),
+            (empty, 60.9, false), (nil, 60.9, false), (empty, 101.2, false), (nil, 101.2, false)
         ]
         for (recording, seconds, shouldWait) in cases {
             let transport = ScriptedHTTPByteTransport()
@@ -1408,6 +1412,42 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
             default: XCTFail("Unexpected open failure at \(seconds)")
             }
         }
+    }
+
+    func testPreparedResumeAndRewindInsideTheSecondBreakKeepExactFramesAcrossChunks() throws {
+        let (bytes, manifest) = try longPreparedMP3(repeats: 20, intervals: [
+            .init(start: 50.5, end: 76.8), .init(start: 77.2, end: 102.4)
+        ])
+        XCTAssertTrue(manifest.valid)
+        let transport = ScriptedHTTPByteTransport()
+        let url = URL(string: "https://fixture.invalid/second-break.mp3")!
+        let source = StreamingPCMSource(url: url, transport: transport, manifest: manifest, cacheDirectory: tempCacheDir)
+        defer { source.close() }
+        guard case .pending = source.open(at: 101.2) else { return XCTFail("Expected a pending open") }
+        let task = try XCTUnwrap(transport.tasks.first)
+        task.sendResponse(.init(statusCode: 200, finalURL: url, contentLength: Int64(bytes.count),
+                                acceptsRanges: true, contentType: "audio/mpeg"))
+        // The 96 kbps fixture reaches the second break's resume point in the fifth 256 KiB chunk.
+        let block = 256 * 1024
+        for index in 0..<4 {
+            task.sendData(bytes.subdata(in: index * block..<(index + 1) * block))
+            guard case .pending = source.pollOpen(requestedStartSeconds: 101.2) else {
+                return XCTFail("Opening early would use a packet seek before the target arrived")
+            }
+        }
+        task.sendData(bytes.subdata(in: 4 * block..<5 * block))
+        guard case .ready(_, _, let actual) = source.pollOpen(requestedStartSeconds: 101.2),
+              case .frames(let resumed) = source.read(maxFrames: 4096) else { return XCTFail("Missing resume") }
+        XCTAssertEqual(actual, 101.2, accuracy: 1 / 44_100)
+        XCTAssertEqual(resumed.mediaStartFrame, 4_462_920)
+        XCTAssertTrue(source.canPrepareAdBreak)
+
+        guard case .ready(let back) = source.seek(to: 86.2),
+              case .frames(let rewound) = source.read(maxFrames: 4096) else { return XCTFail("Missing rewind") }
+        XCTAssertEqual(back, 86.2, accuracy: 1 / 44_100)
+        XCTAssertEqual(rewound.mediaStartFrame, 3_801_420)
+        XCTAssertTrue(source.canPrepareAdBreak)
+        XCTAssertEqual(transport.tasks.count, 1, "The rewind should use the cached prefix")
     }
 
     func testPreparedMP3CountsPacketsAcrossRangesToResumeAtSixtySeconds() throws {

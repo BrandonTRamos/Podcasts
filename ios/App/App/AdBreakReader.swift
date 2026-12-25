@@ -8,7 +8,9 @@ final class AdBreakReader {
     typealias Output = (output: PCMSourceReadResult?, skipped: Interval?)
 
     private var breaks: ArraySlice<Range<Int64>>
+    private var missed = [Range<Int64>]()
     private let rate: Double
+    private let maxGapFrames: Double
     private let duration: Double
     private var closingStart: Int64?
     fileprivate static func frameBudget(for format: PCMFormat) -> Int64 {
@@ -30,10 +32,13 @@ final class AdBreakReader {
 
     init(
         manifest: PreparedManifest, format: PCMFormat, baseSpeed: Float, smartSpeed: Bool,
-        manualPosition: Double?
+        manualPosition: Double?, startingAt position: Double? = nil
     ) {
         let rate = format.sampleRate
         self.rate = rate
+        // A few seconds of source silence can shrink to a fraction of a
+        // listening second. Distant ads must never delay the first sound.
+        maxGapFrames = rate * (smartSpeed ? 5 : Double(baseSpeed))
         duration = manifest.durationSeconds
         // Reserve 200 ms of listening time, including at 3×. Smart Speed
         // can retain an entire pause head and guard before emitting PCM.
@@ -64,24 +69,56 @@ final class AdBreakReader {
             ranges.append(start..<end)
         }
         breaks = ranges[...]
+        if let position, let first = Int64(exactly: (position * rate).rounded()) {
+            while let ad = breaks.first, ad.upperBound <= first { breaks.removeFirst() }
+            if let ad = breaks.first {
+                let lead = Double(ad.lowerBound) - Double(first)
+                let maxLead = smartSpeed ? maxGapFrames : 0.5 * Double(baseSpeed) * rate
+                primingOpening = lead > 0 ? lead <= maxLead : hasNearbyBreak(after: ad)
+            }
+        }
+    }
+
+    private func hasNearbyBreak(after ad: Range<Int64>) -> Bool {
+        guard let next = breaks.dropFirst().first else { return false }
+        return Double(next.lowerBound - ad.upperBound) <= maxGapFrames
+    }
+
+    func canRetry(at seconds: Double) -> Bool {
+        guard let frame = Int64(exactly: (seconds * rate).rounded()) else { return false }
+        return missed.contains { $0.contains(frame) }
     }
 
     private var hasOutput = false
+    // When starting inside a break, the first retained passage may be almost
+    // entirely silence. Prime through nearby cuts before running the render clock.
+    // One timer covers all of them, including gaps between decode pumps.
+    private(set) var primingOpening = false
+    func finishOpening() {
+        guard primingOpening else { return }
+        primingOpening = false
+        deadline = .none
+    }
+
     private enum Deadline { case none, armed, elapsed }
     private var deadline = Deadline.none
     private var waitingForBytes = false
-    var onWait: ((TimeInterval, Int64) -> Void)?
+    // A nil key belongs to the shared opening wait. An individual break
+    // can still arm its own playback timer after the renderer starts.
+    var onWait: ((TimeInterval, Int64?) -> Void)?
     var onLog: ((StaticString, Date, LogDetails) -> Void)?
     var playbackWanted = false {
         didSet {
-            // Play pumps again with fresh renderer headroom for midrolls.
-            if playbackWanted && !oldValue && !hasOutput && waitingForBytes, let ad = breaks.first {
+            guard playbackWanted && !oldValue else { return }
+            if primingOpening {
+                armWait(seconds: 2, start: nil)
+            } else if !hasOutput && waitingForBytes, let ad = breaks.first {
                 armWait(seconds: 2, start: ad.lowerBound)
             }
         }
     }
 
-    private func armWait(seconds: TimeInterval, start: Int64) {
+    private func armWait(seconds: TimeInterval, start: Int64?) {
         guard deadline == .none else { return }
         deadline = .armed
         onWait?(seconds, start)
@@ -89,15 +126,26 @@ final class AdBreakReader {
 
     // Several breaks can share an epoch. Once bytes arrive a timer may no longer
     // interrupt decoding, but a second gap cannot spend the same headroom twice.
-    func expireWait(for start: Int64, playableSeconds: Double = .nan) -> Bool {
-        guard playbackWanted, deadline == .armed, breaks.first?.lowerBound == start else { return false }
-        deadline = .elapsed
-        guard waitingForBytes else { return false }
-        _ = abandon("deadline", queued: playableSeconds)
+    func expireWait(for start: Int64?, playableSeconds: Double = .nan) -> Bool {
+        guard playbackWanted, deadline == .armed else { return false }
+        if let start {
+            guard !primingOpening, breaks.first?.lowerBound == start else { return false }
+        } else {
+            guard primingOpening else { return false }
+            finishOpening()
+        }
+        // A stall in the passage before an ad did not spend that ad's own
+        // playback headroom. Active decoding still cannot buy a second wait.
+        deadline = held.isEmpty && hasOutput ? .none : .elapsed
+        // Wake at the end of the opening hold even if the source stopped
+        // between breaks, or the decoder is still yielding between pumps.
+        guard waitingForBytes else { return start == nil }
+        _ = miss("deadline", queued: playableSeconds)
         return true
     }
 
     func read(canPrepare: Bool, playableSeconds: Double = 0, pull: () -> PCMSourceReadResult) -> Output {
+        if playableSeconds >= 1 { finishOpening() }
         let step = advance(canPrepare: canPrepare, playableSeconds: playableSeconds, pull: pull)
         if case .frames? = step.output { hasOutput = true }
         return step
@@ -123,10 +171,10 @@ final class AdBreakReader {
                 // Leave the existing 250 ms playback guard and 50 ms to enqueue the
                 // retained samples. Repeated network callbacks never extend the deadline.
                 waitingForBytes = true
-                guard playbackWanted else { return (input, nil) }
-                guard deadline != .elapsed else { return abandon("deadline", queued: playableSeconds) }
+                guard playbackWanted, !primingOpening else { return (input, nil) }
+                guard deadline != .elapsed else { return miss("deadline", queued: playableSeconds) }
                 let seconds = hasOutput ? playableSeconds - 0.30 : 2
-                guard canPrepare, seconds.isFinite, seconds > 0 else { return abandon("low-buffer", queued: playableSeconds) }
+                guard canPrepare, seconds.isFinite, seconds > 0 else { return miss("low-buffer", queued: playableSeconds) }
                 armWait(seconds: seconds, start: ad.lowerBound)
                 return (input, nil)
             }
@@ -159,7 +207,7 @@ final class AdBreakReader {
         held.append(chunk)
         let first = held[0].mediaStartFrame
         guard contiguous else { return abandon("discontinuity", queued: playableSeconds) }
-        guard canPrepare else { return abandon("low-buffer", queued: playableSeconds) }
+        guard canPrepare else { return miss("low-buffer", queued: playableSeconds) }
         guard ad.upperBound - first <= maxFrames else { return abandon("size", queued: playableSeconds) }
         // Require a little playable audio after the cut, or the full intervening
         // passage if another break follows closely. EOF can prove a shorter tail.
@@ -169,7 +217,15 @@ final class AdBreakReader {
         return commit(ad)
     }
 
+    // Keep playing after a missed deadline. Only a fresh Play inside that
+    // interval may retry it. Manual intervals never enter the reader.
+    private func miss(_ reason: StaticString, queued: Double) -> Output {
+        if let ad = breaks.first { missed.append(ad) }
+        return abandon(reason, queued: queued)
+    }
+
     private func abandon(_ reason: StaticString, queued: Double) -> Output {
+        finishOpening()
         deadline = .none
         waitingForBytes = false
         let ad = breaks.removeFirst()
@@ -184,9 +240,10 @@ final class AdBreakReader {
 
     private func commit(_ ad: Range<Int64>, closing: Bool = false) -> Output {
         let interval = Interval(start: Double(held[0].mediaStartFrame) / rate, end: closing ? duration : Double(ad.upperBound) / rate)
-        deadline = .none
         waitingForBytes = false
+        if !hasNearbyBreak(after: ad) { finishOpening() }
         breaks.removeFirst()
+        if !primingOpening { deadline = .none }
         let tail = held.drop(while: { $0.mediaEndFrame <= ad.upperBound })
         if let first = tail.first {
             remainder = first.slice(ad.upperBound..<first.mediaEndFrame)
@@ -259,18 +316,18 @@ extension AdBreakReader {
     static func prepare(
         engine: PlaybackEngineSource?, source: (any PCMAudioSource)?, at seconds: Double, format: PCMFormat?,
         effects: PlaybackEngineEffects, speed: Float, playing: Bool, queue: DispatchQueue,
-        log: ((StaticString, Date, LogDetails) -> Void)?, wake: @escaping @Sendable (Int64) -> Void
+        log: ((StaticString, Date, LogDetails) -> Void)?, wake: @escaping @Sendable (Int64?) -> Void
     ) -> AdBreakReader? {
         guard let engine, let manifest = engine.manifest, let source, let format else { return nil }
         var reader: AdBreakReader?
         if effects.skipsAds(in: engine) && source.canPrepareAdBreak {
             reader = AdBreakReader(manifest: manifest, format: format, baseSpeed: speed,
-                                   smartSpeed: effects.smartSpeed, manualPosition: effects.manualPosition)
+                                   smartSpeed: effects.smartSpeed, manualPosition: effects.manualPosition, startingAt: seconds)
             reader?.onLog = log
-            reader?.playbackWanted = playing
             reader?.onWait = { delay, start in
                 queue.asyncAfter(deadline: .now() + delay) { wake(start) }
             }
+            reader?.playbackWanted = playing
         }
         log?("ad playback", Date(), [
             "from": .word(engine.fromWord), "at": .seconds(seconds), "intervals": .whole(manifest.intervals.count),

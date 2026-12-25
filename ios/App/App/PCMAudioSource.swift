@@ -517,7 +517,10 @@ final class PreparedMP3Start {
     static let chunkBytes = 16 * 1024
 
     static func supports(_ seconds: Double, manifest: PreparedManifest) -> Bool {
-        seconds > 0 && seconds <= 90 && seconds < manifest.durationSeconds && !manifest.intervals.isEmpty
+        guard seconds > 0, seconds <= 120, seconds < manifest.durationSeconds,
+              let last = manifest.intervals.last else { return false }
+        // Preserve the original exact window. Scan farther only if a cut is still possible.
+        return seconds <= 90 || seconds < last.end
     }
 
     /// A seek only scans the prefix that was already cached. Opening may wait once.
@@ -543,7 +546,7 @@ final class PreparedMP3Start {
     private func canParse(offset: Int64, packets: Int, wake: @escaping () -> Void) -> Bool {
         guard offset <= 3 * 1024 * 1024 - Self.chunkBytes, packets < 8192 else { return false }
         if let deadline { return DispatchTime.now() < deadline }
-        // A 60.9-second resume at 160 kbps needs four more 256 KiB responses after startup.
+        // Two minutes at 160 kbps fit in ten 256 KiB responses. All share one deadline.
         let limit = DispatchTime.now() + 4
         deadline = limit
         let work = DispatchWorkItem(block: wake)
