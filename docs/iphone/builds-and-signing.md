@@ -85,7 +85,11 @@ What was true before, kept as history and no longer in the code:
 - Considered and not used then: `ampx generate outputs` (needs AWS access); a copy in a GitHub variable (goes stale, silently, when the data model changes).
 - The marker held the page's SHA-256 in place of the configuration's.
 
-## Debugging Swift through the cloud (tickets 02 onwards)
+## Debugging Swift through the cloud
+
+For the primary workflow, open the TinCan Checks status on the PR head. The Build Tests log contains the unsigned compile and app inspection in `ci_pre_xcodebuild.sh`. The Tests tab lists the Swift results. Check both the build and test phases when a fixture is missing.
+
+### GitHub backup measurements (tickets 02 onwards)
 - The pull-request compile job runs `xcodebuild -quiet`, so its log is only warnings and errors.
 - Measured clean compile: 31 s and 36 s of `xcodebuild`. From the run being created to the compile job finishing, including the Linux job: 105 s and 113 s.
 - A deliberate error went red (exit code 65), and the log showed `SceneDelegate.swift:14:38: error: ...`.

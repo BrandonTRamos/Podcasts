@@ -2,6 +2,10 @@
 
 GitHub Linux runs CI, the disposable audio worker tests and the web build and sync for every PR. The [release gates](signed-builds.md) still cover client and backend changes on main. Qualifying pushes, the 1st and 15th of each month at 09:23 UTC, and authorized manual runs use the same release workflow.
 
+## Activation on December 25, 2026
+
+[PR #293](https://github.com/BrandonTRamos/Podcasts/pull/293) enabled the Apple workflows. The [routed PR run](https://github.com/BrandonTRamos/Podcasts/actions/runs/51865821610) confirmed Apple build 104 on the PR head, with 540 tests passing and both GitHub Mac jobs skipped. The [internal pilot](https://github.com/BrandonTRamos/Podcasts/actions/runs/51864967435) delivered build 103 only to Owner. The [first automatic main release](https://github.com/BrandonTRamos/Podcasts/actions/runs/51866685198) started from the merge.
+
 ## Validation
 
 **TinCan Checks** has no secrets or distribution. It accepts manual branches and PR changes targeting main, with automatic cancellation. Keep the Apple file rules aligned with `nativeInput` in `scripts/iphone/needsRelease.ts`. Include the iOS tree, iPhone scripts, synthetic pilot recordings, dependency and build files, and iPhone workflows. Ordinary screen edits and notes use only Linux on PRs. Renames count at both paths.
@@ -18,7 +22,7 @@ Use `TINCAN_MODE=release` and a secret `TINCAN_ARTIFACT_TOKEN` only in this work
 
 Linux validates production configuration and waits for compatible Amplify outputs on main. It gets the [workflow repository](https://developer.apple.com/documentation/appstoreconnectapi/get-v1-ciworkflows-_id_-repository) from `XCODE_CLOUD_RELEASE_WORKFLOW`, checks its owner and name, resolves the branch, and requests one archive. Before signing, the clone hook requires the matching live GitHub run, event, branch, commit, attempt and run-specific authorization. It checks the web artifact’s ownership and SHA-256 before extracting it. The archive hook checks the app, web tree, both configuration files and embedded TinCanRelease marker.
 
-Use `cloud_pilot` for the first trusted branch run. Verify processing, signed metadata and Owner availability before setting `XCODE_CLOUD_RELEASE_READY=true`. Keep `IPHONE_RELEASE_READY=true`. The dispatcher matches Apple’s run, commit, build ID, build number, iOS version and internal testing state. Only eligible main uploads enter the separate [listener assignment](builds-and-signing.md#internal-listener-distribution-private-libraries-ticket-07). The cutoff applies to the authorizing GitHub run. Never add listeners to the Apple post-action.
+Keep `IPHONE_RELEASE_READY=true` and `XCODE_CLOUD_RELEASE_READY=true`. A manual ticket build is a real internal upload. The `cloud_pilot` input also permits a one-off Apple archive during initial setup. The dispatcher matches Apple’s run, commit, build ID, build number, iOS version and internal testing state. Only eligible main uploads enter the separate [listener assignment](builds-and-signing.md#internal-listener-distribution-private-libraries-ticket-07). The cutoff applies to the authorizing GitHub run. Never add listeners to the Apple post-action.
 
 If an upload is uncertain, inspect Apple’s queue, uploads and group membership first. Cancelling GitHub does not cancel a remote archive. Repair a missing assignment without another upload. Only rerun the failed listener job if the uploader already succeeded.
 
