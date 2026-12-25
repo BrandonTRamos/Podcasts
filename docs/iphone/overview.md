@@ -1,6 +1,6 @@
 # iPhone app
 
-The iPhone app is TinCan's web code inside a native shell ([Capacitor](https://capacitorjs.com)), in `ios/`. It is bundled in the app, not loaded from a server. GitHub's macOS runners build it, and TestFlight delivers it, so no Mac is needed. Spec: `.scratch/tincan-iphone-app/spec.md`.
+The iPhone app is TinCan's web code inside a native shell ([Capacitor](https://capacitorjs.com)), in `ios/`. It is bundled in the app, not loaded from a server. GitHub Linux prepares the client, [Xcode Cloud](xcode-cloud.md) handles native work and TestFlight delivers the app. Spec: `.scratch/tincan-iphone-app/spec.md`.
 
 ```sh
 npm run build          # the web code for the shell, into dist-iphone/

@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { result, start } from './xcodeCloud.ts'
+import { repository, result, start } from './xcodeCloud.ts'
 
 it('dispatches once on the live exact branch, including later pages', async () => {
   const send = vi
@@ -63,4 +63,15 @@ it('requires the exact source and uploaded build before checking TestFlight', as
   await expect(check({ sourceCommit: { commitSha: 'other' } })).rejects.toThrow()
   for (const completionStatus of ['ERRORED', 'FAILED', 'CANCELED', 'SKIPPED'])
     await expect(check({ completionStatus })).rejects.toThrow()
+})
+
+it('uses only the Podcasts repository attached to the selected Apple workflow', async () => {
+  const resource = { id: 'repo', attributes: { ownerName: 'BrandonTRamos', repositoryName: 'Podcasts' } }
+  const send = vi.fn().mockResolvedValue({ data: resource })
+  expect(await repository('workflow', send)).toBe('repo')
+  expect(send).toHaveBeenCalledWith('ciWorkflows/workflow/repository')
+  for (const change of [{ ownerName: 'other' }, { repositoryName: 'other' }]) {
+    send.mockResolvedValue({ data: { ...resource, attributes: { ...resource.attributes, ...change } } })
+    await expect(repository('workflow', send)).rejects.toThrow()
+  }
 })

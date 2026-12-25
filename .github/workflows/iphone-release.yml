@@ -128,7 +128,6 @@ jobs:
         run: node scripts/iphone/xcodeCloud.ts start
         env:
           CLOUD_WORKFLOW: ${{ vars.XCODE_CLOUD_RELEASE_WORKFLOW }}
-          CLOUD_REPO: ${{ vars.XCODE_CLOUD_REPOSITORY }}
           WEB_ARTIFACT: ${{ needs.web.outputs.artifact }}
           WEB_DIGEST: ${{ needs.web.outputs.digest }}
           API_KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}

@@ -6,6 +6,8 @@ import { token, waitForAvailability } from './testFlight.ts'
 interface Resource {
   id: string
   attributes: {
+    ownerName?: string
+    repositoryName?: string
     canonicalName?: string
     isDeleted?: boolean
     sourceCommit?: { commitSha?: string }
@@ -44,6 +46,14 @@ const request: Request = async (path, body) => {
 function id(value?: string) {
   if (!value || !/^[a-zA-Z0-9-]+$/.test(value)) throw new Error('Invalid resource ID')
   return value
+}
+
+// Resolve the SCM resource from this workflow. Both apps use the same team.
+export async function repository(workflow: string, send = request) {
+  const { data } = await send('ciWorkflows/' + id(workflow) + '/repository')
+  if (Array.isArray(data) || data.attributes.ownerName !== 'BrandonTRamos' || data.attributes.repositoryName !== 'Podcasts')
+    throw new Error('Unexpected workflow repository')
+  return id(data.id)
 }
 
 /** Apple starts from a branch. The post-clone script requires a matching SHA and run authorization before signing. */
@@ -101,7 +111,8 @@ async function main() {
   if (process.argv[2] === 'start') {
     if (!/^\d+$/.test(env.WEB_ARTIFACT ?? '') || !/^(sha256:)?[a-f0-9]{64}$/.test(env.WEB_DIGEST ?? ''))
       throw new Error('Missing web bundle')
-    const run = await start(env.CLOUD_WORKFLOW!, env.CLOUD_REPO!, env.GITHUB_REF!)
+    const workflow = id(env.CLOUD_WORKFLOW)
+    const run = await start(workflow, await repository(workflow), env.GITHUB_REF!)
     writeFileSync(
       'tincan-release.json',
       JSON.stringify({

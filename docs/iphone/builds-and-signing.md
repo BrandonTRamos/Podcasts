@@ -6,7 +6,9 @@
 - If no browser is open, `setup.sh` can stop after opening a link, until the browser it started is closed. Open the browser first.
 - A build waits only if the backend's inputs differ (before ticket 07 of "the iPhone app only", also the web build or the live page). One after a push that changes none of them goes ahead at once. A build that had to wait was first seen on 2026-12-07: build 25.1, of `80a07f1`, which changed the backend, waited 6 minutes for the deploy, then took the configuration and was uploaded. A scheduled one has been seen too: run 16, on 2026-12-02, succeeded.
 
-## macOS runners
+## Backup macOS runners
+
+See [Xcode Cloud](xcode-cloud.md) for the primary provider. The manual signing and upload instructions below cover the GitHub backup.
 - Use **`xcode-27`**: arm64, macOS 27, generally available since 2026-10-15. It is a standard runner. https://github.blog/changelog/2026-10-15-xcode-27-runner-image-generally-available
 - `macos-latest` and `macos-26` stop at Xcode 26.6 and the iOS 26.5 SDK. They can't build for iOS 27.
 - Image 20261123.0387: Xcode 27.0, **27.1 (default)** and 27.2, with the iOS 27.0, 27.1 and 27.2 SDKs. It also has iOS simulators. https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md
@@ -37,7 +39,7 @@ The Python 3 supervisor uses only the standard library. It drains both output st
 
 ## Internal listener distribution (private libraries, ticket 07)
 
-**Off by default.** Leave the repository variable `IPHONE_LISTENER_FIRST_RUN` unset until ticket 09 verifies isolation and the first safe release. The administrator's existing internal group keeps automatic distribution of every upload, including experimental ticket builds. The workflow never changes that group or invites anyone.
+**Enabled for TinCan on main.** For a fresh installation, start with distribution off. Leave the repository variable `IPHONE_LISTENER_FIRST_RUN` unset until ticket 09 verifies isolation and the first safe release. The administrator's existing internal group keeps automatic distribution of every upload, including experimental ticket builds. The workflow never changes that group or invites anyone.
 
 ### Preparation and verification for ticket 09
 
@@ -48,7 +50,7 @@ The Python 3 supervisor uses only the standard library. It drains both output st
 
 ### What the release checks
 
-After a successful upload on a push, schedule or manual run of `main`, the signing job checks the archive’s build number against the run and attempt. For eligible uploads it passes only the archive version and build number as job outputs. Signing cleanup runs immediately, within the existing 60-minute Mac job.
+For Apple, the dispatcher verifies the exact source commit, build ID, version and Owner availability. It passes the GitHub run and attempt separately. For GitHub uploads, the signing job checks the archive’s number against the prefix, run and attempt. The listener job receives the verified build number and marketing version. Signing cleanup runs immediately, within the existing 60-minute Mac job.
 
 **Verify and distribute to listeners** runs on Linux with the existing Developer team key, a [short-lived token](https://developer.apple.com/documentation/appstoreconnectapi/generating-tokens-for-api-requests) per request and the pinned listener group ID. It rechecks eligibility, then [looks up the build](https://developer.apple.com/documentation/appstoreconnectapi/get-v1-builds) for up to 90 minutes. It waits through missing and processing results, temporary connection failures, throttling and server errors. Only one unexpired, `VALID` TinCan iOS build matching the archive version and build number qualifies.
 
@@ -58,7 +60,7 @@ The job checks the group’s app, ID, name, internal status and all-builds setti
 
 This procedure requires a successful signing job and a separate listener job. If **Upload to TestFlight** succeeded but **Remove the signing files** failed, GitHub skips listener distribution. **Do not re-run failed jobs** in that case. That would repeat signing and upload. Investigate cleanup and check the exact build and listener access privately in App Store Connect. Also check Apple’s records before acting if signing was cancelled or the upload outcome is uncertain.
 
-1. In Actions → iPhone release, open the original run. Confirm **Sign and upload** succeeded and the exact version and build are still intended for listeners. Runs on the same branch queue so that a tooling-only push cannot cancel an app release. Leave superseded builds alone and avoid retrying while another release is active.
+1. In Actions → iPhone release, open the original run. Confirm **Xcode Cloud archive and TestFlight** or **Sign and upload** succeeded and the exact version and build are still intended for listeners. Runs on the same branch queue so that a tooling-only push cannot cancel an app release. Leave superseded builds alone and avoid retrying while another release is active.
 2. Check that build privately in App Store Connect. If Apple is still processing, wait. For an access or group error, resolve the reported issue first. Stop on failed, invalid, expired or mismatched builds. Cancellation during assignment can leave access in place.
 3. [Re-run just the job](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs#re-running-a-specific-job) **Verify and distribute to listeners**. GitHub retains the successful signing job’s outputs even though the attempt increases. Confirm the job reports listener access for the original version and build. Re-running all jobs, signing again or starting a new workflow can upload another build.
 
