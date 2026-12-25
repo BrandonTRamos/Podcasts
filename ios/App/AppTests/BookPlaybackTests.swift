@@ -25,7 +25,7 @@ private enum BookTones {
         let url = try SyntheticAudioFixtures.resource("bookTones.m4a.deflate")
         let compressed = try Data(contentsOf: url) as NSData
         let bytes = try compressed.decompressed(using: .zlib) as Data
-        let prefix = bytes.prefix(Int(BookStream.chunkSize))
+        let prefix = bytes.prefix(Int(RangeStream.chunkSize))
         let index = try XCTUnwrap(prefix.range(of: Data("moov".utf8)))
         let media = try XCTUnwrap(prefix.range(of: Data("mdat".utf8)))
         XCTAssertLessThan(index.lowerBound, media.lowerBound)

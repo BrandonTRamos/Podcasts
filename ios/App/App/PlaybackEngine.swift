@@ -49,7 +49,7 @@ enum PlaybackEngineTransportStatus: Equatable, Sendable {
 struct PlaybackEngineSource: Equatable, Sendable {
     let url: URL
     let isCopy: Bool
-    let book: BookStream?
+    let book: RangeStream?
     let prepared: PreparedStream?
     /// Immutable timeline shared by authenticated streams and verified on-device files.
     let manifest: PreparedManifest?
@@ -70,7 +70,7 @@ struct PlaybackEngineSource: Equatable, Sendable {
         book = nil
     }
 
-    init(book: BookStream) {
+    init(book: RangeStream) {
         url = URL(string: "tincan-book://audio/\(UUID().uuidString).\(book.format.lowercased())")!
         isCopy = false
         prepared = nil

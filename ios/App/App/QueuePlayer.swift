@@ -72,7 +72,7 @@ final class QueuePlayer {
 
     private let coordinator: DualEngineCoordinator
     private let clock: () -> ContinuousClock.Instant
-    private let bookStream: (String, String) async throws -> BookStream
+    private let bookStream: (String, String) async throws -> RangeStream
     private let log: PlaybackLog
     private let changes: StoredChanges
     private let downloads: Downloader
@@ -160,7 +160,7 @@ final class QueuePlayer {
 
     init(log: PlaybackLog, changes: StoredChanges, downloads: Downloader, coordinator: DualEngineCoordinator,
          clock: @escaping () -> ContinuousClock.Instant = { .now },
-         bookStream: @escaping (String, String) async throws -> BookStream) {
+         bookStream: @escaping (String, String) async throws -> RangeStream) {
         self.coordinator = coordinator
         self.clock = clock
         self.bookStream = bookStream
@@ -307,6 +307,7 @@ final class QueuePlayer {
     func playPublisher() {
         guard loaded?.hasFailed == true, file.offersPublisher else { return }
         offer = nil
+        record("publisher selected")
         file.selectPublisher()
         resetRecording(at: 0)
         play(by: "app")
@@ -483,6 +484,7 @@ final class QueuePlayer {
         let start = action.skip.interval.start
         if action.load == loads, loaded?.isAtEnd == false {
             guard coordinator.activeSource == action.source else { return }
+            record("undo skip", ["start": .number(start), "end": .number(action.skip.interval.end)])
             seek(to: start)
             return
         }
@@ -491,6 +493,7 @@ final class QueuePlayer {
         let replay = TailReplay(interrupted: interrupted, stream: coordinator.activeSource?.prepared)
         replaceLoaded(with: .episode(action.skip.episode), at: start)
         left = nil
+        record("undo skip", ["start": .number(start), "end": .number(action.skip.interval.end)])
         loaded?.replay = replay
         setManualPosition(start)
         file.pinForReplay(action.source)
@@ -668,6 +671,7 @@ final class QueuePlayer {
             replaceLoaded(with: .episode(next.item), at: next.position)
             left = nil
             file.resume(replay.stream)
+            record("moved on", ["after": "replay", "fetched-ahead": .flag(false)])
             loadNewFile()
             return true
         }

@@ -22,7 +22,7 @@ struct PreparedManifest: Codable, Equatable, Sendable {
     var valid: Bool {
         guard version == 1, size > 0, durationSeconds > 0,
               !recordingId.isEmpty, !objectVersion.isEmpty, digest.count == 64,
-              ["MP3", "M4A", "WAV"].contains(format) else { return false }
+              let container = RangeAudioFormat(rawValue: format), container != .m4b else { return false }
         var end = 0.0
         for interval in intervals {
             guard end <= interval.start, interval.start < interval.end, interval.end <= durationSeconds else {
@@ -222,9 +222,11 @@ extension PreparedStream: HTTPByteTransport {
                 let end = min(request.byteRange?.end ?? (size - 1), size - 1)
                 guard offset <= end else { throw URLError(.badServerResponse) }
                 let range = request.byteRange.map { _ in HTTPContentRange(start: offset, end: end, totalLength: size) }
-                let type = manifest.format == "MP3" ? "audio/mpeg" : manifest.format == "M4A" ? "audio/mp4" : "audio/wav"
+                guard let container = RangeAudioFormat(rawValue: manifest.format) else {
+                    throw URLError(.cannotDecodeContentData)
+                }
                 let response = HTTPByteResponse(statusCode: range == nil ? 200 : 206, finalURL: cacheURL,
-                    contentLength: end - offset + 1, contentRange: range, acceptsRanges: true, contentType: type)
+                    contentLength: end - offset + 1, contentRange: range, acceptsRanges: true, contentType: container.mimeType)
                 var sentHeaders = false
                 while offset <= end {
                     let next = offset + min(256 * 1024, end - offset + 1)

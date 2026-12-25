@@ -1384,6 +1384,42 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
         XCTAssertEqual(transport.tasks.count, 1)
     }
 
+    func testOpeningBreakHoldsAcrossADelayedPreparedRangeBeforePlaying() async throws {
+        let source = try preparedFixture(intervals: [.init(start: 0, end: 4)])
+        let bytes = try SyntheticAudioFixtures.cbr96kMP3Data()
+        let transport = ScriptedHTTPByteTransport()
+        let sink = StreamingTestSampleBufferSink()
+        let engine = makeEngine(sink: sink, transport: transport)
+        defer { engine.unload() }
+        var cuts = [PreparedManifest.Interval]()
+        engine.callbacks.onAdSkipped = { _, cut in cuts.append(cut) }
+        engine.setAudioEffects(.init(automaticAdSkipping: true))
+        engine.load(source: source, at: 0, generation: 1)
+        engine.play(atRate: 1)
+        try await waitUntil { transport.tasks.count == 1 }
+        let task = try XCTUnwrap(transport.tasks.first)
+        let url = try XCTUnwrap(source.prepared?.cacheURL)
+        let split = 36 * 1024 // Approximately three seconds of the four-second opening.
+        transport.dispatch {
+            task.sendResponse(HTTPByteResponse(statusCode: 200, finalURL: url, contentLength: Int64(bytes.count),
+                                               acceptsRanges: true, contentType: "audio/mpeg"))
+            task.sendData(bytes.subdata(in: 0..<split))
+        }
+        try await waitUntil { engine.isReady }
+        XCTAssertEqual(sink.totalEnqueuedFrames, 0)
+        XCTAssertTrue(cuts.isEmpty)
+        transport.dispatch {
+            task.sendData(bytes.subdata(in: split..<bytes.count))
+            task.finish()
+        }
+        try await waitUntil { engine.transportStatus == .playing && sink.latestBoundaryTime != nil }
+        let end = try XCTUnwrap(sink.latestBoundaryTime)
+        sink.advanceClock(to: end)
+        try await waitUntil { engine.transportStatus == .paused }
+        XCTAssertEqual(cuts, [.init(start: 0, end: 4)])
+        XCTAssertEqual(end.seconds, 2, accuracy: 0.1)
+    }
+
     func testPinnedStreamCutsOnlyBufferedAdsAndKeepsEveryOtherSample() async throws {
         let source = try preparedFixture(intervals: [.init(start: 0, end: 0.25), .init(start: 2, end: 4)])
         let sink = StreamingTestSampleBufferSink()

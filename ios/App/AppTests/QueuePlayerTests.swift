@@ -58,7 +58,7 @@ final class QueuePlayerTests: XCTestCase {
         return url
     }()
     private lazy var changes = StoredChanges(file: file) { _, _ in XCTFail("Failed to store listening change") }
-    private var catalogStream: BookStream?
+    private var catalogStream: RangeStream?
     private let downloads = Downloader()
     private lazy var player = QueuePlayer(
         log: PlaybackLog(), changes: changes, downloads: downloads,
@@ -69,7 +69,7 @@ final class QueuePlayerTests: XCTestCase {
             if let stream = self?.catalogStream { return stream }
             if id == "unreachable" { throw BookStreamError.network }
             if id == "unsupported" { throw BookStreamError.unsupported }
-            return BookStream(format: "M4B", length: 100) { _ in Data() }
+            return RangeStream(format: "M4B", length: 100) { _ in Data() }
         }
     )
 
@@ -197,6 +197,10 @@ final class QueuePlayerTests: XCTestCase {
         let wrong = await next.resolve(using: player.prepared)
         XCTAssertNil(wrong)
         XCTAssertNil(try libraries.startPodcast(next, grant: wrong))
+        let interrupted = try XCTUnwrap(store.downloads().first)
+        XCTAssertEqual(interrupted.state, .interrupted)
+        XCTAssertEqual(interrupted.reason, .unavailable)
+        XCTAssertEqual(interrupted.prepared, available.manifest)
         player.prepared.lookup = { _, pin in pins.append(pin); return available }
         let resumed = try XCTUnwrap(libraries.request(offlineEpisode))
         let renewed = await resumed.resolve(using: player.prepared)

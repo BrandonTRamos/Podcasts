@@ -634,6 +634,15 @@ private final class DecodeWorker: @unchecked Sendable {
                 manifest: manifest, format: format, baseSpeed: baseSpeed,
                 smartSpeed: smartSpeedEnabled, manualPosition: manualPosition
             )
+            adReader?.onOpeningWait = { [weak self] in
+                guard let self else { return }
+                let generation = self.activeGeneration, epoch = self.activeEpoch
+                self.queue.asyncAfter(deadline: .now() + 2) { [weak self] in
+                    guard let self, self.activeGeneration == generation, self.activeEpoch == epoch,
+                          self.adReader?.expireOpeningWait() == true else { return }
+                    self.handleSourceDataAvailable(generation: generation)
+                }
+            }
         }
     }
 
