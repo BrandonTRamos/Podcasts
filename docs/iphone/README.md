@@ -18,6 +18,7 @@ What the code doesn't show. Find your change here, and read only that document. 
 | Chapters read from an MP3 or MP4 | [embedded-chapters.md](embedded-chapters.md) |
 | Sign-in, how long a session lasts, tokens, or signing out | [sign-in.md](sign-in.md) |
 | A line in the playback log, reading the log, or how the last run ended | [playback-log.md](playback-log.md) |
+| Xcode Cloud, native PR checks, internal archives, the artifact token or shared quota | [xcode-cloud.md](xcode-cloud.md) |
 | The build and release workflows, setting up signing, or renewing a certificate | [signed-builds.md](signed-builds.md) |
 | Runners, signing or upload in detail, GitHub's rules, or production's configuration | [builds-and-signing.md](builds-and-signing.md) |
 | Nothing yet: you need the owner to try a build on their iPhone | [phone-checks.md](phone-checks.md) |
