@@ -145,9 +145,9 @@ function Library({ services, session, setSession }: {
   setSession(session: Session): void
 }) {
   const { auth, books, player } = services
-  const [{ device, data, connect, readAdSkippingEligibility, setAutomaticAdSkipping }] = useState(() => openLibrary(services))
+  const [{ device, data, connect, refreshPreparedAccess, setAutomaticAdSkipping }] = useState(() => openLibrary(services))
   useLayoutEffect(connect, [connect])
-  const adSkipping = useAdSkipping(device, readAdSkippingEligibility)
+  const adSkipping = useAdSkipping(device, refreshPreparedAccess)
   const skipAds = adSkipping.eligible && adSkipping.enabled
   useLayoutEffect(() => setAutomaticAdSkipping(skipAds), [setAutomaticAdSkipping, skipAds])
   const [theme, chooseTheme] = useTheme(device.storage)

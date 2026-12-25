@@ -60,7 +60,7 @@ const deployedOutputs = {
 let refreshed: string[]
 /** The calls made to the identity pool. */
 let identityCalls: string[]
-let eligibility: () => Promise<boolean>
+let eligibility: () => Promise<boolean | null>
 
 const json = (body: object, status = 200) => new Response(JSON.stringify(body), { status })
 
@@ -124,12 +124,16 @@ it('shares a current pilot credential only after server approval and revokes it 
   const configure = vi.fn(async () => {})
   const { auth } = amplifyServices(undefined, configure)
   expect(await auth.signIn('owner@example.com', 'correct horse battery')).toMatchObject({ ok: true })
-  const read = () => auth.adSkippingEligible!(subject => subject === 'example-user')
+  const read = () => auth.refreshPreparedAccess!(subject => subject === 'example-user')
   eligibility = async () => true
   expect(await read()).toBe(true)
   expect(configure).toHaveBeenCalledWith({
     owner: 'example-user', endpoint: DATA_API, token: expect.stringMatching(/^fake-access\./),
   })
+
+  eligibility = async () => null
+  await expect(read()).rejects.toThrow()
+  expect(configure).toHaveBeenCalledTimes(1)
 
   let release!: (allowed: boolean) => void
   let began!: () => void

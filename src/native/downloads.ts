@@ -68,6 +68,6 @@ export interface NativeDownload {
   total?: number
   /** Where one that is downloaded is stored, for the player. It can change whenever the app is launched, so don't keep it. */
   url?: string
-  /** Why one that is failed did. */
+  /** Failure reason, or unavailable when an interrupted recording could not be renewed. */
   reason?: DownloadFailure
 }

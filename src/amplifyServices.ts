@@ -1,3 +1,4 @@
+import { toPodcastPreview, toPodcastSearch } from './directoryResults'
 import { sequenceOf } from '../amplify/feeds/sequence'
 import { generateClient } from 'aws-amplify/data'
 import { confirmResetPassword, fetchAuthSession, getCurrentUser, resetPassword, signOut, updatePassword } from 'aws-amplify/auth'
@@ -24,8 +25,6 @@ import {
   type SignInResult,
   type StoredSession,
   type SubscribeStart,
-  previewEpisodeId,
-  previewPodcastId,
 } from './services'
 
 // Never the chapters or transcript address: they are secrets. The transcript's kind says whether there is one.
@@ -84,14 +83,16 @@ export function amplifyServices(onLatestFailed?: LatestFailed, configurePrepared
 
   return {
     auth: {
-      async adSkippingEligible(stillSignedIn) {
+      async refreshPreparedAccess(stillSignedIn) {
         const request = ++eligibilityRequest
         const { authToken, subject: owner } = await listenerCredentials(stillSignedIn)
         const { data, errors } = await client.queries.adSkippingEligible({ authToken })
-        const eligible = !errors?.length && data === true
+        if (errors?.length || typeof data !== 'boolean') throw new Error('Eligibility unavailable')
+        const eligible = data
         if (configurePrepared && request === eligibilityRequest && stillSignedIn(owner)) {
           const endpoint = Amplify.getConfig().API?.GraphQL?.endpoint
-          const access = eligible && endpoint ? { owner, endpoint, token: authToken } : { owner }
+          if (eligible && !endpoint) throw new Error('Missing prepared playback endpoint')
+          const access = eligible ? { owner, endpoint, token: authToken } : { owner }
           await configurePrepared(access).catch(() => {}) // A closed page cannot configure native audio.
         }
         return eligible
@@ -703,48 +704,6 @@ function toPodcast(record: Pick<Schema['Podcast']['type'], (typeof podcastFields
     favoriteOrder: record.favoriteOrder ?? null,
     sourceRequestId: record.sourceRequestId ?? null,
     sequence: sequenceOf(record),
-  }
-}
-
-/** A search's or a chart's answer, as the client holds it. */
-function toPodcastSearch(data: Schema['SearchPodcastsResult']['type']): PodcastSearch {
-  if (data.outcome === 'directoryUnavailable') return { outcome: 'directoryUnavailable' }
-  return {
-    outcome: 'found',
-    podcasts: data.podcasts.map((podcast) => ({
-      title: podcast.title,
-      author: podcast.author ?? null,
-      artworkUrl: podcast.artworkUrl ?? null,
-      feedUrl: podcast.feedUrl,
-      podcastId: podcast.podcastId ?? null,
-    })),
-  }
-}
-
-/** A podcast preview answer, mapping episodes to deterministic synthetic preview IDs. */
-function toPodcastPreview(feedUrl: string, data: Schema['PreviewPodcastResult']['type']): PodcastPreviewResult {
-  if (data.outcome !== 'found' || !data.podcast) {
-    return { outcome: data.outcome === 'found' ? 'unreachable' : data.outcome }
-  }
-  const podcastId = previewPodcastId(feedUrl)
-  return {
-    outcome: 'found',
-    podcast: {
-      title: data.podcast.title,
-      author: data.podcast.author ?? null,
-      artworkUrl: data.podcast.artworkUrl ?? null,
-      description: data.podcast.description ?? null,
-      episodes: data.podcast.episodes.map((episode) => ({
-        id: previewEpisodeId(feedUrl, episode.guid),
-        podcastId,
-        guid: episode.guid,
-        title: episode.title,
-        publishedAt: episode.publishedAt ?? null,
-        durationSeconds: episode.durationSeconds ?? null,
-        enclosureUrl: episode.enclosureUrl,
-        showNotes: episode.showNotes ?? null,
-      })),
-    },
   }
 }
 
