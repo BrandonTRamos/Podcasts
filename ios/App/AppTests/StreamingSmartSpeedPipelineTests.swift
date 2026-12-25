@@ -1245,7 +1245,8 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
         try await waitUntil { sink.rate == 1 }
         sink.advanceClock(to: seconds + 0.25)
         try await waitUntil { ended }
-        XCTAssertEqual(cuts, skipping ? source.manifest?.intervals : [])
+        let manifest = try XCTUnwrap(source.manifest)
+        XCTAssertEqual(cuts, skipping ? manifest.intervals : [])
         return pcm
     }
 
