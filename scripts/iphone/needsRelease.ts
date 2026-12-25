@@ -39,7 +39,12 @@ function withoutUpload(source: string) {
 // Keep the Apple PR start condition in sync. Normal screen changes still
 // ship on main and still run the full Linux build, sync and client tests.
 export function nativeInput(path: string) {
-  return /^(ios\/|scripts\/iphone\/|scripts\/repair-lockfile\.cjs$|\.github\/workflows\/iphone[^/]*\.yml$|package(-lock)?\.json$|capacitor\.config\.|vite\.config\.|tsconfig[^/]*\.json$|index\.html$|\.nvmrc$|\.npmrc$)/.test(path)
+  if (path.startsWith('ios/') || path.startsWith('scripts/iphone/') || path.startsWith('scripts/adSkipping/test/pilot/')) return true
+  return [
+    'scripts/repair-lockfile.cjs', '.github/workflows/iphone.yml', '.github/workflows/iphone-web.yml',
+    '.github/workflows/iphone-release.yml', 'package.json', 'package-lock.json', 'capacitor.config.json',
+    'vite.config.ts', 'index.html', 'tsconfig.json', 'tsconfig.node.json', 'tsconfig.app.json', '.nvmrc', '.npmrc',
+  ].includes(path)
 }
 
 export function needsRelease(repo: string, before: string, after: string, nativeOnly = false): boolean {

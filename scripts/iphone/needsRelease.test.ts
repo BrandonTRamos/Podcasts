@@ -105,7 +105,7 @@ it('keeps web releases while skipping Apple PR compute for web changes and notes
 
 it.each(['ios/App/AppTests/Tests.swift', 'package.json', 'package-lock.json', 'capacitor.config.json',
   'scripts/iphone/check-app.sh', '.github/workflows/iphone.yml', '.nvmrc', 'vite.config.ts', 'tsconfig.app.json',
-  'ios/App/ci_scripts/ci_post_clone.sh', 'scripts/repair-lockfile.cjs', 'index.html'])('checks native input %s', path => {
+  'scripts/adSkipping/test/pilot/spots.json', 'ios/App/ci_scripts/ci_post_clone.sh', 'scripts/repair-lockfile.cjs', 'index.html'])('checks native input %s', path => {
   const before = commit({ 'README.md': 'base' })
   expect(needsRelease(repo, before, commit({ [path]: 'change' }), true)).toBe(true)
 })

@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		CCB8C5290C6AD201414BB347 /* Fixtures in Resources */ = {isa = PBXBuildFile; fileRef = D9DE6AA30771D857A6CFE680 /* Fixtures */; };
+		DCB8C5290C6AD201414BB348 /* pilot in Resources */ = {isa = PBXBuildFile; fileRef = D9DE6AA30771D857A6CFE681 /* pilot */; };
 		B2C3365BE499C25C1AA7ED54 /* EmbeddedChapters.swift in Sources */ = {isa = PBXBuildFile; fileRef = 905375373F313340EC81883A /* EmbeddedChapters.swift */; };
 		A09009B20BF472D10FF577A8 /* ChapterReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1D0EBEE0D49639BFFDBEDDD /* ChapterReader.swift */; };
 		C4FA6E02FD792BE28FD9C3B2 /* EmbeddedChapters.swift in Sources */ = {isa = PBXBuildFile; fileRef = 905375373F313340EC81883A /* EmbeddedChapters.swift */; };
@@ -189,6 +190,7 @@
 
 /* Begin PBXFileReference section */
 		D9DE6AA30771D857A6CFE680 /* Fixtures */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Fixtures; sourceTree = "<group>"; };
+		D9DE6AA30771D857A6CFE681 /* pilot */ = {isa = PBXFileReference; lastKnownFileType = folder; path = ../../scripts/adSkipping/test/pilot; sourceTree = SOURCE_ROOT; };
 		905375373F313340EC81883A /* EmbeddedChapters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbeddedChapters.swift; sourceTree = "<group>"; };
 		D1D0EBEE0D49639BFFDBEDDD /* ChapterReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChapterReader.swift; sourceTree = "<group>"; };
 		4D4EF55F0168CE0EDAEC0C07 /* EmbeddedChaptersTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbeddedChaptersTests.swift; sourceTree = "<group>"; };
@@ -464,6 +466,7 @@
 				D3D94B258401437198330004 /* QueuePlayerTests.swift */,
 				E2B820079C4B4D208F2B0007 /* SyntheticAudioFixtures.swift */,
 				D9DE6AA30771D857A6CFE680 /* Fixtures */,
+				D9DE6AA30771D857A6CFE681 /* pilot */,
 				E2B820089C4B4D208F2B0008 /* LookaheadSilenceTrimmerTests.swift */,
 				E2B820099C4B4D208F2B0009 /* RenderTimelineMapTests.swift */,
 				E2B8200A9C4B4D208F2B000A /* LocalFilePCMSourceTests.swift */,
@@ -557,6 +560,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				CCB8C5290C6AD201414BB347 /* Fixtures in Resources */,
+				DCB8C5290C6AD201414BB348 /* pilot in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
