@@ -73,7 +73,7 @@ test('publication serves exactly the analyzed bytes via a five-minute signed GET
   assert.deepEqual(Buffer.from(await range.arrayBuffer()), bytes.subarray(2, 7))
 })
 
-test('the playback resolver checks the live gate and Episode ownership for lookup and renewal', async () => {
+test('the playback resolver checks the live gate and Episode ownership for lookup and renewal', async t => {
   Object.assign(process.env, {
     AWS_ENDPOINT_URL_DYNAMODB: config.endpoint, AWS_ENDPOINT_URL_S3: config.endpoint,
     AWS_REGION: config.region, AWS_ACCESS_KEY_ID: 'fixture', AWS_SECRET_ACCESS_KEY: 'fixture',
@@ -81,36 +81,81 @@ test('the playback resolver checks the live gate and Episode ownership for looku
     PLAYBACK_EPISODES_TABLE: 'Episodes', AD_SKIPPING_GATE_TABLE: 'Gate',
   })
   const { handler } = await import('../../functions/prepared-playback/handler')
+  const logs: unknown[][] = []
+  t.mock.method(console, 'info', (...args: unknown[]) => logs.push(args))
+  type Request = Parameters<typeof handler>[0]
+  async function resolve(event: Request, expected: string) {
+    const result = await handler(event)
+    assert.deepEqual(logs.splice(0), [[`prepared-playback ${expected}`]])
+    return result
+  }
   const other = '22222222-2222-2222-2222-222222222222'
   const episode = (listenerId: string) => db.send(new PutItemCommand({ TableName: 'Episodes',
     Item: { id: { S: 'episode' }, listenerId: { S: listenerId } } }))
   const request = { ...caller, arguments: { episodeId: 'episode' } }
+  const initial = { ...request, arguments: { ...request.arguments, recordingId: null, digest: null, objectVersion: null } }
+  t.after(async () => {
+    process.env.AD_SKIPPING_GATE_TABLE = 'Gate'
+    process.env.PLAYBACK_EPISODES_TABLE = 'Episodes'
+    process.env.PREPARED_AUDIO_TABLE = TableName
+    await gate(true)
+  })
   await episode(owner)
   await gate(false)
-  assert.equal(await handler(request), null)
+  assert.equal(await resolve(initial, 'initial-null gate-off'), null)
   await gate(true)
-  assert.equal(await handler({ ...request, identity: { sub: other, claims: { sub: other } } }), null)
-  const result = await handler(request)
+  assert.equal(await resolve({ ...initial, identity: { sub: other, claims: { sub: other } } }, 'initial-null gate-denied'), null)
+  const result = await resolve(request, 'initial-omitted granted-no-skips')
   assert(result)
   const { recordingId, digest, objectVersion, size, format, url } = JSON.parse(result)
   assert.equal(size, bytes.length)
   assert.equal(format, 'WAV')
   assert.equal(new URL(url).origin, config.endpoint)
   assert.deepEqual(Buffer.from(await (await fetch(url)).arrayBuffer()), bytes)
+  // Both omitted and explicitly null GraphQL arguments describe the same initial request.
+  const first = await resolve(initial, 'initial-null granted-no-skips')
+  assert(first)
+  assert.partialDeepStrictEqual(JSON.parse(first), { recordingId, digest, objectVersion, durationSeconds: 4 })
   const renew = { ...caller, arguments: { episodeId: 'episode', recordingId, digest, objectVersion } }
-  assert(await handler(renew))
-  assert.equal(await handler({ ...caller, arguments: { episodeId: 'episode', recordingId } }), null)
-  assert.equal(await handler({ ...caller, arguments: { ...renew.arguments, digest: '0'.repeat(64) } }), null)
+  assert(await resolve(renew, 'renewal granted-no-skips'))
+  assert.equal(await resolve({ ...caller, arguments: { episodeId: 'episode', recordingId } }, 'renewal invalid-pin'), null)
+  const malformed: Request['arguments'][] = [
+    { ...initial.arguments, objectVersion }, { ...renew.arguments, digest: null },
+    { ...initial.arguments, recordingId: '' }, { ...renew.arguments, objectVersion: '' },
+    // @ts-expect-error Exercise runtime validation outside the GraphQL string contract.
+    { ...renew.arguments, recordingId: 42 },
+  ]
+  for (const pin of malformed) {
+    assert.equal(await resolve({ ...caller, arguments: pin }, 'renewal invalid-pin'), null)
+  }
+  assert.equal(await resolve({ ...caller, arguments: { ...renew.arguments, digest: '0'.repeat(64) } }, 'renewal unavailable'), null)
+  const intervals = [{ start: 1, end: 2 }]
+  await audio.correct(owner, 'episode', { ...manifest, objectVersion, intervals })
+  const mixed = await resolve({ ...caller, arguments: { episodeId: 'episode', digest: null } }, 'initial-null granted-skips')
+  assert(mixed)
+  const corrected = JSON.parse(mixed)
+  assert.partialDeepStrictEqual(corrected, { intervals, durationSeconds: 4, digest, objectVersion })
+  assert(await resolve({ ...caller, arguments: { ...renew.arguments, recordingId: corrected.recordingId } }, 'renewal granted-skips'))
+  assert(await resolve(renew, 'renewal granted-no-skips'))
   await episode(other)
-  assert.equal(await handler(renew), null)
+  assert.equal(await resolve(renew, 'renewal unavailable'), null)
+  assert.equal(await resolve(initial, 'initial-null unavailable'), null)
   await episode(owner)
+  assert.equal(await resolve({ ...initial, identity: { sub: other, claims: { sub: owner } } }, 'initial-null identity-error'), null)
+  process.env.PREPARED_AUDIO_TABLE = 'Unreadable'
+  assert.equal(await resolve(request, 'initial-omitted recording-error'), null)
+  process.env.PREPARED_AUDIO_TABLE = TableName
+  process.env.PLAYBACK_EPISODES_TABLE = 'Unreadable'
+  assert.equal(await resolve(initial, 'initial-null episode-error'), null)
+  process.env.PLAYBACK_EPISODES_TABLE = 'Episodes'
+  delete process.env.AD_SKIPPING_GATE_TABLE
+  assert.equal(await resolve(initial, 'initial-null config-error'), null)
   process.env.AD_SKIPPING_GATE_TABLE = 'Unreadable'
-  assert.equal(await handler(request), null)
-  assert.equal(await handler(renew), null)
+  assert.equal(await resolve(request, 'initial-omitted gate-error'), null)
+  assert.equal(await resolve(renew, 'renewal gate-error'), null)
   process.env.AD_SKIPPING_GATE_TABLE = 'Gate'
   await gate(false)
-  assert.equal(await handler(renew), null)
-  await gate(true)
+  assert.equal(await resolve(renew, 'renewal gate-off'), null)
 })
 
 test('a deleted recording is unavailable even while the ready row remains', async () => {
