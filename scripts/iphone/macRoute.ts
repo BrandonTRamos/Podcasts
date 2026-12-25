@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url'
 
 /** Only an operator-confirmed usage limit permits fallback. No build error can change the provider. */
 export function macRoute(enabled: string, quota: string, now = Date.now()) {
-  if (!enabled) return { provider: 'github', prefix: '' }
+  if (!enabled) throw new Error('Missing Xcode Cloud routing configuration')
   if (quota) {
     const match = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)\/([1-9]\d{0,3})$/.exec(quota)
     if (!match || new Date(match[1]).toISOString() !== match[1].replace('Z', '.000Z'))

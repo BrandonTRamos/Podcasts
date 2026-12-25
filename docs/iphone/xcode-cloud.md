@@ -8,7 +8,7 @@ GitHub Linux runs CI, the disposable audio worker tests and the web build and sy
 
 The single macOS Test action uses AppTests and `TINCAN_MODE=checks`. The pre-build script installs Node 24, syncs the checkout, checks for native drift, compiles Release unsigned for iPhone and inspects the built app, including background audio. The test machine can have no checkout. Bundle recordings and manifests in AppTests only. The post-build script requires a passing test result. Do not enable credentials, automatic distribution or shared secrets here.
 
-Set `XCODE_CLOUD_PR_APP` and `XCODE_CLOUD_PR_CONTEXT` only after observing the signed GitHub App identity and workflow result on the pilot PR head. The Linux job waits for that exact SHA, context and app. A missing or unsuccessful result fails the check. Keep the original GitHub jobs for the pilot and quota fallback.
+The pilot confirmed `XCODE_CLOUD_PR_APP=xcode-cloud` and `XCODE_CLOUD_PR_CONTEXT=App | TinCan Checks` on the PR head. Apple posts commit statuses as `xcode-cloud[bot]`. Keep **Confirm Xcode Cloud checks** required alongside the original checks. The Linux job waits for that exact SHA, context and app. A missing or unsuccessful result fails the check. Missing routing configuration stops the job. Only confirmed exhaustion selects a GitHub Mac.
 
 ## Internal distribution
 
