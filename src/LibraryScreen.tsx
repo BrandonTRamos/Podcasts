@@ -13,7 +13,7 @@ import { favoritesOf, FAVORITES, inListOrder, type LibrarySection, librarySectio
 import { ChevronDownIcon, PlusIcon, StarIcon } from './Icons'
 import { type LibraryDrag, useLibraryDrag } from './libraryDrag'
 import { MoreActions } from './MoreActions'
-import { AnimatedOverlay, Collapsible, DirectionalView, ViewTabs } from './Motion'
+import { AnimatedOverlay, Collapsible, DirectionalView, ViewTabs } from './MotionViews'
 import { useRetainedPresence } from './motion'
 import { useNewEpisodeCounts } from './newEpisodes'
 import type { ImportState } from './opmlImport'

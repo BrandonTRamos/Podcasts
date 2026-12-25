@@ -302,3 +302,22 @@ it('rejects missing API credentials before a standalone listener check', () => {
   expect(result.stderr).toContain('Missing App Store Connect credentials')
   expect(result.stdout).toBe('')
 })
+
+it('preserves the listener floor and attempt for a quota fallback upload', () => {
+  const fallback = { BUILD_PREFIX: '101.', ARCHIVE_NUMBER: '101.52.2', EXPECTED_NUMBER: '101.52.2' }
+  const result = release(fallback)
+  expect(result.status, result.log).toBe(0)
+  expect(result.log).toContain('Confirmed listener access to TinCan 2.0 (101.52.2)')
+  expect(release({ ...fallback, LISTENER_FIRST_RUN: '53' }).events).toEqual(['upload'])
+  expect(release({ ...fallback, ARCHIVE_NUMBER: '102.52.2' }).status).toBe(1)
+})
+
+it('checks the authorizing GitHub run for Apple uploads, including listener-only retries', () => {
+  const retry = { CLOUD_SOURCE: '52.2', UPLOADED_NUMBER: '101', EXPECTED_NUMBER: '101', STATES: 'VALID' }
+  const result = release({ STATES: 'FAILED' }, retry)
+  expect(result.status, result.log).toBe(0)
+  expect(result.log).toContain('Confirmed listener access to TinCan 2.0 (101)')
+  for (const source of ['51.2', '52.4', '52.2.1']) {
+    expect(release({ STATES: 'FAILED' }, { ...retry, CLOUD_SOURCE: source }).status).toBe(1)
+  }
+})

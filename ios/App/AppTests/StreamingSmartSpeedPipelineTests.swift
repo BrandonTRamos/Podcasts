@@ -1146,8 +1146,9 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
 
     // AppTests runs from this checkout on macOS. No test assets enter the signed app.
     private func pilotData(_ name: String) throws -> Data {
-        let tests = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        return try Data(contentsOf: tests.appending(path: "../../../scripts/adSkipping/test/pilot/" + name).standardizedFileURL)
+        // The test runner can be a different Mac from the compiler.
+        let bundle = Bundle(for: StreamingSmartSpeedPipelineTests.self)
+        return try Data(contentsOf: XCTUnwrap(bundle.url(forResource: name, withExtension: nil, subdirectory: "pilot")))
     }
 
     private func pilotGrant(_ id: String) throws -> PreparedGrant {

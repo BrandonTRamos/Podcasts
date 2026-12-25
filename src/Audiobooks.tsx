@@ -7,7 +7,7 @@ import type { BookActions } from './BookRow'
 import { Dialog, DialogActions } from './Dialog'
 import { formatDuration } from './format'
 import { type Book, isStored } from './books'
-import { DirectionalView } from './Motion'
+import { DirectionalView } from './MotionViews'
 import { useBookDownloadState } from './useBookDownloads'
 import type { Books } from './useBooks'
 

@@ -13,7 +13,7 @@ import { ChevronRightIcon, CloseIcon, PlayIcon, RefreshIcon, SearchIcon, Setting
 import { Artwork, BackButton, PodcastHeading } from './ScreenHeader'
 import { useEpisodeStates } from './listening'
 import { useFeedSearch } from './feedSearch'
-import { DirectionalView, ViewTabs } from './Motion'
+import { DirectionalView, ViewTabs } from './MotionViews'
 import { MoreActions } from './MoreActions'
 import { SequenceConfirmation } from './SequenceConfirmation'
 import { OlderEpisodes } from './OlderEpisodes'

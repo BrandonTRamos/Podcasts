@@ -95,7 +95,8 @@ globalThis.fetch = async (input, options) => {
   assert.equal(filter('preReleaseVersion.platform'), 'IOS')
   assert.equal(filter('preReleaseVersion.version'), '2.0')
   if (filter('version') === '52.1') return list('builds', 'previous', { version: '52.1', processingState: 'VALID', expired: false })
-  assert.equal(filter('version'), '52.2')
+  const expected = process.env.EXPECTED_NUMBER ?? '52.2'
+  assert.equal(filter('version'), expected)
   const state = states.length > 1 ? states.shift()! : states[0]
   assert.equal(url.searchParams.get('include'), 'app,preReleaseVersion')
   if (state === 'cancel') process.kill(process.pid, 'SIGTERM')
@@ -110,16 +111,16 @@ globalThis.fetch = async (input, options) => {
   if (state === 'unauthorized') return new Response('fake-issuer', { status: 401 })
   if (state === 'missing') return Response.json({ data: [] })
   if (state === 'ambiguous') {
-    const attributes = { version: '52.2', processingState: 'VALID', expired: false }
+    const attributes = { version: expected, processingState: 'VALID', expired: false }
     return Response.json({ data: ['one', 'two'].map(id => ({ type: 'builds', id, attributes })) })
   }
   if (state === 'wrong') return list('builds', 'other', { version: '51.2', processingState: 'VALID', expired: false })
-  if (state === 'expired') return list('builds', 'old', { version: '52.2', processingState: 'VALID', expired: true })
-  if (state === 'replacement') return list('builds', 'replacement', { version: '52.2', processingState: 'VALID', expired: false })
+  if (state === 'expired') return list('builds', 'old', { version: expected, processingState: 'VALID', expired: true })
+  if (state === 'replacement') return list('builds', 'replacement', { version: expected, processingState: 'VALID', expired: false })
   return Response.json({
     data: [{
       type: 'builds', id: 'build-52-2',
-      attributes: { version: '52.2', processingState: state.startsWith('wrong-') ? 'VALID' : state, expired: false },
+      attributes: { version: expected, processingState: state.startsWith('wrong-') ? 'VALID' : state, expired: false },
       relationships: {
         app: { data: { type: 'apps', id: state === 'wrong-app' ? 'other' : 'app' } },
         preReleaseVersion: { data: { type: 'preReleaseVersions', id: 'release' } },

@@ -11,3 +11,7 @@ capacitor-cordova-ios-plugins
 # Generated Config files
 App/App/capacitor.config.json
 App/App/config.xml
+
+# Xcode Cloud enrollment contains private Apple account metadata.
+App/App.xcodeproj/xcshareddata/xcodecloud/
+App/ci_scripts/__pycache__/

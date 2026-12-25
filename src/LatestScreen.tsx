@@ -3,7 +3,7 @@ import { Loading } from './Loading'
 import { useNewEpisodeIds } from './newEpisodes'
 import { StarIcon } from './Icons'
 import { useEpisodeList } from './lists'
-import { DirectionalView } from './Motion'
+import { DirectionalView } from './MotionViews'
 import type { DataApi } from './services'
 
 const LATEST_FILTER_ORDER = ['all', 'unplayed', 'favorites', 'short'] as const

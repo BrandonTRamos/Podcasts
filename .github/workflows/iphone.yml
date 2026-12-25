@@ -19,6 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      provider: ${{ steps.route.outputs.provider }}
       build: ${{ steps.changes.outputs.build }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -30,12 +31,17 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
+      - id: route
+        run: node scripts/iphone/macRoute.ts
+        env:
+          CLOUD_WORKFLOW: ${{ vars.XCODE_CLOUD_PR_CONTEXT }}
+          CLOUD_QUOTA: ${{ vars.XCODE_CLOUD_QUOTA }}
       - name: Compare the full PR with its base
         id: changes
         env:
           BEFORE: ${{ github.event.pull_request.base.sha }}
-        run: node scripts/iphone/needsRelease.ts >> "$GITHUB_OUTPUT"
-      - name: Skip both Mac jobs for tooling or documentation only
+        run: node scripts/iphone/needsRelease.ts --native >> "$GITHUB_OUTPUT"
+      - name: Skip Mac jobs without native inputs
         if: steps.changes.outputs.build == 'false'
         run: echo "No iPhone build or native test inputs changed. Skipping unsigned compile and Swift tests." >> "$GITHUB_STEP_SUMMARY"
 
@@ -43,13 +49,39 @@ jobs:
     name: Web code
     uses: ./.github/workflows/iphone-web.yml
 
+  cloud:
+    name: Confirm Xcode Cloud checks
+    needs: changes
+    if: needs.changes.outputs.build == 'true' && needs.changes.outputs.provider == 'apple'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      statuses: read
+    steps:
+      - name: Wait for Apple's check on this PR head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          CONTEXT: ${{ vars.XCODE_CLOUD_PR_CONTEXT }}
+          APP: ${{ vars.XCODE_CLOUD_PR_APP }}
+        run: |
+          : "${APP:?Configure the Xcode Cloud GitHub App slug}"
+          for _ in {1..90}; do
+            statuses=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/statuses?per_page=100")
+            state=$(jq -r '[.[] | select(.context == env.CONTEXT and .creator.login == (env.APP+"[bot]"))] | .[0].state // "pending"' <<< "$statuses")
+            case "$state" in
+              success) exit 0 ;;
+              pending) sleep 20 ;;
+              *) echo 'Xcode Cloud checks did not pass.'; exit 1 ;;
+            esac
+          done
+          echo 'No successful Xcode Cloud result for this commit.'
+          exit 1
+
   compile:
     name: Compile (unsigned)
     needs: [web, changes]
-    # Only a successful comparison can skip a Mac. The compile also needs the web artifact.
-    if: >-
-      ${{ !cancelled() && needs.web.result == 'success' &&
-          (needs.changes.result != 'success' || needs.changes.outputs.build != 'false') }}
+    if: needs.changes.outputs.build == 'true' && needs.changes.outputs.provider == 'github'
     # The images named for macOS stop at Xcode 26, which can't build for iOS 27.
     runs-on: xcode-27
     timeout-minutes: 30
@@ -78,7 +110,7 @@ jobs:
   test:
     name: Swift tests
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.build != 'false') }}
+    if: needs.changes.outputs.build == 'true' && needs.changes.outputs.provider == 'github'
     runs-on: xcode-27
     timeout-minutes: 20
     steps:

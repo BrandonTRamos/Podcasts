@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		CCB8C5290C6AD201414BB347 /* Fixtures in Resources */ = {isa = PBXBuildFile; fileRef = D9DE6AA30771D857A6CFE680 /* Fixtures */; };
+		DCB8C5290C6AD201414BB348 /* pilot in Resources */ = {isa = PBXBuildFile; fileRef = D9DE6AA30771D857A6CFE681 /* pilot */; };
 		B2C3365BE499C25C1AA7ED54 /* EmbeddedChapters.swift in Sources */ = {isa = PBXBuildFile; fileRef = 905375373F313340EC81883A /* EmbeddedChapters.swift */; };
 		A09009B20BF472D10FF577A8 /* ChapterReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1D0EBEE0D49639BFFDBEDDD /* ChapterReader.swift */; };
 		C4FA6E02FD792BE28FD9C3B2 /* EmbeddedChapters.swift in Sources */ = {isa = PBXBuildFile; fileRef = 905375373F313340EC81883A /* EmbeddedChapters.swift */; };
@@ -189,6 +190,7 @@
 
 /* Begin PBXFileReference section */
 		D9DE6AA30771D857A6CFE680 /* Fixtures */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Fixtures; sourceTree = "<group>"; };
+		D9DE6AA30771D857A6CFE681 /* pilot */ = {isa = PBXFileReference; lastKnownFileType = folder; path = ../../scripts/adSkipping/test/pilot; sourceTree = SOURCE_ROOT; };
 		905375373F313340EC81883A /* EmbeddedChapters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbeddedChapters.swift; sourceTree = "<group>"; };
 		D1D0EBEE0D49639BFFDBEDDD /* ChapterReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChapterReader.swift; sourceTree = "<group>"; };
 		4D4EF55F0168CE0EDAEC0C07 /* EmbeddedChaptersTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbeddedChaptersTests.swift; sourceTree = "<group>"; };
@@ -464,6 +466,7 @@
 				D3D94B258401437198330004 /* QueuePlayerTests.swift */,
 				E2B820079C4B4D208F2B0007 /* SyntheticAudioFixtures.swift */,
 				D9DE6AA30771D857A6CFE680 /* Fixtures */,
+				D9DE6AA30771D857A6CFE681 /* pilot */,
 				E2B820089C4B4D208F2B0008 /* LookaheadSilenceTrimmerTests.swift */,
 				E2B820099C4B4D208F2B0009 /* RenderTimelineMapTests.swift */,
 				E2B8200A9C4B4D208F2B000A /* LocalFilePCMSourceTests.swift */,
@@ -557,6 +560,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				CCB8C5290C6AD201414BB347 /* Fixtures in Resources */,
+				DCB8C5290C6AD201414BB348 /* pilot in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -885,6 +889,58 @@
 			};
 			name = Release;
 		};
+		CC10C3151FED79650016851F /* Cloud */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				OTHER_SWIFT_FLAGS = "-warnings-as-errors -Wwarning DeprecatedDeclaration";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Cloud;
+		};
 		504EC3171FED79650016851F /* Debug */ = {
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 958DCC722DB07C7200EA8C5F /* debug.xcconfig */;
@@ -932,6 +988,28 @@
 			};
 			name = Release;
 		};
+		CC10C3181FED79650016851F /* Cloud */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "$(CI_TEAM_ID)";
+				INFOPLIST_FILE = App/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.brandontramos.tincan;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Cloud;
+		};
 		A0437BEB8E381DF7943FBA95 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -962,6 +1040,21 @@
 			};
 			name = Release;
 		};
+		CC10A35F4F3C6B8369912E2D /* Cloud */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.brandontramos.tincan.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = macosx;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Cloud;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -970,6 +1063,7 @@
 			buildConfigurations = (
 				504EC3141FED79650016851F /* Debug */,
 				504EC3151FED79650016851F /* Release */,
+				CC10C3151FED79650016851F /* Cloud */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -979,6 +1073,7 @@
 			buildConfigurations = (
 				504EC3171FED79650016851F /* Debug */,
 				504EC3181FED79650016851F /* Release */,
+				CC10C3181FED79650016851F /* Cloud */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -988,6 +1083,7 @@
 			buildConfigurations = (
 				A0437BEB8E381DF7943FBA95 /* Debug */,
 				EC97A35F4F3C6B8369912E2D /* Release */,
+				CC10A35F4F3C6B8369912E2D /* Cloud */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

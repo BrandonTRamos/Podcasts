@@ -32,6 +32,8 @@ jobs:
         run: git diff --exit-code package-lock.json
       - name: Lint, typecheck, test
         run: npm run check
+      - name: Verify the Xcode Cloud artifact handoff
+        run: python3 -B scripts/iphone/receive_test.py
       - name: Build
         run: npm run build
 

@@ -152,7 +152,7 @@ upload() {
   local number version
   number=$(plutil -extract CFBundleVersion raw -o - "$info")
   version=$(plutil -extract CFBundleShortVersionString raw -o - "$info")
-  [[ "$number" == "$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" ]] || fail 'Unexpected archive build number'
+  [[ "$number" == "${BUILD_PREFIX:-}$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" ]] || fail 'Unexpected archive build number'
   [[ "$version" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] || fail 'Unexpected archive version'
   printf 'number=%s\nversion=%s\n' "$number" "$version" >> "$GITHUB_OUTPUT"
 } 2>/dev/null # Shell and tool errors can include private paths and arguments.
@@ -169,8 +169,16 @@ eligible() {
 distribute() {
   eligible || { echo 'Listener distribution disabled for this run.'; return 0; }
   need UPLOADED_VERSION UPLOADED_NUMBER API_KEY API_KEY_ID API_ISSUER_ID LISTENER_GROUP_ID
+  local source="$UPLOADED_NUMBER"
+  if [[ -n "${CLOUD_SOURCE:-}" ]]; then
+    [[ -z "${BUILD_PREFIX:-}" && "$UPLOADED_NUMBER" =~ ^[1-9][0-9]*$ ]] || fail 'Unexpected Apple build number'
+    source="$CLOUD_SOURCE"
+  elif [[ -n "${BUILD_PREFIX:-}" ]]; then
+    [[ "$BUILD_PREFIX" =~ ^[1-9][0-9]{0,3}\.$ && "$source" == "$BUILD_PREFIX"* ]] || fail 'Unexpected fallback prefix'
+    source=${source#"$BUILD_PREFIX"}
+  fi
   [[ "$UPLOADED_VERSION" =~ ^[0-9]+(\.[0-9]+){0,2}$ &&
-     "$UPLOADED_NUMBER" =~ ^([1-9][0-9]*)\.([1-9][0-9]*)$ &&
+     "$source" =~ ^([1-9][0-9]*)\.([1-9][0-9]*)$ &&
      "${BASH_REMATCH[1]}" == "$GITHUB_RUN_NUMBER" &&
      "${BASH_REMATCH[2]}" -le "$GITHUB_RUN_ATTEMPT" ]] || fail 'Unexpected uploaded build details'
   exec node scripts/iphone/distribute.ts "$BUNDLE_ID" "$UPLOADED_VERSION" "$UPLOADED_NUMBER"

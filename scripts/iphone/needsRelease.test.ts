@@ -91,3 +91,21 @@ it('sees the deleted input in a rename, and defaults to building for missing his
   expect(needsRelease(repo, '0'.repeat(40), after)).toBe(true)
   expect(needsRelease(repo, '', after)).toBe(true)
 })
+
+it('keeps web releases while skipping Apple PR compute for web changes and notes', () => {
+  const base = commit({ 'README.md': 'first' })
+  const web = commit({ 'src/App.tsx': 'change', 'docs/iphone/build.md': 'note' })
+  expect(needsRelease(repo, base, web, true)).toBe(false)
+  expect(needsRelease(repo, base, web)).toBe(true)
+  const changed = commit({ 'ios/App/App/Player.swift': 'native' })
+  expect(needsRelease(repo, base, changed, true)).toBe(true)
+  renameSync(join(repo, 'ios/App/App/Player.swift'), join(repo, 'README.md'))
+  expect(needsRelease(repo, changed, commit({}), true)).toBe(true)
+})
+
+it.each(['ios/App/AppTests/Tests.swift', 'package.json', 'package-lock.json', 'capacitor.config.json',
+  'scripts/iphone/check-app.sh', '.github/workflows/iphone.yml', '.nvmrc', 'vite.config.ts', 'tsconfig.app.json',
+  'scripts/adSkipping/test/pilot/spots.json', 'ios/App/ci_scripts/ci_post_clone.sh', 'scripts/repair-lockfile.cjs', 'index.html'])('checks native input %s', path => {
+  const before = commit({ 'README.md': 'base' })
+  expect(needsRelease(repo, before, commit({ [path]: 'change' }), true)).toBe(true)
+})
