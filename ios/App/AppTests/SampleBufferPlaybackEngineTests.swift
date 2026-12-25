@@ -521,6 +521,13 @@ final class SampleBufferPlaybackEngineTests: XCTestCase {
         engine.play(atRate: 1)
         sink.drainRendererQueue()
         XCTAssertEqual(transport.requests.count, 2, "Redundant Play retried the same failed transfer")
+        engine.pause()
+        try await waitUntil { sink.rate == 0 }
+        engine.play(atRate: 1)
+        try await waitUntil { sink.rate == 1 }
+        sink.drainRendererQueue()
+        XCTAssertEqual(transport.requests.count, 3, "A deliberate resume did not restart the failed prefetch")
+        XCTAssertEqual(transport.requests.last?.byteRange, .init(start: 40_000, end: nil))
     }
 
     func testMissingMidrollRangeWakesPlaybackBeforeSpeechRunsOutWithoutANetworkCallback() async throws {

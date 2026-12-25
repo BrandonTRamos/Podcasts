@@ -548,9 +548,9 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
     @discardableResult
     func clearPreparedNetworkError() -> Bool {
         withLock {
-            guard !isClosed, _acceptsRanges, let error = _terminalError, transient(error) else { return false }
-            _terminalError = nil
-            _rangeError = nil
+            let errors = [_terminalError, _rangeError].compactMap { $0 }
+            guard !isClosed, _acceptsRanges, !errors.isEmpty, errors.allSatisfy(transient) else { return false }
+            (_terminalError, _rangeError) = (nil, nil)
             return true
         }
     }

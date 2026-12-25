@@ -678,6 +678,29 @@ final class ProgressiveHTTPByteSourceTests: XCTestCase {
         XCTAssertEqual(transport.tasks.count, 3)
     }
 
+    func testAnotherDeliberateResumeCanRestartATimedOutPrefetch() throws {
+        let transport = ScriptedHTTPByteTransport()
+        let url = try XCTUnwrap(URL(string: "https://prepared.invalid/audio.mp3"))
+        let source = ProgressiveHTTPByteSource(url: url, transport: transport, cacheDirectory: tempCacheDir)
+        defer { source.close() }
+        source.start()
+        let initial = try XCTUnwrap(transport.tasks.first)
+        initial.sendResponse(.init(statusCode: 200, finalURL: url, contentLength: 16, acceptsRanges: true))
+        initial.sendData(Data([0, 1]))
+        initial.finish(error: URLError(.timedOut))
+        XCTAssertTrue(source.clearPreparedNetworkError())
+        source.prefetchPreparedGap(from: 0)
+        transport.tasks.last?.finish(error: URLError(.timedOut))
+        XCTAssertNil(source.terminalError)
+        source.prefetchPreparedGap(from: 0)
+        XCTAssertEqual(transport.requests.count, 2)
+        XCTAssertTrue(source.clearPreparedNetworkError())
+        XCTAssertFalse(source.clearPreparedNetworkError())
+        source.prefetchPreparedGap(from: 0)
+        XCTAssertEqual(transport.requests.count, 3)
+        XCTAssertEqual(transport.requests.last?.byteRange, .init(start: 2, end: nil))
+    }
+
     func testPreparedPrefetchDenialOrInvalidResponseStopsFurtherReads() throws {
         for code in [URLError.Code.userAuthenticationRequired, .badServerResponse] {
             let transport = ScriptedHTTPByteTransport()
