@@ -318,15 +318,15 @@ struct PreparedMP3Frames {
         if flags & 2 != 0 { encoder += 4 }   // stream size
         if flags & 4 != 0 { encoder += 100 } // seek table
         if flags & 8 != 0 { encoder += 4 }   // quality
-        guard frame.count >= encoder + 24,
-              ["LAME", "Lavc", "Lavf"].contains(String(decoding: frame[encoder..<(encoder + 4)], as: UTF8.self))
-        else { return nil }
-
-        // FFmpeg libavformat/mp3dec.c splits the two 12-bit fields around
-        // the Layer III decoder delay. It excludes the tag packet itself.
-        let delays = frame[(encoder + 21)..<(encoder + 24)].reduce(Int64(0)) { ($0 << 8) + Int64($1) }
-        let priming = (delays >> 12) + 529
-        let padding = (delays & 4095) - 529
+        // FFmpeg always discards the tag packet, but only interprets the
+        // two 12-bit delay fields for recognized encoders (libavformat/mp3dec.c).
+        var priming: Int64 = 0, padding: Int64 = 0
+        if frame.count >= encoder + 24,
+           ["LAME", "Lavc", "Lavf"].contains(String(decoding: frame[encoder..<(encoder + 4)], as: UTF8.self)) {
+            let delays = frame[(encoder + 21)..<(encoder + 24)].reduce(Int64(0)) { ($0 << 8) + Int64($1) }
+            priming = (delays >> 12) + 529
+            padding = (delays & 4095) - 529
+        }
         count = raw - priming - padding
         guard padding >= 0, count > 0, abs(Double(count) / rate - duration) <= 1 / 16_000 + 1 / rate else { return nil }
 
@@ -350,7 +350,8 @@ struct PreparedMP3Frames {
             if header.count >= 10, header.starts(with: "ID3".utf8) {
                 tags += 1
                 guard tags <= 32 else { return nil }
-                offset += 10 + header[6..<10].reduce(Int64(0)) { ($0 << 7) + Int64($1 & 127) }
+                let footer = header[3] == 4 && header[5] & 0x10 != 0
+                offset += (footer ? 20 : 10) + header[6..<10].reduce(Int64(0)) { ($0 << 7) + Int64($1 & 127) }
             } else if tags > 0, header.first == 0 {
                 let zeros = header.prefix(while: { $0 == 0 }).count
                 padding += zeros
@@ -363,11 +364,14 @@ struct PreparedMP3Frames {
         return nil
     }
 
-    func read(_ pull: () -> PCMSourceReadResult) -> PCMSourceReadResult {
+    func read(exact: Bool = true, from firstFrame: Int64 = 0, _ pull: () -> PCMSourceReadResult) -> PCMSourceReadResult {
+        // An estimated byte offset supplies only an approximate media clock.
+        // Never truncate, skip priming or reject the tail on that clock.
+        guard exact else { return pull() }
         while true {
             let result = pull()
             guard case .frames(let chunk) = result else { return result }
-            let start = max(leading, chunk.mediaStartFrame)
+            let start = max(leading + firstFrame, chunk.mediaStartFrame)
             let end = min(leading + count, chunk.mediaEndFrame)
             // Drain padding through real EOF. If the packet count was wrong,
             // refuse the cut and let the standard engine recover.
@@ -376,6 +380,33 @@ struct PreparedMP3Frames {
             let range = Int(start - chunk.mediaStartFrame)..<Int(end - chunk.mediaStartFrame)
             let channels = range.count == chunk.frameCount ? chunk.channels : chunk.channels.map { Array($0[range]) }
             return .frames(PCMChunk(channels: channels, mediaStartFrame: start - leading, format: chunk.format))
+        }
+    }
+}
+
+/// A parser may successfully return an estimated offset. Only a confirmed
+/// packet position is safe for cuts or checking the decoder's exact end.
+struct StreamPacketSeek {
+    let offset: Int64
+    let exact: Bool
+
+    init?(reported: Int64?, estimated: Bool, packetSeconds: Double, bitRate: UInt32,
+          dataOffset: Int64, total: Int64?, duration: Double?) {
+        if let reported, reported >= 0 {
+            offset = dataOffset + reported
+            exact = !estimated
+        } else if packetSeconds == 0 {
+            offset = dataOffset
+            exact = true
+        } else if bitRate > 0 {
+            offset = dataOffset + Int64((packetSeconds * Double(bitRate) / 8).rounded())
+            exact = false
+        } else if let total, let duration, duration > 0 {
+            let bytes = Double(max(0, total - dataOffset)) * min(packetSeconds / duration, 1)
+            offset = dataOffset + Int64(bytes.rounded())
+            exact = false
+        } else {
+            return nil
         }
     }
 }

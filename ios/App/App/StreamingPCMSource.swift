@@ -35,6 +35,8 @@ final class StreamingPCMSource: PCMAudioSource {
     let byteSource: ProgressiveHTTPByteSource
     private let manifest: PreparedManifest?
     private var gapless: PreparedMP3Frames?
+    private var exactPosition = true
+    private var decodeFrom: Int64 = 0
     private let startupBytesThreshold: Int
     private let callbackReadTimeout: TimeInterval
 
@@ -43,7 +45,7 @@ final class StreamingPCMSource: PCMAudioSource {
     private(set) var isReady: Bool = false
     var canPrepareAdBreak: Bool {
         // AudioFile callbacks use blocking byte reads. The packet decoder returns .waiting instead.
-        mode != .callbackExtAudioFile || byteSource.isAtSequentialEOF
+        exactPosition && (mode != .callbackExtAudioFile || byteSource.isAtSequentialEOF)
     }
 
     private let callbackLock = NSLock()
@@ -172,7 +174,7 @@ final class StreamingPCMSource: PCMAudioSource {
             return .failure(URLError(.cancelled))
         }
         if isReady, let format {
-            let position = max(0, currentMediaFrame - (gapless?.leading ?? 0))
+            let position = max(decodeFrom, currentMediaFrame - (exactPosition ? gapless?.leading ?? 0 : 0))
             return .ready(format: format, duration: duration, actualStartSeconds: Double(position) / format.sampleRate)
         }
         if requestedStartSeconds.isFinite {
@@ -214,7 +216,7 @@ final class StreamingPCMSource: PCMAudioSource {
 
         // Feed available bytes sequentially until `AudioFileStream` is ready to produce packets
         // (or reports `kAudioFileStreamError_NotOptimized` for a moov-at-EOF M4A).
-        while !streamReadyToProducePackets {
+        while !streamReadyToProducePackets || (manifest?.format == "MP3" && packetQueue.isEmpty) {
             switch byteSource.readCached(at: parseByteOffset, maxLength: Self.parseChunkBytes) {
             case .bytes(let chunk):
                 let parseStatus = parseStreamBytes(chunk, isDiscontinuity: false)
@@ -241,10 +243,8 @@ final class StreamingPCMSource: PCMAudioSource {
                 return .pending
 
             case .eof:
-                if !streamReadyToProducePackets {
-                    close()
-                    return .fallback(.unsupportedFormat)
-                }
+                close()
+                return .fallback(.unsupportedFormat)
 
             case .fallback(let reason):
                 close()
@@ -318,7 +318,7 @@ final class StreamingPCMSource: PCMAudioSource {
             return .waiting
         case .audioFileStream:
             func pull() -> PCMSourceReadResult { readFromAudioFileStream(maxFrames: max(maxFrames, 1), format: format) }
-            return gapless?.read(pull) ?? pull()
+            return gapless?.read(exact: exactPosition, from: decodeFrom, pull) ?? pull()
         case .callbackExtAudioFile:
             return readFromCallbackExtAudioFile(maxFrames: max(maxFrames, 1), format: format)
         }
@@ -378,6 +378,8 @@ final class StreamingPCMSource: PCMAudioSource {
         format = nil
         duration = nil
         gapless = nil
+        exactPosition = true
+        decodeFrom = 0
         isReady = false
         isAtEOF = false
         currentMediaFrame = 0
@@ -492,35 +494,32 @@ final class StreamingPCMSource: PCMAudioSource {
             return .ready(actualSeconds: duration)
         }
 
-        let framesPerPacket = Double(max(inputASBD.mFramesPerPacket, 1))
+        let framesPerPacket = Int64(max(inputASBD.mFramesPerPacket, 1))
         let leading = gapless?.leading ?? 0
         let targetFrame = targetSeconds > 0 ? Int64((targetSeconds * format.sampleRate).rounded()) + leading : 0
-        let targetPacket = max(Int64((Double(targetFrame) / framesPerPacket).rounded(.down)), 0)
-
+        // Preserve the decoder reservoir for nearby positions already in
+        // the packet queue. Never decode a long prefix or fetch it for a seek.
+        let ahead = targetFrame - currentMediaFrame
+        if gapless != nil, exactPosition, !isAtEOF, ahead >= 0,
+           Double(ahead) <= 2 * format.sampleRate, UInt64(ahead) < queuedFrames {
+            decodeFrom = max(0, targetFrame - leading)
+            return .ready(actualSeconds: Double(decodeFrom) / format.sampleRate)
+        }
+        let targetPacket = targetFrame / framesPerPacket
         var outByteOffset: Int64 = 0
         var seekFlags = AudioFileStreamSeekFlags(rawValue: 0)
         let seekStatus = AudioFileStreamSeek(streamID, targetPacket, &outByteOffset, &seekFlags)
-
-        let absByteOffset: Int64
-        let packetStart = Int64(Double(targetPacket) * framesPerPacket)
-        let actualStartSeconds = Double(max(0, packetStart - leading)) / format.sampleRate
-
-        if seekStatus == noErr, outByteOffset >= 0 {
-            absByteOffset = dataOffset + outByteOffset
-        } else if targetSeconds == 0 {
-            absByteOffset = dataOffset
-        } else if bitRate > 0 {
-            let estimatedDataOffset = Int64((targetSeconds * Double(bitRate) / 8.0).rounded())
-            absByteOffset = dataOffset + max(estimatedDataOffset, 0)
-        } else if let total = byteSource.totalLength, let duration, duration > 0 {
-            let audioBytes = max(total - dataOffset, 0)
-            let estimatedDataOffset = Int64((Double(audioBytes) * min(targetSeconds / duration, 1.0)).rounded())
-            absByteOffset = dataOffset + max(estimatedDataOffset, 0)
-        } else {
+        let packetStart = targetPacket * framesPerPacket
+        let mediaStart = max(0, packetStart - leading)
+        let actualStartSeconds = Double(mediaStart) / format.sampleRate
+        let packetSeconds = manifest == nil ? targetSeconds : Double(packetStart) / format.sampleRate
+        guard let seek = StreamPacketSeek(reported: seekStatus == noErr ? outByteOffset : nil,
+            estimated: !seekFlags.isEmpty, packetSeconds: packetSeconds, bitRate: bitRate,
+            dataOffset: dataOffset, total: byteSource.totalLength, duration: duration) else {
             return .fallback(.unsupportedRangeSeek)
         }
-
-        if let total = byteSource.totalLength, absByteOffset >= total {
+        if let total = byteSource.totalLength, seek.offset >= total {
+            guard manifest == nil || seek.exact else { return .fallback(.unsupportedRangeSeek) }
             let endSec = duration ?? actualStartSeconds
             isAtEOF = true
             isStreamAtEOF = true
@@ -532,11 +531,13 @@ final class StreamingPCMSource: PCMAudioSource {
         // Reset packet queue & AudioConverter, and flag next parse as discontinuity.
         clearPackets()
         _ = AudioConverterReset(converter)
-        parseByteOffset = max(absByteOffset, dataOffset)
+        exactPosition = manifest == nil || seek.exact
+        decodeFrom = 0
+        parseByteOffset = max(seek.offset, dataOffset)
         nextParseNeedsDiscontinuity = true
         isStreamAtEOF = false
         isAtEOF = false
-        currentMediaFrame = packetStart
+        currentMediaFrame = exactPosition ? packetStart : mediaStart
 
         switch byteSource.prepareForRead(at: parseByteOffset) {
         case .cached:

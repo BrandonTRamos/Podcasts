@@ -1214,7 +1214,7 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
             return
         }
         // Independent authoring times in generate.py, never computed from the manifest.
-        // Keep any decoder padding at EOF. Compare every sample, including both sides of each cut.
+        // Compare every sample on the worker’s gapless timeline, including both sides of each cut.
         let alpha = raw[(2 * hz)..<(5 * hz)]
         let bravo = raw[(8 * hz)..<(11 * hz)]
         let charlie = raw[(15 * hz)...]
@@ -1248,6 +1248,140 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
         let manifest = try XCTUnwrap(source.manifest)
         XCTAssertEqual(cuts, skipping ? manifest.intervals : [])
         return pcm
+    }
+
+    private func vbrManifest(_ bytes: Data, seconds: Double = 6) -> PreparedManifest {
+        PreparedManifest(version: 1, recordingId: "vbr", digest: String(repeating: "a", count: 64),
+            objectVersion: "original", size: Int64(bytes.count), format: "MP3", durationSeconds: seconds,
+            analysisVersion: "fixture", intervals: [.init(start: 5, end: seconds)])
+    }
+
+    func testOnlyConfirmedPacketPositionsCanPrepareCuts() throws {
+        func seek(_ reported: Int64?, estimated: Bool = false, bitRate: UInt32 = 8000) throws -> StreamPacketSeek {
+            try XCTUnwrap(StreamPacketSeek(reported: reported, estimated: estimated, packetSeconds: 1.25,
+                                           bitRate: bitRate, dataOffset: 45, total: 4045, duration: 2))
+        }
+        let confirmed = try seek(123)
+        XCTAssertTrue(confirmed.exact)
+        XCTAssertEqual(confirmed.offset, 168)
+        let estimated = try seek(123, estimated: true)
+        XCTAssertFalse(estimated.exact)
+        XCTAssertEqual(estimated.offset, 168)
+        let byRate = try seek(nil)
+        XCTAssertFalse(byRate.exact)
+        XCTAssertEqual(byRate.offset, 1295)
+        let byLength = try seek(nil, bitRate: 0)
+        XCTAssertFalse(byLength.exact)
+        XCTAssertEqual(byLength.offset, 2545)
+    }
+
+    func testTaggedStreamOpensAndSeeksOnExactSpeechBeforeAClosingBreak() async throws {
+        let bytes = try SyntheticAudioFixtures.vbrMP3Data()
+        let manifest = vbrManifest(bytes)
+        let grant = PreparedGrant(manifest: manifest, url: URL(string: "https://media.invalid/vbr.mp3")!,
+                                  expiresAt: Date().timeIntervalSince1970 + 300)
+        let source = PlaybackEngineSource(prepared: fixtureStream(grant, bytes: bytes))
+        let raw = try await pilotPCM(source, skipping: false, seconds: 6)
+        guard raw.count == 264_600 else { return XCTFail("Incomplete gapless recording") }
+        let sink = StreamingTestSampleBufferSink()
+        let engine = SampleBufferPlaybackEngine(sink: sink, targetBufferDepthSeconds: 10)
+        defer { engine.unload() }
+        var cuts = [PreparedManifest.Interval]()
+        var ended = 0
+        engine.callbacks.onAdSkipped = { _, interval in cuts.append(interval) }
+        engine.callbacks.onEnded = { _, _ in ended += 1 }
+        engine.callbacks.onFallbackToStandard = { _, _, _ in XCTFail("Unexpected seek fallback") }
+        engine.setAudioEffects(.init(automaticAdSkipping: true))
+        // The start is inside the first batch of compressed packets. The
+        // second position is in buffered PCM. Neither needs a byte estimate.
+        engine.load(source: source, at: 0.5, generation: 1)
+        try await waitUntil { engine.isReady && sink.latestBoundaryTime != nil }
+        XCTAssertTrue(sink.snapshotEnqueuedChannels().first == Array(raw[22_050..<220_500]))
+        var finished = false
+        engine.seek(to: 1.25) { finished = $0 }
+        try await waitUntil { finished && sink.latestBoundaryTime != nil }
+        XCTAssertTrue(sink.snapshotEnqueuedChannels().first == Array(raw[55_125..<220_500]))
+        XCTAssertTrue(cuts.isEmpty)
+        engine.play(atRate: 1)
+        try await waitUntil { sink.rate == 1 }
+        sink.advanceClock(to: 4)
+        try await waitUntil { ended == 1 }
+        XCTAssertEqual(cuts, manifest.intervals)
+    }
+
+    func testPreparedMP3WaitsForTheFirstPacketAcrossParserChunks() throws {
+        let original = try SyntheticAudioFixtures.vbrMP3Data()
+        // The first 16 KiB parser chunk ends after the MPEG header,
+        // before a complete packet. Replace the fixture's 45-byte ID3.
+        let tag = Data([73, 68, 51, 4, 0, 0, 0, 0, 127, 114]) + Data(repeating: 0, count: 16_370)
+        let bytes = tag + original.dropFirst(45)
+        let transport = ScriptedHTTPByteTransport()
+        let url = URL(string: "https://fixture.invalid/start.mp3")!
+        let source = StreamingPCMSource(url: url, transport: transport, manifest: vbrManifest(bytes),
+                                        cacheDirectory: tempCacheDir, startupBytesThreshold: 16_384)
+        defer { source.close() }
+        guard case .pending = source.open(at: 0) else { return XCTFail("Expected a pending open") }
+        let task = try XCTUnwrap(transport.tasks.first)
+        task.sendResponse(HTTPByteResponse(statusCode: 200, finalURL: url, contentLength: Int64(bytes.count),
+                                           acceptsRanges: true, contentType: "audio/mpeg"))
+        task.sendData(Data(bytes.prefix(16_384)))
+        guard case .pending = source.pollOpen(requestedStartSeconds: 0) else { return XCTFail("Premature open") }
+        task.sendData(Data(bytes.dropFirst(16_384)))
+        task.finish()
+        guard case .ready = source.pollOpen(requestedStartSeconds: 0) else { return XCTFail("Missing MP3") }
+        var count = 0
+        while case .frames(let chunk) = source.read(maxFrames: 4096) { count += chunk.frameCount }
+        XCTAssertEqual(count, 264_600)
+    }
+
+    func testUnknownEncoderDropsOnlyAPassedThroughXingPacket() throws {
+        var bytes = try SyntheticAudioFixtures.vbrMP3Data()
+        let encoder = try XCTUnwrap(bytes.range(of: Data("Lavc".utf8)))
+        bytes.replaceSubrange(encoder, with: "Test".utf8)
+        let manifest = vbrManifest(bytes, seconds: 96_549.0 / 16_000)
+        let url = URL(string: "https://fixture.invalid/xing.mp3")!
+        let transport = ScriptedHTTPByteTransport()
+        let source = StreamingPCMSource(url: url, transport: transport, manifest: manifest, cacheDirectory: tempCacheDir)
+        defer { source.close() }
+        guard case .pending = source.open(at: 0) else { return XCTFail("Expected a pending open") }
+        let task = try XCTUnwrap(transport.tasks.first)
+        task.sendResponse(HTTPByteResponse(statusCode: 200, finalURL: url, contentLength: Int64(bytes.count),
+                                           acceptsRanges: true, contentType: "audio/mpeg"))
+        task.sendData(bytes)
+        task.finish()
+        // 45-byte ID3 and 182-byte Xing packet. FFmpeg decodes 231 audio packets.
+        for (packet, leading) in [(bytes[45..<227], 1152), (bytes[227...], 0)] {
+            let timeline = try XCTUnwrap(PreparedMP3Frames(manifest: manifest, rate: 44_100,
+                                                          cache: source.byteSource, firstPacket: packet))
+            XCTAssertEqual(timeline.leading, Int64(leading))
+            XCTAssertEqual(timeline.count, 266_112)
+        }
+    }
+
+    func testPreparedMP3RejectsUnprovenLengthAndOverrunAfterID3Footer() throws {
+        // ID3v2.4 footer followed by the fixture's original ID3 tag.
+        let footer = Data([73, 68, 51, 4, 0, 16, 0, 0, 0, 0, 51, 68, 73, 4, 0, 16, 0, 0, 0, 0])
+        let bytes = footer + (try SyntheticAudioFixtures.vbrMP3Data())
+        let file = tempCacheDir.appending(path: "footer.mp3")
+        try bytes.write(to: file)
+        func alignment(_ decoded: Int64, duration: Double = 6) -> PreparedMP3Frames? {
+            PreparedMP3Frames(manifest: vbrManifest(bytes, seconds: duration), rate: 44_100,
+                              fileURL: file, decodedFrames: decoded)
+        }
+        XCTAssertNil(alignment(264_600), "Already gapless")
+        XCTAssertNil(alignment(266_111), "Wrong packet length")
+        XCTAssertNil(alignment(266_112, duration: 5.9), "Wrong manifest")
+        let timeline = try XCTUnwrap(alignment(266_112))
+        XCTAssertEqual(timeline.leading, 1105)
+        let overrun = PCMChunk(channels: [[1]], mediaStartFrame: 266_112,
+                               format: PCMFormat(sampleRate: 44_100, channelCount: 1))
+        guard case .frames(let preserved) = timeline.read(exact: false, { .frames(overrun) }) else {
+            return XCTFail("An estimated seek must play through an apparent overrun")
+        }
+        XCTAssertEqual(preserved, overrun)
+        guard case .fallback(.decoderFailure) = timeline.read({ .frames(overrun) }) else {
+            return XCTFail("An exact decode cannot outgrow the verified packet count")
+        }
     }
 
     func testClosingBreakKeepsEveryEarlierFrameAt44100HzWithAndWithoutXing() async throws {

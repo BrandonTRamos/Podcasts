@@ -594,7 +594,7 @@ private final class DecodeWorker: @unchecked Sendable {
         flushOutput()
         shared.setWantsDataAvailable(true)
         let result: PCMSourceSeekResult
-        if !userSeek, let format = currentFormat,
+        if !userSeek || source.canPrepareAdBreak, let format = currentFormat,
            let frame = Int64(exactly: (target * format.sampleRate).rounded()),
            streamFrames?.rewind(to: frame) == true {
             result = .ready(actualSeconds: Double(frame) / format.sampleRate)

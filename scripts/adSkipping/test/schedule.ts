@@ -579,16 +579,23 @@ void test('an unsupported but decodable recording spends no model turns and neve
   turns.length = 0
 })
 
-void test('MP3s with two ID3 tags or padding after the tag keep their format and exact bytes', async () => {
+void test('MP3s with multiple ID3 tags, padding or a v2.4 footer keep their format and exact bytes', async () => {
   const mp3 = execFileSync('ffmpeg', ['-v', 'error', '-i', wav, '-id3v2_version', '0', '-f', 'mp3', '-'])
   const tag = Buffer.from([73, 68, 51, 4, 0, 0, 0, 0, 0, 0])
-  for (const [id, extra] of [['double-tag', tag], ['padded', Buffer.alloc(1)]] as const) {
-    formats.set('/' + id, Buffer.concat([tag, extra, mp3]))
+  const withFooter = Buffer.from([73, 68, 51, 4, 0, 16, 0, 0, 0, 0])
+  const footer = Buffer.concat([Buffer.from('3DI'), withFooter.subarray(3)])
+  const prefixes = {
+    'double-tag': Buffer.concat([tag, tag]),
+    padded: Buffer.concat([tag, Buffer.alloc(1)]),
+    footer: Buffer.concat([withFooter, footer]),
+  }
+  for (const [id, prefix] of Object.entries(prefixes)) {
+    formats.set('/' + id, Buffer.concat([prefix, mp3]))
     await release(id, 'tagged')
     turns.push([])
   }
-  assert.partialDeepStrictEqual(await poll('tagged'), { published: 2, failed: 0 })
-  for (const id of ['double-tag', 'padded']) {
+  assert.partialDeepStrictEqual(await poll('tagged'), { published: 3, failed: 0 })
+  for (const id of Object.keys(prefixes)) {
     const result = await grant(id)
     assert(result)
     assert.equal(result.format, 'MP3')

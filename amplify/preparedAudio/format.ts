@@ -19,7 +19,8 @@ export async function recordingHeader(read: (offset: number) => Promise<Buffer>)
       if (++tags > 32) break
       let size = 0
       for (const byte of header.subarray(6, 10)) size = size * 128 + (byte & 127)
-      offset += 10 + size
+      const footer = header[3] === 4 && (header[5] & 0x10) !== 0
+      offset += 10 + size + (footer ? 10 : 0)
     } else if (tags && header[0] === 0) {
       const next = header.findIndex(byte => byte !== 0)
       const length = next < 0 ? header.length : next
