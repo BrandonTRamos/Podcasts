@@ -204,12 +204,14 @@ test('a verified correction keeps both grants renewable on the same immutable au
   await audio.publish(owner, id, bytes, recording, manifest)
   const original = await audio.grant(caller, id)
   assert(original)
-  const intervals = [{ start: 1, end: 2 }]
-  await audio.correct(owner, id, { ...original, analysisVersion: 'review', intervals })
+  const proposal = { ...original, analysisVersion: 'review', intervals: [{ start: 1, end: 2 }] }
+  const write = audio.correct(owner, id, proposal)
+  proposal.intervals[0].end = 3
+  await write
   const fresh = await audio.grant(caller, id)
   assert(fresh)
   assert.notEqual(fresh.recordingId, original.recordingId)
-  assert.deepEqual(fresh.intervals, intervals)
+  assert.deepEqual(fresh.intervals, [{ start: 1, end: 2 }])
   assert.equal(fresh.analysisVersion, 'review')
   assert.equal(fresh.digest, original.digest)
   assert.equal(fresh.objectVersion, original.objectVersion)
@@ -219,6 +221,140 @@ test('a verified correction keeps both grants renewable on the same immutable au
     const renewal = await audio.grant(caller, id, grant)
     assert(renewal)
     assert.deepEqual({ ...renewal, url: '', expiresAt: 0 }, { ...grant, url: '', expiresAt: 0 })
+  }
+})
+
+const spots = { analysisVersion: 'astra-6.3-v5', intervals: [{ start: 1, end: 2 }, { start: 3, end: 3.5 }] }
+const whole = { analysisVersion: 'astra-6.3-v6', intervals: [{ start: 0.5, end: 3.75 }] }
+
+test('one reviewed commercial can join two fragments without switching any existing playback pin', async () => {
+  const id = 'commercial'
+  await audio.publish(owner, id, bytes, recording, manifest)
+  const original = await audio.grant(caller, id)
+  assert(original)
+  await audio.correct(owner, id, { ...original, ...spots })
+  const review = await audio.grant(caller, id)
+  assert(review)
+  assert.match(review.recordingId, /^review-/)
+  assert.partialDeepStrictEqual(review, spots)
+  await audio.extendSpots(owner, id, { ...review, ...whole })
+  const latest = await audio.grant(caller, id)
+  assert(latest)
+  assert.partialDeepStrictEqual(latest, whole)
+  assert.equal(new Set([original.recordingId, review.recordingId, latest.recordingId]).size, 3)
+  assert.equal(latest.digest, original.digest)
+  assert.equal(latest.objectVersion, original.objectVersion)
+  assert.equal(new URL(latest.url).pathname, new URL(original.url).pathname)
+  assert.deepEqual(Buffer.from(await (await fetch(latest.url)).arrayBuffer()), bytes)
+  for (const pin of [original, review, latest]) {
+    const renewal = await audio.grant(caller, id, pin)
+    assert(renewal)
+    assert.deepEqual({ ...renewal, url: '', expiresAt: 0 }, { ...pin, url: '', expiresAt: 0 })
+  }
+})
+
+test('only an expansion anchored to all the verified v5 skips can publish once under the live pilot gate', async () => {
+  const id = 'fragments'
+  await audio.publish(owner, id, bytes, recording, { ...manifest, ...spots })
+  const base = await audio.grant(caller, id)
+  assert(base)
+  const input = { ...base, ...whole }
+  const other = '22222222-2222-2222-2222-222222222222'
+  await assert.rejects(audio.extendSpots(other, id, input))
+  await assert.rejects(audio.extendSpots(owner, 'missing', input))
+  const transferred = createPreparedAudio(storage, async () => ({ listenerId: other }), async () => true)
+  await assert.rejects(transferred.extendSpots(owner, id, input))
+  for (const mismatch of [
+    { recordingId: 'other' }, { digest: '0'.repeat(64) }, { objectVersion: 'other' },
+    { durationSeconds: 5 }, { version: 2 }, { analysisVersion: 'test' },
+    { intervals: [] }, { intervals: spots.intervals }, { intervals: [{ start: 1, end: 2.5 }] },
+    { intervals: [{ start: 1.1, end: 3.75 }] }, { intervals: [{ start: 0, end: 3.4 }] },
+    { intervals: [{ start: 0, end: 0.25 }, ...whole.intervals] },
+    { intervals: [{ start: 0, end: 2.5 }, { start: 2.5, end: 3.75 }] },
+    { intervals: [{ start: 0, end: 5 }] },
+  ]) await assert.rejects(audio.extendSpots(owner, id, { ...input, ...mismatch }), /Cannot extend spots/)
+  await gate(false)
+  try {
+    await assert.rejects(audio.extendSpots(owner, id, input), { name: 'TransactionCanceledException' })
+  } finally {
+    await gate(true)
+  }
+  assert.partialDeepStrictEqual(await audio.grant(caller, id), spots)
+  await audio.extendSpots(owner, id, input)
+  await assert.rejects(audio.extendSpots(owner, id, input), { name: 'TransactionCanceledException' })
+  await assert.rejects(audio.extendSpots(owner, id, { ...input, intervals: [{ start: 0, end: 4 }] }),
+    { name: 'TransactionCanceledException' })
+  const latest = await audio.grant(caller, id)
+  assert(latest)
+  assert.partialDeepStrictEqual(latest, whole)
+  await assert.rejects(audio.extendSpots(owner, id, { ...latest, intervals: [{ start: 0, end: 4 }] }))
+  assert.partialDeepStrictEqual(await audio.grant(caller, id, base), spots)
+})
+
+test('a caller cannot repair a wrong review pin while authorization is in flight', async () => {
+  const id = 'in-flight'
+  await audio.publish(owner, id, bytes, recording, manifest)
+  const original = await audio.grant(caller, id)
+  assert(original)
+  await audio.correct(owner, id, { ...original, ...spots })
+  const base = await audio.grant(caller, id)
+  assert(base)
+  const input = { ...original, ...whole }
+  const write = audio.extendSpots(owner, id, input)
+  input.recordingId = base.recordingId
+  await assert.rejects(write)
+  await audio.extendSpots(owner, id, input)
+  const latest = await audio.grant(caller, id)
+  assert(latest)
+  const pin = { ...latest, digest: '0'.repeat(64) }
+  const renewal = audio.grant(caller, id, pin)
+  pin.digest = latest.digest
+  assert.equal(await renewal, null)
+})
+
+test('an unavailable or invalid spot revision leaves v5 audible as before and cannot renew a v6 pin', async () => {
+  const id = 'revision-fallback'
+  const another = 'same-bytes'
+  for (const episodeId of [id, another]) {
+    await audio.publish(owner, episodeId, bytes, recording, manifest)
+    const original = await audio.grant(caller, episodeId)
+    assert(original)
+    await audio.correct(owner, episodeId, { ...original, ...spots })
+  }
+  const base = await audio.grant(caller, id)
+  assert(base)
+  const input = { ...base, ...whole }
+  await assert.rejects(audio.extendSpots(owner, another, input))
+  await audio.extendSpots(owner, id, input)
+  const latest = await audio.grant(caller, id)
+  assert(latest)
+  assert.partialDeepStrictEqual(latest, whole)
+  assert.equal(await audio.grant(caller, another, latest), null)
+  const other = '22222222-2222-2222-2222-222222222222'
+  assert.equal(await audio.grant({ identity: { sub: other, claims: { sub: other } } }, id, latest), null)
+  for (const mismatch of [{ digest: '0'.repeat(64) }, { recordingId: 'other' }, { objectVersion: 'other' }]) {
+    assert.equal(await audio.grant(caller, id, { ...latest, ...mismatch }), null)
+  }
+  for (const fault of ['unavailable', 'missing', 'wrong episode', 'wrong owner', 'wrong version', 'clipped']) {
+    let attempts = 0
+    const impaired = createPreparedAudio({
+      ...storage,
+      async read(listenerId, key) {
+        const row = await storage.read(listenerId, key)
+        if (row?.manifest.analysisVersion !== whole.analysisVersion) return row
+        attempts++
+        if (fault === 'unavailable') throw new Error('Unavailable')
+        if (fault === 'missing') return undefined
+        if (fault === 'wrong episode') return { ...row, correctionFor: another }
+        if (fault === 'wrong owner') return { ...row, listenerId: other }
+        if (fault === 'wrong version') return { ...row, objectVersion: 'other' }
+        return { ...row, manifest: { ...row.manifest, intervals: [{ start: 0, end: 2 }] } }
+      },
+    }, async () => ({ listenerId: owner }), async () => true)
+    assert.partialDeepStrictEqual(await impaired.grant(caller, id, base), spots)
+    assert.equal(attempts, 0)
+    assert.partialDeepStrictEqual(await impaired.grant(caller, id), { ...spots, recordingId: base.recordingId })
+    assert.equal(await impaired.grant(caller, id, latest), null)
   }
 })
 
@@ -305,18 +441,26 @@ test('a correction never uploads audio and ends with the original object or its 
   const operator = createPreparedAudio({
     ...storage, async upload() { assert.fail('a correction must never upload') },
   }, async () => ({ listenerId: owner }), async () => true)
-  await operator.correct(owner, id, { ...original, intervals: [{ start: 0, end: 2 }] })
-  assert.deepEqual(await storage.read(owner, id), row)
+  await operator.correct(owner, id, { ...original, ...spots })
   const corrected = await audio.grant(caller, id)
   assert(corrected)
+  await operator.extendSpots(owner, id, { ...corrected, ...whole })
+  assert.deepEqual(await storage.read(owner, id), row)
+  const latest = await audio.grant(caller, id)
+  assert(latest)
+  assert.partialDeepStrictEqual(latest, whole)
   const end = row.expires * 1000
   context.mock.timers.enable({ apis: ['Date'], now: end - 1000 })
   assert.equal((await audio.grant(caller, id, corrected))?.expiresAt, row.expires)
+  assert.equal((await audio.grant(caller, id, latest))?.expiresAt, row.expires)
   context.mock.timers.tick(1000)
   assert.equal(await audio.grant(caller, id), null)
   assert.equal(await audio.grant(caller, id, corrected), null)
+  assert.equal(await audio.grant(caller, id, latest), null)
+  await assert.rejects(operator.extendSpots(owner, id, { ...corrected, ...whole }), /Cannot extend spots/)
   context.mock.timers.reset()
   await s3.send(new DeleteObjectCommand({ Bucket, Key: owner + '/' + id }))
   assert.equal(await audio.grant(caller, id), null)
   assert.equal(await audio.grant(caller, id, corrected), null)
+  assert.equal(await audio.grant(caller, id, latest), null)
 })

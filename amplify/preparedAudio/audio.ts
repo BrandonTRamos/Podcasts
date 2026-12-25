@@ -77,6 +77,36 @@ function fingerprint(...parts: unknown[]) {
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex')
 }
 
+const fragmentsVersion = 'astra-6.3-v5'
+const wholeSpotVersion = 'astra-6.3-v6'
+
+function wholeSpotKey(correctionKey: string, previous: Manifest) {
+  return 'whole-spot-' + fingerprint(correctionKey, previous.recordingId, wholeSpotVersion)
+}
+
+// Both manifests are validated and sorted. A spot can absorb adjacent fragments
+// and their intervening disclosures, but it cannot introduce a standalone skip.
+function extendsSpots(previous: Manifest, next: Manifest) {
+  if (previous.analysisVersion !== fragmentsVersion || next.analysisVersion !== wholeSpotVersion) return false
+  const fragments = previous.intervals
+  let index = 0
+  let lastEnd = -1
+  let expanded = false
+  for (const { start, end } of next.intervals) {
+    if (start <= lastEnd || !fragments[index] || fragments[index].start >= end) return false
+    let covered = start
+    while (index < fragments.length && fragments[index].start < end) {
+      const fragment = fragments[index++]
+      if (fragment.start < covered || fragment.end > end) return false
+      if (fragment.start > covered) expanded = true
+      covered = fragment.end
+    }
+    if (covered < end) expanded = true
+    lastEnd = end
+  }
+  return index === fragments.length && expanded
+}
+
 /** The worker supplies its verified subject and measurement of the original file.
  * Delivery takes only the identity from the AppSync event. Expiry is in Unix seconds. */
 export function createPreparedAudio(
@@ -101,7 +131,16 @@ export function createPreparedAudio(
     if (!manifest) return null
     // Feed Episode IDs contain a colon. Bind this separate key to the complete original result.
     const correctionKey = 'correction-' + fingerprint(listenerId, episodeId, manifest, object.version, row.expires)
-    return { key, object, manifest, expires: row.expires, correctionKey }
+    const expires = row.expires
+    const review = async (id: string) => {
+      const stored = await storage.read(listenerId, id).catch(() => undefined)
+      if (stored?.status !== 'correction' || stored.correctionFor !== episodeId || stored.listenerId !== listenerId ||
+          stored.episodeId !== id || stored.objectVersion !== object.version || stored.expires !== expires || !stored.manifest) return null
+      const corrected = validated(stored.manifest, object)
+      // Only the public pin changes. Keep the original review ID derivation for existing sessions.
+      return corrected?.intervals.length ? { ...corrected, recordingId: 'review-' + fingerprint(id, corrected) } : null
+    }
+    return { key, object, manifest, expires, correctionKey, review }
   }
 
   return {
@@ -123,7 +162,8 @@ export function createPreparedAudio(
     },
 
     /** Operator only. Supply verified intervals measured on the original object. */
-    async correct(listenerId: string, episodeId: string, input: Manifest & PinnedRecording) {
+    async correct(listenerId: string, episodeId: string, proposal: Manifest & PinnedRecording) {
+      const input = structuredClone(proposal)
       const source = await original(listenerId, episodeId)
       const manifest = source && validated(input, source.object)
       if (!source || source.manifest.intervals.length || !manifest?.intervals.length ||
@@ -134,21 +174,37 @@ export function createPreparedAudio(
         manifest, objectVersion: source.object.version, expires: source.expires })
     },
 
-    async grant(event: ListenerEvent, episodeId: string, pin?: PinnedRecording) {
+    /** Operator only. Extend reviewed v5 skips on this exact recording once. */
+    async extendSpots(listenerId: string, episodeId: string, proposal: Manifest & PinnedRecording) {
+      // Snapshot the pin and nested intervals before any asynchronous checks.
+      const input = structuredClone(proposal)
+      const source = await original(listenerId, episodeId)
+      if (!source) throw new Error('Cannot extend spots')
+      const previous = source.manifest.intervals.length ? source.manifest : await source.review(source.correctionKey)
+      const manifest = previous && validated(input, previous)
+      if (!previous || !manifest || !extendsSpots(previous, manifest) ||
+          input.objectVersion !== source.object.version || !await allowed(listenerId, episodeId)) {
+        throw new Error('Cannot extend spots')
+      }
+      await storage.save({ listenerId, episodeId: wholeSpotKey(source.correctionKey, previous), status: 'correction',
+        correctionFor: episodeId, manifest: { ...manifest, recordingId: source.manifest.recordingId },
+        objectVersion: source.object.version, expires: source.expires })
+    },
+
+    async grant(event: ListenerEvent, episodeId: string, requested?: PinnedRecording) {
+      const pin = requested === undefined ? undefined : { ...requested }
       const listenerId = listenerIdOf(event)
       const source = await original(listenerId, episodeId)
       if (!source) return null
-      const { key, object, manifest, expires, correctionKey } = source
+      const { key, object, manifest, expires, correctionKey, review } = source
       if (pin !== undefined && (pin?.digest !== manifest.digest || pin.objectVersion !== object.version)) return null
       let clean = manifest
       if (!manifest.intervals.length && pin?.recordingId !== manifest.recordingId) {
-        const row = await storage.read(listenerId, correctionKey).catch(() => undefined)
-        if (row?.status === 'correction' && row.correctionFor === episodeId && row.listenerId === listenerId &&
-            row.episodeId === correctionKey && row.objectVersion === object.version && row.expires === expires && row.manifest) {
-          const corrected = validated(row.manifest, object)
-          // Only the public pin changes. Both grants sign the original key and version.
-          if (corrected?.intervals.length) clean = { ...corrected, recordingId: 'review-' + fingerprint(correctionKey, corrected) }
-        }
+        clean = await review(correctionKey) ?? manifest
+      }
+      if (clean.analysisVersion === fragmentsVersion && clean.intervals.length && pin?.recordingId !== clean.recordingId) {
+        const extended = await review(wholeSpotKey(correctionKey, clean))
+        if (extended && extendsSpots(clean, extended)) clean = extended
       }
       if (pin !== undefined && pin.recordingId !== clean.recordingId) return null
       if (!await allowed(listenerId, episodeId)) return null

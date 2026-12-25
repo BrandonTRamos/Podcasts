@@ -34,7 +34,7 @@ test('checks native audio and tool isolation before touching the recording', asy
 
 const mediaTest = test.skipIf(spawnSync('ffmpeg', ['-version']).status !== 0)
 
-mediaTest('each compressed clip comes from the identified source and is removed after analysis', { timeout: 30_000 }, async ({ onTestFinished }) => {
+mediaTest('each temporary clip requests whole ads including attached disclosures across clipped edges', { timeout: 30_000 }, async ({ onTestFinished }) => {
   const dir = mkdtempSync(join(tmpdir(), 'synthetic-'))
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
   const source = join(dir, 'episode.wav')
@@ -48,6 +48,13 @@ mediaTest('each compressed clip comes from the identified source and is removed 
       if (method === 'turn/start') {
         const { input } = params as { input: [{ text: string }, { type: string, path: string }] }
         expect(input[0].text).not.toContain(source)
+        const instructions = input[0].text.replace(/\s+/g, ' ')
+        expect(instructions).toMatch(/one continuous interval.*whole ad/i)
+        expect(instructions).toMatch(/include .*disclaimers.*fine print.*required terms.*safety.*legal notices/i)
+        expect(instructions).toMatch(/intervening copy.*closing call to action/i)
+        expect(instructions).toMatch(/cut.*disclosure.*continuesBefore.*continuesAfter/i)
+        expect(instructions).toMatch(/exclude standalone legal disclosures.*editorial/i)
+        expect(instructions).not.toMatch(/never include legal disclosures/i)
         expect(input[1].type).toBe('localAudio')
         const clip = input[1].path
         clips.push(clip)

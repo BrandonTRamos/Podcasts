@@ -98,7 +98,7 @@ export async function analyzeWindows(duration: number, read: (window: Window) =>
   return candidates.sort((a, b) => a.start - b.start || a.end - b.end)
 }
 
-export const analysisVersion = 'astra-6.3-v5'
+export const analysisVersion = 'astra-6.3-v6'
 
 export function selectIntervals(duration: number, candidates: readonly Prediction[]): Interval[] {
   if (!Number.isFinite(duration) || duration <= 0) throw new Error('Invalid recording duration')
