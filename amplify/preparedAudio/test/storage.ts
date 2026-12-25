@@ -153,3 +153,125 @@ test('unknown audio cannot be published under an MP3 label', async () => {
   await assert.rejects(audio.publish(owner, 'unknown', body, { ...source, format: 'MP3' }, { ...manifest, ...source }), /Unsupported/)
   assert.equal(await audio.grant(caller, 'unknown'), null)
 })
+
+test('a verified correction keeps both grants renewable on the same immutable audio', async () => {
+  const id = 'corrected'
+  await audio.publish(owner, id, bytes, recording, manifest)
+  const original = await audio.grant(caller, id)
+  assert(original)
+  const intervals = [{ start: 1, end: 2 }]
+  await audio.correct(owner, id, { ...original, analysisVersion: 'review', intervals })
+  const fresh = await audio.grant(caller, id)
+  assert(fresh)
+  assert.notEqual(fresh.recordingId, original.recordingId)
+  assert.deepEqual(fresh.intervals, intervals)
+  assert.equal(fresh.analysisVersion, 'review')
+  assert.equal(fresh.digest, original.digest)
+  assert.equal(fresh.objectVersion, original.objectVersion)
+  assert.equal(new URL(fresh.url).pathname, new URL(original.url).pathname)
+  assert.deepEqual(Buffer.from(await (await fetch(fresh.url)).arrayBuffer()), bytes)
+  for (const grant of [original, fresh]) {
+    const renewal = await audio.grant(caller, id, grant)
+    assert(renewal)
+    assert.deepEqual({ ...renewal, url: '', expiresAt: 0 }, { ...grant, url: '', expiresAt: 0 })
+  }
+})
+
+test('the pilot gate protects a single correction against duplicate and conflicting writes', async () => {
+  const id = 'one-review'
+  await audio.publish(owner, id, bytes, recording, manifest)
+  const original = await audio.grant(caller, id)
+  assert(original)
+  const input = { ...original, intervals: [{ start: 0, end: 1 }] }
+  await gate(false)
+  await assert.rejects(audio.correct(owner, id, input), { name: 'TransactionCanceledException' })
+  await gate(true)
+  await audio.correct(owner, id, input)
+  await assert.rejects(audio.correct(owner, id, input), { name: 'TransactionCanceledException' })
+  await assert.rejects(audio.correct(owner, id, { ...input, intervals: [{ start: 1, end: 2 }] }),
+    { name: 'TransactionCanceledException' })
+  assert.deepEqual((await audio.grant(caller, id))?.intervals, input.intervals)
+})
+
+test('only a verified nonempty correction of an empty result on the exact owned source can publish', async () => {
+  const id = 'scope'
+  await audio.publish(owner, id, bytes, recording, manifest)
+  const original = await audio.grant(caller, id)
+  assert(original)
+  const input = { ...original, intervals: [{ start: 0, end: 1 }] }
+  const other = '22222222-2222-2222-2222-222222222222'
+  const transferred = createPreparedAudio(storage, async () => ({ listenerId: other }), async () => true)
+  await assert.rejects(transferred.correct(owner, id, input))
+  await assert.rejects(audio.correct(other, id, input))
+  await assert.rejects(audio.correct(owner, 'missing', input))
+  for (const mismatch of [
+    { objectVersion: 'other' }, { recordingId: 'other' }, { digest: '0'.repeat(64) }, { durationSeconds: 5 },
+    { intervals: [] }, { intervals: [{ start: 0, end: 5 }] },
+  ]) await assert.rejects(audio.correct(owner, id, { ...input, ...mismatch }))
+  await audio.publish(owner, 'nonempty', bytes, recording, input)
+  await assert.rejects(audio.correct(owner, 'nonempty', input))
+  await audio.correct(owner, id, input)
+  const corrected = await audio.grant(caller, id)
+  assert(corrected)
+  assert.equal(await audio.grant({ identity: { sub: other, claims: { sub: other } } }, id, corrected), null)
+  assert.equal(await transferred.grant(caller, id, corrected), null)
+  assert.equal(await audio.grant(caller, 'nonempty', corrected), null)
+  assert.equal(await audio.grant(caller, id, { ...corrected, objectVersion: 'other' }), null)
+  assert.equal(await audio.grant(caller, id, { ...corrected, recordingId: 'other' }), null)
+})
+
+test('an unavailable or invalid correction leaves original playback intact and never changes a pin', async () => {
+  const id = 'fallback'
+  await audio.publish(owner, id, bytes, recording, manifest)
+  const original = await audio.grant(caller, id)
+  assert(original)
+  await audio.correct(owner, id, { ...original, intervals: [{ start: 1, end: 2 }] })
+  const corrected = await audio.grant(caller, id)
+  assert(corrected)
+  for (const fault of ['unavailable', 'missing', 'wrong episode', 'invalid interval']) {
+    let attempts = 0
+    const impaired = createPreparedAudio({
+      ...storage,
+      async read(listenerId, key) {
+        if (key === id) return storage.read(listenerId, key)
+        attempts++
+        if (fault === 'unavailable') throw new Error('Unavailable')
+        if (fault === 'missing') return undefined
+        const row = await storage.read(listenerId, key)
+        assert(row)
+        if (fault === 'wrong episode') return { ...row, correctionFor: 'other' }
+        return { ...row, manifest: { ...row.manifest, intervals: [{ start: 2, end: 1 }] } }
+      },
+    }, async () => ({ listenerId: owner }), async () => true)
+    assert.deepEqual((await impaired.grant(caller, id, original))?.intervals, [])
+    assert.equal(attempts, 0)
+    assert.deepEqual((await impaired.grant(caller, id))?.intervals, [])
+    assert.equal(await impaired.grant(caller, id, corrected), null)
+  }
+})
+
+test('a correction never uploads audio and ends with the original object or its deadline', async context => {
+  const id = 'short-lived'
+  const source = { ...recording, recordingId: id }
+  await audio.publish(owner, id, bytes, source, { ...manifest, ...source })
+  const original = await audio.grant(caller, id)
+  const row = await storage.read(owner, id)
+  assert(original && row)
+  const operator = createPreparedAudio({
+    ...storage, async upload() { assert.fail('a correction must never upload') },
+  }, async () => ({ listenerId: owner }), async () => true)
+  await operator.correct(owner, id, { ...original, intervals: [{ start: 0, end: 2 }] })
+  assert.deepEqual(await storage.read(owner, id), row)
+  const corrected = await audio.grant(caller, id)
+  assert(corrected)
+  const end = row.expires * 1000
+  context.mock.timers.enable({ apis: ['Date'], now: end - 1000 })
+  assert.equal((await audio.grant(caller, id, corrected))?.expiresAt, row.expires)
+  context.mock.timers.tick(1000)
+  assert.equal(await audio.grant(caller, id), null)
+  assert.equal(await audio.grant(caller, id, corrected), null)
+  context.mock.timers.reset()
+  await s3.send(new DeleteObjectCommand({ Bucket, Key: owner + '/' + id }))
+  assert.equal(await audio.grant(caller, id), null)
+  assert.equal(await audio.grant(caller, id, corrected), null)
+})

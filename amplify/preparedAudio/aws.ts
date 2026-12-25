@@ -46,17 +46,19 @@ export function awsAudioStorage({ s3, db, Bucket, TableName }: {
     },
 
     async save(row) {
-      // An identical acknowledgement retry is safe. No changed manifest,
-      // version or lifetime may replace a pinned result.
+      // Only original publication permits an identical acknowledgement retry.
+      const condition = row.status === 'correction'
+        ? { ConditionExpression: 'attribute_not_exists(listenerId)' }
+        : {
+          ConditionExpression: 'attribute_not_exists(listenerId) OR (#status = :ready AND objectVersion = :version AND manifest = :manifest AND expires = :expires)',
+          ExpressionAttributeNames: { '#status': 'status' },
+          ExpressionAttributeValues: marshall({
+            ':ready': 'ready', ':version': row.objectVersion, ':manifest': row.manifest, ':expires': row.expires,
+          }),
+        }
       await db.send(new TransactWriteItemsCommand({ TransactItems: [
         { ConditionCheck: publicationGate(row.listenerId) },
-        { Put: {
-          TableName, Item: marshall(row),
-          ConditionExpression: 'attribute_not_exists(listenerId) OR (objectVersion = :version AND manifest = :manifest AND expires = :expires)',
-          ExpressionAttributeValues: marshall({
-            ':version': row.objectVersion, ':manifest': row.manifest, ':expires': row.expires,
-          }),
-        } },
+        { Put: { TableName, Item: marshall(row), ...condition } },
       ] }))
     },
 

@@ -73,3 +73,22 @@ The example limits above are the defaults. Use integer values in the environment
 - Journal output is aggregate JSON. `backlog` counts pending and retryable jobs for approved shows. Processing, ready, exhausted and expired counts are separate. `jobsToday` and `turnsToday` cover the Listener. `paused` includes `throttled`. Each run reports publications, failures, retries, elapsed milliseconds, clip minutes including overlap, bytes of published recordings and available token counts (null if unavailable). Identical recordings can share stored bytes.
 
 To stop, disable the server gate and run `systemctl --user disable --now tincan-worker.timer`. The worker rechecks the gate before sending each clip and before publication. A clip already sent cannot be recalled. For local configuration changes, let an active run finish before restarting the timer.
+
+### One-time correction of an empty skip manifest
+
+The scheduled worker never corrects a ready episode. An operator can add one immutable correction for an approved episode after deploying the playback resolver that supports corrections. Keep the original ready row, audio and worker journal intact.
+
+1. Confirm the enabled pilot owner, Episode ownership and show approval. Use the worker's storage, current Episode ownership lookup and live eligibility check with [createPreparedAudio](../../amplify/preparedAudio/audio.ts).
+2. Read the original ready row and verify its unexpired object version, digest and duration against the exact audio being reviewed. A fresh enclosure download can contain different ads. Review every proposed break on the stored audio. Stop if the original already contains intervals or no breaks are confirmed.
+3. Call the internal method once with the original identity, reviewed analysis version and confirmed source-second intervals.
+
+```ts
+await audio.correct(owner, episodeId, {
+  ...original.manifest, objectVersion: original.objectVersion,
+  analysisVersion, intervals,
+})
+```
+
+The gated write creates a separate record with the original expiry. Duplicate and conflicting writes fail. If acknowledgement is uncertain, check a fresh grant before taking further action. Verify the new logical recording ID and intervals, unchanged digest and object version, and renewal of both pins. Keep signed URLs and identifiers private.
+
+New grants use the correction when available. Original streams and interrupted downloads retain their original pins. Completed downloads keep their stored manifests. Verify with a newly loaded online stream and keep existing downloads intact. If the correction cannot be read or validated, a fresh grant uses the original empty result and a corrected pin cannot renew. Both grants require the original recording and live authorization.
