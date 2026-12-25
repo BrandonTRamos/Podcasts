@@ -1281,6 +1281,33 @@ final class AdBreakOutputTests: XCTestCase {
         }
     }
 
+    func testPausedOpeningWaitStartsItsDeadlineOnlyWhenPlayIsRequested() {
+        let format = PCMFormat(sampleRate: 1000, channelCount: 1)
+        let decoder = reader(1000, .init(start: 0, end: 2), duration: 3)
+        let opening = PCMChunk(channels: [Array(repeating: 1, count: 1000)], mediaStartFrame: 0, format: format)
+        let next = PCMChunk(channels: [Array(repeating: 1, count: 1000) + Array(repeating: 2, count: 300)],
+                            mediaStartFrame: 1000, format: format)
+        var now: TimeInterval = 0
+        var deadline: TimeInterval?
+        decoder.onOpeningWait = { deadline = now + $0 }
+        XCTAssertNil(decoder.read(canPrepare: true) { .frames(opening) }.output)
+        _ = decoder.read(canPrepare: true) { .waiting }
+        now = 10
+        XCTAssertNil(deadline)
+        XCTAssertFalse(decoder.expireOpeningWait())
+        decoder.playbackWanted = true
+        XCTAssertEqual(deadline, 12)
+        now = 11
+        _ = decoder.read(canPrepare: true) { .waiting }
+        XCTAssertEqual(deadline, 12)
+        XCTAssertEqual(decoder.read(canPrepare: true) { .frames(next) }.skipped, .init(start: 0, end: 2))
+        XCTAssertFalse(decoder.expireOpeningWait())
+        guard case .frames(let speech)? = decoder.read(canPrepare: true, pull: { .eof }).output else {
+            return XCTFail("Missing speech after the paused opening")
+        }
+        XCTAssertEqual(speech.channels, [Array(repeating: 2, count: 300)])
+    }
+
     func testReaderOpeningTimeoutReplaysOnceAndMidstreamNeverWaits() {
         let format = PCMFormat(sampleRate: 1000, channelCount: 1)
         for opening in [true, false] {
@@ -1290,7 +1317,8 @@ final class AdBreakOutputTests: XCTestCase {
             if !opening { _ = decoder.read(canPrepare: true) { .frames(prefix) } }
             let held = PCMChunk(channels: [Array(repeating: 1, count: 500)], mediaStartFrame: start, format: format)
             var timers = 0
-            decoder.onOpeningWait = { timers += 1 }
+            decoder.onOpeningWait = { _ in timers += 1 }
+            decoder.playbackWanted = true
             _ = decoder.read(canPrepare: true) { .frames(held) }
             _ = decoder.read(canPrepare: true) { .waiting }
             if opening { _ = decoder.read(canPrepare: true) { .waiting } }

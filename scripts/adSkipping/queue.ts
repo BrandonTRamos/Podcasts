@@ -165,7 +165,7 @@ export function openQueue(config: Schedule, now: () => number) {
     paused: () => usage().paused,
     pending() {
       return db.prepare(`SELECT id FROM jobs JOIN approved USING(show)
-        WHERE status IN ('pending','retryable') AND due<=? AND attempts<? ORDER BY due > 0, attempts, jobs.rowid`)
+        WHERE status IN ('pending','retryable') AND due<=? AND attempts<? ORDER BY due, jobs.rowid`)
         .all(now(), maxAttempts).map(row => String(row.id))
     },
     report() {

@@ -65,7 +65,7 @@ const publisher = createServer((req, res) => {
   if (offline.has(req.url!)) return req.socket.destroy()
   const curl = req.headers['user-agent']?.startsWith('curl/')
   requests.push((curl ? 'curl' : 'ordinary') + req.url)
-  if (req.url === '/slow-down') return res.writeHead(429).end()
+  if (req.url === '/slow-down' || req.url === '/always-limited') return res.writeHead(429).end()
   if (req.url === '/redirect') {
     res.writeHead(302, { Location: '/ok' }).end()
   } else if (req.url === '/broken' || (curl && req.url === '/bad-curl')) {
@@ -594,4 +594,28 @@ void test('MP3s with two ID3 tags or padding after the tag keep their format and
     assert.equal(result.format, 'MP3')
     assert.deepEqual(Buffer.from(await (await fetch(result.url)).arrayBuffer()), formats.get('/' + id))
   }
+})
+
+void test('persistent publisher limits exhaust only that episode while another show recovers', async () => {
+  now += day
+  await release('recovers', 'other-show')
+  offline.add('/recovers')
+  const options = { maxAttempts: 2, approvedShows: { 'other-show': 'ordinary', limited: 'curl' } }
+  assert.equal((await poll('other-show', options)).failed, 1)
+  offline.delete('/recovers')
+  await release('always-limited', 'limited', { publishedAt: new Date(now).toISOString() })
+  downloads.length = 0
+  now += 15 * 60_000
+  turns.push([])
+  const result = await poll('other-show', options)
+  assert.partialDeepStrictEqual(result, { failed: 1, published: 1, throttled: false, retryable: 1 })
+  assert(await grant('recovers'))
+  await poll('other-show', options)
+  assert.deepEqual(downloads, ['/always-limited', '/recovers'])
+  now += 15 * 60_000
+  assert.equal((await poll('other-show', options)).exhausted, 1)
+  now += day
+  assert.equal((await poll('other-show', options)).exhausted, 1)
+  assert.deepEqual(downloads, ['/always-limited', '/recovers', '/always-limited'])
+  assert.equal(await grant('always-limited'), null)
 })

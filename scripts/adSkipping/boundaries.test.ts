@@ -187,3 +187,16 @@ mediaTest('fractional edges join only across verified silence with no protected 
     }
   }
 })
+
+mediaTest('one quiet run can join neighboring spots with room tone unless the gap is protected', async ctx => {
+  for (const [width, level, protectedGap] of [[0.1, 1, false], [0.2, 32, false], [0.2, 32, true]] as const) {
+    const gap = tone(width)
+    for (let i = 0; i < gap.length; i += 2) gap.writeInt16LE(i % 4 ? level : -level, i)
+    const audio = Buffer.concat([tone(2.8, 820), tone(0.2), gap, tone(0.2), tone(2.6 - width, 730), tone(0.4), tone(5.8, 420)])
+    const ads = [spot(0, 3), spot(3 + width, 6)]
+    const first = protectedGap ? [ads[0], spot(3, 3 + width, 'editorial'), ads[1]] : ads
+    const result = await processFixture(ctx, audio, first, ads, ads)
+    if (protectedGap) expect(render(result.source, result.duration, result.intervals).includes(gap)).toBe(true)
+    else expect(result.intervals).toEqual([{ start: 0, end: 6 }])
+  }
+})

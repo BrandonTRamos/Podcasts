@@ -351,7 +351,9 @@ private final class DecodeWorker: @unchecked Sendable {
     private var smartSpeedEnabled: Bool = true
 
     private var isSourceReady: Bool = false
-    private var isPlayingWanted: Bool = false
+    private var isPlayingWanted: Bool = false {
+        didSet { adReader?.playbackWanted = isPlayingWanted }
+    }
     private var isSynchronizerPlaying: Bool = false
     private var isRequestingMediaData: Bool = false
     private var reachedSourceEOF: Bool = false
@@ -634,10 +636,11 @@ private final class DecodeWorker: @unchecked Sendable {
                 manifest: manifest, format: format, baseSpeed: baseSpeed,
                 smartSpeed: smartSpeedEnabled, manualPosition: manualPosition
             )
-            adReader?.onOpeningWait = { [weak self] in
+            adReader?.playbackWanted = isPlayingWanted
+            adReader?.onOpeningWait = { [weak self] seconds in
                 guard let self else { return }
                 let generation = self.activeGeneration, epoch = self.activeEpoch
-                self.queue.asyncAfter(deadline: .now() + 2) { [weak self] in
+                self.queue.asyncAfter(deadline: .now() + seconds) { [weak self] in
                     guard let self, self.activeGeneration == generation, self.activeEpoch == epoch,
                           self.adReader?.expireOpeningWait() == true else { return }
                     self.handleSourceDataAvailable(generation: generation)

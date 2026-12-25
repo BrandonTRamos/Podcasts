@@ -18,3 +18,5 @@
 Local checks use the FFmpeg-decoded waveform. Each interior edge requires one quiet pause of at least 120 ms near the agreed boundary, with 50 ms of quiet on each side of the cut. Unclear reads may remain audible. These are conservative pilot settings tested with synthetic audio, not measurements of real-show accuracy.
 
 Run `npm test -- scripts/adSkipping` with FFmpeg, libmp3lame and Flite for all fixtures. The tests replay model responses, render skips with FFmpeg and compare retained words and markers against the source samples. No live model call or real recording is needed.
+
+Version `astra-6.3-v3` also joins confirmed neighboring spots across gaps of at most 250 ms when the gap and a 10 ms margin on each side lie in one quiet run (at least 120 ms below −46 dBFS). Activity must bound that run on both sides. Protected material vetoes the join. The outer edges still require the same inward checks.

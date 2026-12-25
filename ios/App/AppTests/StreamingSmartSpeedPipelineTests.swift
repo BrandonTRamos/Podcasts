@@ -1250,6 +1250,28 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
         return pcm
     }
 
+    func testClosingBreakKeepsEveryEarlierFrameAt44100HzWithAndWithoutXing() async throws {
+        // Independent durations from decoding these files to the worker's mono 16 kHz PCM.
+        let recordings = [
+            ("cbr96k", try SyntheticAudioFixtures.cbr96kMP3Data(), 96_549.0 / 16_000,
+             "0115608910118bf692e3379efafe3776457b901c50c63092032e152bb888c5a1"),
+            ("vbr", try SyntheticAudioFixtures.vbrMP3Data(), 96_000.0 / 16_000,
+             "c9d5b4edc20037db62d2c40abe08161889b11d54b3653852cc5ac38c345bdb28")
+        ]
+        for (id, bytes, duration, digest) in recordings {
+            let url = tempCacheDir.appending(path: id + ".mp3")
+            try bytes.write(to: url)
+            let manifest = PreparedManifest(version: 1, recordingId: id, digest: digest,
+                objectVersion: "original", size: Int64(bytes.count), format: "MP3", durationSeconds: duration,
+                analysisVersion: "fixture", intervals: [.init(start: 5, end: duration)])
+            let source = PlaybackEngineSource(url: url, isCopy: true, manifest: manifest)
+            let raw = try await pilotPCM(source, skipping: false, seconds: duration)
+            let kept = try await pilotPCM(source, skipping: true, seconds: 5)
+            XCTAssertEqual(kept.count, 5 * 44_100, id)
+            XCTAssertTrue(kept.elementsEqual(raw.prefix(5 * 44_100)), id)
+        }
+    }
+
     private func preparedFixture(intervals: [PreparedManifest.Interval]) throws -> PlaybackEngineSource {
         let bytes = try SyntheticAudioFixtures.cbr96kMP3Data()
         let manifest = PreparedManifest(version: 1, recordingId: "cbr96k",

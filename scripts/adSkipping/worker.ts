@@ -150,7 +150,7 @@ export async function runSchedule(config: Schedule, { db, s3, connect, resolve, 
       } catch (error) {
         if (error instanceof BudgetPaused) return claim.defer(error.throttled)
         counts.failed++
-        claim.fail(error instanceof Throttled || error instanceof PublisherThrottled)
+        claim.fail(error instanceof Throttled)
       } finally {
         await rm(dir, { recursive: true, force: true })
       }

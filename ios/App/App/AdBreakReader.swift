@@ -60,12 +60,18 @@ final class AdBreakReader {
 
     private var hasOutput = false
     private var waitingForOpening = false
-    var onOpeningWait: (() -> Void)?
+    private let openingWaitSeconds: TimeInterval = 2
+    var onOpeningWait: ((TimeInterval) -> Void)?
+    var playbackWanted = false {
+        didSet {
+            if playbackWanted && !oldValue && waitingForOpening { onOpeningWait?(openingWaitSeconds) }
+        }
+    }
 
-    // The engine calls this once after the first missing range. It also wakes
+    // The engine starts the timeout only when a missing range delays Play. It wakes
     // the pump so the original samples can play even if no more data arrives.
     func expireOpeningWait() -> Bool {
-        guard waitingForOpening else { return false }
+        guard playbackWanted, waitingForOpening else { return false }
         _ = abandon()
         return true
     }
@@ -97,7 +103,7 @@ final class AdBreakReader {
                 guard !hasOutput, canPrepare else { return abandon() }
                 if !waitingForOpening {
                     waitingForOpening = true
-                    onOpeningWait?()
+                    if playbackWanted { onOpeningWait?(openingWaitSeconds) }
                 }
                 return (input, nil)
             }
