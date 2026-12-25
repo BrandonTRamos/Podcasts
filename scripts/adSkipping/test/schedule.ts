@@ -11,6 +11,7 @@ import { adSkippingEligible } from '../../../amplify/data/adSkipping.ts'
 import { createPreparedAudio } from '../../../amplify/preparedAudio/audio.ts'
 import { awsAudioStorage } from '../../../amplify/preparedAudio/aws.ts'
 import { runSchedule } from '../worker.ts'
+import { render } from './render.ts'
 
 assert.match(process.env.AWS_ENDPOINT_URL ?? '', /^http:\/\/127\.0\.0\.1:\d+$/)
 const db = new DynamoDBClient({})
@@ -54,6 +55,9 @@ const requests: string[] = []
 const offline = new Set<string>()
 const publisher = createServer((req, res) => {
   downloads.push(req.url!)
+  if (req.url === '/spots' || req.url === '/review') {
+    return res.end(readFileSync(new URL('./pilot' + req.url + '.mp3', import.meta.url)))
+  }
   if (offline.has(req.url!)) return req.socket.destroy()
   const curl = req.headers['user-agent']?.startsWith('curl/')
   requests.push((curl ? 'curl' : 'ordinary') + req.url)
@@ -76,7 +80,7 @@ const address = publisher.address()
 assert(address && typeof address === 'object')
 const origin = 'http://publisher.example:' + address.port
 async function release(id: string, podcastId: string, changes = {}) {
-  await put(podcasts, { id: podcastId, listenerId: owner })
+  await put(podcasts, { id: podcastId, listenerId: owner, feedUrl: origin + '/feed/' + podcastId })
   await put(episodes, { id, listenerId: owner, listing: owner, podcastId, publishedAt: activatedAt,
     enclosureUrl: origin + '/' + id, ...changes })
 }
@@ -454,4 +458,106 @@ void test('a sleeping publisher cannot finish after its slot expires and another
   assert.partialDeepStrictEqual(stale, { published: 0, ready: 1, retryable: 0 })
   assert(await grant('sleeper'))
   assert.deepEqual(media(), [])
+})
+
+void test('owner pilot delivers the two speech fixtures to native playback and rolls back without a build', async t => {
+  const other = '22222222-2222-2222-2222-222222222222'
+  Object.assign(process.env, {
+    PREPARED_AUDIO_BUCKET: Bucket, PREPARED_AUDIO_TABLE: TableName, PLAYBACK_EPISODES_TABLE: episodes,
+  })
+  const { handler } = await import(new URL('../../../amplify/functions/prepared-playback/handler.ts', import.meta.url).href)
+  const lookup = (sub: string, episodeId: string, pin = {}) =>
+    handler({ identity: { sub, claims: { sub } }, arguments: { episodeId, ...pin } })
+  const spot = (start: number, end: number, category = 'paid-spot') => ({
+    start, end, category, confidence: 0.99, evidence: 'Explicit offer', continuesBefore: false, continuesAfter: false,
+  })
+  const review = { ...spot(2, 5, 'editorial'), evidence: 'Brand criticism' }
+  // A new budget day keeps counts independent of the preceding retries.
+  now += day
+  downloads.length = 0
+  await release('spots', 'pilot')
+  await release('mine', 'unapproved')
+  await release('shared', 'their-pilot', { listing: other, listenerId: other, enclosureUrl: origin + '/spots' })
+  await release('theirs-private', 'their-private', { listing: other, listenerId: other })
+  await put(podcasts, { id: 'their-pilot', listenerId: other, feedUrl: origin + '/feed/pilot' })
+  await put(podcasts, { id: 'their-private', listenerId: other, feedUrl: origin + '/feed/their-private' })
+
+  // First pass, then four clip-local replies. The presenter voices the review and sponsor read.
+  turns.push([spot(0, 2), review, spot(5, 8, 'sponsor-read'), spot(11, 13), spot(13, 15)],
+    [spot(0, 2)], [spot(4, 7, 'sponsor-read')], [spot(4, 6)], [spot(4, 6)])
+  const first = await poll('pilot')
+  await release('review', 'pilot', { publishedAt: new Date(now - 1000).toISOString() })
+  turns.push([{ ...review, start: 0, end: 18 }])
+  const second = await poll('pilot')
+  assert.equal(first.published, 1)
+  assert.equal(second.published, 1)
+  assert.equal(turns.length, 0)
+  assert.deepEqual(downloads, ['/spots', '/review'])
+  assert.equal(await lookup(owner, 'mine'), null)
+  assert.equal(await lookup(owner, 'shared'), null)
+  assert.equal(await lookup(other, 'shared'), null)
+  assert.equal(await lookup(other, 'theirs-private'), null)
+
+  async function delivered(id: string) {
+    const response = await lookup(owner, id)
+    assert(response)
+    const { url, expiresAt, objectVersion, ...manifest } = JSON.parse(response)
+    const signed = new URL(url)
+    assert.equal(signed.origin, process.env.AWS_ENDPOINT_URL)
+    assert.equal(signed.searchParams.get('versionId'), objectVersion)
+    assert(expiresAt > Date.now() / 1000)
+    const chunks = []
+    for (const [start, end] of [[0, 65535], [65536, manifest.size - 1]]) {
+      const part = await fetch(url, { headers: { Range: `bytes=${start}-${end}` }, redirect: 'error' })
+      assert.equal(part.status, 206)
+      assert.equal(part.headers.get('content-range'), `bytes ${start}-${end}/${manifest.size}`)
+      assert.equal(part.headers.get('x-amz-version-id'), objectVersion)
+      chunks.push(Buffer.from(await part.arrayBuffer()))
+    }
+    const bytes = Buffer.concat(chunks)
+    assert.deepEqual(bytes, readFileSync(new URL(`./pilot/${id}.mp3`, import.meta.url)))
+    assert.equal(manifest.digest, createHash('sha256').update(bytes).digest('hex'))
+    // Only the disposable bucket version and temporary link differ on each run.
+    const native = JSON.parse(readFileSync(new URL(`./pilot/${id}.json`, import.meta.url), 'utf8'))
+    assert.deepEqual({ ...manifest, objectVersion: id }, native)
+    // Decode the assembled ranges at native rate. The authoring script places
+    // Alpha, Bravo and Charlie in these three windows, independently of Astra.
+    const source = process.env.TMPDIR + '/' + id + '.mp3'
+    writeFileSync(source, bytes)
+    const full = render(source, 18, [])
+    const second = 44_100 * 2
+    assert.equal(full.length, 18 * second)
+    const expected = id === 'review' ? full : Buffer.concat([
+      full.subarray(2 * second, 5 * second), full.subarray(8 * second, 11 * second), full.subarray(15 * second),
+    ])
+    assert(render(source, manifest.durationSeconds, manifest.intervals).equals(expected), 'Changed editorial samples')
+    return { ...manifest, objectVersion }
+  }
+
+  const spots = await delivered('spots')
+  const alternate = await delivered('review')
+  assert.deepEqual(spots.intervals, [{ start: 0, end: 2 }, { start: 5, end: 8 }, { start: 11, end: 15 }])
+  assert.deepEqual(alternate.intervals, [])
+  assert.equal(alternate.durationSeconds, spots.durationSeconds)
+  assert.equal(alternate.size, spots.size)
+  assert.notEqual(alternate.digest, spots.digest)
+  const { recordingId, digest, objectVersion } = spots
+  const pin = { recordingId, digest, objectVersion }
+  assert(await lookup(owner, 'spots', pin))
+  assert.equal(await lookup(other, 'spots', pin), null)
+  assert.equal(await lookup(owner, 'review', pin), null)
+  await gate(false)
+  try {
+    await release('after-stop', 'pilot', { publishedAt: new Date(now).toISOString() })
+    assert.equal((await poll('pilot')).published, 0)
+    assert.deepEqual(downloads, ['/spots', '/review'])
+    assert.equal(await lookup(owner, 'spots'), null)
+    assert.equal(await lookup(owner, 'spots', pin), null)
+  } finally {
+    await gate(true)
+  }
+  assert(await lookup(owner, 'spots', pin))
+  t.diagnostic(JSON.stringify({ elapsedMs: first.elapsedMs + second.elapsedMs,
+    turns: second.turnsToday, audioMinutes: first.audioMinutes + second.audioMinutes,
+    bytes: first.bytes + second.bytes, modelTokens: second.modelTokens }))
 })

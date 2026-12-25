@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type TestContext, vi } from 'vitest'
 import { analyzeEpisode } from './analysis.ts'
+import { render } from './test/render.ts'
 
 // Each fixture starts several FFmpeg processes, including a decoding pass per model clip.
 vi.setConfig({ testTimeout: 30_000 })
@@ -53,19 +54,6 @@ async function processFixture({ onTestFinished }: TestContext, audio: Buffer, ..
   expect(readFileSync(source).equals(original)).toBe(true)
   expect(clips.some(path => existsSync(path))).toBe(false)
   return { ...result, lengths, source }
-}
-
-// Render source-time seeks independently with FFmpeg. Compare actual samples,
-// including the final and first samples either side of each cut.
-function render(source: string, duration: number, intervals: { start: number, end: number }[]) {
-  const starts = [0, ...intervals.map(i => i.end)]
-  const ends = [...intervals.map(i => i.start), duration]
-  const ranges = starts.flatMap((start, i) => start < ends[i]
-    ? [`[0:a]atrim=start=${start}:end=${ends[i]},asetpts=PTS-STARTPTS`] : [])
-  const filters = ranges.map((range, i) => range + `[a${i}];`).join('')
-    + ranges.map((_, i) => `[a${i}]`).join('') + `concat=n=${ranges.length}:v=0:a=1`
-  return execFileSync('ffmpeg', ['-v', 'error', '-i', source, '-filter_complex', filters, ...raw, '-'],
-    { maxBuffer: 8_000_000 })
 }
 
 mediaTest('a shorter listen corrects both imprecise sponsor edges and the rendered skip retains both markers', async ctx => {

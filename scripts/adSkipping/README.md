@@ -4,6 +4,8 @@ The Pop!_OS user timer runs every quarter hour. A missed run catches up after sl
 
 ## Verify locally
 
+For the combined worker, delivery and native checks, see [Owner pilot verification](PILOT.md).
+
 From the repo root with Node 22.18+, npm dependencies, FFmpeg with libmp3lame, curl 7.84+ and uv installed, run these commands.
 
 ```sh
