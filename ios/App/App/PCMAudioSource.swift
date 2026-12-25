@@ -543,7 +543,8 @@ final class PreparedMP3Start {
     private func canParse(offset: Int64, packets: Int, wake: @escaping () -> Void) -> Bool {
         guard offset <= 3 * 1024 * 1024 - Self.chunkBytes, packets < 8192 else { return false }
         if let deadline { return DispatchTime.now() < deadline }
-        let limit = DispatchTime.now() + 1.5
+        // A 60.9-second resume at 160 kbps needs four more 256 KiB responses after startup.
+        let limit = DispatchTime.now() + 4
         deadline = limit
         let work = DispatchWorkItem(block: wake)
         wakeup = work

@@ -29,7 +29,6 @@ final class StreamingPCMSource: PCMAudioSource {
     let url: URL
     let byteSource: ProgressiveHTTPByteSource
     private let manifest: PreparedManifest?
-    var preferExactStart = false
     private let startBudget = PreparedMP3Start()
     private var packetQueue = StreamPacketQueue()
     private var gapless: PreparedMP3Frames?
@@ -245,12 +244,12 @@ final class StreamingPCMSource: PCMAudioSource {
         }
 
         // The first packet identifies whether the parser passed through the Xing tag.
-        // Read only a bounded prefix for automatic skipping, never a guessed byte range.
+        // Establish the clock before the preference arrives. Only the reader may cut audio.
         if inputASBD.mSampleRate == 0, let streamID = fileStreamID { refreshStreamMetadata(from: streamID) }
         let rate = inputASBD.mSampleRate
         gapless = PreparedMP3Frames(manifest: manifest, rate: rate, cache: byteSource, firstPacket: packetQueue.firstData)
         var resume: Int64?
-        if preferExactStart, let manifest, manifest.format == "MP3",
+        if let manifest, manifest.format == "MP3",
            PreparedMP3Start.supports(requestedStartSeconds, manifest: manifest),
            inputASBD.mFormatID == kAudioFormatMPEGLayer3, rate > 0, rate <= 48_000 {
             let frame = Int64((requestedStartSeconds * rate).rounded())
@@ -525,7 +524,7 @@ final class StreamingPCMSource: PCMAudioSource {
             return .ready(actualSeconds: Double(decodeFrom) / format.sampleRate)
         }
         if restart, let manifest, manifest.format == "MP3",
-           targetSeconds == 0 || (preferExactStart && PreparedMP3Start.supports(targetSeconds, manifest: manifest)) {
+           targetSeconds == 0 || PreparedMP3Start.supports(targetSeconds, manifest: manifest) {
             // The previous pump could start another range after the main actor cancelled.
             byteSource.cancelPendingRange()
             closeAudioFileStreamOnly()
