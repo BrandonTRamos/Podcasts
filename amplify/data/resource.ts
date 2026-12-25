@@ -25,7 +25,7 @@ const schema = a
     // One versioned envelope keeps the signed URL, object identity and intervals
     // together. Native decodes its Codable manifest directly (including Int64 size,
     // beyond GraphQL Int). The three optional renewal fields form one all-or-none
-    // pin in the resolver. Initial lookups omit all three.
+    // pin in the resolver. Initial lookups may omit these fields or send nulls.
     preparedPlayback: a
       .query()
       .arguments({
