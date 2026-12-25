@@ -93,3 +93,19 @@ test('Astra native audio response retains its supporting cues', async () => {
     evidence: expect.stringContaining('discount code'),
   }])
 })
+
+test('overlap jitter keeps the inner edges of both spots and isolates a separate conflict', async () => {
+  const first = recorded(spot, { ...spot, start: 442, end: 455 }, { ...spot, start: 455, end: 468 },
+    { ...spot, start: 470, end: 479 })
+  const next = recorded({ ...spot, start: 2, end: 15.1 }, { ...spot, start: 15.1, end: 28 },
+    { ...spot, start: 30, end: 39, category: 'editorial' })
+  expect(await analyzeWindows(500, async ({ start }) => start ? next : first)).toMatchObject([
+    { start: 0, end: 16.2 }, { start: 442, end: 455 }, { start: 455.1, end: 468 },
+  ])
+})
+
+test('a contradicted continuation cannot erase a resolved earlier break or authorize the partial one', async () => {
+  const first = recorded(spot, { ...spot, start: 450, end: 480, continuesAfter: true })
+  const next = recorded({ ...spot, start: 10, end: 60, category: 'editorial' })
+  expect(await analyzeWindows(500, async ({ start }) => start ? next : first)).toMatchObject([{ start: 0, end: 16.2 }])
+})

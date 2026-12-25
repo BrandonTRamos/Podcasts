@@ -1,19 +1,18 @@
 import { open, type FileHandle } from 'node:fs/promises'
-import { parseDetections, type Candidate, type Window } from './candidates.ts'
+import { overlaps, parseDetections, type Candidate, type Interval, type Window } from './candidates.ts'
 
 export const sampleRate = 16000
 export const bytesPerSecond = sampleRate * 2
 const minimumConfidence = 0.9
-type Interval = Pick<Candidate, 'start' | 'end'>
 
 // Inspect a second of FFmpeg's mono s16le waveform around the agreed edge.
 // A continuous quiet run (peak below -46 dBFS for 120 ms) excludes brief
 // zero crossings and transients. Keep at least 50 ms either side of a cut.
-async function transition(file: FileHandle, edge: number, side: 'start' | 'end') {
+async function quietRun(file: FileHandle, edge: number, side: 'start' | 'end' | 'gap') {
   const offset = Math.max(0, Math.round((edge - 0.5) * sampleRate))
   const samples = Buffer.alloc(bytesPerSecond)
   const { bytesRead } = await file.read(samples, 0, samples.length, offset * 2)
-  let found: number | undefined
+  let found: Interval | undefined
   let quiet = 0
   for (let i = 0; i <= bytesRead / 2; i++) {
     if (i < bytesRead / 2 && Math.abs(samples.readInt16LE(i * 2)) < 164) {
@@ -22,13 +21,8 @@ async function transition(file: FileHandle, edge: number, side: 'start' | 'end')
     }
     if (quiet >= 0.12 * sampleRate) {
       // Require activity on the ad side and only one plausible pause.
-      if (found !== undefined || (side === 'start' ? i === bytesRead / 2 : i === quiet)) return
-      const from = (offset + i - quiet) / sampleRate
-      const to = (offset + i) / sampleRate
-      const middle = (from + to) / 2
-      const cut = side === 'start' ? Math.max(edge, middle) : Math.min(edge, middle)
-      if (cut < from + 0.05 || cut > to - 0.05) return
-      found = cut
+      if (found || (side !== 'end' && i === bytesRead / 2) || (side !== 'start' && i === quiet)) return
+      found = { start: (offset + i - quiet) / sampleRate, end: (offset + i) / sampleRate }
     }
     quiet = 0
   }
@@ -36,6 +30,14 @@ async function transition(file: FileHandle, edge: number, side: 'start' | 'end')
 }
 
 type ReadClip = (window: Window) => Promise<string>
+
+async function transition(file: FileHandle, edge: number, side: 'start' | 'end') {
+  const run = await quietRun(file, edge, side)
+  if (!run) return
+  const middle = (run.start + run.end) / 2
+  const cut = side === 'start' ? Math.max(edge, middle) : Math.min(edge, middle)
+  if (cut >= run.start + 0.05 && cut <= run.end - 0.05) return cut
+}
 
 // Cover even a long read with short clips, with four seconds of context on
 // each side. A split read must be the same uninterrupted ad in every view.
@@ -71,26 +73,34 @@ async function recheck(ad: Candidate, duration: number, read: ReadClip, protecte
   return { start, end }
 }
 
-export async function refineIntervals(decoded: string, duration: number, candidates: Candidate[], read: ReadClip) {
-  const protectedAudio: Interval[] = []
+// Join only inside a single quiet run with activity on both sides. Even one
+// voiced sample in the gap, or any protected material, vetoes the join.
+async function silentGap(file: FileHandle, from: number, to: number, protectedAudio: Interval[]) {
+  if (to <= from || to - from > 0.25 || protectedAudio.some(p => overlaps(p, { start: from, end: to }))) return false
+  const run = await quietRun(file, (from + to) / 2, 'gap')
+  return run && run.start <= from - 0.01 && run.end >= to + 0.01
+}
+
+export async function refineIntervals(decoded: string, duration: number, candidates: Candidate[], read: ReadClip,
+  protectedAudio: Interval[] = []) {
   const checked: Interval[] = []
   for (const ad of candidates) {
     const check = await recheck(ad, duration, read, protectedAudio)
     if (check) checked.push(check)
-  }
-
-  const confirmed: Interval[] = []
-  for (const check of checked) {
-    if (protectedAudio.some(item => item.start < check.end && item.end > check.start)) continue
-    // Never bridge a positive gap, even one too short for a silence detector.
-    const last = confirmed.at(-1)
-    if (last && last.end === check.start) last.end = check.end
-    else confirmed.push(check)
+    else protectedAudio.push(ad)
   }
 
   const intervals: Interval[] = []
   const file = await open(decoded)
   try {
+    const confirmed: Interval[] = []
+    for (const check of checked) {
+      if (protectedAudio.some(item => overlaps(item, check))) continue
+      const last = confirmed.at(-1)
+      if (last && (last.end === check.start || await silentGap(file, last.end, check.start, protectedAudio))) {
+        last.end = check.end
+      } else confirmed.push(check)
+    }
     for (const { start: from, end: to } of confirmed) {
       if (from === 0 && to === duration) continue
       const start = from === 0 ? 0 : await transition(file, from, 'start')

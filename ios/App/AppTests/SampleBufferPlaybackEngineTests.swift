@@ -1250,3 +1250,103 @@ private final class StubStandardEngine: PlaybackEngine {
     }
     func resetAfterMediaServicesReset() { unload() }
 }
+
+final class AdBreakOutputTests: XCTestCase {
+    private func reader(_ rate: Double, _ interval: PreparedManifest.Interval, duration: Double) -> AdBreakReader {
+        let manifest = PreparedManifest(version: 1, recordingId: "take", digest: String(repeating: "a", count: 64),
+                                        objectVersion: "one", size: 512, format: "MP3", durationSeconds: duration,
+                                        analysisVersion: "fixture", intervals: [interval])
+        return AdBreakReader(manifest: manifest, format: .init(sampleRate: rate, channelCount: 1),
+                             baseSpeed: 1, smartSpeed: false, manualPosition: nil)
+    }
+
+    func testReaderDelayedOpeningRangesSkipOnArrivalAndResumeInsideTheBreak() {
+        for start: Int64 in [0, 500] {
+            let decoder = reader(1000, .init(start: 0, end: 2), duration: 3)
+            let format = PCMFormat(sampleRate: 1000, channelCount: 1)
+            let first = PCMChunk(channels: [Array(repeating: 1, count: 1000 - Int(start))],
+                                 mediaStartFrame: start, format: format)
+            let next = PCMChunk(channels: [Array(repeating: 1, count: 1000) + Array(repeating: 2, count: 300)],
+                                mediaStartFrame: 1000, format: format)
+            XCTAssertNil(decoder.read(canPrepare: true) { .frames(first) }.output)
+            guard case .waiting? = decoder.read(canPrepare: true, pull: { .waiting }).output else {
+                return XCTFail("Opening cut was abandoned between ranges")
+            }
+            XCTAssertEqual(decoder.read(canPrepare: true) { .frames(next) }.skipped,
+                           .init(start: Double(start) / 1000, end: 2))
+            guard case .frames(let kept)? = decoder.read(canPrepare: true, pull: { .eof }).output else {
+                return XCTFail("Missing post-break marker")
+            }
+            XCTAssertEqual(kept.channels, [Array(repeating: 2, count: 300)])
+        }
+    }
+
+    func testPausedOpeningWaitStartsItsDeadlineOnlyWhenPlayIsRequested() {
+        let format = PCMFormat(sampleRate: 1000, channelCount: 1)
+        let decoder = reader(1000, .init(start: 0, end: 2), duration: 3)
+        let opening = PCMChunk(channels: [Array(repeating: 1, count: 1000)], mediaStartFrame: 0, format: format)
+        let next = PCMChunk(channels: [Array(repeating: 1, count: 1000) + Array(repeating: 2, count: 300)],
+                            mediaStartFrame: 1000, format: format)
+        var now: TimeInterval = 0
+        var deadline: TimeInterval?
+        decoder.onOpeningWait = { deadline = now + $0 }
+        XCTAssertNil(decoder.read(canPrepare: true) { .frames(opening) }.output)
+        _ = decoder.read(canPrepare: true) { .waiting }
+        now = 10
+        XCTAssertNil(deadline)
+        XCTAssertFalse(decoder.expireOpeningWait())
+        decoder.playbackWanted = true
+        XCTAssertEqual(deadline, 12)
+        now = 11
+        _ = decoder.read(canPrepare: true) { .waiting }
+        XCTAssertEqual(deadline, 12)
+        XCTAssertEqual(decoder.read(canPrepare: true) { .frames(next) }.skipped, .init(start: 0, end: 2))
+        XCTAssertFalse(decoder.expireOpeningWait())
+        guard case .frames(let speech)? = decoder.read(canPrepare: true, pull: { .eof }).output else {
+            return XCTFail("Missing speech after the paused opening")
+        }
+        XCTAssertEqual(speech.channels, [Array(repeating: 2, count: 300)])
+    }
+
+    func testReaderOpeningTimeoutReplaysOnceAndMidstreamNeverWaits() {
+        let format = PCMFormat(sampleRate: 1000, channelCount: 1)
+        for opening in [true, false] {
+            let start: Int64 = opening ? 0 : 1000
+            let decoder = reader(1000, .init(start: Double(start) / 1000, end: 2), duration: 3)
+            let prefix = PCMChunk(channels: [Array(repeating: 2, count: 1000)], mediaStartFrame: 0, format: format)
+            if !opening { _ = decoder.read(canPrepare: true) { .frames(prefix) } }
+            let held = PCMChunk(channels: [Array(repeating: 1, count: 500)], mediaStartFrame: start, format: format)
+            var timers = 0
+            decoder.onOpeningWait = { _ in timers += 1 }
+            decoder.playbackWanted = true
+            _ = decoder.read(canPrepare: true) { .frames(held) }
+            _ = decoder.read(canPrepare: true) { .waiting }
+            if opening { _ = decoder.read(canPrepare: true) { .waiting } }
+            XCTAssertEqual(timers, opening ? 1 : 0)
+            XCTAssertEqual(decoder.expireOpeningWait(), opening)
+            XCTAssertFalse(decoder.expireOpeningWait())
+            guard case .frames(let original)? = decoder.read(canPrepare: true, pull: { .eof }).output else {
+                return XCTFail("Lost held audio")
+            }
+            XCTAssertEqual(original, held)
+            guard case .eof? = decoder.read(canPrepare: true, pull: { .eof }).output else {
+                return XCTFail("Replayed the same range twice")
+            }
+        }
+    }
+
+    func testReaderClosingBreakUsesManifestEndOnlyAtVerifiedEOF() {
+        for (rate, frames, duration) in [(44100.0, 44101, 1.0000625), (48000.0, 48048, 1.001)] {
+            let interval = PreparedManifest.Interval(start: duration - 0.25, end: duration)
+            let start = Int64((interval.start * rate).rounded(.up))
+            let decoder = reader(rate, interval, duration: duration)
+            let last = PCMChunk(channels: [Array(repeating: 1, count: frames - Int(start))], mediaStartFrame: start,
+                                format: .init(sampleRate: rate, channelCount: 1))
+            XCTAssertNil(decoder.read(canPrepare: true) { .frames(last) }.output)
+            XCTAssertEqual(decoder.read(canPrepare: true) { .eof }.skipped?.end, duration)
+            guard case .eof? = decoder.read(canPrepare: true, pull: { .eof }).output else {
+                return XCTFail("A closing cut must not leave a frame behind")
+            }
+        }
+    }
+}

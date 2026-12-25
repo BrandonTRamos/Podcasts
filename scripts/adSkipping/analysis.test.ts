@@ -5,11 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
 import { analyzeEpisode } from './analysis.ts'
+import { account, catalog, isolated as thread, model } from './test/astra.ts'
 
-const account = { account: { type: 'chatgpt' } }
-const model = 'gpt-6.3-astra'
-const catalog = { data: [{ model, inputModalities: ['text', 'audio'] }] }
-const isolated = { model, modelProvider: 'openai', isolatedDynamicTools: true, thread: { id: 'one' } }
+const isolated = thread('one')
 
 function replay(...responses: unknown[]) {
   return {
@@ -64,7 +62,7 @@ mediaTest('each compressed clip comes from the identified source and is removed 
   }))
   const digest = createHash('sha256').update(original).digest('hex')
   expect(result).toEqual({
-    recordingId: expect.any(String), sha256: digest, duration: 481,
+    recordingId: expect.any(String), sha256: digest, duration: 481, format: 'WAV',
     analysisVersion: expect.any(String), candidates: [], intervals: [],
   })
   expect(clips).toHaveLength(2)

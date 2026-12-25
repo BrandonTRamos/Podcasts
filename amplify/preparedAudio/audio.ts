@@ -1,3 +1,4 @@
+import type { AudioFormat } from './format.js'
 import { createHash } from 'node:crypto'
 import { isListenerId, listenerIdOf, type ListenerEvent } from '../data/listener.js'
 
@@ -5,6 +6,10 @@ export interface Recording {
   recordingId: string
   digest: string
   durationSeconds: number
+}
+
+interface MeasuredRecording extends Recording {
+  format?: AudioFormat
 }
 
 export interface Manifest extends Recording {
@@ -29,7 +34,7 @@ export interface StoredRecording {
 }
 
 export interface AudioStorage {
-  upload(key: string, body: Uint8Array, recording: Recording): Promise<void>
+  upload(key: string, body: Uint8Array, recording: MeasuredRecording): Promise<void>
   inspect(key: string): Promise<Recording & { version: string, created: number, size: number, format?: string } | undefined>
   save(row: StoredRecording): Promise<void>
   read(listenerId: string, episodeId: string): Promise<StoredRecording | undefined>
@@ -79,16 +84,17 @@ export function createPreparedAudio(
   }
 
   return {
-    async publish(listenerId: string, episodeId: string, body: Uint8Array, recording: Recording, input: Manifest) {
+    async publish(listenerId: string, episodeId: string, body: Uint8Array, recording: MeasuredRecording, input: Manifest) {
       const manifest = validated(input, recording)
       if (!manifest || !body.length || createHash('sha256').update(body).digest('hex') !== manifest.digest) {
         throw new Error('Invalid skip manifest')
       }
       if (!await allowed(listenerId, episodeId)) throw new Error('Cannot publish recording')
       const key = listenerId + '/' + manifest.recordingId
-      await storage.upload(key, body, manifest)
+      await storage.upload(key, body, recording)
       const object = await storage.inspect(key)
-      if (!object?.version || !validated(manifest, object) || object.size !== body.length) throw new Error('Incomplete recording')
+      if (!object?.version || !validated(manifest, object) || object.size !== body.length ||
+          (recording.format && recording.format !== object.format)) throw new Error('Incomplete recording')
       const expires = expiry(object.created)
       if (!(expires > Date.now() / 1000)) throw new Error('Expired recording')
       if (!await allowed(listenerId, episodeId)) throw new Error('Cannot publish recording')

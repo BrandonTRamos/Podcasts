@@ -12,6 +12,7 @@
 
 ## Reading it
 
+- `ad skipped start=… end=…` marks an actual automatic skip in source seconds. `undo skip` records the same bounds on the replayed episode. `moved on after=replay` marks the return to the interrupted successor. `publisher selected` means the Listener chose to restart on the enclosure after a prepared stream failed. None includes a grant, address or token.
 - **Books** use fixed failure reasons in the playback log. `book playback failed why=network` can precede a native retry. `authorization` calls for reconnecting. `range`, `unsupported` and `decoding` are terminal for that load. Keep the listener, book title, server address, track path and credentials out of every line.
 - `native` lines come from Swift, with the time that it happened. Their order among themselves is always right. **Where they meet JavaScript's lines is by time**, so it is a guess if the clock was changed.
 - `t=` is where the episode was as the line was written, usually a few milliseconds after the line's time. It is left out if the episode has been replaced since.

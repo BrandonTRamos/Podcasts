@@ -101,8 +101,12 @@ extension DownloadLibraries {
         guard let library, let active, pending[wanted.episode] == request.id else { return nil }
         pending[wanted.episode] = nil
         let previous = try active.downloads().first { $0.wanted.episode == wanted.episode }
-        guard previous?.task == request.previous, grant?.usable != false else { return nil }
-        if let pin = request.pin, grant?.manifest != pin { return nil }
+        guard previous?.task == request.previous else { return nil }
+        if let pin = request.pin, grant?.manifest != pin || grant?.usable != true {
+            if let previous { active.renewalUnavailable(previous) }
+            return nil
+        }
+        guard grant?.usable != false else { return nil }
         guard let start = try active.start(wanted, prepared: grant) else { return nil }
         return (DownloadTransfer(library, start.task), grant?.url ?? wanted.address, start.resumeData)
     }

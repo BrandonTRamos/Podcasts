@@ -590,6 +590,12 @@ final class DownloadStore {
         try? delete(resumeFile(of: download))
     }
 
+    /// Preserve the verified pin and any resumable bytes through a temporary outage.
+    func renewalUnavailable(_ download: Download) {
+        guard download.state == .interrupted, download.prepared != nil else { return }
+        change(download) { $0.reason = .unavailable }
+    }
+
     private func fail(_ task: DownloadTask, _ reason: Download.Reason) -> Outcome {
         guard let download = find(task.episode) else { return .none }
         try? delete(resumeFile(of: download))

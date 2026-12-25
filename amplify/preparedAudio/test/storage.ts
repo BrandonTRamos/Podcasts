@@ -26,6 +26,16 @@ await db.send(new CreateTableCommand({
 }))
 
 const owner = '11111111-1111-1111-1111-111111111111'
+process.env.AD_SKIPPING_GATE_TABLE = 'Gate'
+for (const name of ['Gate', 'Episodes']) {
+  await db.send(new CreateTableCommand({
+    TableName: name, BillingMode: 'PAY_PER_REQUEST', AttributeDefinitions: [{ AttributeName: 'id', AttributeType: 'S' }],
+    KeySchema: [{ AttributeName: 'id', KeyType: 'HASH' }],
+  }))
+}
+const gate = (enabled: boolean) => db.send(new PutItemCommand({ TableName: 'Gate',
+  Item: { id: { S: 'pilot' }, owner: { S: owner }, enabled: { BOOL: enabled } } }))
+await gate(true)
 const caller = { identity: { sub: owner, claims: { sub: owner } } }
 const storage = awsAudioStorage({ s3, db, Bucket, TableName })
 const audio = createPreparedAudio(storage, async () => ({ listenerId: owner }), async () => true)
@@ -71,19 +81,12 @@ test('the playback resolver checks the live gate and Episode ownership for looku
     PLAYBACK_EPISODES_TABLE: 'Episodes', AD_SKIPPING_GATE_TABLE: 'Gate',
   })
   const { handler } = await import('../../functions/prepared-playback/handler')
-  for (const name of ['Gate', 'Episodes']) {
-    await db.send(new CreateTableCommand({
-      TableName: name, BillingMode: 'PAY_PER_REQUEST', AttributeDefinitions: [{ AttributeName: 'id', AttributeType: 'S' }],
-      KeySchema: [{ AttributeName: 'id', KeyType: 'HASH' }],
-    }))
-  }
   const other = '22222222-2222-2222-2222-222222222222'
-  const gate = (enabled: boolean) => db.send(new PutItemCommand({ TableName: 'Gate',
-    Item: { id: { S: 'pilot' }, owner: { S: owner }, enabled: { BOOL: enabled } } }))
   const episode = (listenerId: string) => db.send(new PutItemCommand({ TableName: 'Episodes',
     Item: { id: { S: 'episode' }, listenerId: { S: listenerId } } }))
   const request = { ...caller, arguments: { episodeId: 'episode' } }
   await episode(owner)
+  await gate(false)
   assert.equal(await handler(request), null)
   await gate(true)
   assert.equal(await handler({ ...request, identity: { sub: other, claims: { sub: other } } }), null)
@@ -101,8 +104,13 @@ test('the playback resolver checks the live gate and Episode ownership for looku
   await episode(other)
   assert.equal(await handler(renew), null)
   await episode(owner)
+  process.env.AD_SKIPPING_GATE_TABLE = 'Unreadable'
+  assert.equal(await handler(request), null)
+  assert.equal(await handler(renew), null)
+  process.env.AD_SKIPPING_GATE_TABLE = 'Gate'
   await gate(false)
   assert.equal(await handler(renew), null)
+  await gate(true)
 })
 
 test('a deleted recording is unavailable even while the ready row remains', async () => {
@@ -136,4 +144,12 @@ test('a second publication cannot replace a ready manifest under a pinned sessio
   await audio.publish(owner, 'immutable', bytes, source, analysis)
   await assert.rejects(audio.publish(owner, 'immutable', bytes, source, { ...analysis, intervals: [{ start: 1, end: 2 }] }))
   assert.deepEqual((await audio.grant(caller, 'immutable'))?.intervals, [])
+})
+
+test('unknown audio cannot be published under an MP3 label', async () => {
+  const body = Buffer.from('OggS-unknown-format')
+  const source = { ...recording, recordingId: 'unknown', digest: createHash('sha256').update(body).digest('hex') }
+  await assert.rejects(audio.publish(owner, 'unknown', body, source, { ...manifest, ...source }), /Unsupported/)
+  await assert.rejects(audio.publish(owner, 'unknown', body, { ...source, format: 'MP3' }, { ...manifest, ...source }), /Unsupported/)
+  assert.equal(await audio.grant(caller, 'unknown'), null)
 })

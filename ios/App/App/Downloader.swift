@@ -53,9 +53,11 @@ final class Downloader: NSObject, @unchecked Sendable {
     /// Cached JSON objects for `download.wanted.details` so 250ms progress updates don't re-parse unchanged episodes.
     private var parsedDetails: [String: (details: Data, object: Any)] = [:]
     private var onChange: (@MainActor ([String: Any]) -> Void)?
+    /// Resolves a prepared recording for a podcast download on behalf of the active Listener.
+    @MainActor var downloadGrant: (@MainActor (PodcastRequest) async -> PreparedGrant?)?
+    @MainActor var onRemoval: ((String) -> Void)?
     /// The app is in the background. Unlike the rest, this is the main queue's, and changes there as the app leaves or
     /// comes back. So what is about to be sent from there can't be sent in the background.
-    @MainActor var onRemoval: ((String) -> Void)?
     @MainActor private var isAway = true
     @MainActor private lazy var observers = Observers()
 
@@ -174,7 +176,7 @@ final class Downloader: NSObject, @unchecked Sendable {
                     return answer(Result { try self.state(id) })
                 }
                 Task { @MainActor in
-                    let grant = await AudioPlugin.downloadGrant(request)
+                    let grant = await self.downloadGrant?(request)
                     self.queue.async {
                         answer(Result {
                             let store = try self.current(id)
@@ -230,7 +232,10 @@ final class Downloader: NSObject, @unchecked Sendable {
     // MARK: - Everything from here on is only called on `queue`, but `protect`
 
     private func startTask(for selection: PodcastRequest, grant: PreparedGrant?, in store: DownloadStore) throws {
-        guard let (transfer, address, resumeData) = try libraries.startPodcast(selection, grant: grant) else { return }
+        guard let (transfer, address, resumeData) = try libraries.startPodcast(selection, grant: grant) else {
+            if selection.pin != nil { changed() }
+            return
+        }
         let name = transfer.task
         let task: URLSessionDownloadTask
         if let resumeData {

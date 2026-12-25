@@ -82,6 +82,15 @@ _Avoid_: Update, save, sync event
 A device's own record of what happened during playback, which the **Listener** copies out of Settings to find the cause of a fault.
 _Avoid_: Debug log, diagnostics
 
+**Prepared recording**:
+An unedited episode file approved for one Listener, identified by recording ID, digest and object version. Its skip manifest applies only to those bytes.
+
+**Ad break**:
+One or more confirmed paid spots or standalone sponsor reads that can be skipped together without crossing editorial speech. The manifest stores the break as an interval in source seconds. A skip is the player's actual jump over all or part of that interval.
+
+**Undo Skip**:
+A temporary action that plays the skipped passage on the same recording and suppresses that break for this pass. After a closing break it can replay the finished episode and then return to the interrupted successor.
+
 **Voice Boost**:
 Real-time native audio processing (rumble filtering, speech-presence EQ, dynamic range compression, and peak limiting) that makes quiet voices clearer and keeps volume consistent across speakers and shows.
 

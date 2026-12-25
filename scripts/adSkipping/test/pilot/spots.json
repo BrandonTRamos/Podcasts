@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "analysisVersion": "astra-6.3-v3",
+  "recordingId": "sha256-c94ab57f8e25e61d5fc61e50a763915fbb7bce7a311e4509d6225ecfb665b148",
+  "digest": "c94ab57f8e25e61d5fc61e50a763915fbb7bce7a311e4509d6225ecfb665b148",
+  "objectVersion": "spots",
+  "size": 144657,
+  "format": "MP3",
+  "durationSeconds": 18,
+  "intervals": [
+    {
+      "start": 0,
+      "end": 2
+    },
+    {
+      "start": 5,
+      "end": 8
+    },
+    {
+      "start": 11,
+      "end": 15
+    }
+  ]
+}

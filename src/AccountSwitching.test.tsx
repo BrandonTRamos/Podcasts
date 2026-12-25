@@ -50,7 +50,7 @@ async function phone(beforeUnsubscribing?: Promise<void>, pilot?: () => Promise<
     const services = fakeIphoneServices({
       auth: {
         ...auth, signIn, storedSession: () => auth.storedSession(),
-        adSkippingEligible: pilot && (async () => backend === one && pilot()),
+        refreshPreparedAccess: pilot && (async () => backend === one && pilot()),
       },
       device, native, data,
     })

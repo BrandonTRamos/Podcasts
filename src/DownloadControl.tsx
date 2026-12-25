@@ -35,7 +35,9 @@ export function DownloadControl({ download, onDownload, onRemove, book = false }
       {(status === 'downloading' || status === 'interrupted') && (
         <DownloadProgress bytes={download.bytes} total={download.total} />
       )}
-      {status === 'interrupted' && <span>Download interrupted</span>}
+      {status === 'interrupted' && (download.unavailable
+        ? <p role="alert">This recording is unavailable. Try again later or cancel it in Downloads and download the episode again.</p>
+        : <span>Download interrupted</span>)}
       {status === 'downloaded' && (onRemove ? <span>{formatSize(download.bytes)}</span> : <DownloadedBadge />)}
       {status === 'lost' && !onRemove && (
         <p className="episode-download-lost">This {book ? 'audiobook' : 'episode'}’s download is no longer on this device.</p>

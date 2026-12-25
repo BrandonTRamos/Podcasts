@@ -11,6 +11,8 @@ import { adSkippingEligible } from '../../../amplify/data/adSkipping.ts'
 import { createPreparedAudio } from '../../../amplify/preparedAudio/audio.ts'
 import { awsAudioStorage } from '../../../amplify/preparedAudio/aws.ts'
 import { runSchedule } from '../worker.ts'
+import { render } from './render.ts'
+import { request as sessionReply } from './astra.ts'
 
 assert.match(process.env.AWS_ENDPOINT_URL ?? '', /^http:\/\/127\.0\.0\.1:\d+$/)
 const db = new DynamoDBClient({})
@@ -52,12 +54,18 @@ const original = readFileSync(wav)
 const downloads: string[] = []
 const requests: string[] = []
 const offline = new Set<string>()
+const formats = new Map<string, Buffer>()
 const publisher = createServer((req, res) => {
   downloads.push(req.url!)
+  if (req.url === '/spots' || req.url === '/review') {
+    return res.end(readFileSync(new URL('./pilot' + req.url + '.mp3', import.meta.url)))
+  }
+  const fixture = formats.get(req.url!)
+  if (fixture) return res.end(fixture)
   if (offline.has(req.url!)) return req.socket.destroy()
   const curl = req.headers['user-agent']?.startsWith('curl/')
   requests.push((curl ? 'curl' : 'ordinary') + req.url)
-  if (req.url === '/slow-down') return res.writeHead(429).end()
+  if (req.url === '/slow-down' || req.url === '/always-limited') return res.writeHead(429).end()
   if (req.url === '/redirect') {
     res.writeHead(302, { Location: '/ok' }).end()
   } else if (req.url === '/broken' || (curl && req.url === '/bad-curl')) {
@@ -76,22 +84,15 @@ const address = publisher.address()
 assert(address && typeof address === 'object')
 const origin = 'http://publisher.example:' + address.port
 async function release(id: string, podcastId: string, changes = {}) {
-  await put(podcasts, { id: podcastId, listenerId: owner })
+  await put(podcasts, { id: podcastId, listenerId: owner, feedUrl: origin + '/feed/' + podcastId })
   await put(episodes, { id, listenerId: owner, listing: owner, podcastId, publishedAt: activatedAt,
     enclosureUrl: origin + '/' + id, ...changes })
 }
 
-const model = 'gpt-6.3-astra'
 const turns: unknown[][] = []
 let revoke = false
 const connect = () => ({
-  async request(method: string) {
-    if (method === 'account/read') return { account: { type: 'chatgpt' } }
-    if (method === 'model/list') return { data: [{ model, inputModalities: ['audio'] }] }
-    if (method === 'thread/start') return { model, modelProvider: 'openai', isolatedDynamicTools: true, thread: { id: 't' } }
-    assert.equal(method, 'turn/start')
-    return { turn: { id: 'one' } }
-  },
+  request: (method: string) => sessionReply(method),
   async readTurn() {
     if (revoke) await gate(false)
     return JSON.stringify({ complete: true, candidates: turns.shift() })
@@ -302,6 +303,7 @@ void test('app-server throttling stops new work across runs and records only agg
   await release('limited', 'quota')
   await release('queued', 'quota')
   const home = process.env.HOME!
+  writeFileSync(home + '/astra.ts', readFileSync(new URL('./astra.ts', import.meta.url)))
   writeFileSync(home + '/codex', readFileSync(new URL('./replay.mjs', import.meta.url)), { mode: 0o700 })
   writeFileSync(home + '/limit', '')
   const replay = () => runSchedule({ ...config, approvedShows: { quota: 'ordinary' } },
@@ -310,18 +312,26 @@ void test('app-server throttling stops new work across runs and records only agg
     const limited = await replay()
     assert.partialDeepStrictEqual(limited, { failed: 1, paused: true, modelTokens: 33, backlog: 2 })
     assert.doesNotMatch(JSON.stringify(limited), /private-error|publisher|quota|11111111|limited/)
-    unlinkSync(home + '/limit')
     now += 15 * 60_000
     assert.equal((await replay()).paused, true)
     assert.equal(downloads.length, 1)
+    for (let hour = 0; hour < 7; hour++) {
+      now += 60 * 60_000
+      assert.partialDeepStrictEqual(await replay(), { failed: 1, paused: true, exhausted: 0, backlog: 2 })
+    }
+    unlinkSync(home + '/limit')
+    now += 15 * 60_000
+    assert.equal((await replay()).paused, true)
+    assert.equal(downloads.length, 8)
     now += 60 * 60_000
     const resumed = await replay()
-    assert.partialDeepStrictEqual(resumed, { published: 2, retries: 1, modelTokens: 66, bytes: original.length * 2 })
+    assert.partialDeepStrictEqual(resumed, { published: 2, retries: 2, modelTokens: 66, bytes: original.length * 2 })
     assert.equal(resumed.audioMinutes, 16 / 60)
     assert(resumed.elapsedMs > 0)
     assert.equal(resumed.paused, false)
   } finally {
     unlinkSync(home + '/codex')
+    unlinkSync(home + '/astra.ts')
   }
 })
 
@@ -454,4 +464,165 @@ void test('a sleeping publisher cannot finish after its slot expires and another
   assert.partialDeepStrictEqual(stale, { published: 0, ready: 1, retryable: 0 })
   assert(await grant('sleeper'))
   assert.deepEqual(media(), [])
+})
+
+void test('owner pilot delivers the two speech fixtures to native playback and rolls back without a build', async t => {
+  const other = '22222222-2222-2222-2222-222222222222'
+  Object.assign(process.env, {
+    PREPARED_AUDIO_BUCKET: Bucket, PREPARED_AUDIO_TABLE: TableName, PLAYBACK_EPISODES_TABLE: episodes,
+  })
+  const { handler } = await import(new URL('../../../amplify/functions/prepared-playback/handler.ts', import.meta.url).href)
+  const lookup = (sub: string, episodeId: string, pin = {}) =>
+    handler({ identity: { sub, claims: { sub } }, arguments: { episodeId, ...pin } })
+  const spot = (start: number, end: number, category = 'paid-spot') => ({
+    start, end, category, confidence: 0.99, evidence: 'Explicit offer', continuesBefore: false, continuesAfter: false,
+  })
+  const review = { ...spot(2, 5, 'editorial'), evidence: 'Brand criticism' }
+  // A new budget day keeps counts independent of the preceding retries.
+  now += day
+  downloads.length = 0
+  await release('spots', 'pilot')
+  await release('mine', 'unapproved')
+  await release('shared', 'their-pilot', { listing: other, listenerId: other, enclosureUrl: origin + '/spots' })
+  await release('theirs-private', 'their-private', { listing: other, listenerId: other })
+  await put(podcasts, { id: 'their-pilot', listenerId: other, feedUrl: origin + '/feed/pilot' })
+  await put(podcasts, { id: 'their-private', listenerId: other, feedUrl: origin + '/feed/their-private' })
+
+  // First pass, then four clip-local replies. The presenter voices the review and sponsor read.
+  turns.push([spot(0, 2), review, spot(5, 8, 'sponsor-read'), spot(11, 12.96), spot(13.04, 15)],
+    [spot(0, 2)], [spot(4, 7, 'sponsor-read')], [spot(4, 5.95)], [spot(4.05, 6)])
+  const first = await poll('pilot')
+  await release('review', 'pilot', { publishedAt: new Date(now - 1000).toISOString() })
+  turns.push([{ ...review, start: 0, end: 18 }])
+  const second = await poll('pilot')
+  assert.equal(first.published, 1)
+  assert.equal(second.published, 1)
+  assert.equal(turns.length, 0)
+  assert.deepEqual(downloads, ['/spots', '/review'])
+  assert.equal(await lookup(owner, 'mine'), null)
+  assert.equal(await lookup(owner, 'shared'), null)
+  assert.equal(await lookup(other, 'shared'), null)
+  assert.equal(await lookup(other, 'theirs-private'), null)
+
+  async function delivered(id: string) {
+    const response = await lookup(owner, id)
+    assert(response)
+    const { url, expiresAt, objectVersion, ...manifest } = JSON.parse(response)
+    const signed = new URL(url)
+    assert.equal(signed.origin, process.env.AWS_ENDPOINT_URL)
+    assert.equal(signed.searchParams.get('versionId'), objectVersion)
+    assert(expiresAt > Date.now() / 1000)
+    const chunks = []
+    for (const [start, end] of [[0, 65535], [65536, manifest.size - 1]]) {
+      const part = await fetch(url, { headers: { Range: `bytes=${start}-${end}` }, redirect: 'error' })
+      assert.equal(part.status, 206)
+      assert.equal(part.headers.get('content-range'), `bytes ${start}-${end}/${manifest.size}`)
+      assert.equal(part.headers.get('x-amz-version-id'), objectVersion)
+      chunks.push(Buffer.from(await part.arrayBuffer()))
+    }
+    const bytes = Buffer.concat(chunks)
+    assert.deepEqual(bytes, readFileSync(new URL(`./pilot/${id}.mp3`, import.meta.url)))
+    assert.equal(manifest.digest, createHash('sha256').update(bytes).digest('hex'))
+    // Only the disposable bucket version and temporary link differ on each run.
+    const native = JSON.parse(readFileSync(new URL(`./pilot/${id}.json`, import.meta.url), 'utf8'))
+    assert.deepEqual({ ...manifest, objectVersion: id }, native)
+    // Decode the assembled ranges at native rate. The authoring script places
+    // Alpha, Bravo and Charlie in these three windows, independently of Astra.
+    const source = process.env.TMPDIR + '/' + id + '.mp3'
+    writeFileSync(source, bytes)
+    const full = render(source, 18, [])
+    const second = 44_100 * 2
+    assert.equal(full.length, 18 * second)
+    const expected = id === 'review' ? full : Buffer.concat([
+      full.subarray(2 * second, 5 * second), full.subarray(8 * second, 11 * second), full.subarray(15 * second),
+    ])
+    assert(render(source, manifest.durationSeconds, manifest.intervals).equals(expected), 'Changed editorial samples')
+    return { ...manifest, objectVersion }
+  }
+
+  const spots = await delivered('spots')
+  const alternate = await delivered('review')
+  assert.deepEqual(spots.intervals, [{ start: 0, end: 2 }, { start: 5, end: 8 }, { start: 11, end: 15 }])
+  assert.deepEqual(alternate.intervals, [])
+  assert.equal(alternate.durationSeconds, spots.durationSeconds)
+  assert.equal(alternate.size, spots.size)
+  assert.notEqual(alternate.digest, spots.digest)
+  const { recordingId, digest, objectVersion } = spots
+  const pin = { recordingId, digest, objectVersion }
+  assert(await lookup(owner, 'spots', pin))
+  assert.equal(await lookup(other, 'spots', pin), null)
+  assert.equal(await lookup(owner, 'review', pin), null)
+  await gate(false)
+  try {
+    await release('after-stop', 'pilot', { publishedAt: new Date(now).toISOString() })
+    assert.equal((await poll('pilot')).published, 0)
+    assert.deepEqual(downloads, ['/spots', '/review'])
+    assert.equal(await lookup(owner, 'spots'), null)
+    assert.equal(await lookup(owner, 'spots', pin), null)
+  } finally {
+    await gate(true)
+  }
+  assert(await lookup(owner, 'spots', pin))
+  t.diagnostic(JSON.stringify({ elapsedMs: first.elapsedMs + second.elapsedMs,
+    turns: second.turnsToday, audioMinutes: first.audioMinutes + second.audioMinutes,
+    bytes: first.bytes + second.bytes, modelTokens: second.modelTokens }))
+})
+
+void test('an unsupported but decodable recording spends no model turns and never grants playback', async () => {
+  formats.set('/flac', execFileSync('ffmpeg', ['-v', 'error', '-i', wav, '-f', 'flac', '-']))
+  await release('flac', 'unsupported')
+  turns.push([])
+  const result = await poll('unsupported')
+  assert.partialDeepStrictEqual(result, { failed: 1, published: 0, audioMinutes: 0 })
+  assert.equal(await grant('flac'), null)
+  assert.equal(turns.length, 1)
+  turns.length = 0
+})
+
+void test('MP3s with multiple ID3 tags, padding or a v2.4 footer keep their format and exact bytes', async () => {
+  const mp3 = execFileSync('ffmpeg', ['-v', 'error', '-i', wav, '-id3v2_version', '0', '-f', 'mp3', '-'])
+  const tag = Buffer.from([73, 68, 51, 4, 0, 0, 0, 0, 0, 0])
+  const withFooter = Buffer.from([73, 68, 51, 4, 0, 16, 0, 0, 0, 0])
+  const footer = Buffer.concat([Buffer.from('3DI'), withFooter.subarray(3)])
+  const prefixes = {
+    'double-tag': Buffer.concat([tag, tag]),
+    padded: Buffer.concat([tag, Buffer.alloc(1)]),
+    footer: Buffer.concat([withFooter, footer]),
+  }
+  for (const [id, prefix] of Object.entries(prefixes)) {
+    formats.set('/' + id, Buffer.concat([prefix, mp3]))
+    await release(id, 'tagged')
+    turns.push([])
+  }
+  assert.partialDeepStrictEqual(await poll('tagged'), { published: 3, failed: 0 })
+  for (const id of Object.keys(prefixes)) {
+    const result = await grant(id)
+    assert(result)
+    assert.equal(result.format, 'MP3')
+    assert.deepEqual(Buffer.from(await (await fetch(result.url)).arrayBuffer()), formats.get('/' + id))
+  }
+})
+
+void test('persistent publisher limits exhaust only that episode while another show recovers', async () => {
+  now += day
+  await release('recovers', 'other-show')
+  offline.add('/recovers')
+  const options = { maxAttempts: 2, approvedShows: { 'other-show': 'ordinary', limited: 'curl' } }
+  assert.equal((await poll('other-show', options)).failed, 1)
+  offline.delete('/recovers')
+  await release('always-limited', 'limited', { publishedAt: new Date(now).toISOString() })
+  downloads.length = 0
+  now += 15 * 60_000
+  turns.push([])
+  const result = await poll('other-show', options)
+  assert.partialDeepStrictEqual(result, { failed: 1, published: 1, throttled: false, retryable: 1 })
+  assert(await grant('recovers'))
+  await poll('other-show', options)
+  assert.deepEqual(downloads, ['/always-limited', '/recovers'])
+  now += 15 * 60_000
+  assert.equal((await poll('other-show', options)).exhausted, 1)
+  now += day
+  assert.equal((await poll('other-show', options)).exhausted, 1)
+  assert.deepEqual(downloads, ['/always-limited', '/recovers', '/always-limited'])
+  assert.equal(await grant('always-limited'), null)
 })

@@ -10,6 +10,7 @@ final class AdBreakReader {
     private var breaks: ArraySlice<Range<Int64>>
     private let rate: Double
     private let duration: Double
+    private var closingStart: Int64?
     fileprivate static func frameBudget(for format: PCMFormat) -> Int64 {
         48 * 1024 * 1024 / (Int64(max(1, format.channelCount)) * 4)
     }
@@ -51,12 +52,37 @@ final class AdBreakReader {
             guard let start = Int64(exactly: (entry.start * rate).rounded(.up)),
                   let end = Int64(exactly: (limit * rate).rounded(.down)),
                   start >= 0, start < end else { continue }
+            if limit == duration { closingStart = start }
             ranges.append(start..<end)
         }
         breaks = ranges[...]
     }
 
+    private var hasOutput = false
+    private var waitingForOpening = false
+    private let openingWaitSeconds: TimeInterval = 2
+    var onOpeningWait: ((TimeInterval) -> Void)?
+    var playbackWanted = false {
+        didSet {
+            if playbackWanted && !oldValue && waitingForOpening { onOpeningWait?(openingWaitSeconds) }
+        }
+    }
+
+    // The engine starts the timeout only when a missing range delays Play. It wakes
+    // the pump so the original samples can play even if no more data arrives.
+    func expireOpeningWait() -> Bool {
+        guard playbackWanted, waitingForOpening else { return false }
+        _ = abandon()
+        return true
+    }
+
     func read(canPrepare: Bool, pull: () -> PCMSourceReadResult) -> Output {
+        let step = advance(canPrepare: canPrepare, pull: pull)
+        if case .frames? = step.output { hasOutput = true }
+        return step
+    }
+
+    private func advance(canPrepare: Bool, pull: () -> PCMSourceReadResult) -> Output {
         let input: PCMSourceReadResult
         if let tail = remainder {
             remainder = nil
@@ -73,11 +99,22 @@ final class AdBreakReader {
         guard case .frames(let chunk) = input else {
             guard !held.isEmpty, let ad = breaks.first else { return (input, nil) }
             // On a stall, retry the source after the retained samples have drained.
-            if case .waiting = input { return abandon() }
+            if case .waiting = input {
+                guard !hasOutput, canPrepare else { return abandon() }
+                if !waitingForOpening {
+                    waitingForOpening = true
+                    if playbackWanted { onOpeningWait?(openingWaitSeconds) }
+                }
+                return (input, nil)
+            }
             terminal = input
-            if case .eof = input, let end = held.last?.mediaEndFrame,
-               end > ad.upperBound || (end == ad.upperBound && duration == Double(end) / rate) {
-                return commit(ad)
+            if case .eof = input, let end = held.last?.mediaEndFrame {
+                // Only a manifest closing edge can absorb rounding between 16 kHz analysis
+                // and the native decoder. Never extend an interior cut.
+                if ad.lowerBound == closingStart, abs(Double(end) / rate - duration) <= 1 / 16_000 + 1 / rate {
+                    return commit(ad.lowerBound..<end, closing: true)
+                }
+                if end > ad.upperBound { return commit(ad) }
             }
             return abandon()
         }
@@ -105,14 +142,16 @@ final class AdBreakReader {
     }
 
     private func abandon() -> Output {
+        waitingForOpening = false
         breaks.removeFirst()
         replay = held[...] + replay
         held.removeAll()
         return (nil, nil)
     }
 
-    private func commit(_ ad: Range<Int64>) -> Output {
-        let interval = Interval(start: Double(held[0].mediaStartFrame) / rate, end: Double(ad.upperBound) / rate)
+    private func commit(_ ad: Range<Int64>, closing: Bool = false) -> Output {
+        let interval = Interval(start: Double(held[0].mediaStartFrame) / rate, end: closing ? duration : Double(ad.upperBound) / rate)
+        waitingForOpening = false
         breaks.removeFirst()
         let tail = held.drop(while: { $0.mediaEndFrame <= ad.upperBound })
         if let first = tail.first {

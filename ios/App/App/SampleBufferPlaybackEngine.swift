@@ -88,8 +88,10 @@ final class SampleBufferPlaybackEngine: PlaybackEngine {
     /// Default source factory: local downloaded files use `LocalFilePCMSource`; remote `https` streams
     /// use `StreamingPCMSource` backed by `ProgressiveHTTPByteSource`.
     nonisolated static let defaultSourceFactory: PCMAudioSourceFactory = { source in
-        if let stream = source.prepared { return StreamingPCMSource(url: stream.cacheURL, transport: stream) }
-        if source.isCopy || source.url.isFileURL { return LocalFilePCMSource(url: source.url) }
+        if let stream = source.prepared {
+            return StreamingPCMSource(url: stream.cacheURL, transport: stream, manifest: stream.manifest)
+        }
+        if source.isCopy || source.url.isFileURL { return LocalFilePCMSource(url: source.url, manifest: source.manifest) }
         return StreamingPCMSource(url: source.url)
     }
 
@@ -351,7 +353,9 @@ private final class DecodeWorker: @unchecked Sendable {
     private var smartSpeedEnabled: Bool = true
 
     private var isSourceReady: Bool = false
-    private var isPlayingWanted: Bool = false
+    private var isPlayingWanted: Bool = false {
+        didSet { adReader?.playbackWanted = isPlayingWanted }
+    }
     private var isSynchronizerPlaying: Bool = false
     private var isRequestingMediaData: Bool = false
     private var reachedSourceEOF: Bool = false
@@ -590,7 +594,7 @@ private final class DecodeWorker: @unchecked Sendable {
         flushOutput()
         shared.setWantsDataAvailable(true)
         let result: PCMSourceSeekResult
-        if !userSeek, let format = currentFormat,
+        if !userSeek || source.canPrepareAdBreak, let format = currentFormat,
            let frame = Int64(exactly: (target * format.sampleRate).rounded()),
            streamFrames?.rewind(to: frame) == true {
             result = .ready(actualSeconds: Double(frame) / format.sampleRate)
@@ -634,6 +638,16 @@ private final class DecodeWorker: @unchecked Sendable {
                 manifest: manifest, format: format, baseSpeed: baseSpeed,
                 smartSpeed: smartSpeedEnabled, manualPosition: manualPosition
             )
+            adReader?.playbackWanted = isPlayingWanted
+            adReader?.onOpeningWait = { [weak self] seconds in
+                guard let self else { return }
+                let generation = self.activeGeneration, epoch = self.activeEpoch
+                self.queue.asyncAfter(deadline: .now() + seconds) { [weak self] in
+                    guard let self, self.activeGeneration == generation, self.activeEpoch == epoch,
+                          self.adReader?.expireOpeningWait() == true else { return }
+                    self.handleSourceDataAvailable(generation: generation)
+                }
+            }
         }
     }
 

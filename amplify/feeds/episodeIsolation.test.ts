@@ -1,5 +1,6 @@
 import { DynamoDBClient, type GetItemCommand, type GetItemCommandOutput } from '@aws-sdk/client-dynamodb'
 import { expect, it, vi } from 'vitest'
+import { adSkippingEligible } from '../data/adSkipping'
 import { handler as eligible } from '../functions/ad-skipping-eligibility/handler'
 import { fakeHttp, feedWithEpisodes, fixture } from '../test/fakes'
 import { feedHandlers, firstListener as first, identityOf } from '../test/feedHandlers'
@@ -30,8 +31,9 @@ it('enables ad skipping only for the configured subject, even on the same show',
     read.mockResolvedValue({ $metadata: {}, Item: { owner: { S: first }, enabled: { BOOL: true } } })
     expect(await eligible(pilot)).toBe(true)
     expect(await eligible(forged)).toBe(false)
-    read.mockRejectedValueOnce(new Error('Gate unavailable'))
-    expect(await eligible(pilot)).toBe(false)
+    read.mockRejectedValue(new Error('Private database details'))
+    await expect(eligible(pilot)).rejects.toThrow(/^Eligibility unavailable$/)
+    expect(await adSkippingEligible(first)).toBe(false)
     await expect(eligible({ identity: { sub: first, claims: { sub: second } } })).rejects.toThrow()
     read.mockResolvedValue({ $metadata: {}, Item: { owner: { S: first }, enabled: { BOOL: false } } })
     expect(await eligible(pilot)).toBe(false)

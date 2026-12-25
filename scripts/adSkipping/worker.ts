@@ -1,7 +1,6 @@
 import { mkdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { GetItemCommand, QueryCommand, TransactWriteItemsCommand, type DynamoDBClient, type AttributeValue } from '@aws-sdk/client-dynamodb'
-import { marshall } from '@aws-sdk/util-dynamodb'
+import { GetItemCommand, QueryCommand, type DynamoDBClient, type AttributeValue } from '@aws-sdk/client-dynamodb'
 import type { S3Client } from '@aws-sdk/client-s3'
 import { adSkippingEligible } from '../../amplify/data/adSkipping.ts'
 import { createPreparedAudio } from '../../amplify/preparedAudio/audio.ts'
@@ -115,17 +114,7 @@ export async function runSchedule(config: Schedule, { db, s3, connect, resolve, 
           ...storage,
           async save(row) {
             claim.publishing(row.expires)
-            // Rechecking before a write still leaves a revocation race. Make
-            // the gate and first publication one atomic DynamoDB decision.
-            await db.send(new TransactWriteItemsCommand({ TransactItems: [
-              { ConditionCheck: {
-                TableName: process.env.AD_SKIPPING_GATE_TABLE, Key: marshall({ id: 'pilot' }),
-                ConditionExpression: '#enabled = :yes AND #owner = :owner',
-                ExpressionAttributeNames: { '#enabled': 'enabled', '#owner': 'owner' },
-                ExpressionAttributeValues: marshall({ ':yes': true, ':owner': owner }),
-              } },
-              { Put: { TableName, Item: marshall(row), ConditionExpression: 'attribute_not_exists(listenerId)' } },
-            ] }))
+            await storage.save(row)
             claim.ready(row.expires)
           },
         }, currentSource, adSkippingEligible)
@@ -153,13 +142,13 @@ export async function runSchedule(config: Schedule, { db, s3, connect, resolve, 
         })
         const recording = { recordingId: result.recordingId, digest: result.sha256, durationSeconds: result.duration }
         const body = await readFile(path)
-        await audio.publish(owner, id, body, recording, {
+        await audio.publish(owner, id, body, { ...recording, format: result.format }, {
           ...recording, version: 1, analysisVersion: result.analysisVersion, intervals: result.intervals,
         })
         counts.bytes += body.length
         counts.published++
       } catch (error) {
-        if (error instanceof BudgetPaused) return claim.defer()
+        if (error instanceof BudgetPaused) return claim.defer(error.throttled)
         counts.failed++
         claim.fail(error instanceof Throttled)
       } finally {

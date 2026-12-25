@@ -4,6 +4,8 @@ The Pop!_OS user timer runs every quarter hour. A missed run catches up after sl
 
 ## Verify locally
 
+For the combined worker, delivery and native checks, see [Owner pilot verification](PILOT.md).
+
 From the repo root with Node 22.18+, npm dependencies, FFmpeg with libmp3lame, curl 7.84+ and uv installed, run these commands.
 
 ```sh
@@ -22,7 +24,7 @@ Use a dedicated AWS profile with these permissions in the same environment as pr
 
 - Allow DynamoDB GetItem and ConditionCheckItem on the server gate for key `pilot`. Publication checks that the same owner is still enabled in the transaction that creates the ready row. Allow Query on the Episode index with partition key `listing` and sort key `publishedAt`, restricted by `dynamodb:LeadingKeys` to the pilot subject.
 - Allow GetItem on the Episode and Podcast tables. The worker requests only the episode's Listener, listing, podcast ID, publication date and enclosure, plus the podcast's Listener. Their primary keys are IDs. The worker checks both owners using consistent reads. Grant no scans or Library writes.
-- Use the prepared audio publisher permissions for that same subject. Allow S3 PutObject and GetObject under its prefix and DynamoDB GetItem and PutItem on its recording partition. No bucket listing, deletion or other Listener's prepared data is needed.
+- Use the prepared audio publisher permissions for that same subject. Allow S3 PutObject and GetObject under its prefix and DynamoDB GetItem and PutItem on its recording partition. No bucket listing, deletion or other Listener's prepared data is needed. Run `node --import tsx scripts/adSkipping/publisherPolicy.ts <bucket-arn> <recording-table-arn> <subject>` locally to print just these storage permissions for review. The output includes identifiers. Keep it private. The command makes no AWS requests.
 
 Run `bash scripts/adSkipping/install.sh` to link the checkout and copy both user units. It leaves the timer stopped on a fresh installation. Create a private `~/.config/tincan/worker.env` with mode 0600. Substitute actual values locally, including an absolute PATH for the installed executables. Use the physical DynamoDB index name. The first five resource and identity variables match the playback deployment.
 
@@ -47,7 +49,7 @@ DAILY_TURNS=160
 
 Set the activation timestamp once when enabling the pilot. Keep it across restarts. Only dated releases from that instant through the start of each poll qualify. The local subject must match the enabled server gate.
 
-All shows default to excluded. The Library has no reliable privacy classification. Adding a Podcast ID to `APPROVED_SHOWS` explicitly approves external analysis, including for private and paid shows. Use only IDs, never URLs. For example, `APPROVED_SHOWS='{"approved-id":"ordinary","tested-id":"curl"}'`. Select curl only for shows with evidence from prior download tests. A failed curl transfer or invalid recording falls back to ordinary HTTP retrieval. HTTP 429 waits for retry instead. Both paths require a public IPv4 destination and check each redirect. Every playable recording goes through analysis regardless of length.
+All shows default to excluded. The Library has no reliable privacy classification. Adding a Podcast ID to `APPROVED_SHOWS` explicitly approves external analysis, including for private and paid shows. Use only IDs, never URLs. For example, `APPROVED_SHOWS='{"approved-id":"ordinary","tested-id":"curl"}'`. Select curl only for shows with evidence from prior download tests. A failed curl transfer or invalid recording falls back to ordinary HTTP retrieval. HTTP 429 waits for retry instead. Both paths require a public IPv4 destination and check each redirect. The worker accepts MP3, WAV and M4A recordings of any length. It checks the container and decodes the complete source before spending a model turn.
 
 ## Operate after pilot approval
 
@@ -66,7 +68,7 @@ Each claim lasts 30 minutes and renews during analysis and before publication. A
 
 The example limits above are the defaults. Use integer values in the environment file and let any active run finish before changing them.
 
-- `CONCURRENCY` allows one to four simultaneous jobs. `MAX_ATTEMPTS` includes the first attempt. Failures wait 15 minutes, doubling up to 24 hours. New work precedes retries. Raise the attempt limit to retry exhausted jobs once due.
+- `CONCURRENCY` allows one to four simultaneous jobs. `MAX_ATTEMPTS` includes the first attempt. Failures wait 15 minutes, doubling up to 24 hours. Publisher HTTP 429 counts as a failed attempt for that episode without blocking other shows. Only a model provider limit pauses new jobs for an hour without charging the failure allowance. Daily usage still counts. New work precedes retries, then the oldest due retry goes first. Raise the attempt limit to retry exhausted jobs once due.
 - `DAILY_JOBS` caps claimed attempts. `DAILY_TURNS` caps model turns, including overlapping clips and boundary checks. Reservations count even if the worker dies. Set either to zero to pause. Raise the cap or wait until midnight UTC to resume. A partially analyzed recording consumes an attempt and must restart, so allow enough turns for a full episode. A model rate or usage limit pauses new claims and turns for one hour.
 - Journal output is aggregate JSON. `backlog` counts pending and retryable jobs for approved shows. Processing, ready, exhausted and expired counts are separate. `jobsToday` and `turnsToday` cover the Listener. `paused` includes `throttled`. Each run reports publications, failures, retries, elapsed milliseconds, clip minutes including overlap, bytes of published recordings and available token counts (null if unavailable). Identical recordings can share stored bytes.
 

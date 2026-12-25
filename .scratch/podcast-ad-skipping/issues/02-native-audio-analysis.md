@@ -11,7 +11,7 @@
 - [x] Return source-relative times, category, confidence, evidence and analysis version. Reconcile overlap and partial reads without duplicating a break. Distinguish a complete zero-ad result from missing coverage or malformed output.
 - [x] Automate recorded-response tests for chunk boundaries, duplicate ads, invalid intervals, incomplete analysis and editorial brand mentions. Smoke-test a known, approved audio clip without committing real recordings or credentials.
 
-## Verification
+## Comments
 
 The standalone entry point is `analyzeEpisode(localPath)` in [analysis.ts](../../../scripts/adSkipping/analysis.ts). It requires FFmpeg with libmp3lame and a local Codex app-server with ChatGPT login, native audio and isolated tool support. It sends compressed audio to OpenAI. Call it only for approved recordings. Its candidates are for review and boundary refinement in ticket 04.
 
