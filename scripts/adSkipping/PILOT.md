@@ -36,6 +36,8 @@ Both files are 18 s, mono, 44.1 kHz, 144,657 bytes. Listen once with skipping of
 | 15–18 s | Charlie, ending | Entire ending |
 | 0–18 s | review.mp3, Delta through Foxtrot | All words including the brand comparisons |
 
+The two adjacent spots are reported with slightly different fractional edges on the two listens. The 100 ms gap contains digital silence. The worker verifies that silence and the absence of protected material before joining them. Any signal in a positive gap stays audible. Continuous audio joins only at a shared, confirmed edge.
+
 ### Reference result on Linux, 2026-12-24
 
 | Measure | Observed scope |
@@ -44,7 +46,7 @@ Both files are 18 s, mono, 44.1 kHz, 144,657 bytes. Listen once with skipping of
 | Editorial loss | 0 missing, repeated or altered samples in the 396,900 retained frames and 793,800 control frames. |
 | Timing | 0 frames of error against the authored windows at 44.1 kHz. The unedited source timeline remains 18 s. |
 | Buffering | All four loopback ranges arrived. Device startup delay, underruns, gaps, clicks and clipped syllables remain unmeasured. |
-| Processing time | 1,726 ms across two scheduled polls in one local run, including recorded replies. No live inference or queue delay measurement. |
+| Processing time | 1,575 ms across two scheduled polls in one local run, including recorded replies. No live inference or queue delay measurement. |
 | Usage | Two jobs, 0.6 source minutes, 1.2 clip minutes including rechecks, six replay turns, 289,314 published bytes. Live tokens, cost and throughput unknown. |
 
 The loopback test renders the granted intervals with FFmpeg. A temporary Linux Swift check also exercised the range reader, delayed transfers, cold restore and native ad reader with 256, 1,152, 4,096 and 11,025 frame reads. It used Swift Crypto, Linux file metadata, FFmpeg decoding and in-memory PCM instead of Apple frameworks. Treat Mac CI and physical listening as separate evidence. Existing unit and integration cases cover opening and closing boundaries, stalled preparation, effects, rate changes, both queues, Undo and interruptions.
@@ -70,4 +72,4 @@ Follow [phone checks](../../docs/iphone/phone-checks.md) and [owner guidance](..
 
 Any editorial loss blocks the affected skip. Stop the pilot on speech loss or isolation failure. Keep the recording intact for Undo or manual replay. Do not enable daily use until physical listening passes, authorization is verified and the owner approves. The [operator guide](README.md) covers installation, job limits and recovery. Match the deployment reader scope, worker and gate to one verified owner subject. Start with explicit approvals only. Review backlog, failures, retries, elapsed time, usage and storage before expanding.
 
-For rollback, set `enabled` to false on the server-only `pilot` row and stop the worker timer as described in the guide. No rebuild is required. Verify no new downloads by the worker, no new grants or renewals and hidden controls after successful refresh. The loopback test toggles this row, checks denial and restores only its disposable gate. Other cases revoke during analysis and at publication. Already issued links can last up to five minutes. Offline copies cannot receive immediate revocation. Leave the gate disabled until the cause is corrected and the affected cases are reverified.
+For rollback, set `enabled` to false on the server-only `pilot` row and stop the worker timer as described in the guide. No rebuild is required. Verify no new downloads by the worker, no new grants or renewals and hidden controls after successful refresh. The loopback test toggles this row, checks denial and restores only its disposable gate. Other cases revoke during analysis and at publication. A failed eligibility read leaves the last local decision in place. New grants and renewals still require a successful server check. An explicit negative refresh immediately invalidates in-app range reads, including pending replies. Buffered audio may drain. If the pinned retry fails after playback started, choose the publisher's version to restart at zero. An already issued S3 URL can stay valid outside the player for up to five minutes. Offline copies cannot receive immediate revocation. Leave the gate disabled until the cause is corrected and the affected cases are reverified.

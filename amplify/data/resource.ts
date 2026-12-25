@@ -22,6 +22,10 @@ import { unsubscribeFunction } from '../functions/unsubscribe/resource'
 // ownership, forge requests or attach episodes to someone else's podcast.
 const schema = a
   .schema({
+    // One versioned envelope keeps the signed URL, object identity and intervals
+    // together. Native decodes its Codable manifest directly (including Int64 size,
+    // beyond GraphQL Int). The three optional renewal fields form one all-or-none
+    // pin in the resolver. Initial lookups omit all three.
     preparedPlayback: a
       .query()
       .arguments({

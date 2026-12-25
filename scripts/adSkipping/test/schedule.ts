@@ -12,6 +12,7 @@ import { createPreparedAudio } from '../../../amplify/preparedAudio/audio.ts'
 import { awsAudioStorage } from '../../../amplify/preparedAudio/aws.ts'
 import { runSchedule } from '../worker.ts'
 import { render } from './render.ts'
+import { request as sessionReply } from './astra.ts'
 
 assert.match(process.env.AWS_ENDPOINT_URL ?? '', /^http:\/\/127\.0\.0\.1:\d+$/)
 const db = new DynamoDBClient({})
@@ -85,17 +86,10 @@ async function release(id: string, podcastId: string, changes = {}) {
     enclosureUrl: origin + '/' + id, ...changes })
 }
 
-const model = 'gpt-6.3-astra'
 const turns: unknown[][] = []
 let revoke = false
 const connect = () => ({
-  async request(method: string) {
-    if (method === 'account/read') return { account: { type: 'chatgpt' } }
-    if (method === 'model/list') return { data: [{ model, inputModalities: ['audio'] }] }
-    if (method === 'thread/start') return { model, modelProvider: 'openai', isolatedDynamicTools: true, thread: { id: 't' } }
-    assert.equal(method, 'turn/start')
-    return { turn: { id: 'one' } }
-  },
+  request: (method: string) => sessionReply(method),
   async readTurn() {
     if (revoke) await gate(false)
     return JSON.stringify({ complete: true, candidates: turns.shift() })
@@ -306,6 +300,7 @@ void test('app-server throttling stops new work across runs and records only agg
   await release('limited', 'quota')
   await release('queued', 'quota')
   const home = process.env.HOME!
+  writeFileSync(home + '/astra.ts', readFileSync(new URL('./astra.ts', import.meta.url)))
   writeFileSync(home + '/codex', readFileSync(new URL('./replay.mjs', import.meta.url)), { mode: 0o700 })
   writeFileSync(home + '/limit', '')
   const replay = () => runSchedule({ ...config, approvedShows: { quota: 'ordinary' } },
@@ -314,18 +309,26 @@ void test('app-server throttling stops new work across runs and records only agg
     const limited = await replay()
     assert.partialDeepStrictEqual(limited, { failed: 1, paused: true, modelTokens: 33, backlog: 2 })
     assert.doesNotMatch(JSON.stringify(limited), /private-error|publisher|quota|11111111|limited/)
-    unlinkSync(home + '/limit')
     now += 15 * 60_000
     assert.equal((await replay()).paused, true)
     assert.equal(downloads.length, 1)
+    for (let hour = 0; hour < 7; hour++) {
+      now += 60 * 60_000
+      assert.partialDeepStrictEqual(await replay(), { failed: 1, paused: true, exhausted: 0, backlog: 2 })
+    }
+    unlinkSync(home + '/limit')
+    now += 15 * 60_000
+    assert.equal((await replay()).paused, true)
+    assert.equal(downloads.length, 8)
     now += 60 * 60_000
     const resumed = await replay()
-    assert.partialDeepStrictEqual(resumed, { published: 2, retries: 1, modelTokens: 66, bytes: original.length * 2 })
+    assert.partialDeepStrictEqual(resumed, { published: 2, retries: 2, modelTokens: 66, bytes: original.length * 2 })
     assert.equal(resumed.audioMinutes, 16 / 60)
     assert(resumed.elapsedMs > 0)
     assert.equal(resumed.paused, false)
   } finally {
     unlinkSync(home + '/codex')
+    unlinkSync(home + '/astra.ts')
   }
 })
 
@@ -483,8 +486,8 @@ void test('owner pilot delivers the two speech fixtures to native playback and r
   await put(podcasts, { id: 'their-private', listenerId: other, feedUrl: origin + '/feed/their-private' })
 
   // First pass, then four clip-local replies. The presenter voices the review and sponsor read.
-  turns.push([spot(0, 2), review, spot(5, 8, 'sponsor-read'), spot(11, 13), spot(13, 15)],
-    [spot(0, 2)], [spot(4, 7, 'sponsor-read')], [spot(4, 6)], [spot(4, 6)])
+  turns.push([spot(0, 2), review, spot(5, 8, 'sponsor-read'), spot(11, 12.96), spot(13.04, 15)],
+    [spot(0, 2)], [spot(4, 7, 'sponsor-read')], [spot(4, 5.95)], [spot(4.05, 6)])
   const first = await poll('pilot')
   await release('review', 'pilot', { publishedAt: new Date(now - 1000).toISOString() })
   turns.push([{ ...review, start: 0, end: 18 }])

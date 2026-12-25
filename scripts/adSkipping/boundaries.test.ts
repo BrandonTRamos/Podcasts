@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { expect, test, type TestContext, vi } from 'vitest'
 import { analyzeEpisode } from './analysis.ts'
 import { render } from './test/render.ts'
+import { request as sessionReply } from './test/astra.ts'
 
 // Each fixture starts several FFmpeg processes, including a decoding pass per model clip.
 vi.setConfig({ testTimeout: 30_000 })
@@ -25,7 +26,6 @@ function spot(start: number, end: number, category = 'paid-spot', confidence = 0
     continuesBefore: false, continuesAfter: false }
 }
 
-const model = 'gpt-6.3-astra'
 async function processFixture({ onTestFinished }: TestContext, audio: Buffer, ...turns: ReturnType<typeof spot>[][]) {
   const dir = mkdtempSync(join(tmpdir(), 'boundary-'))
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
@@ -36,11 +36,7 @@ async function processFixture({ onTestFinished }: TestContext, audio: Buffer, ..
   const lengths: number[] = []
   const result = await analyzeEpisode(source, () => ({
     async request(method, params) {
-      if (method === 'account/read') return { account: { type: 'chatgpt' } }
-      if (method === 'model/list') return { data: [{ model, inputModalities: ['audio'] }] }
-      if (method === 'thread/start') return { model, modelProvider: 'openai', isolatedDynamicTools: true,
-        thread: { id: String(clips.length) } }
-      if (method !== 'turn/start') throw new Error(method)
+      if (method !== 'turn/start') return sessionReply(method, String(clips.length))
       const { input, threadId } = params as { input: { path: string }[], threadId: string }
       expect(threadId).toBe(String(clips.length))
       clips.push(input[1].path)
@@ -175,4 +171,19 @@ mediaTest('short episodes also get a focused clip and a partial response cannot 
 mediaTest('a silent waveform has no transition to support a predicted read', async ctx => {
   const result = await processFixture(ctx, tone(20), [spot(7, 13)], [spot(4, 10)])
   expect(result.intervals).toEqual([])
+})
+
+mediaTest('fractional edges join only across verified silence with no protected material', async ctx => {
+  for (const kind of ['quiet', 'word', 'disclosure']) {
+    const gap = kind === 'word' ? tone(0.1, 330) : tone(0.1)
+    const audio = Buffer.concat([tone(2.8, 820), tone(0.15), gap, tone(0.15), tone(2.6, 730), tone(0.4), tone(5.8, 420)])
+    const ads = [spot(0, 2.95), spot(3.05, 6)]
+    const first = kind === 'disclosure' ? [ads[0], spot(2.95, 3.05, 'editorial'), ads[1]] : ads
+    const result = await processFixture(ctx, audio, first, ads, ads)
+    if (kind === 'quiet') expect(result.intervals).toEqual([{ start: 0, end: 6 }])
+    else {
+      expect(result.intervals.some(cut => cut.start < 3.05 && cut.end > 2.95)).toBe(false)
+      if (kind === 'word') expect(render(result.source, result.duration, result.intervals).includes(gap)).toBe(true)
+    }
+  }
 })

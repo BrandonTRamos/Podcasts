@@ -71,26 +71,37 @@ async function recheck(ad: Candidate, duration: number, read: ReadClip, protecte
   return { start, end }
 }
 
-export async function refineIntervals(decoded: string, duration: number, candidates: Candidate[], read: ReadClip) {
-  const protectedAudio: Interval[] = []
+// Positive gaps need affirmative evidence. Require digital silence across
+// every sample, including a margin for rounding, even for very short gaps.
+async function silentGap(file: FileHandle, from: number, to: number, protectedAudio: Interval[]) {
+  if (to <= from || to - from > 0.125 || protectedAudio.some(p => p.start < to && p.end > from)) return false
+  const offset = Math.floor((from - 0.01) * sampleRate)
+  if (offset < 0) return false
+  const samples = Buffer.alloc((Math.ceil((to + 0.01) * sampleRate) - offset) * 2)
+  const { bytesRead } = await file.read(samples, 0, samples.length, offset * 2)
+  return bytesRead === samples.length && samples.every(byte => byte === 0)
+}
+
+export async function refineIntervals(decoded: string, duration: number, candidates: Candidate[], read: ReadClip,
+  protectedAudio: Interval[] = []) {
   const checked: Interval[] = []
   for (const ad of candidates) {
     const check = await recheck(ad, duration, read, protectedAudio)
     if (check) checked.push(check)
-  }
-
-  const confirmed: Interval[] = []
-  for (const check of checked) {
-    if (protectedAudio.some(item => item.start < check.end && item.end > check.start)) continue
-    // Never bridge a positive gap, even one too short for a silence detector.
-    const last = confirmed.at(-1)
-    if (last && last.end === check.start) last.end = check.end
-    else confirmed.push(check)
+    else protectedAudio.push(ad)
   }
 
   const intervals: Interval[] = []
   const file = await open(decoded)
   try {
+    const confirmed: Interval[] = []
+    for (const check of checked) {
+      if (protectedAudio.some(item => item.start < check.end && item.end > check.start)) continue
+      const last = confirmed.at(-1)
+      if (last && (last.end === check.start || await silentGap(file, last.end, check.start, protectedAudio))) {
+        last.end = check.end
+      } else confirmed.push(check)
+    }
     for (const { start: from, end: to } of confirmed) {
       if (from === 0 && to === duration) continue
       const start = from === 0 ? 0 : await transition(file, from, 'start')

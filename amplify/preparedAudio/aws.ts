@@ -1,17 +1,31 @@
-import { GetItemCommand, PutItemCommand, type DynamoDBClient } from '@aws-sdk/client-dynamodb'
+import { publicationGate } from '../data/adSkipping.js'
+import { GetItemCommand, TransactWriteItemsCommand, type DynamoDBClient } from '@aws-sdk/client-dynamodb'
 import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3ServiceException, type S3Client } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { marshall, unmarshall } from '@aws-sdk/util-dynamodb'
 import type { AudioStorage, StoredRecording } from './audio.js'
+
+function recordingFormat(body: Uint8Array) {
+  const header = Buffer.from(body.subarray(0, 12)).toString('latin1')
+  if (header.startsWith('RIFF') && header.endsWith('WAVE')) return 'WAV'
+  if (header.slice(4, 8) === 'ftyp') return 'M4A'
+  // ID3 tags can also precede AAC. Require an MPEG Layer III frame after the tag.
+  let offset = 0
+  if (header.startsWith('ID3')) {
+    for (const byte of body.subarray(6, 10)) offset = offset * 128 + (byte & 127)
+    offset += 10
+  }
+  const flags = body[offset + 1]
+  if (body[offset] === 0xff && (flags & 0xe6) === 0xe2 && (flags & 0x18) !== 8) return 'MP3'
+  throw new Error('Unsupported audio format')
+}
 
 export function awsAudioStorage({ s3, db, Bucket, TableName }: {
   s3: S3Client, db: DynamoDBClient, Bucket: string, TableName: string
 }): AudioStorage {
   return {
     async upload(Key, Body, recording) {
-      const header = Buffer.from(Body.subarray(0, 12)).toString('latin1')
-      const format = header.startsWith('RIFF') && header.endsWith('WAVE') ? 'WAV'
-        : header.slice(4, 8) === 'ftyp' ? 'M4A' : 'MP3'
+      const format = recordingFormat(Body)
       try {
         await s3.send(new PutObjectCommand({
           Bucket, Key, Body, StorageClass: 'STANDARD', IfNoneMatch: '*',
@@ -43,11 +57,18 @@ export function awsAudioStorage({ s3, db, Bucket, TableName }: {
     },
 
     async save(row) {
-      await db.send(new PutItemCommand({
-        TableName, Item: marshall(row),
-        ConditionExpression: 'attribute_not_exists(listenerId) OR (objectVersion = :version AND manifest = :manifest)',
-        ExpressionAttributeValues: marshall({ ':version': row.objectVersion, ':manifest': row.manifest }),
-      }))
+      // An identical acknowledgement retry is safe. No changed manifest,
+      // version or lifetime may replace a pinned result.
+      await db.send(new TransactWriteItemsCommand({ TransactItems: [
+        { ConditionCheck: publicationGate(row.listenerId) },
+        { Put: {
+          TableName, Item: marshall(row),
+          ConditionExpression: 'attribute_not_exists(listenerId) OR (objectVersion = :version AND manifest = :manifest AND expires = :expires)',
+          ExpressionAttributeValues: marshall({
+            ':version': row.objectVersion, ':manifest': row.manifest, ':expires': row.expires,
+          }),
+        } },
+      ] }))
     },
 
     async read(listenerId, episodeId) {

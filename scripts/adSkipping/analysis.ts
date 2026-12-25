@@ -80,9 +80,10 @@ async function analyzeSource(path: string, dir: string, server: Server, firstThr
     await beforeClip?.(window.duration)
     return analyzeClip(server, thread, clip, window.duration)
   }
-  const candidates = await analyzeWindows(duration, read)
-  const intervals = await refineIntervals(decoded, duration, candidates, read)
-  return { recordingId: 'sha256-' + sha256, sha256, duration, analysisVersion: 'astra-6.3-v2', candidates, intervals }
+  const protectedAudio: { start: number, end: number }[] = []
+  const candidates = await analyzeWindows(duration, read, protectedAudio)
+  const intervals = await refineIntervals(decoded, duration, candidates, read, protectedAudio)
+  return { recordingId: 'sha256-' + sha256, sha256, duration, analysisVersion: 'astra-6.3-v3', candidates, intervals }
 }
 
 export async function analyzeEpisode(

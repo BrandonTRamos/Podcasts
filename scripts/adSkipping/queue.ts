@@ -6,7 +6,13 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { Schedule } from './worker.ts'
 
-export class BudgetPaused extends Error {}
+export class BudgetPaused extends Error {
+  readonly throttled: boolean
+  constructor(throttled: boolean) {
+    super()
+    this.throttled = throttled
+  }
+}
 
 const lease = 30 * 60_000
 const day = 86_400_000
@@ -81,7 +87,7 @@ export function openQueue(config: Schedule, now: () => number) {
         const { date, paused } = usage()
         if (paused || Number(db.prepare("SELECT count(*) AS n FROM jobs WHERE status='processing'").get()!.n) >= concurrency) return
         const job = db.prepare(`UPDATE jobs SET status='processing', token=?, until=?, attempts=attempts+1
-          WHERE id=? AND status IN ('pending','retryable') AND due<=? AND attempts<? RETURNING attempts`)
+          WHERE id=? AND status IN ('pending','retryable') AND due<=? AND attempts<? RETURNING attempts, due`)
           .get(token, now() + lease, id, now(), maxAttempts)
         if (job) db.prepare('INSERT INTO usage(day,jobs) VALUES (?,1) ON CONFLICT(day) DO UPDATE SET jobs=jobs+1').run(date)
         return job
@@ -90,7 +96,7 @@ export function openQueue(config: Schedule, now: () => number) {
       const attempt = Number(row.attempts)
       let submitted = false
       return {
-        retry: attempt > 1,
+        retry: attempt > 1 || Number(row.due) > 0,
         dir: join(root, 'media-' + token),
         renew() {
           const time = now()
@@ -102,25 +108,29 @@ export function openQueue(config: Schedule, now: () => number) {
           transaction(() => {
             this.renew()
             const { date, turnsToday, throttled } = usage()
-            if (throttled || turnsToday >= dailyTurns) throw new BudgetPaused()
+            if (throttled || turnsToday >= dailyTurns) throw new BudgetPaused(throttled)
             db.prepare('INSERT INTO usage(day,turns) VALUES (?,1) ON CONFLICT(day) DO UPDATE SET turns=turns+1').run(date)
           })
           submitted = true
         },
-        defer() {
+        defer(throttled: boolean) {
           // A cap reached after sending audio must consume an attempt. Otherwise
           // a long episode could use the entire allowance again every day.
+          const charge = submitted && !throttled
           db.prepare(`UPDATE jobs SET status=?, token=NULL, until=NULL, attempts=attempts-?
-            WHERE token=?`).run(submitted ? 'retryable' : 'pending', submitted ? 0 : 1, token)
+            WHERE token=?`).run(charge ? 'retryable' : 'pending', charge ? 0 : 1, token)
         },
         fail(throttled = false) {
-          if (throttled) {
-            db.prepare('UPDATE usage SET resume=max(resume, ?) WHERE day=(SELECT max(day) FROM usage)')
-              .run(now() + 60 * 60_000)
-          }
-          const delay = Math.min(day, 15 * 60_000 * 2 ** (attempt - 1))
-          db.prepare("UPDATE jobs SET status='retryable', due=?, token=NULL, until=NULL WHERE token=?")
-            .run(now() + delay, token)
+          transaction(() => {
+            if (throttled) {
+              db.prepare('UPDATE usage SET resume=max(resume, ?) WHERE day=(SELECT max(day) FROM usage)')
+                .run(now() + 60 * 60_000)
+            }
+            // Refund only the failure allowance. All job and turn reservations still count.
+            const delay = Math.min(day, 15 * 60_000 * 2 ** (attempt - 1))
+            db.prepare(`UPDATE jobs SET status='retryable', due=?, attempts=attempts-?, token=NULL, until=NULL
+              WHERE token=?`).run(now() + delay, throttled ? 1 : 0, token)
+          })
         },
         publishing(expires: number) {
           this.renew()
@@ -155,7 +165,7 @@ export function openQueue(config: Schedule, now: () => number) {
     paused: () => usage().paused,
     pending() {
       return db.prepare(`SELECT id FROM jobs JOIN approved USING(show)
-        WHERE status IN ('pending','retryable') AND due<=? AND attempts<? ORDER BY attempts, jobs.rowid`)
+        WHERE status IN ('pending','retryable') AND due<=? AND attempts<? ORDER BY due > 0, attempts, jobs.rowid`)
         .all(now(), maxAttempts).map(row => String(row.id))
     },
     report() {

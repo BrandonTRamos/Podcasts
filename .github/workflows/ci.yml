@@ -33,3 +33,19 @@ jobs:
         run: npm run check
       - name: Build
         run: npm run build
+
+  prepared-audio:
+    name: Disposable worker and storage
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: pipx install --force uv
+      - run: uv run amplify/preparedAudio/test/local.py
+      - run: uv run scripts/adSkipping/test/local.py

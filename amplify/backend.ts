@@ -59,7 +59,7 @@ cfnUserPool.adminCreateUserConfig = { allowAdminCreateUserOnly: true }
 // No guest (unauthenticated) identities.
 cfnIdentityPool.allowUnauthenticatedIdentities = false
 
-// Empty by default. Only the operator can set { id: 'pilot', enabled: true, owner: <sub> }.
+// Empty by default. Only the operator can set the pilot row documented in data/adSkipping.ts.
 // Keep it outside the data schema and the library functions' IAM grants.
 const eligibility = backend.adSkippingEligibilityFunction
 const gate = new Table(Stack.of(eligibility.resources.lambda), 'AdSkippingGate', {
