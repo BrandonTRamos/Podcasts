@@ -322,6 +322,7 @@ export function SignedInApp({
   async function refreshAll() {
     if (screen.name === 'library' && libraryView === 'audiobooks') return shelf.refresh()
     if (!device.isOnline()) throw new Error('Offline')
+    account?.adSkipping?.refresh()
     listening.refresh()
     setRefreshed({ of: backend, data: { ...backend } })
     const podcastIds = podcasts.status === 'loaded' ? podcasts.items.map((podcast) => podcast.id) : []
@@ -354,7 +355,7 @@ export function SignedInApp({
       player.seekTo(seconds)
       if (current.failed) player.resume()
       if (current.mode.kind !== 'ordinary') return
-    } else player.play(toPlayable(episode), seconds)
+    } else player.play(toPlayable(episode), seconds, 'seek')
     if (!isPreviewPodcast(episode.podcastId)) listening.dequeue(episode.id)
   }, [listening, player, toPlayable, cancelStart])
 
@@ -571,6 +572,7 @@ export function SignedInApp({
     )
   }
 
+  const undoSkip = playerState.episode && account?.adSkipping?.eligible && account.adSkipping.enabled && playerState.undoSkip
   return (
     <div
       className={
@@ -581,6 +583,11 @@ export function SignedInApp({
             : 'app-shell with-tab-bar'
       }
     >
+      {undoSkip && (
+        <div className="undo-skip" role="status">
+          <button type="button" className="primary" onClick={() => player.undoSkip(undoSkip)}>Undo Skip</button>
+        </div>
+      )}
       {replacement && (
         <SequenceConfirmation
           title={`Start from ${replacement.episode.title}?`}

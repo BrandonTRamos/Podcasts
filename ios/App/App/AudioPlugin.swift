@@ -15,11 +15,14 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "AudioPlugin"
     public let jsName = "Audio"
     public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "setAutomaticAdSkipping", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "configurePrepared", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "bindAccount", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "loadBook", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "load", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "play", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "pause", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "undoSkip", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "seek", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "adopt", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setSpeed", returnType: CAPPluginReturnPromise),
@@ -37,6 +40,10 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
     /// queue only.
     @MainActor private static let player: QueuePlayer = {
         let player = QueuePlayer(log: .shared, changes: .shared, downloads: .shared)
+        player.onAdSkipped = { skip in
+            PlaybackLog.shared.record("ad skipped", about: .episode(skip.episode.id),
+                                      ["start": .number(skip.interval.start), "end": .number(skip.interval.end)])
+        }
         player.onChange = { AudioPlugin.commands.plugin?.tellOfChange() }
         return player
     }()
@@ -53,7 +60,13 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
     /// Capacitor calls this as the window is made, before its page loads.
     override public func load() {
         // Every call from the page also goes by the main queue, so this comes first.
-        DispatchQueue.main.async { AudioPlugin.commands.connect(self) }
+        DispatchQueue.main.async {
+            AudioPlugin.commands.connect(self)
+            Downloader.shared.downloadGrant = { request in
+                guard request.owner == StoredChanges.shared.episodeOwner else { return nil }
+                return await request.resolve(using: AudioPlugin.player.prepared)
+            }
+        }
     }
 
     @MainActor private func tellOfChange() {
@@ -79,11 +92,53 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
         perform("bindAccount", call) { player in
             let changes = StoredChanges.shared
             if owner == nil || changes.episodeOwner != owner {
+                player.prepared.lookup = nil
                 player.stop()
+                player.setAutomaticAdSkipping(false)
                 player.setQueue([], known: [])
                 player.lockScreen.resetControls()
                 changes.episodeOwner = owner
             }
+        }
+    }
+
+    /// Configuration is outside the transport watermark, but still belongs to one page and account.
+    private func configure(_ call: CAPPluginCall, apply: @escaping @MainActor (String) -> Void) {
+        let owner = call.getString("owner")
+        DispatchQueue.main.async {
+            guard AudioPlugin.commands.plugin === self else { return call.reject("Page replaced", "REPLACED") }
+            guard let owner, !owner.isEmpty else { return call.reject("Missing owner", "INVALID") }
+            guard owner == StoredChanges.shared.episodeOwner else { return call.reject("Account changed", "OWNER_MISMATCH") }
+            apply(owner)
+        }
+    }
+
+    @objc func setAutomaticAdSkipping(_ call: CAPPluginCall) {
+        let enabled = call.getBool("enabled")
+        configure(call) { _ in
+            guard let enabled else { return call.reject("Missing preference", "INVALID") }
+            AudioPlugin.player.setAutomaticAdSkipping(enabled)
+            call.resolve()
+        }
+    }
+
+    @objc func configurePrepared(_ call: CAPPluginCall) {
+        let address = call.getString("endpoint")
+        let token = call.getString("token")
+        configure(call) { owner in
+            let access = AudioPlugin.player.prepared
+            if address == nil && token == nil {
+                access.lookup = nil
+                AudioPlugin.player.setAutomaticAdSkipping(false)
+            } else {
+                guard let address, let endpoint = URL(string: address), endpoint.scheme == "https",
+                      endpoint.host != nil, let token, !token.isEmpty else {
+                    return call.reject("Invalid prepared access", "INVALID")
+                }
+                access.configure(endpoint: endpoint, token: token, owner: owner, readSession: TokensPlugin.readForPlayback)
+                guard access.lookup != nil else { return call.reject("Invalid session", "INVALID") }
+            }
+            call.resolve()
         }
     }
 
@@ -125,8 +180,10 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         let caughtUp = call.getBool("caughtUp") ?? false
         let selection = call.getInt("expectedSelection")
+        let manualSeek = call.getBool("manualSeek") == true
         perform("load", call) {
-            $0.load(item, at: position, play: play, following: following, caughtUp: caughtUp, expectedSelection: selection)
+            $0.load(item, at: position, play: play, following: following, caughtUp: caughtUp,
+                    expectedSelection: selection, manualSeek: manualSeek)
         }
     }
 
@@ -178,14 +235,21 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func play(_ call: CAPPluginCall) {
-        performForItem("play", call) {
-            $0.play(by: "app")
+        if call.getBool("publisher") == true {
+            performForEpisode("play", call) { $0.playPublisher() }
+        } else {
+            performForItem("play", call) { $0.play(by: "app") }
         }
     }
 
     @objc func pause(_ call: CAPPluginCall) {
         // Whatever is loaded, even if the player has just moved on to it: the listener wants silence.
         perform("pause", call) { $0.pause(by: "app") }
+    }
+
+    @objc func undoSkip(_ call: CAPPluginCall) {
+        guard let token = call.getString("token") else { return call.reject("Missing action", "INVALID") }
+        perform("undoSkip", call) { $0.undoSkip(token) }
     }
 
     @objc func seek(_ call: CAPPluginCall) {

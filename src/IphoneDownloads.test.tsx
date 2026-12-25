@@ -296,6 +296,14 @@ describe('a download that iOS gives up on while the app is open', () => {
     expect(within(row(first.title)).queryByText('Download interrupted')).not.toBeInTheDocument()
   })
 
+  it('explains an unavailable prepared resume and keeps the partial download cancellable', async () => {
+    const app = await renderShow()
+    await startDownload(app, row(first.title))
+    await act(async () => app.downloads.interrupt(first.title, 0, 'unavailable'))
+    expect(within(row(first.title)).getByRole('alert')).toHaveTextContent('This recording is unavailable')
+    expect(within(row(first.title)).getByRole('button', { name: 'Resume download' })).toBeInTheDocument()
+  })
+
   it('is resumed when the network returns', async () => {
     const app = await renderShow()
     await startDownload(app, row(first.title))

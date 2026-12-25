@@ -39,7 +39,7 @@ enum DualEngineRoutingPolicy {
         availability: CustomEngineAvailability,
         fallbackLockedForLoad: Bool
     ) -> Decision {
-        guard source.book == nil, effects.smartSpeed, !fallbackLockedForLoad else {
+        guard source.book == nil, effects.smartSpeed || effects.skipsAds(in: source), !fallbackLockedForLoad else {
             return Decision(engine: .standard, fallbackReason: nil)
         }
         switch availability {
@@ -267,6 +267,13 @@ final class DualEngineCoordinator {
         activeEngine.pause()
     }
 
+    /// The seek or load that follows will flush the renderer. Do not switch engines here.
+    func setManualPosition(_ seconds: Double?) {
+        guard effects.manualPosition != seconds else { return }
+        effects.manualPosition = seconds
+        activeEngine.setAudioEffects(effects)
+    }
+
     func seek(to seconds: Double, completion: @escaping @MainActor (Bool) -> Void) {
         activeEngine.seek(to: seconds, completion: completion)
     }
@@ -434,6 +441,10 @@ final class DualEngineCoordinator {
         engineCallbacks.onPeriodicPosition = { [weak self] generation, seconds in
             guard let self, kind == self.activeKind, generation == self.currentGeneration else { return }
             self.callbacks.onPeriodicPosition?(generation, seconds)
+        }
+        engineCallbacks.onAdSkipped = { [weak self] generation, interval in
+            guard let self, kind == self.activeKind, generation == self.currentGeneration else { return }
+            self.callbacks.onAdSkipped?(generation, interval)
         }
         // Always forward `onEnded` with its generation so `QueuePlayer`'s `Left` check can classify a late
         // end notification for an episode that was just replaced.

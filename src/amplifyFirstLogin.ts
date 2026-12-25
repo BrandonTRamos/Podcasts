@@ -1,6 +1,6 @@
 import { Amplify, createAmplifyContext } from 'aws-amplify'
 import { createUserPoolsTokenProvider } from 'aws-amplify/adapter-core'
-import { confirmSignIn, getCurrentUser } from 'aws-amplify/auth'
+import { confirmSignIn, getCurrentUser, signIn, signOut } from 'aws-amplify/auth'
 import type { PasswordSetup } from './services'
 
 // Amplify shares a challenge across all contexts and can change it mid-call.
@@ -75,5 +75,16 @@ export function finishSignInStep() {
   } catch {
     // Storage can be blocked even when Amplify succeeds in memory.
     // Never lose the authenticated subject after tokens have been written.
+  }
+}
+
+/** Signs in; if leftover tokens make Cognito think a session exists, drops them and retries once. */
+export async function signInClearingStaleSession(email: string, password: string) {
+  try {
+    return await signIn({ username: email, password })
+  } catch (error) {
+    if (!(error instanceof Error && error.name === 'UserAlreadyAuthenticatedException')) throw error
+    await signOut()
+    return signIn({ username: email, password })
   }
 }

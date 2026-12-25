@@ -3,6 +3,7 @@ import { NewPasswordFields } from './NewPasswordFields'
 import { readNewPassword } from './newPassword'
 import { SettingsIcon } from './Icons'
 import { BookConnection } from './BookConnection'
+import type { AdSkipping } from './useAdSkipping'
 import type { Books } from './useBooks'
 import { useSlidingPill } from './motion'
 import type { AuthService, PlaybackLog } from './services'
@@ -31,6 +32,7 @@ export function SettingsGear({
 
 export interface AccountSettings {
   username?: string
+  adSkipping?: AdSkipping
   changePassword: AuthService['changePassword']
   onExpired(): void
 }
@@ -79,6 +81,21 @@ export function SettingsScreen({
         </fieldset>
         <p className="settings-hint">System follows this device’s light or dark appearance.</p>
       </section>
+      {account?.adSkipping?.eligible && (
+        <section className="tray" aria-labelledby="settings-podcasts">
+          <h2 id="settings-podcasts">Podcasts</h2>
+          <label className="settings-switch">
+            Automatically skip ads
+            <input
+              type="checkbox"
+              role="switch"
+              className="switch"
+              checked={account.adSkipping.enabled}
+              onChange={(event) => account.adSkipping?.choose(event.target.checked)}
+            />
+          </label>
+        </section>
+      )}
       <Account account={account} onSignOut={onSignOut} />
       <BookConnection shelf={shelf} />
       <CopyPlaybackLog log={playbackLog} />

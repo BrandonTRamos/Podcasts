@@ -19,60 +19,8 @@ import type { FeedError } from '../amplify/feeds/feedStore'
 export type { Cue, DirectoryGenre, DirectoryPodcast, FeedError }
 export { DIRECTORY_GENRES } from '../amplify/directory/genres'
 
-export interface User {
-  id: string
-  email: string
-}
-
-export type SignedIn = { ok: true; user: User }
-export type PasswordSetup = {
-  ok: false
-  step: 'newPassword'
-  message: string
-  /** Claim the still-open form just before committing the completed session. */
-  confirm(password: string, claim: () => boolean): Promise<SignedIn | { ok: false; message: string; retry?: boolean }>
-}
-export type SignInResult = SignedIn | PasswordSetup | { ok: false; step?: 'resetPassword'; message: string }
-
-/** `ok` is false if this device still has the session, and the listener is still signed in. */
-export type SignOutResult = { ok: boolean }
-
-/** The session stored on this device, as far as can be told. */
-export type StoredSession =
-  | { status: 'signedIn'; user: User }
-  | { status: 'signedOut' }
-  /**
-   * A session is stored, but whether it still holds can't be told: it has
-   * expired, and renewing it needs the network. The listener stays in.
-   */
-  | { status: 'unconfirmed' }
-
-export type ChangePasswordResult =
-  | 'changed'
-  | 'incorrect'
-  | 'expired'
-  | 'rejected'
-  | 'invalid'
-  | 'limited'
-  | 'unavailable'
-  | 'uncertain'
-
-export type ResetPasswordResult = 'reset' | 'incorrect' | 'expired' | 'rejected' | 'limited' | 'uncertain'
-
-export interface AuthService {
-  /** Only the verified original account can read the completed migration receipt. */
-  originalListener?(): Promise<string | undefined>
-  /** The session stored on this device. Needs no network unless it has expired. */
-  storedSession(): Promise<StoredSession>
-  /** Check connectivity and that the form is still open before sending, including after token renewal. */
-  changePassword(current: string, replacement: string, canSubmit: () => boolean): Promise<ChangePasswordResult>
-  requestResetCode(email: string): Promise<'code' | 'reset' | 'limited' | 'unavailable'>
-  confirmReset(email: string, code: string, newPassword: string): Promise<ResetPasswordResult>
-  /** Challenge tokens stay private to this attempt until the session accepts them. */
-  signIn(email: string, password: string, setupTokens?: Record<string, string>): Promise<SignInResult>
-  /** Called on local removal, before waiting for network revocation. */
-  signOut(removed?: () => void): Promise<SignOutResult>
-}
+import type { AuthService } from './authService'
+export type * from './authService'
 
 export interface Podcast {
   sourceRequestId?: string | null
@@ -477,6 +425,8 @@ export type LoadedState = (
    * position has not moved yet: it is playing in name only, and shown as loading.
    */
   loading: boolean
+  offerPublisher?: boolean
+  undoSkip?: string
   bookProblem?: BookPlaybackProblem
   bookFinished?: boolean
   /** Which list controls advancement. A detached episode stops without consuming the queue. */
@@ -484,7 +434,7 @@ export type LoadedState = (
     | { kind: 'sequence'; next: string | null; caughtUp: boolean }
   /** The recording failed to load, or stopped loading part way. */
   failed: boolean
-  /** The playback rate: 1 is normal speed. */
+  /** 1 is normal speed. */
   speed: number
   skip: SkipSeconds
   /** Real-time native spoken-audio leveling and clarity processing. */
@@ -591,10 +541,10 @@ export interface Player {
   subscribe(listener: () => void): () => void
   /**
    * Plays this episode from `startAt` seconds (the start by default),
-   * replacing whatever was loaded. The episode already loaded carries on from
-   * where it is, unless it failed.
+   * replacing whatever was loaded. A 'seek' follows a timestamp even on the
+   * same episode. Otherwise a loaded episode carries on unless it failed.
    */
-  play(episode: PlayableEpisode, startAt?: number): void
+  play(episode: PlayableEpisode, startAt?: number, intent?: 'seek'): void
   /** A native sequence checkpoint, independent of ordinary episode history. */
   sequencePlace(podcastId: string): { at: number; episodeId: string; position: number; sequenceState?: 'caughtUp' | 'cleared' } | undefined
   syncSequences(podcasts: Podcast[]): void
@@ -605,17 +555,16 @@ export interface Player {
   selection(): number
   restoreInOrder(episode: PlayableEpisode, following: PlayableEpisode[]): void
   /**
-   * Loads this episode's file, paused at `startAt` seconds, so that it starts
-   * within a moment when played. `startAt` is where the app would open it now.
-   * The player first gives the app the changes it holds, then goes by
-   * `resumeFrom`, and not by `startAt`. Played, it plays on as loaded, unless a
-   * stored copy has turned up since: that is loaded instead, at the same
-   * place. Seeking moves where it will start. A file that fails before it is
-   * played shows no failure and saves nothing: it is loaded again when played.
-   * Does nothing if an episode is already loaded.
+   * Cue only when nothing is loaded. After handing over native changes, use
+   * resumeFrom rather than the earlier startAt estimate. Seeking changes the start.
+   * Ordinary streams can adopt a new stored copy at that place. Prepared
+   * streams stay pinned. A failed cue saves nothing and retries on Play.
    */
   cue(episode: PlayableEpisode, startAt: number): void
   resume(): void
+  /** Explicitly abandon a failed prepared stream and start the enclosure from zero. */
+  playPublisher(): void
+  undoSkip(token: string): void
   pause(): void
   seekTo(seconds: number): void
   skipBack(): void
@@ -707,7 +656,7 @@ export type DownloadState =
   /** `bytes` are stored so far, of `total` if the host said how many there are. */
   | { status: 'downloading'; bytes: number; total: number | null }
   /** Stopped part way, with `bytes` stored, to resume from there. */
-  | { status: 'interrupted'; bytes: number; total: number | null }
+  | { status: 'interrupted'; bytes: number; total: number | null; unavailable?: true }
   /** The whole file, of `bytes`, is stored and its size checked. */
   | { status: 'downloaded'; bytes: number }
   /** It was downloaded, but its file has gone since: the OS cleared it, most likely to free space. */
@@ -786,6 +735,7 @@ export interface Services {
   /** Whether the current library can use the authenticated API. */
   canSync(): boolean
   listenerId(): string | undefined
+  setAutomaticAdSkipping?(options: { owner: string; enabled: boolean }): Promise<void>
   /** Verify the current listener's upgrade receipt without changing the mounted library. */
   upgradeReady(): Promise<boolean>
   /** Finish any interrupted handover, then attach native playback. Whether a listener is known. */

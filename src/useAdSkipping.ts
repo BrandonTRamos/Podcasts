@@ -1,0 +1,47 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { Device } from './services'
+
+export interface AdSkipping {
+  eligible: boolean
+  refresh(): void
+  enabled: boolean
+  choose(enabled: boolean): void
+}
+
+/** Both records live in the mounted library. Only the local controls may rely
+ * on the last answer while offline. Media grants always require a server check. */
+export function useAdSkipping({ storage, isOnline, watchConnectivity }: Device, read?: () => Promise<boolean>): AdSkipping {
+  const [eligible, setEligible] = useState(() => storage.get('adSkippingEligible') === 'yes')
+  // The keychain can reveal the library after mount. Don't lock in the
+  // default before its saved choice is readable.
+  const [choice, setChoice] = useState<boolean>()
+  const enabled = choice ?? storage.get('automaticAdSkipping') !== 'off'
+  const revision = useRef(0)
+  const refresh = useCallback(() => {
+    const request = ++revision.current
+    if (!read || !isOnline()) return
+    void read().then((allowed) => {
+      if (request !== revision.current) return
+      setEligible(allowed)
+      if (allowed) storage.set('adSkippingEligible', 'yes')
+      else storage.remove('adSkippingEligible')
+    }).catch(() => {
+      // No new answer during session renewal or a network outage.
+    })
+  }, [storage, isOnline, read])
+  useEffect(() => {
+    if (!read) return
+    refresh()
+    // The session also signals connectivity after foreground token renewal.
+    return watchConnectivity(refresh)
+  }, [read, watchConnectivity, refresh])
+  function choose(next: boolean) {
+    setChoice(next)
+    try {
+      storage.set('automaticAdSkipping', next ? 'on' : 'off')
+    } catch {
+      // As for theme, keep the choice for this session when storage is full.
+    }
+  }
+  return { eligible, enabled, choose, refresh }
+}

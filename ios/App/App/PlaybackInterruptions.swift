@@ -1,5 +1,21 @@
 import Foundation
 
+extension QueuePlayer {
+    enum SessionEvent {
+        /// Something else has the audio. `isClear` is false if iOS didn't say whether that was an interruption.
+        case interrupted(isClear: Bool)
+        /// The same, as the output has gone.
+        case outputDisconnected
+        case resumeRecommended(Bool)
+        /// The older notification says that an interruption is over.
+        case olderEnded(shouldResume: Bool)
+        /// `wasOnPhone` is whether it was the phone's own speaker, if iOS says. `isOldGone` is whether that has gone.
+        case outputChanged(isOldGone: Bool, wasOnPhone: Bool?)
+        case mediaServicesLost
+        case mediaServicesReset
+    }
+}
+
 /// Pauses for an interruption or a lost output, and carries on after one if iOS says to. It has the phone's audio
 /// session, and takes it as the listener plays.
 ///

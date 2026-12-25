@@ -165,7 +165,10 @@ private final class StreamingTestSampleBufferSink: SampleBufferSink, @unchecked 
     }
 
     func advanceClock(to renderSeconds: Double, timescale: CMTimeScale = 44_100) {
-        let target = CMTime(seconds: renderSeconds, preferredTimescale: timescale)
+        advanceClock(to: CMTime(seconds: renderSeconds, preferredTimescale: timescale))
+    }
+
+    func advanceClock(to target: CMTime) {
         let (periodic, boundaries, pull): ([PeriodicObserver], [BoundaryObserver], (DispatchQueue, @Sendable () -> Void)?) = lock.withLock {
             _currentTime = target
             var crossed: [BoundaryObserver] = []
@@ -264,7 +267,7 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
         while !condition() {
             if Date() >= deadline {
                 XCTFail("Timed out waiting for condition")
-                return
+                throw URLError(.timedOut)
             }
             try await Task.sleep(nanoseconds: 15_000_000)
         }
@@ -284,7 +287,7 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
                     return LocalFilePCMSource(url: source.url)
                 }
                 return StreamingPCMSource(
-                    url: source.url,
+                    url: source.prepared?.cacheURL ?? source.url,
                     transport: transport,
                     cacheDirectory: cacheDir,
                     startupBytesThreshold: startupBytesThreshold
@@ -1114,6 +1117,623 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
 
     // MARK: - 10. Cache cleanup across episode switch, Preview stop, and stream-to-download swap
 
+    // Both MP3s are 18 s and the same byte count. A delayed transfer is scoped to
+    // its original Library even while another Listener has the same episode.
+    func testPilotLateDownloadRejectsTheOtherTakeAndPreservesOrdinaryPlayback() async throws {
+        let libraries = DownloadLibraries(in: tempCacheDir)
+        let grant = try pilotGrant("spots")
+        let wanted = pilotEpisode("shared")
+        try libraries.bind("pilot")
+        let request = try XCTUnwrap(libraries.request(wanted))
+        let transfer = try XCTUnwrap(libraries.startPodcast(request, grant: grant)).transfer
+        try libraries.bind("ordinary")
+        let ordinary = try XCTUnwrap(libraries.active)
+        let fallback = try XCTUnwrap(libraries.request(wanted))
+        let download = try XCTUnwrap(libraries.startPodcast(fallback, grant: nil))
+        XCTAssertEqual(download.address, wanted.address)
+        let review = try pilotData("review.mp3")
+        XCTAssertEqual(Int64(review.count), grant.manifest.size)
+        XCTAssertEqual(try finishPilot(download.transfer.task, in: ordinary, data: review),
+                       .stored(bytes: grant.manifest.size))
+        let late = try XCTUnwrap(libraries.forReport(transfer))
+        XCTAssertEqual(try finishPilot(transfer.task, in: late, data: review), .failed(.unavailable))
+        XCTAssertNil(late.localCopy(of: wanted.episode))
+        let copy = try XCTUnwrap(ordinary.localCopy(of: wanted.episode))
+        XCTAssertNil(copy.manifest)
+        XCTAssertEqual(try Data(contentsOf: copy.url), review)
+    }
+
+    // AppTests runs from this checkout on macOS. No test assets enter the signed app.
+    private func pilotData(_ name: String) throws -> Data {
+        let tests = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        return try Data(contentsOf: tests.appending(path: "../../../scripts/adSkipping/test/pilot/" + name).standardizedFileURL)
+    }
+
+    private func pilotGrant(_ id: String) throws -> PreparedGrant {
+        let manifest = try JSONDecoder().decode(PreparedManifest.self, from: pilotData(id + ".json"))
+        let grant = PreparedGrant(manifest: manifest, url: URL(string: "https://media.invalid/\(id).mp3")!,
+                                  expiresAt: Date().timeIntervalSince1970 + 300)
+        XCTAssertTrue(grant.usable)
+        return grant
+    }
+
+    private func pilotEpisode(_ id: String) -> Download.Wanted {
+        Download.Wanted(episode: id, details: Data("{}".utf8),
+                        address: URL(string: "https://publisher.invalid/\(id).mp3")!, artwork: nil)
+    }
+
+    private func finishPilot(_ task: DownloadTask, in store: DownloadStore, data: Data) throws -> DownloadStore.Outcome {
+        let file = tempCacheDir.appending(path: UUID().uuidString)
+        try data.write(to: file)
+        return store.finished(task, file: file, answer: DownloadAnswer(status: 200, type: "audio/mpeg",
+                              address: nil, total: Int64(data.count)))
+    }
+
+    func testPilotSpeechOnPreparedStreamAndRestoredDownload() async throws {
+        for id in ["spots", "review"] {
+            let grant = try pilotGrant(id)
+            let bytes = try pilotData(id + ".mp3")
+            let stream = fixtureStream(grant, bytes: bytes)
+            let prefix = try await stream.read(0..<65536)
+            let suffix = try await stream.read(65536..<grant.manifest.size)
+            let restored = try restorePilot(id, grant: grant, bytes: prefix + suffix)
+            XCTAssertEqual(restored.manifest, grant.manifest)
+            XCTAssertEqual(try Data(contentsOf: restored.url), bytes)
+            try await verifySpeech(id, source: PlaybackEngineSource(prepared: stream))
+            try await verifySpeech(id, source: PlaybackEngineSource(url: restored.url, isCopy: true, manifest: restored.manifest))
+        }
+    }
+
+    private func restorePilot(_ id: String, grant: PreparedGrant, bytes: Data) throws -> DownloadCopy {
+        let libraries = DownloadLibraries(in: tempCacheDir)
+        try libraries.bind("pilot")
+        let request = try XCTUnwrap(libraries.request(pilotEpisode(id)))
+        let started = try XCTUnwrap(libraries.startPodcast(request, grant: grant))
+        XCTAssertEqual(started.address, grant.url)
+        let transfer = try XCTUnwrap(libraries.transfer(started.transfer.description))
+        try libraries.bind("ordinary")
+        let late = try XCTUnwrap(libraries.forReport(transfer))
+        XCTAssertEqual(try finishPilot(transfer.task, in: late, data: bytes), .stored(bytes: grant.manifest.size))
+        XCTAssertNil(libraries.active?.localCopy(of: id))
+
+        // Cold restore with no access service or media URL.
+        let offline = DownloadLibraries(in: tempCacheDir)
+        try offline.bind("pilot")
+        let store = try XCTUnwrap(offline.active)
+        _ = try store.check()
+        return try XCTUnwrap(store.localCopy(of: id))
+    }
+
+    private func verifySpeech(_ id: String, source: PlaybackEngineSource) async throws {
+        let raw = try await pilotPCM(source, skipping: false, seconds: 18)
+        let output = try await pilotPCM(source, skipping: true, seconds: id == "spots" ? 9 : 18)
+        let hz = 44_100
+        guard raw.count > 17 * hz else { return XCTFail("Incomplete reference recording") }
+        if id == "review" {
+            XCTAssertTrue(output == raw, "A no-ad review must survive intact")
+            return
+        }
+        // Independent authoring times in generate.py, never computed from the manifest.
+        // Compare every sample on the worker’s gapless timeline, including both sides of each cut.
+        let alpha = raw[(2 * hz)..<(5 * hz)]
+        let bravo = raw[(8 * hz)..<(11 * hz)]
+        let charlie = raw[(15 * hz)...]
+        for speech in [alpha, bravo, charlie] {
+            XCTAssertTrue(speech.contains { abs($0) > 0.05 })
+        }
+        let expected = Array(alpha) + Array(bravo) + Array(charlie)
+        XCTAssertTrue(output == expected, "Lost or repeated speech, leaked commercial or shifted boundary")
+    }
+
+    private func pilotPCM(_ source: PlaybackEngineSource, skipping: Bool, seconds: Double) async throws -> [Float] {
+        let sink = StreamingTestSampleBufferSink()
+        let engine = SampleBufferPlaybackEngine(sink: sink, targetBufferDepthSeconds: 24)
+        defer { engine.unload() }
+        var cuts = [PreparedManifest.Interval]()
+        var ended = false
+        engine.callbacks.onFallbackToStandard = { _, _, _ in XCTFail("Unexpected decoder fallback") }
+        engine.callbacks.onStalled = { _, _ in XCTFail("Unexpected stall with all bytes available") }
+        engine.callbacks.onAdSkipped = { _, interval in cuts.append(interval) }
+        engine.callbacks.onEnded = { _, _ in ended = true }
+        engine.setAudioEffects(.init(automaticAdSkipping: skipping))
+        engine.load(source: source, at: 0, generation: 1)
+        try await waitUntil { engine.isReady && (sink.latestBoundaryTime?.seconds ?? 0) > seconds - 0.2 }
+        let pcm = try XCTUnwrap(sink.snapshotEnqueuedChannels().first)
+        XCTAssertEqual(Double(pcm.count) / 44_100, seconds, accuracy: 0.2)
+        XCTAssertTrue(cuts.isEmpty)
+        engine.play(atRate: 1)
+        try await waitUntil { sink.rate == 1 }
+        sink.advanceClock(to: seconds + 0.25)
+        try await waitUntil { ended }
+        let manifest = try XCTUnwrap(source.manifest)
+        XCTAssertEqual(cuts, skipping ? manifest.intervals : [])
+        return pcm
+    }
+
+    private func vbrManifest(_ bytes: Data, seconds: Double = 6) -> PreparedManifest {
+        PreparedManifest(version: 1, recordingId: "vbr", digest: String(repeating: "a", count: 64),
+            objectVersion: "original", size: Int64(bytes.count), format: "MP3", durationSeconds: seconds,
+            analysisVersion: "fixture", intervals: [.init(start: 5, end: seconds)])
+    }
+
+    func testOnlyConfirmedPacketPositionsCanPrepareCuts() throws {
+        func seek(_ reported: Int64?, estimated: Bool = false, bitRate: UInt32 = 8000) throws -> StreamPacketSeek {
+            try XCTUnwrap(StreamPacketSeek(reported: reported, estimated: estimated, packetSeconds: 1.25,
+                                           bitRate: bitRate, dataOffset: 45, total: 4045, duration: 2))
+        }
+        let confirmed = try seek(123)
+        XCTAssertTrue(confirmed.exact)
+        XCTAssertEqual(confirmed.offset, 168)
+        let estimated = try seek(123, estimated: true)
+        XCTAssertFalse(estimated.exact)
+        XCTAssertEqual(estimated.offset, 168)
+        let byRate = try seek(nil)
+        XCTAssertFalse(byRate.exact)
+        XCTAssertEqual(byRate.offset, 1295)
+        let byLength = try seek(nil, bitRate: 0)
+        XCTAssertFalse(byLength.exact)
+        XCTAssertEqual(byLength.offset, 2545)
+    }
+
+    func testTaggedStreamOpensAndSeeksOnExactSpeechBeforeAClosingBreak() async throws {
+        let bytes = try SyntheticAudioFixtures.vbrMP3Data()
+        let manifest = vbrManifest(bytes)
+        let grant = PreparedGrant(manifest: manifest, url: URL(string: "https://media.invalid/vbr.mp3")!,
+                                  expiresAt: Date().timeIntervalSince1970 + 300)
+        let source = PlaybackEngineSource(prepared: fixtureStream(grant, bytes: bytes))
+        let raw = try await pilotPCM(source, skipping: false, seconds: 6)
+        guard raw.count == 264_600 else { return XCTFail("Incomplete gapless recording") }
+        let sink = StreamingTestSampleBufferSink()
+        let engine = SampleBufferPlaybackEngine(sink: sink, targetBufferDepthSeconds: 10)
+        defer { engine.unload() }
+        var cuts = [PreparedManifest.Interval]()
+        var ended = 0
+        engine.callbacks.onAdSkipped = { _, interval in cuts.append(interval) }
+        engine.callbacks.onEnded = { _, _ in ended += 1 }
+        engine.callbacks.onFallbackToStandard = { _, _, _ in XCTFail("Unexpected seek fallback") }
+        engine.setAudioEffects(.init(automaticAdSkipping: true))
+        // The start is inside the first batch of compressed packets. The
+        // second position is in buffered PCM. Neither needs a byte estimate.
+        engine.load(source: source, at: 0.5, generation: 1)
+        try await waitUntil { engine.isReady && sink.latestBoundaryTime != nil }
+        XCTAssertTrue(sink.snapshotEnqueuedChannels().first == Array(raw[22_050..<220_500]))
+        var finished = false
+        engine.seek(to: 1.25) { finished = $0 }
+        try await waitUntil { finished && sink.latestBoundaryTime != nil }
+        XCTAssertTrue(sink.snapshotEnqueuedChannels().first == Array(raw[55_125..<220_500]))
+        XCTAssertTrue(cuts.isEmpty)
+        engine.play(atRate: 1)
+        try await waitUntil { sink.rate == 1 }
+        sink.advanceClock(to: 4)
+        try await waitUntil { ended == 1 }
+        XCTAssertEqual(cuts, manifest.intervals)
+    }
+
+    func testPreparedMP3WaitsForTheFirstPacketAcrossParserChunks() throws {
+        let original = try SyntheticAudioFixtures.vbrMP3Data()
+        // The first 16 KiB parser chunk ends after the MPEG header,
+        // before a complete packet. Replace the fixture's 45-byte ID3.
+        let tag = Data([73, 68, 51, 4, 0, 0, 0, 0, 127, 114]) + Data(repeating: 0, count: 16_370)
+        let bytes = tag + original.dropFirst(45)
+        let transport = ScriptedHTTPByteTransport()
+        let url = URL(string: "https://fixture.invalid/start.mp3")!
+        let source = StreamingPCMSource(url: url, transport: transport, manifest: vbrManifest(bytes),
+                                        cacheDirectory: tempCacheDir, startupBytesThreshold: 16_384)
+        defer { source.close() }
+        guard case .pending = source.open(at: 0) else { return XCTFail("Expected a pending open") }
+        let task = try XCTUnwrap(transport.tasks.first)
+        task.sendResponse(HTTPByteResponse(statusCode: 200, finalURL: url, contentLength: Int64(bytes.count),
+                                           acceptsRanges: true, contentType: "audio/mpeg"))
+        task.sendData(Data(bytes.prefix(16_384)))
+        guard case .pending = source.pollOpen(requestedStartSeconds: 0) else { return XCTFail("Premature open") }
+        task.sendData(Data(bytes.dropFirst(16_384)))
+        task.finish()
+        guard case .ready = source.pollOpen(requestedStartSeconds: 0) else { return XCTFail("Missing MP3") }
+        var count = 0
+        while case .frames(let chunk) = source.read(maxFrames: 4096) { count += chunk.frameCount }
+        XCTAssertEqual(count, 264_600)
+    }
+
+    func testUnknownEncoderDropsOnlyAPassedThroughXingPacket() throws {
+        var bytes = try SyntheticAudioFixtures.vbrMP3Data()
+        let encoder = try XCTUnwrap(bytes.range(of: Data("Lavc".utf8)))
+        bytes.replaceSubrange(encoder, with: "Test".utf8)
+        let manifest = vbrManifest(bytes, seconds: 96_549.0 / 16_000)
+        let url = URL(string: "https://fixture.invalid/xing.mp3")!
+        let transport = ScriptedHTTPByteTransport()
+        let source = StreamingPCMSource(url: url, transport: transport, manifest: manifest, cacheDirectory: tempCacheDir)
+        defer { source.close() }
+        guard case .pending = source.open(at: 0) else { return XCTFail("Expected a pending open") }
+        let task = try XCTUnwrap(transport.tasks.first)
+        task.sendResponse(HTTPByteResponse(statusCode: 200, finalURL: url, contentLength: Int64(bytes.count),
+                                           acceptsRanges: true, contentType: "audio/mpeg"))
+        task.sendData(bytes)
+        task.finish()
+        // 45-byte ID3 and 182-byte Xing packet. FFmpeg decodes 231 audio packets.
+        for (packet, leading) in [(bytes[45..<227], 1152), (bytes[227...], 0)] {
+            let timeline = try XCTUnwrap(PreparedMP3Frames(manifest: manifest, rate: 44_100,
+                                                          cache: source.byteSource, firstPacket: packet))
+            XCTAssertEqual(timeline.leading, Int64(leading))
+            XCTAssertEqual(timeline.count, 266_112)
+        }
+    }
+
+    func testPreparedMP3RejectsUnprovenLengthAndOverrunAfterID3Footer() throws {
+        // ID3v2.4 footer followed by the fixture's original ID3 tag.
+        let footer = Data([73, 68, 51, 4, 0, 16, 0, 0, 0, 0, 51, 68, 73, 4, 0, 16, 0, 0, 0, 0])
+        let bytes = footer + (try SyntheticAudioFixtures.vbrMP3Data())
+        let file = tempCacheDir.appending(path: "footer.mp3")
+        try bytes.write(to: file)
+        func alignment(_ decoded: Int64, duration: Double = 6) -> PreparedMP3Frames? {
+            PreparedMP3Frames(manifest: vbrManifest(bytes, seconds: duration), rate: 44_100,
+                              fileURL: file, decodedFrames: decoded)
+        }
+        XCTAssertNil(alignment(264_600), "Already gapless")
+        XCTAssertNil(alignment(266_111), "Wrong packet length")
+        XCTAssertNil(alignment(266_112, duration: 5.9), "Wrong manifest")
+        let timeline = try XCTUnwrap(alignment(266_112))
+        XCTAssertEqual(timeline.leading, 1105)
+        let overrun = PCMChunk(channels: [[1]], mediaStartFrame: 266_112,
+                               format: PCMFormat(sampleRate: 44_100, channelCount: 1))
+        guard case .frames(let preserved) = timeline.read(exact: false, { .frames(overrun) }) else {
+            return XCTFail("An estimated seek must play through an apparent overrun")
+        }
+        XCTAssertEqual(preserved, overrun)
+        guard case .fallback(.decoderFailure) = timeline.read({ .frames(overrun) }) else {
+            return XCTFail("An exact decode cannot outgrow the verified packet count")
+        }
+    }
+
+    func testClosingBreakKeepsEveryEarlierFrameAt44100HzWithAndWithoutXing() async throws {
+        // Independent durations from decoding these files to the worker's mono 16 kHz PCM.
+        let recordings = [
+            ("cbr96k", try SyntheticAudioFixtures.cbr96kMP3Data(), 96_549.0 / 16_000,
+             "0115608910118bf692e3379efafe3776457b901c50c63092032e152bb888c5a1"),
+            ("vbr", try SyntheticAudioFixtures.vbrMP3Data(), 96_000.0 / 16_000,
+             "c9d5b4edc20037db62d2c40abe08161889b11d54b3653852cc5ac38c345bdb28")
+        ]
+        for (id, bytes, duration, digest) in recordings {
+            let url = tempCacheDir.appending(path: id + ".mp3")
+            try bytes.write(to: url)
+            let manifest = PreparedManifest(version: 1, recordingId: id, digest: digest,
+                objectVersion: "original", size: Int64(bytes.count), format: "MP3", durationSeconds: duration,
+                analysisVersion: "fixture", intervals: [.init(start: 5, end: duration)])
+            let grant = PreparedGrant(manifest: manifest, url: URL(string: "https://media.invalid/audio.mp3")!,
+                                      expiresAt: Date().timeIntervalSince1970 + 300)
+            let local = PlaybackEngineSource(url: url, isCopy: true, manifest: manifest)
+            let stream = PlaybackEngineSource(prepared: fixtureStream(grant, bytes: bytes))
+            for source in [local, stream] {
+                let raw = try await pilotPCM(source, skipping: false, seconds: duration)
+                let kept = try await pilotPCM(source, skipping: true, seconds: 5)
+                let label = id + (source.isCopy ? " local" : " stream")
+                XCTAssertEqual(kept.count, 5 * 44_100, label)
+                XCTAssertTrue(kept.elementsEqual(raw.prefix(5 * 44_100)), label)
+                XCTAssertEqual(raw.count, id == "vbr" ? 264_600 : 266_112, label)
+                if source.isCopy && id == "vbr" {
+                    verifyGaplessDownload(local, reference: raw)
+                }
+            }
+        }
+    }
+
+    private func verifyGaplessDownload(_ local: PlaybackEngineSource, reference: [Float]) {
+        // Compare against an ordinary decode, independently of the prepared playback path.
+        // FFprobe reports 1,105 priming and 407 trailing frames on this exact file.
+        let ordinary = SampleBufferPlaybackEngine.defaultSourceFactory(.init(url: local.url, isCopy: true))
+        defer { ordinary.close() }
+        guard case .ready = ordinary.open(at: 0) else { return XCTFail("Expected ordinary MP3") }
+        var samples = [Float]()
+        while case .frames(let chunk) = ordinary.read(maxFrames: 4096) { samples += chunk.channels[0] }
+        if samples.count == 264_600 {
+            XCTAssertTrue(reference == samples, "Decoder already removed padding")
+        } else {
+            XCTAssertEqual(samples.count, 266_112)
+            XCTAssertTrue(reference.elementsEqual(samples.dropFirst(1105).dropLast(407)))
+        }
+
+        let prepared = SampleBufferPlaybackEngine.defaultSourceFactory(local)
+        defer { prepared.close() }
+        guard case .ready = prepared.open(at: 0),
+              case .ready(let actual) = prepared.seek(to: 4),
+              case .frames(let resumed) = prepared.read(maxFrames: 4096) else {
+            return XCTFail("Prepared MP3 seek failed")
+        }
+        XCTAssertEqual(actual, 4, accuracy: 1 / 44_100)
+        XCTAssertEqual(resumed.mediaStartFrame, 176_400)
+        var end = resumed.mediaEndFrame
+        while case .frames(let chunk) = prepared.read(maxFrames: 4096) {
+            XCTAssertEqual(chunk.mediaStartFrame, end)
+            end = chunk.mediaEndFrame
+        }
+        XCTAssertEqual(end, 264_600)
+    }
+
+    private func preparedFixture(intervals: [PreparedManifest.Interval]) throws -> PlaybackEngineSource {
+        let bytes = try SyntheticAudioFixtures.cbr96kMP3Data()
+        let manifest = PreparedManifest(version: 1, recordingId: "cbr96k",
+            digest: "0115608910118bf692e3379efafe3776457b901c50c63092032e152bb888c5a1",
+            objectVersion: "original", size: Int64(bytes.count), format: "MP3", durationSeconds: 6,
+            analysisVersion: "fixture", intervals: intervals)
+        let url = URL(string: "https://media.invalid/audio?private=fixture")!
+        let grant = PreparedGrant(manifest: manifest, url: url, expiresAt: Date().timeIntervalSince1970 + 300)
+        return PlaybackEngineSource(prepared: fixtureStream(grant, bytes: bytes))
+    }
+
+    private func fixtureStream(_ grant: PreparedGrant, bytes: Data) -> PreparedStream {
+        let url = grant.url
+        return PreparedStream(grant: grant, send: { request in
+            XCTAssertEqual(request.url, url)
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            let header = try XCTUnwrap(request.value(forHTTPHeaderField: "Range"))
+            let offsets = header.dropFirst(6).split(separator: "-").compactMap { Int($0) }
+            guard offsets.count == 2, offsets[0] >= 0, offsets[1] >= offsets[0], offsets[1] < bytes.count else {
+                throw URLError(.badServerResponse)
+            }
+            let fields = ["x-amz-version-id": grant.manifest.objectVersion, "Content-Range": "bytes \(offsets[0])-\(offsets[1])/\(bytes.count)"]
+            return (bytes.subdata(in: offsets[0]..<(offsets[1] + 1)),
+                    HTTPURLResponse(url: url, statusCode: 206, httpVersion: nil, headerFields: fields)!)
+        }, renew: { _ in throw URLError(.userAuthenticationRequired) })
+    }
+
+    func testPreparedStreamRebuildsAtTheExactFrameAcrossRateChangesAndInterruption() async throws {
+        let source = try preparedFixture(intervals: [.init(start: 0.4, end: 0.9), .init(start: 3.1, end: 3.2)])
+        let sink = StreamingTestSampleBufferSink()
+        let engine = SampleBufferPlaybackEngine(sink: sink, targetBufferDepthSeconds: 10)
+        defer { engine.unload() }
+        engine.callbacks.onFallbackToStandard = { _, _, _ in XCTFail("Buffered transition fell back") }
+        engine.setAudioEffects(.init())
+        engine.load(source: source, at: 0, generation: 1)
+        try await waitUntil { engine.isReady && sink.latestBoundaryTime != nil }
+        let original = try XCTUnwrap(sink.snapshotEnqueuedChannels().first)
+        guard original.count > 220_500 else { return XCTFail("Incomplete MP3") }
+        // Stop 441 samples before the cut, off the MP3 packet grid. Re-seeking the
+        // decoder here would repeat part of the preceding word or reset its reservoir.
+        let prefix = Array(original[17_199..<17_640]) + Array(original[39_690..<52_920])
+        var generation = 1
+        for rate: Float in [1, 1.5, 3] {
+            for smart in [false, true] {
+                for boost in [false, true] {
+                    engine.unload()
+                    generation += 1
+                    var skips = [PreparedManifest.Interval]()
+                    engine.callbacks.onAdSkipped = { _, interval in skips.append(interval) }
+                    engine.setBaseSpeed(1)
+                    engine.setAudioEffects(.init(automaticAdSkipping: true))
+                    engine.load(source: source, at: 0, generation: generation)
+                    try await waitUntil { engine.isReady && (sink.latestBoundaryTime?.seconds ?? 0) > 5 }
+                    engine.play(atRate: 1)
+                    try await waitUntil { sink.rate == 1 }
+                    sink.advanceClock(to: 0.39)
+                    engine.pause()
+                    try await waitUntil { sink.rate == 0 }
+                    engine.setAudioEffects(.init(voiceBoost: boost, smartSpeed: smart, automaticAdSkipping: true))
+                    engine.play(atRate: rate)
+                    try await waitUntil { sink.rate == rate && (sink.latestBoundaryTime?.seconds ?? 0) > 2 }
+                    XCTAssertTrue(skips.isEmpty)
+                    XCTAssertEqual(engine.currentTime, 0.39, accuracy: 1e-7)
+                    let output = try XCTUnwrap(sink.snapshotEnqueuedChannels().first)
+                    guard output.count > 88_200 else { return XCTFail("Lost speech after interruption") }
+                    if !boost {
+                        XCTAssertTrue(output.starts(with: prefix))
+                        XCTAssertTrue(output.suffix(22_050).elementsEqual(original.suffix(22_050)))
+                    }
+                    // The first post-cut tone is 900 Hz and the last is 1500 Hz.
+                    for (tone, cycles) in [(output[2646..<11_466], 180), (output.suffix(17_640).prefix(8820), 300)] {
+                        let crossings = zip(tone, tone.dropFirst()).filter { $0 <= 0 && $1 > 0 }.count
+                        XCTAssertEqual(Double(crossings), Double(cycles), accuracy: 2)
+                    }
+                    sink.advanceClock(to: 0.01)
+                    try await waitUntil { skips.count == 1 }
+                    XCTAssertEqual(engine.currentTime, 0.9, accuracy: 1e-7)
+                    sink.advanceClock(to: Double(output.count - 11_025) / 44_100)
+                    try await waitUntil { skips.count == 2 }
+                    XCTAssertEqual(skips, source.manifest?.intervals)
+                    XCTAssertEqual(engine.currentTime, Double(original.count - 11_025) / 44_100, accuracy: 1e-7)
+                    let trimmed = original.count - output.count - 17_199 - 26_460
+                    if smart { XCTAssertGreaterThan(trimmed, 44_100) } else { XCTAssertEqual(trimmed, 0) }
+                    let summary = try XCTUnwrap(engine.takeStretchSummary(at: Date()))
+                    XCTAssertEqual(summary.trimmedSeconds, Double(trimmed) / 44_100, accuracy: 1e-7)
+                }
+            }
+        }
+    }
+
+    func testMaximumSpeedPlaysThroughWhenThePostBreakBufferIsTooShort() async throws {
+        // About 350 ms of decoded audio follows the proposed break. At 3× that
+        // is less than 120 ms of playback, and part of it is still silence.
+        let source = try preparedFixture(intervals: [.init(start: 1, end: 2.7)])
+        let bytes = try SyntheticAudioFixtures.cbr96kMP3Data()
+        let transport = ScriptedHTTPByteTransport()
+        let sink = StreamingTestSampleBufferSink()
+        let engine = makeEngine(sink: sink, transport: transport)
+        defer { engine.unload() }
+        var endedGenerations = [Int]()
+        engine.callbacks.onEnded = { generation, _ in endedGenerations.append(generation) }
+        engine.callbacks.onAdSkipped = { _, _ in XCTFail("Unsafe cut at 3×") }
+        engine.setBaseSpeed(3)
+        engine.setAudioEffects(.init(voiceBoost: true, smartSpeed: true, automaticAdSkipping: true))
+        engine.load(source: source, at: 0, generation: 1)
+        engine.play(atRate: 3)
+        try await waitUntil { transport.tasks.count == 1 }
+        let task = transport.tasks[0]
+        let url = try XCTUnwrap(source.prepared?.cacheURL)
+        let split = 36 * 1024
+        transport.dispatch {
+            task.sendResponse(HTTPByteResponse(statusCode: 200, finalURL: url, contentLength: Int64(bytes.count),
+                                               acceptsRanges: true, contentType: "audio/mpeg"))
+            task.sendData(bytes.subdata(in: 0..<split))
+        }
+        try await waitUntil { engine.isReady && sink.rate == 3 }
+        XCTAssertNil(sink.latestBoundaryTime)
+        let audio = try XCTUnwrap(sink.snapshotEnqueuedChannels().first)
+        guard audio.count >= 52_920 else { return XCTFail("Playback stopped at the break") }
+        let marker = audio[44_100..<52_920]
+        let cycles = zip(marker, marker.dropFirst()).filter { $0 <= 0 && $1 > 0 }.count
+        XCTAssertEqual(Double(cycles), 180, accuracy: 2, "Keep the original 900 Hz passage")
+        transport.dispatch {
+            task.sendData(bytes.subdata(in: split..<bytes.count))
+            task.finish()
+        }
+        try await waitUntil { (sink.latestBoundaryTime?.seconds ?? 0) > 4 }
+        // Preserve the exact EOF frame. Converting through seconds can stop one frame short.
+        let end = try XCTUnwrap(sink.latestBoundaryTime)
+        XCTAssertEqual(end, CMTime(value: Int64(sink.totalEnqueuedFrames), timescale: 44_100))
+        sink.advanceClock(to: end)
+        try await waitUntil { engine.transportStatus == .paused && endedGenerations == [1] }
+        XCTAssertEqual(transport.tasks.count, 1)
+    }
+
+    func testOpeningBreakHoldsAcrossADelayedPreparedRangeBeforePlaying() async throws {
+        let source = try preparedFixture(intervals: [.init(start: 0, end: 4)])
+        let bytes = try SyntheticAudioFixtures.cbr96kMP3Data()
+        let transport = ScriptedHTTPByteTransport()
+        let sink = StreamingTestSampleBufferSink()
+        let engine = makeEngine(sink: sink, transport: transport)
+        defer { engine.unload() }
+        var cuts = [PreparedManifest.Interval]()
+        engine.callbacks.onAdSkipped = { _, cut in cuts.append(cut) }
+        engine.setAudioEffects(.init(automaticAdSkipping: true))
+        engine.load(source: source, at: 0, generation: 1)
+        engine.play(atRate: 1)
+        try await waitUntil { transport.tasks.count == 1 }
+        let task = try XCTUnwrap(transport.tasks.first)
+        let url = try XCTUnwrap(source.prepared?.cacheURL)
+        let split = 36 * 1024 // Approximately three seconds of the four-second opening.
+        transport.dispatch {
+            task.sendResponse(HTTPByteResponse(statusCode: 200, finalURL: url, contentLength: Int64(bytes.count),
+                                               acceptsRanges: true, contentType: "audio/mpeg"))
+            task.sendData(bytes.subdata(in: 0..<split))
+        }
+        try await waitUntil { engine.isReady }
+        XCTAssertEqual(sink.totalEnqueuedFrames, 0)
+        XCTAssertTrue(cuts.isEmpty)
+        transport.dispatch {
+            task.sendData(bytes.subdata(in: split..<bytes.count))
+            task.finish()
+        }
+        try await waitUntil { engine.transportStatus == .playing && sink.latestBoundaryTime != nil }
+        let end = try XCTUnwrap(sink.latestBoundaryTime)
+        sink.advanceClock(to: end)
+        try await waitUntil { engine.transportStatus == .paused }
+        XCTAssertEqual(cuts, [.init(start: 0, end: 4)])
+        XCTAssertEqual(end.seconds, 2, accuracy: 0.1)
+    }
+
+    func testPinnedStreamCutsOnlyBufferedAdsAndKeepsEveryOtherSample() async throws {
+        let source = try preparedFixture(intervals: [.init(start: 0, end: 0.25), .init(start: 2, end: 4)])
+        let sink = StreamingTestSampleBufferSink()
+        let engine = SampleBufferPlaybackEngine(sink: sink, targetBufferDepthSeconds: 10)
+        defer { engine.unload() }
+        var skips = [PreparedManifest.Interval]()
+        engine.callbacks.onAdSkipped = { _, interval in skips.append(interval) }
+        engine.setAudioEffects(PlaybackEngineEffects())
+        engine.load(source: source, at: 0, generation: 1)
+        try await waitUntil { engine.isReady && sink.latestBoundaryTime != nil }
+        let unedited = try XCTUnwrap(sink.snapshotEnqueuedChannels().first)
+        XCTAssertGreaterThan(unedited.count, 176_400)
+        engine.unload()
+        engine.setAudioEffects(PlaybackEngineEffects(automaticAdSkipping: true))
+        engine.load(source: source, at: 0, generation: 2)
+        try await waitUntil { engine.isReady && (sink.latestBoundaryTime?.seconds ?? 0) > 3 }
+        let expected = Array(unedited[11_025..<88_200]) + Array(unedited[176_400...])
+        XCTAssertTrue(sink.snapshotEnqueuedChannels().first == expected)
+        XCTAssertTrue(skips.isEmpty)
+        engine.play(atRate: 1)
+        try await waitUntil { engine.transportStatus == .playing }
+        sink.advanceClock(to: 2)
+        try await waitUntil { skips.count == 2 }
+        XCTAssertEqual(engine.currentTime, 4.25, accuracy: 0.0001)
+        XCTAssertEqual(skips, source.manifest?.intervals)
+
+        // The same decoder runs out of bytes inside the second break. Play the whole
+        // break and all later speech, without waiting for a speculative range request.
+        let bytes = try SyntheticAudioFixtures.cbr96kMP3Data()
+        let transport = ScriptedHTTPByteTransport()
+        let slowSink = StreamingTestSampleBufferSink()
+        let slow = makeEngine(sink: slowSink, transport: transport)
+        defer { slow.unload() }
+        var heard = [PreparedManifest.Interval]()
+        slow.callbacks.onAdSkipped = { _, interval in heard.append(interval) }
+        slow.setAudioEffects(PlaybackEngineEffects(automaticAdSkipping: true))
+        slow.load(source: source, at: 0, generation: 3)
+        slow.play(atRate: 1)
+        try await waitUntil { transport.tasks.count == 1 }
+        let task = transport.tasks[0]
+        let url = try XCTUnwrap(source.prepared?.cacheURL)
+        let split = 36 * 1024
+        transport.dispatch {
+            task.sendResponse(HTTPByteResponse(statusCode: 200, finalURL: url, contentLength: Int64(bytes.count),
+                                               acceptsRanges: true, contentType: "audio/mpeg"))
+            task.sendData(bytes.subdata(in: 0..<split))
+        }
+        try await waitUntil { slowSink.totalEnqueuedFrames > 88_200 && slow.transportStatus == .playing }
+        transport.dispatch {
+            task.sendData(bytes.subdata(in: split..<bytes.count))
+            task.finish()
+        }
+        try await waitUntil { slowSink.latestBoundaryTime != nil }
+        XCTAssertTrue(slowSink.snapshotEnqueuedChannels().first == Array(unedited.dropFirst(11_025)))
+        let boundary = try XCTUnwrap(slowSink.latestBoundaryTime)
+        slowSink.advanceClock(to: boundary.seconds)
+        try await waitUntil { slow.transportStatus == .paused }
+        XCTAssertEqual(heard, [.init(start: 0, end: 0.25)])
+        XCTAssertEqual(transport.tasks.count, 1)
+    }
+
+    func testBothEnginesOpenTheSamePrivateRecordingUsingOnlySignedRanges() async throws {
+        let source = try preparedFixture(intervals: [])
+        let standard = AVQueuePlaybackEngine()
+        defer { standard.unload() }
+        standard.load(source: source, at: 0, generation: 1)
+        try await waitUntil { standard.isReady || standard.hasFailedLoad }
+        XCTAssertTrue(standard.isReady)
+        XCTAssertEqual(standard.loadedURL, source.url)
+        standard.unload()
+
+        let sink = StreamingTestSampleBufferSink()
+        let custom = SampleBufferPlaybackEngine(sink: sink)
+        defer { custom.unload() }
+        custom.callbacks.onFallbackToStandard = { _, _, _ in XCTFail("Unexpected fallback") }
+        custom.load(source: source, at: 0, generation: 2)
+        custom.play(atRate: 1)
+        // The worker pumps frames before dispatching readiness and duration to the main actor.
+        try await waitUntil { custom.isReady && custom.transportStatus == .playing && sink.totalEnqueuedFrames > 0 }
+        XCTAssertEqual(try XCTUnwrap(custom.duration), 6, accuracy: 0.25)
+        XCTAssertEqual((custom.chapterAsset as? AVURLAsset)?.url, source.url)
+    }
+
+    func testStartupPollCannotCombineAnEmptyPrefixWithLaterEOF() throws {
+        let transport = ScriptedHTTPByteTransport()
+        let url = URL(string: "https://fixture.invalid/start.mp3")!
+        let source = StreamingPCMSource(url: url, transport: transport, cacheDirectory: tempCacheDir)
+        defer { source.close() }
+        guard case .pending = source.open(at: 0) else { return XCTFail("Expected a pending open") }
+        let before = source.byteSource.startup
+        let task = try XCTUnwrap(transport.tasks.first)
+        let bytes = try SyntheticAudioFixtures.cbr96kMP3Data()
+        task.sendResponse(HTTPByteResponse(statusCode: 200, finalURL: url,
+            contentLength: Int64(bytes.count), acceptsRanges: true, contentType: "audio/mpeg"))
+        task.sendData(bytes)
+        task.finish()
+        guard case .pending = source.pollOpen(startup: before) else { return XCTFail("Mixed startup observations") }
+        guard case .ready = source.pollOpen(requestedStartSeconds: 0) else { return XCTFail("Unexpected fallback") }
+        XCTAssertEqual(cacheFileNames().count, 1)
+    }
+
+    func testGenuinelyEmptyStreamStillFallsBackAtEOF() throws {
+        let transport = ScriptedHTTPByteTransport()
+        let url = URL(string: "https://fixture.invalid/empty.mp3")!
+        let source = StreamingPCMSource(url: url, transport: transport, cacheDirectory: tempCacheDir)
+        guard case .pending = source.open(at: 0) else { return XCTFail("Expected a pending open") }
+        let task = try XCTUnwrap(transport.tasks.first)
+        task.sendResponse(HTTPByteResponse(statusCode: 200, finalURL: url, contentType: "audio/mpeg"))
+        task.finish()
+        guard case .fallback(.unsupportedFormat) = source.pollOpen(requestedStartSeconds: 0) else {
+            return XCTFail("Empty EOF should fall back")
+        }
+        XCTAssertTrue(cacheFileNames().isEmpty)
+    }
+
     func testCacheCleanupOnEpisodeSwitchStopAndStreamToDownloadSwap() async throws {
         let mp3Data = try SyntheticAudioFixtures.cbr96kMP3Data()
         let localCopyURL = try SyntheticAudioFixtures.writeMonoMP3()
@@ -1151,6 +1771,7 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
         }
 
         var readyGenerations: [Int] = []
+        coordinator.onFallbackLogged = { _, _ in XCTFail("Unexpected engine fallback") }
         coordinator.callbacks.onReady = { gen, _, _ in readyGenerations.append(gen) }
         _ = coordinator.setAudioEffects(PlaybackEngineEffects(voiceBoost: false, smartSpeed: true))
 
@@ -1162,7 +1783,7 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
 
         let filesAfterEp1 = cacheFileNames()
         XCTAssertEqual(filesAfterEp1.count, 1)
-        let ep1CacheFile = filesAfterEp1[0]
+        let ep1CacheFile = try XCTUnwrap(filesAfterEp1.first)
 
         // 2. Switch to Episode 2 stream -> Episode 1 cache file is deleted immediately; only 1 cache file exists!
         let ep2URL = URL(string: "https://cdn.example.com/subscribed/ep-2.mp3")!
@@ -1172,7 +1793,7 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
 
         let filesAfterEp2 = cacheFileNames()
         XCTAssertEqual(filesAfterEp2.count, 1)
-        XCTAssertNotEqual(filesAfterEp2[0], ep1CacheFile)
+        XCTAssertNotEqual(try XCTUnwrap(filesAfterEp2.first), ep1CacheFile)
 
         // 3. Stream-to-download swap (`swapSource`) -> deletes stream cache file and plays local copy offline!
         let swapLoad = coordinator.swapSource(to: PlaybackEngineSource(url: localCopyURL, isCopy: true), at: 1.0)
@@ -1185,6 +1806,7 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
         try await waitUntil { readyGenerations.contains(ep3Load.generation) }
         XCTAssertEqual(cacheFileNames().count, 1)
 
+        XCTAssertTrue(standard.loadedSources.isEmpty)
         coordinator.unload()
         try await waitUntil { self.cacheFileNames().isEmpty }
     }

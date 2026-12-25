@@ -1,9 +1,12 @@
+import { toPodcastPreview, toPodcastSearch } from './directoryResults'
 import { sequenceOf } from '../amplify/feeds/sequence'
 import { generateClient } from 'aws-amplify/data'
-import { confirmResetPassword, fetchAuthSession, getCurrentUser, resetPassword, signIn, signOut, updatePassword } from 'aws-amplify/auth'
+import { confirmResetPassword, fetchAuthSession, getCurrentUser, resetPassword, signOut, updatePassword } from 'aws-amplify/auth'
 import { newestFirst, timestamp } from '../amplify/data/latestEpisodes'
 import { listAll, type GraphQLErrors, type Page } from '../amplify/data/pages'
-import { beginSignIn, finishSignInStep, newPasswordChallenge } from './amplifyFirstLogin'
+import { Amplify } from 'aws-amplify'
+import type { NativeAudio } from './native/audio'
+import { beginSignIn, finishSignInStep, newPasswordChallenge, signInClearingStaleSession } from './amplifyFirstLogin'
 import { isInProgress } from './episodes'
 import type { Schema } from '../amplify/data/resource'
 import {
@@ -22,8 +25,6 @@ import {
   type SignInResult,
   type StoredSession,
   type SubscribeStart,
-  previewEpisodeId,
-  previewPodcastId,
 } from './services'
 
 // Never the chapters or transcript address: they are secrets. The transcript's kind says whether there is one.
@@ -51,8 +52,10 @@ const categoryFields = ['id', 'name'] as const
 export type LatestFailed = (call: 'query' | 'new' | 'changed' | 'deleted', reason: unknown) => void
 
 /** Production auth and data: Cognito for auth, the AppSync data API for data. `onLatestFailed` only looks on. */
-export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, 'auth' | 'data'> {
+export function amplifyServices(onLatestFailed?: LatestFailed, configurePrepared?: NativeAudio['configurePrepared']):
+  Pick<Services, 'auth' | 'data'> {
   const client = generateClient<Schema>()
+  let eligibilityRequest = 0
 
   type StateFilter = NonNullable<Parameters<typeof client.models.EpisodeState.list>[0]>['filter']
 
@@ -80,6 +83,20 @@ export function amplifyServices(onLatestFailed?: LatestFailed): Pick<Services, '
 
   return {
     auth: {
+      async refreshPreparedAccess(stillSignedIn) {
+        const request = ++eligibilityRequest
+        const { authToken, subject: owner } = await listenerCredentials(stillSignedIn)
+        const { data, errors } = await client.queries.adSkippingEligible({ authToken })
+        if (errors?.length || typeof data !== 'boolean') throw new Error('Eligibility unavailable')
+        const eligible = data
+        if (configurePrepared && request === eligibilityRequest && stillSignedIn(owner)) {
+          const endpoint = Amplify.getConfig().API?.GraphQL?.endpoint
+          if (eligible && !endpoint) throw new Error('Missing prepared playback endpoint')
+          const access = eligible ? { owner, endpoint, token: authToken } : { owner }
+          await configurePrepared(access).catch(() => {}) // A closed page cannot configure native audio.
+        }
+        return eligible
+      },
       async originalListener() {
         const { data, errors } = await client.models.LibraryUpgrade.get({ id: 'legacy-v1' })
         if (!errors?.length && data?.ready) return data.listenerId
@@ -690,48 +707,6 @@ function toPodcast(record: Pick<Schema['Podcast']['type'], (typeof podcastFields
   }
 }
 
-/** A search's or a chart's answer, as the client holds it. */
-function toPodcastSearch(data: Schema['SearchPodcastsResult']['type']): PodcastSearch {
-  if (data.outcome === 'directoryUnavailable') return { outcome: 'directoryUnavailable' }
-  return {
-    outcome: 'found',
-    podcasts: data.podcasts.map((podcast) => ({
-      title: podcast.title,
-      author: podcast.author ?? null,
-      artworkUrl: podcast.artworkUrl ?? null,
-      feedUrl: podcast.feedUrl,
-      podcastId: podcast.podcastId ?? null,
-    })),
-  }
-}
-
-/** A podcast preview answer, mapping episodes to deterministic synthetic preview IDs. */
-function toPodcastPreview(feedUrl: string, data: Schema['PreviewPodcastResult']['type']): PodcastPreviewResult {
-  if (data.outcome !== 'found' || !data.podcast) {
-    return { outcome: data.outcome === 'found' ? 'unreachable' : data.outcome }
-  }
-  const podcastId = previewPodcastId(feedUrl)
-  return {
-    outcome: 'found',
-    podcast: {
-      title: data.podcast.title,
-      author: data.podcast.author ?? null,
-      artworkUrl: data.podcast.artworkUrl ?? null,
-      description: data.podcast.description ?? null,
-      episodes: data.podcast.episodes.map((episode) => ({
-        id: previewEpisodeId(feedUrl, episode.guid),
-        podcastId,
-        guid: episode.guid,
-        title: episode.title,
-        publishedAt: episode.publishedAt ?? null,
-        durationSeconds: episode.durationSeconds ?? null,
-        enclosureUrl: episode.enclosureUrl,
-        showNotes: episode.showNotes ?? null,
-      })),
-    },
-  }
-}
-
 function toEpisode(record: EpisodeFields): Episode {
   return {
     id: record.id,
@@ -781,15 +756,4 @@ function required<T>({ data, errors }: { data: T; errors?: GraphQLErrors }, miss
 
 function throwIfErrors(errors: GraphQLErrors | undefined) {
   if (errors?.length) throw new Error(errors.map((e) => e.message).join('; '), { cause: errors })
-}
-
-/** Signs in; if leftover tokens make Cognito think a session exists, drops them and retries once. */
-async function signInClearingStaleSession(email: string, password: string) {
-  try {
-    return await signIn({ username: email, password })
-  } catch (error) {
-    if (!(error instanceof Error && error.name === 'UserAlreadyAuthenticatedException')) throw error
-    await signOut()
-    return signIn({ username: email, password })
-  }
 }

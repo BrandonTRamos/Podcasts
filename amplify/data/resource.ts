@@ -1,5 +1,7 @@
 import { type ClientSchema, a, defineData } from '@aws-amplify/backend'
 import { DIRECTORY_GENRES } from '../directory/genres'
+import { preparedPlaybackFunction } from '../functions/prepared-playback/resource'
+import { adSkippingEligibilityFunction } from '../functions/ad-skipping-eligibility/resource'
 import { ingestFeedFunction } from '../functions/ingest-feed/resource'
 import { keepEpisodeFunction } from '../functions/keep-episode/resource'
 import { organizeLibraryFunction } from '../functions/organize-library/resource'
@@ -20,6 +22,25 @@ import { unsubscribeFunction } from '../functions/unsubscribe/resource'
 // ownership, forge requests or attach episodes to someone else's podcast.
 const schema = a
   .schema({
+    // One versioned envelope keeps the signed URL, object identity and intervals
+    // together. Native decodes its Codable manifest directly (including Int64 size,
+    // beyond GraphQL Int). The three optional renewal fields form one all-or-none
+    // pin in the resolver. Initial lookups omit all three.
+    preparedPlayback: a
+      .query()
+      .arguments({
+        episodeId: a.string().required(), recordingId: a.string(), digest: a.string(), objectVersion: a.string(),
+      })
+      .returns(a.string())
+      .authorization((allow) => [allow.authenticated()])
+      .handler(a.handler.function(preparedPlaybackFunction)),
+
+    adSkippingEligible: a
+      .query()
+      .returns(a.boolean().required())
+      .authorization((allow) => [allow.authenticated()])
+      .handler(a.handler.function(adSkippingEligibilityFunction)),
+
     // One fixed key per deployment, written only by the verified administrator migration.
     LibraryUpgrade: a.model({
       listenerId: a.string().required(),

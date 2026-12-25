@@ -809,6 +809,46 @@ final class DownloadStoreTests: XCTestCase {
         XCTAssertNotNil(store.copy(of: "two"))
     }
 
+    private var offlineGrant: PreparedGrant {
+        let manifest = PreparedManifest(version: 1, recordingId: "take",
+            digest: "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc",
+            objectVersion: "v1", size: 8, format: "M4A", durationSeconds: 90,
+            analysisVersion: "fixture", intervals: [])
+        return PreparedGrant(manifest: manifest, url: URL(string: "https://example.com/audio?private")!,
+                             expiresAt: Date().timeIntervalSince1970 + 300)
+    }
+
+    func testOfflinePreparedReceiptRejectsAChangedRecordingIdentityEvenWithTheSameDigest() throws {
+        let task = try XCTUnwrap(store.start(wanted(), prepared: offlineGrant)).task
+        XCTAssertEqual(try finish(task, bytes: 8, total: 8), .stored(bytes: 8))
+        XCTAssertNotNil(store.localCopy(of: "one"))
+        try changeRecords { records in
+            guard var pin = records[0]["prepared"] as? [String: Any] else { return XCTFail("Missing transfer pin") }
+            pin["recordingId"] = "other"
+            records[0]["prepared"] = pin
+        }
+        launch()
+        XCTAssertNil(store.localCopy(of: "one"))
+    }
+
+    func testOfflinePreparedRecoveryChecksTheEntireFileBeforePublishingTheManifest() throws {
+        let grant = offlineGrant
+        let manifest = grant.manifest
+        let valid = try XCTUnwrap(store.start(wanted("valid"), prepared: grant))
+        _ = try XCTUnwrap(store.start(wanted("replaced"), prepared: grant))
+        let interrupted = try download("replaced")
+        // A crash after the move leaves only the in-progress record beside the audio.
+        try put("\(interrupted.name).m4a", Data("87654321".utf8))
+        try allow(0o000, at: records)
+        launch()
+        XCTAssertEqual(try finish(valid.task, bytes: 8, total: 8), .waiting)
+        try allow(0o600, at: records)
+        launch()
+        XCTAssertNil(store.localCopy(of: "replaced"))
+        XCTAssertEqual(store.localCopy(of: "valid")?.manifest, manifest)
+        XCTAssertEqual(store.copy(of: "valid")?.pathExtension, "m4a")
+    }
+
     func testOneThatFinishesWhileTheRecordsCannotBeReadIsKeptAndTakenUpOnceTheyCan() throws {
         let wanted = try start("one")
         let removed = try start("two")

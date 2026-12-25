@@ -82,7 +82,12 @@ export function openLibrary(services: Services) {
     saveEpisodeState: (episodeId, podcastId, change, at) => inSession(() =>
       services.data.saveEpisodeState(episodeId, podcastId, change, at, current)),
   }, device, current)
+  const eligible = services.auth.refreshPreparedAccess
   return {
+    setAutomaticAdSkipping(enabled: boolean) {
+      if (active() && owner) void services.setAutomaticAdSkipping?.({ owner, enabled }).catch(() => {})
+    },
+    refreshPreparedAccess: eligible && (() => inSession(() => eligible(sameListener))),
     device,
     data,
     connect() {

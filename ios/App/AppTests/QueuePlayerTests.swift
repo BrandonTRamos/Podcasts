@@ -13,8 +13,11 @@ final class PlaybackLog {
 
 final class Downloader {
     @MainActor var onRemoval: ((String) -> Void)?
+    var store: DownloadStore?
     var copies: [String: URL] = [:]
-    func copy(of id: String) -> URL? { copies[id] }
+    func copy(of id: String) -> DownloadCopy? {
+        store?.localCopy(of: id) ?? copies[id].map { DownloadCopy(url: $0, manifest: nil) }
+    }
     func artwork(at url: URL) -> URL? { nil }
 }
 
@@ -55,7 +58,7 @@ final class QueuePlayerTests: XCTestCase {
         return url
     }()
     private lazy var changes = StoredChanges(file: file) { _, _ in XCTFail("Failed to store listening change") }
-    private var catalogStream: BookStream?
+    private var catalogStream: RangeStream?
     private let downloads = Downloader()
     private lazy var player = QueuePlayer(
         log: PlaybackLog(), changes: changes, downloads: downloads,
@@ -66,13 +69,742 @@ final class QueuePlayerTests: XCTestCase {
             if let stream = self?.catalogStream { return stream }
             if id == "unreachable" { throw BookStreamError.network }
             if id == "unsupported" { throw BookStreamError.unsupported }
-            return BookStream(format: "M4B", length: 100) { _ in Data() }
+            return RangeStream(format: "M4B", length: 100) { _ in Data() }
         }
     )
 
     private func episode(_ id: String) -> QueuePlayer.Item {
         QueuePlayer.Item(id: id, podcastId: "show", url: URL(string: "https://example.com/\(id).mp3"),
                          title: id, episode: ["id": id, "title": id])
+    }
+
+    private func grant(_ take: String = "a", expiry: TimeInterval = Date().timeIntervalSince1970 + 300,
+                       intervals: [PreparedManifest.Interval] = [.init(start: 2, end: 4)]) -> PreparedGrant {
+        let manifest = PreparedManifest(version: 1, recordingId: take, digest: String(repeating: take, count: 64),
+            objectVersion: "v1", size: 8, format: "MP3", durationSeconds: 90, analysisVersion: "fixture",
+            intervals: intervals)
+        return PreparedGrant(manifest: manifest, url: URL(string: "https://fixture.invalid/\(take)?signature=private")!,
+                             expiresAt: expiry)
+    }
+
+    private var offlineEpisode: Download.Wanted {
+        Download.Wanted(episode: "one", details: Data(#"{"id":"one"}"#.utf8), address: episode("one").url!, artwork: nil)
+    }
+
+    private var offlineGrant: PreparedGrant {
+        let manifest = PreparedManifest(version: 1, recordingId: "original",
+            digest: "ef797c8118f02dfb649607dd5d3f8c7623048c9c063d532cc95c5ed7a898a64f",
+            objectVersion: "version-one", size: 8, format: "MP3", durationSeconds: 90,
+            analysisVersion: "fixture", intervals: [.init(start: 2, end: 4), .init(start: 13, end: 17)])
+        return PreparedGrant(manifest: manifest, url: grant().url, expiresAt: Date().timeIntervalSince1970 + 120)
+    }
+
+    private func offlineLibrary(_ owner: String = "A") throws -> DownloadLibraries {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let libraries = DownloadLibraries(in: root)
+        try libraries.bind(owner)
+        return libraries
+    }
+
+    private func deliver(_ task: DownloadTask, in store: DownloadStore,
+                         bytes: String = "12345678", status: Int = 200) throws -> DownloadStore.Outcome {
+        let temp = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        try Data(bytes.utf8).write(to: temp)
+        return store.finished(task, file: temp, answer: DownloadAnswer(
+            status: status, type: "audio/mpeg", address: offlineGrant.url, total: 8))
+    }
+
+    func testOfflinePreparedRelaunchKeepsTheExactRecordingAndBreaksAfterCloudExpiry() async throws {
+        let libraries = try offlineLibrary()
+        let store = try XCTUnwrap(libraries.active)
+        let start = try XCTUnwrap(store.start(offlineEpisode, prepared: offlineGrant))
+        store.hasStarted(start.task)
+        XCTAssertEqual(try deliver(start.task, in: store), .stored(bytes: 8))
+
+        try libraries.bind("B")
+        downloads.store = try XCTUnwrap(libraries.active)
+        changes.episodeOwner = "B"
+        player.networkChanged(isOnline: false)
+        player.load(episode("one"), at: 0, play: true)
+        XCTAssertEqual(standard.loadedURL, offlineEpisode.address)
+        XCTAssertNil(standard.loadedSources.last?.manifest)
+        player.stop()
+        try libraries.bind("A")
+        downloads.store = try XCTUnwrap(libraries.active)
+        _ = try downloads.store?.check()
+        changes.episodeOwner = "A"
+        player.prepared.lookup = { _, _ in XCTFail("Expired object must not be requested"); return nil }
+        player.networkChanged(isOnline: false)
+        player.load(episode("one"), at: 1, play: true, following: [episode("missing")])
+        let source = try XCTUnwrap(standard.loadedSources.last)
+        XCTAssertTrue(source.isCopy)
+        XCTAssertEqual(try Data(contentsOf: source.url), Data("12345678".utf8))
+        XCTAssertEqual(source.manifest, offlineGrant.manifest)
+        XCTAssertNil(source.prepared)
+        player.setAudioEffects(voiceBoost: true, smartSpeed: true)
+        XCTAssertEqual(custom.loadedSources.last?.manifest, offlineGrant.manifest)
+        let generation = try play(custom, to: 120)
+        custom.callbacks.onEnded?(generation, Date())
+        XCTAssertEqual(player.lockScreen.now?.title, "missing")
+        XCTAssertEqual((player.state["loaded"] as? [String: Any])?["status"] as? String, "failed")
+    }
+
+    func testOfflinePreparedRejectsWrongBytesAndAnEqualLengthReplacement() async throws {
+        let libraries = try offlineLibrary()
+        let store = try XCTUnwrap(libraries.active)
+        let first = try XCTUnwrap(store.start(offlineEpisode, prepared: offlineGrant))
+        XCTAssertEqual(try deliver(first.task, in: store, bytes: "87654321"), .failed(.unavailable))
+        XCTAssertNil(store.localCopy(of: "one"))
+        let retry = try XCTUnwrap(store.start(offlineEpisode, prepared: offlineGrant))
+        XCTAssertEqual(try deliver(retry.task, in: store), .stored(bytes: 8))
+        let saved = try XCTUnwrap(store.copy(of: "one"))
+        try Data("87654321".utf8).write(to: saved, options: .atomic)
+        XCTAssertNil(store.localCopy(of: "one"))
+        try libraries.bind("A")
+        downloads.store = try XCTUnwrap(libraries.active)
+        _ = try downloads.store?.check()
+        changes.episodeOwner = "A"
+        player.load(episode("one"), at: 0, play: true)
+        XCTAssertEqual(standard.loadedURL, offlineEpisode.address)
+        XCTAssertNil(standard.loadedSources.last?.manifest)
+    }
+
+    func testOfflinePreparedInterruptionReauthorizesOnlyThePinnedVersionAndResumesCompleteBytes() async throws {
+        let libraries = try offlineLibrary()
+        let store = try XCTUnwrap(libraries.active)
+        let available = offlineGrant
+        var pins: [PreparedManifest?] = []
+        player.prepared.lookup = { id, pin in
+            XCTAssertEqual(id, "one")
+            pins.append(pin)
+            return available
+        }
+        let request = try XCTUnwrap(libraries.request(offlineEpisode))
+        let firstGrant = await request.resolve(using: player.prepared)
+        let first = try XCTUnwrap(libraries.startPodcast(request, grant: firstGrant))
+        XCTAssertEqual(first.address, available.url)
+        store.hasStarted(first.transfer.task)
+        let resume = Data(available.url.absoluteString.utf8)
+        XCTAssertEqual(store.stopped(first.transfer.task, Failure(URLError(.networkConnectionLost)),
+            isCancelled: false, bytes: 3, resumeData: resume), .interrupted)
+        XCTAssertNil(store.localCopy(of: "one"))
+
+        let next = try XCTUnwrap(libraries.request(offlineEpisode))
+        let replacement = grant("b")
+        player.prepared.lookup = { _, _ in replacement }
+        let wrong = await next.resolve(using: player.prepared)
+        XCTAssertNil(wrong)
+        XCTAssertNil(try libraries.startPodcast(next, grant: wrong))
+        let interrupted = try XCTUnwrap(store.downloads().first)
+        XCTAssertEqual(interrupted.state, .interrupted)
+        XCTAssertEqual(interrupted.reason, .unavailable)
+        XCTAssertEqual(interrupted.prepared, available.manifest)
+        player.prepared.lookup = { _, pin in pins.append(pin); return available }
+        let resumed = try XCTUnwrap(libraries.request(offlineEpisode))
+        let renewed = await resumed.resolve(using: player.prepared)
+        let retry = try XCTUnwrap(libraries.startPodcast(resumed, grant: renewed))
+        XCTAssertEqual(pins, [nil, available.manifest])
+        XCTAssertEqual(retry.resumeData, resume)
+        store.hasStarted(retry.transfer.task)
+        XCTAssertEqual(try deliver(first.transfer.task, in: store, bytes: "87654321"), .none)
+        XCTAssertEqual(try deliver(retry.transfer.task, in: store, status: 206), .stored(bytes: 8))
+        downloads.store = store
+        changes.episodeOwner = "A"
+        player.networkChanged(isOnline: false)
+        player.load(episode("one"), at: 0, play: true)
+        XCTAssertEqual(standard.loadedSources.last?.manifest, available.manifest)
+    }
+
+    func testOfflinePreparedLateGrantAndFileCannotEnterAnotherLibraryOrSurviveSignOut() async throws {
+        let libraries = try offlineLibrary()
+        let first = try XCTUnwrap(libraries.request(offlineEpisode))
+        let available = offlineGrant
+        player.prepared.lookup = { _, _ in available }
+        let approved = await first.resolve(using: player.prepared)
+        let active = try XCTUnwrap(libraries.startPodcast(first, grant: approved))
+        let transfer = try XCTUnwrap(libraries.transfer(active.transfer.description))
+        XCTAssertTrue(transfer.task.prepared)
+        XCTAssertEqual(try XCTUnwrap(libraries.active).cutOff(transfer.task), .interrupted)
+        let pending = try XCTUnwrap(libraries.request(offlineEpisode))
+        try libraries.clear("A")
+        try libraries.bind("B")
+        XCTAssertNil(libraries.forReport(transfer))
+        XCTAssertNil(try libraries.startPodcast(pending, grant: approved))
+        let store = try XCTUnwrap(libraries.active)
+        let ordinary = try XCTUnwrap(store.start(offlineEpisode))
+        XCTAssertEqual(try deliver(ordinary.task, in: store, bytes: "87654321"), .stored(bytes: 8))
+        XCTAssertNil(try libraries.request(offlineEpisode))
+        downloads.store = store
+        changes.episodeOwner = "B"
+        player.networkChanged(isOnline: false)
+        player.load(episode("one"), at: 0, play: true)
+        XCTAssertTrue(standard.loadedSources.last?.isCopy == true)
+        XCTAssertNil(standard.loadedSources.last?.manifest)
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(standard.loadedURL)), Data("87654321".utf8))
+        try libraries.bind("A")
+        XCTAssertNil(libraries.forReport(transfer))
+        XCTAssertNil(libraries.active?.localCopy(of: "one"))
+    }
+
+    func testOfflinePreparedDeletionCancelsPendingLookupAndNeverLabelsANewOrdinaryCopy() async throws {
+        let libraries = try offlineLibrary()
+        let store = try XCTUnwrap(libraries.active)
+        let pending = try XCTUnwrap(libraries.request(offlineEpisode))
+        _ = try libraries.remove("one")
+        XCTAssertNil(try libraries.startPodcast(pending, grant: offlineGrant))
+
+        let first = try XCTUnwrap(store.start(offlineEpisode, prepared: offlineGrant))
+        XCTAssertEqual(try deliver(first.task, in: store), .stored(bytes: 8))
+        let saved = try XCTUnwrap(store.localCopy(of: "one"))
+        XCTAssertNil(try libraries.request(offlineEpisode))
+        _ = try libraries.remove("one")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: saved.url.path))
+        XCTAssertNil(store.localCopy(of: "one"))
+
+        let request = try XCTUnwrap(libraries.request(offlineEpisode))
+        let ordinary = try XCTUnwrap(libraries.startPodcast(request, grant: nil))
+        XCTAssertEqual(ordinary.address, offlineEpisode.address)
+        XCTAssertEqual(try deliver(first.task, in: store), .none)
+        XCTAssertEqual(try deliver(ordinary.transfer.task, in: store), .stored(bytes: 8))
+        try libraries.bind("A")
+        changes.episodeOwner = "A"
+        downloads.store = libraries.active
+        _ = try downloads.store?.check()
+        player.networkChanged(isOnline: false)
+        player.load(episode("one"), at: 0, play: true)
+        XCTAssertTrue(standard.loadedSources.last?.isCopy == true)
+        XCTAssertNil(standard.loadedSources.last?.manifest)
+    }
+
+    func testOfflinePreparedReplacementAtTheSamePathDiscardsPrefetchedAudio() async throws {
+        let libraries = try offlineLibrary()
+        let store = try XCTUnwrap(libraries.active)
+        let ordinary = try XCTUnwrap(store.start(offlineEpisode))
+        XCTAssertEqual(try deliver(ordinary.task, in: store, bytes: "87654321"), .stored(bytes: 8))
+        let original = try XCTUnwrap(store.copy(of: "one"))
+        downloads.store = store
+        downloads.copies["current"] = URL(filePath: "/offline.mp3")
+        changes.episodeOwner = "A"
+        player.networkChanged(isOnline: false)
+        player.load(episode("current"), at: 0, play: true, following: [episode("one")])
+        _ = try play(standard, to: 110)
+        XCTAssertNotNil(standard.prefetchedToken)
+        try FileManager.default.removeItem(at: original)
+        let retry = try XCTUnwrap(store.start(offlineEpisode, prepared: offlineGrant))
+        XCTAssertEqual(try deliver(retry.task, in: store), .stored(bytes: 8))
+        player.lockScreen.use(.next)
+        XCTAssertTrue(standard.promotedTokens.isEmpty)
+        XCTAssertEqual(standard.loadedSources.last?.manifest, offlineGrant.manifest)
+    }
+
+    func testOfflinePreparedExpiredTransferRetriesOnceWithTheSamePinAfterRelaunch() async throws {
+        let libraries = try offlineLibrary()
+        let store = try XCTUnwrap(libraries.active)
+        let first = try XCTUnwrap(store.start(offlineEpisode, prepared: offlineGrant))
+        XCTAssertEqual(try deliver(first.task, in: store, bytes: "123"), .interrupted)
+        XCTAssertNil(store.localCopy(of: "one"))
+        let held = try XCTUnwrap(store.start(offlineEpisode, prepared: offlineGrant))
+        store.hasStarted(held.task)
+        let sensitive = Data(offlineGrant.url.absoluteString.utf8)
+        XCTAssertEqual(store.stopped(held.task, Failure(URLError(.networkConnectionLost)),
+            isCancelled: false, bytes: 3, resumeData: sensitive), .interrupted)
+        try libraries.bind("A")
+        let reopened = try XCTUnwrap(libraries.active)
+        XCTAssertEqual(try reopened.downloads().first?.wanted.address, offlineEpisode.address)
+        let request = try XCTUnwrap(libraries.request(offlineEpisode))
+        let resumed = try XCTUnwrap(libraries.startPodcast(request, grant: offlineGrant))
+        XCTAssertNil(resumed.resumeData)
+        XCTAssertEqual(try deliver(resumed.transfer.task, in: reopened, status: 403), .interrupted)
+        let renewal = try XCTUnwrap(libraries.request(offlineEpisode))
+        let fresh = PreparedGrant(manifest: offlineGrant.manifest, url: grant("renewed").url,
+                                  expiresAt: Date().timeIntervalSince1970 + 300)
+        player.prepared.lookup = { _, pin in
+            XCTAssertEqual(pin, fresh.manifest)
+            return fresh
+        }
+        let renewedGrant = await renewal.resolve(using: player.prepared)
+        let retry = try XCTUnwrap(libraries.startPodcast(renewal, grant: renewedGrant))
+        XCTAssertEqual(retry.address, fresh.url)
+        XCTAssertNil(retry.resumeData)
+        XCTAssertEqual(try deliver(retry.transfer.task, in: reopened, status: 403), .failed(.unavailable))
+        XCTAssertNil(reopened.localCopy(of: "one"))
+    }
+
+    private func waitForLoad(_ engine: FakePlaybackEngine, count: Int) async throws -> Int {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while engine.loadedGenerations.count < count {
+            guard ContinuousClock.now < deadline else { throw URLError(.timedOut) }
+            await Task.yield()
+        }
+        return try XCTUnwrap(engine.loadedGenerations.last)
+    }
+
+    func testPreparedPlaybackPrefersLocalThenReadyAndNeverChangesAnOrdinaryStream() async throws {
+        changes.episodeOwner = "A"
+        let available = grant()
+        var ready = false
+        var requests: [String] = []
+        player.prepared.lookup = { id, _ in
+            requests.append(id)
+            return ready ? available : nil
+        }
+        downloads.copies["local"] = URL(filePath: "/offline.mp3")
+        player.load(episode("local"), at: 0, play: true)
+        XCTAssertTrue(standard.loadedSources.last?.isCopy == true)
+        XCTAssertTrue(requests.isEmpty)
+        player.load(episode("late"), at: 12, play: true)
+        _ = try await waitForLoad(standard, count: 2)
+        ready = true
+        player.setAudioEffects(voiceBoost: true, smartSpeed: true)
+        XCTAssertEqual(custom.loadedSources.last?.url, episode("late").url)
+        XCTAssertNil(custom.loadedSources.last?.prepared)
+        player.load(episode("ready"), at: 15, play: true)
+        _ = try await waitForLoad(custom, count: 2)
+        let stream = try XCTUnwrap(custom.loadedSources.last?.prepared)
+        XCTAssertEqual(stream.manifest, available.manifest)
+        XCTAssertFalse(custom.loadedSources.last!.url.absoluteString.contains("signature"))
+        XCTAssertFalse(String(describing: player.state).contains("signature"))
+        player.setAudioEffects(voiceBoost: false, smartSpeed: false)
+        XCTAssertTrue(standard.loadedSources.last?.prepared === stream)
+        XCTAssertEqual(requests, ["late", "ready"])
+    }
+
+    func testExpiringRangeRenewsOnlyThePinnedTakeEvenAtTheSameDuration() async throws {
+        changes.episodeOwner = "A"
+        let first = grant(expiry: Date().timeIntervalSince1970 + 3)
+        let other = grant("b")
+        var pins: [PreparedManifest] = []
+        player.prepared.lookup = { _, pin in
+            guard let pin else { return first }
+            pins.append(pin)
+            return other
+        }
+        player.load(episode("one"), at: 35, play: true)
+        _ = try await waitForLoad(standard, count: 1)
+        let stream = try XCTUnwrap(standard.loadedSources.last?.prepared)
+        do {
+            _ = try await stream.read(2..<6)
+            XCTFail("A replacement must not supply a single byte")
+        } catch {
+            XCTAssertEqual((error as? URLError)?.code, .userAuthenticationRequired)
+        }
+        XCTAssertEqual(pins, [first.manifest])
+        XCTAssertEqual(stream.manifest, first.manifest)
+        XCTAssertTrue(try changes.read(owner: "A").isEmpty)
+    }
+
+    func testPlayerRequestsAuthenticatedGrantAndReadsRenewedVersionSpecificRange() async throws {
+        changes.episodeOwner = "A"
+        let token = LockedSession().token(expiry: 5000)
+        let endpoint = LockedSession().endpoint
+        let digest = String(repeating: "a", count: 64)
+        player.prepared.configure(endpoint: endpoint, token: token, owner: "A", readSession: { nil }, now: { 1000 }) { request in
+            let url = try XCTUnwrap(request.url)
+            if url == endpoint {
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), token)
+                let body = try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any]
+                let variables = try XCTUnwrap(body?["variables"] as? [String: String])
+                XCTAssertEqual(variables["episodeId"], "one")
+                let renewal = variables["recordingId"] != nil
+                if renewal {
+                    XCTAssertEqual(variables["recordingId"], "take")
+                    XCTAssertEqual(variables["objectVersion"], "v1")
+                    XCTAssertEqual(variables["digest"], digest)
+                }
+                let grant: [String: Any] = [
+                    "recordingId": "take", "objectVersion": "v1", "digest": digest, "version": 1,
+                    "durationSeconds": 90, "size": 8, "format": "MP3", "analysisVersion": "test", "intervals": [],
+                    "url": "https://media.invalid/audio?renewed=\(renewal)",
+                    "expiresAt": Date().timeIntervalSince1970 + (renewal ? 300 : 3)
+                ]
+                let json = String(decoding: try JSONSerialization.data(withJSONObject: grant), as: UTF8.self)
+                return (try JSONSerialization.data(withJSONObject: ["data": ["preparedPlayback": json]]),
+                        HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            }
+            XCTAssertEqual(url.absoluteString, "https://media.invalid/audio?renewed=true")
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Range"), "bytes=2-5")
+            return (Data([2, 3, 4, 5]), HTTPURLResponse(url: url, statusCode: 206, httpVersion: nil,
+                headerFields: ["Content-Range": "bytes 2-5/8", "x-amz-version-id": "v1"])!)
+        }
+        player.load(episode("one"), at: 0, play: true)
+        _ = try await waitForLoad(standard, count: 1)
+        let stream = try XCTUnwrap(standard.loadedSources.last?.prepared)
+        let bytes = try await stream.read(2..<6)
+        XCTAssertEqual(bytes, Data([2, 3, 4, 5]))
+        // Smart Speed must use that same grant for a bounded cache fill.
+        let delivered = expectation(description: "Pinned PCM range delivered")
+        let request = HTTPByteRequest(url: stream.cacheURL, byteRange: HTTPByteRange(start: 2, end: 5))
+        let task = stream.start(request, callbacks: HTTPByteTaskCallbacks(onResponse: { response in
+            XCTAssertEqual(response.contentRange, HTTPContentRange(start: 2, end: 5, totalLength: 8))
+        }, onData: { data in
+            XCTAssertEqual(data, Data([2, 3, 4, 5]))
+            delivered.fulfill()
+        }, onComplete: { error in XCTAssertNil(error) }))
+        await fulfillment(of: [delivered], timeout: 3)
+        withExtendedLifetime(task) {}
+    }
+
+    /// The page configures playback once, then sleeps. Only the Keychain and HTTPS remain available.
+    @MainActor
+    private final class LockedSession {
+        let endpoint = URL(string: "https://example.appsync-api.us-east-1.amazonaws.com/graphql")!
+        let refresh = UUID().uuidString
+        var now: TimeInterval = 1_000
+        var duringRefresh: (() -> Void)?
+        var didRead: (() -> Void)?
+        var signedOut = false
+        var revoked = false
+        var denyGrant = false
+        var savedExpiry = 1100
+        var savedOwner = "A"
+        var suspended: CheckedContinuation<Void, Never>?
+        var suspendNextRefresh = false
+        var renewals = 0
+        var grants = 0
+        var ranges = 0
+
+        func token(expiry: Int, owner: String = "A") -> String {
+            let payload = """
+                {"sub":"\(owner)","token_use":"access","client_id":"example","origin_jti":"fixture","exp":\(expiry),\
+                "iss":"https://cognito-idp.us-east-1.amazonaws.com/us-east-1_fixture"}
+                """
+            let body = Data(payload.utf8).base64EncodedString().replacingOccurrences(of: "=", with: "")
+                .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            return "fixture.\(body).invalid"
+        }
+
+        func item() -> String {
+            didRead?()
+            if signedOut { return #"{"version":1,"tokens":{},"clearing":"A"}"# }
+            let prefix = "CognitoIdentityServiceProvider.example"
+            return """
+                {"version":1,"owner":"A","tokens":{"\(prefix).LastAuthUser":"listener",\
+                "\(prefix).listener.accessToken":"\(token(expiry: savedExpiry, owner: savedOwner))","\(prefix).listener.refreshToken":"\(refresh)"}}
+                """
+        }
+
+        func respond(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            let url = try XCTUnwrap(request.url)
+            func reply(_ data: Data, _ status: Int = 200, _ fields: [String: String]? = nil) -> (Data, HTTPURLResponse) {
+                (data, HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: fields)!)
+            }
+            if url.host == "media.invalid" {
+                ranges += 1
+                XCTAssertEqual(url.query, "renewed=true")
+                XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Range"), "bytes=2-5")
+                return reply(Data([2, 3, 4, 5]), 206, ["Content-Range": "bytes 2-5/8", "x-amz-version-id": "v1"])
+            }
+            let body = try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any]
+            if url.absoluteString == "https://cognito-idp.us-east-1.amazonaws.com/" {
+                renewals += 1
+                if suspendNextRefresh {
+                    suspendNextRefresh = false
+                    await withCheckedContinuation { suspended = $0; duringRefresh?() }
+                } else { duringRefresh?() }
+                XCTAssertEqual(request.value(forHTTPHeaderField: "X-Amz-Target"), "AWSCognitoIdentityProviderService.InitiateAuth")
+                XCTAssertEqual(body?["AuthFlow"] as? String, "REFRESH_TOKEN_AUTH")
+                XCTAssertEqual(body?["ClientId"] as? String, "example")
+                XCTAssertEqual(body?["AuthParameters"] as? [String: String], ["REFRESH_TOKEN": refresh])
+                if revoked { return reply(Data(#"{"__type":"NotAuthorizedException"}"#.utf8), 400) }
+                return reply(try JSONSerialization.data(withJSONObject: ["AuthenticationResult": ["AccessToken": token(expiry: 5000)]]))
+            }
+            XCTAssertEqual(url, endpoint)
+            grants += 1
+            let variables = try XCTUnwrap(body?["variables"] as? [String: String])
+            let pinned = variables["recordingId"] != nil
+            let digest = String(repeating: "a", count: 64)
+            if pinned {
+                XCTAssertEqual(variables, ["episodeId": "one", "recordingId": "take", "digest": digest, "objectVersion": "v1"])
+            }
+            guard request.value(forHTTPHeaderField: "Authorization") == token(expiry: now < 1100 ? 1100 : 5000)
+            else { return reply(Data(), 401) }
+            if denyGrant { return reply(Data(#"{"data":{"preparedPlayback":null}}"#.utf8)) }
+            let grant: [String: Any] = [
+                "recordingId": "take", "objectVersion": "v1", "digest": digest, "version": 1,
+                "durationSeconds": 90, "size": 8, "format": "MP3", "analysisVersion": "test", "intervals": [],
+                "url": "https://media.invalid/audio?renewed=\(pinned)",
+                "expiresAt": Date().timeIntervalSince1970 + (pinned ? 300 : 5)
+            ]
+            let json = String(decoding: try JSONSerialization.data(withJSONObject: grant), as: UTF8.self)
+            return reply(try JSONSerialization.data(withJSONObject: ["data": ["preparedPlayback": json]]))
+        }
+    }
+
+    private func lockDuringPlayback(_ session: LockedSession) async throws -> PreparedStream {
+        changes.episodeOwner = "A"
+        player.prepared.configure(endpoint: session.endpoint, token: session.token(expiry: 1100),
+                                  owner: "A", readSession: { session.item() }, now: { session.now }) { request in
+            try await session.respond(request)
+        }
+        player.load(episode("one"), at: 0, play: true)
+        _ = try await waitForLoad(standard, count: 1)
+        _ = try play(standard, to: 39)
+        player.enterBackground()
+        session.now = 1200
+        return try XCTUnwrap(standard.loadedSources.last?.prepared)
+    }
+
+    func testLockedRangeRefreshesExpiredCognitoAccessAndStaysOnTheSameRecording() async throws {
+        let session = LockedSession()
+        let stream = try await lockDuringPlayback(session)
+        let bytes = try await stream.read(2..<6)
+        XCTAssertEqual(bytes, Data([2, 3, 4, 5]))
+        XCTAssertEqual(session.renewals, 1)
+        XCTAssertEqual(session.grants, 2)
+        XCTAssertEqual(standard.loadedGenerations.count, 1)
+    }
+
+    func testChangingAccountWhileLockedDiscardsTheOldRenewalBeforeRequestingAGrant() async throws {
+        let session = LockedSession()
+        let stream = try await lockDuringPlayback(session)
+        session.duringRefresh = { [self] in
+            player.prepared.lookup = nil
+            player.stop()
+            changes.episodeOwner = "B"
+        }
+        do {
+            _ = try await stream.read(2..<6)
+            XCTFail("The old account must not read any bytes")
+        } catch {
+            XCTAssertEqual(session.renewals, 1)
+            XCTAssertEqual(session.grants, 1)
+            XCTAssertEqual(session.ranges, 0)
+        }
+    }
+
+    func testOverlappingLockedRangesShareOneCognitoRefresh() async throws {
+        let session = LockedSession()
+        let stream = try await lockDuringPlayback(session)
+        let started = expectation(description: "Cognito is refreshing")
+        session.suspendNextRefresh = true
+        session.duringRefresh = { started.fulfill() }
+        let first = Task { try await stream.read(2..<6) }
+        await fulfillment(of: [started], timeout: 3)
+        let overlapping = expectation(description: "Both ranges need access")
+        session.didRead = { overlapping.fulfill() }
+        let second = Task { try await stream.read(2..<6) }
+        await fulfillment(of: [overlapping], timeout: 3)
+        session.didRead = nil
+        try XCTUnwrap(session.suspended).resume()
+        let bytes = try await [first.value, second.value]
+        XCTAssertEqual(bytes, [Data([2, 3, 4, 5]), Data([2, 3, 4, 5])])
+        XCTAssertEqual(session.renewals, 1)
+    }
+
+    func testClearingKeychainWhileCognitoRespondsCannotRestoreAccess() async throws {
+        let session = LockedSession()
+        let stream = try await lockDuringPlayback(session)
+        session.duringRefresh = { [weak session] in session?.signedOut = true }
+        do {
+            _ = try await stream.read(2..<6)
+            XCTFail("Sign-out has already removed the credential")
+        } catch {
+            XCTAssertEqual(session.renewals, 1)
+            XCTAssertEqual(session.grants, 1)
+            XCTAssertEqual(session.ranges, 0)
+        }
+    }
+
+    func testRevokedLoginStopsLockedRenewalEvenWhenThePlayerRetries() async throws {
+        let session = LockedSession()
+        let stream = try await lockDuringPlayback(session)
+        session.revoked = true
+        for _ in 0..<2 {
+            do {
+                _ = try await stream.read(2..<6)
+                XCTFail("A revoked login must return no private audio")
+            } catch {
+                XCTAssertEqual((error as? URLError)?.code, .userAuthenticationRequired)
+            }
+        }
+        XCTAssertEqual(session.renewals, 1)
+        XCTAssertEqual(session.grants, 1)
+        XCTAssertEqual(session.ranges, 0)
+    }
+
+    func testLockedPlayerReusesAmplifysNewerAccessForTheSameLogin() async throws {
+        let session = LockedSession()
+        let stream = try await lockDuringPlayback(session)
+        session.savedExpiry = 5000
+        let bytes = try await stream.read(2..<6)
+        XCTAssertEqual(bytes, Data([2, 3, 4, 5]))
+        XCTAssertEqual(session.renewals, 0)
+    }
+
+    func testReplacementListenerCannotUseAStillFreshRangeFromThePreviousSession() async throws {
+        let session = LockedSession()
+        let stream = try await lockDuringPlayback(session)
+        _ = try await stream.read(2..<6)
+        player.prepared.lookup = nil
+        player.stop()
+        changes.episodeOwner = "B"
+        do {
+            _ = try await stream.read(2..<6)
+            XCTFail("The outgoing stream cannot outlive its account")
+        } catch {
+            XCTAssertEqual(session.ranges, 1)
+        }
+    }
+
+    func testConcurrentForegroundRefreshKeepsThePinnedStreamPlaying() async throws {
+        let session = LockedSession()
+        let stream = try await lockDuringPlayback(session)
+        session.duringRefresh = { [weak session, weak self] in
+            guard let session, let self else { return }
+            session.savedExpiry = 5000
+            player.prepared.configure(endpoint: session.endpoint, token: session.token(expiry: 5000),
+                                      owner: "A", readSession: { session.item() }, now: { session.now }) { request in
+                try await session.respond(request)
+            }
+        }
+        let bytes = try await stream.read(2..<6)
+        XCTAssertEqual(bytes, Data([2, 3, 4, 5]))
+        XCTAssertEqual(session.renewals, 1)
+        XCTAssertEqual(session.grants, 2)
+    }
+
+    func testFreshCognitoAccessCannotOverrideRevokedPilotEligibility() async throws {
+        let session = LockedSession()
+        let stream = try await lockDuringPlayback(session)
+        session.denyGrant = true
+        do {
+            _ = try await stream.read(2..<6)
+            XCTFail("Every new grant requires server authorization")
+        } catch {
+            XCTAssertEqual(session.renewals, 1)
+            XCTAssertEqual(session.grants, 2)
+            XCTAssertEqual(session.ranges, 0)
+        }
+    }
+
+    func testKeychainFromAnotherListenerCannotRenewTheLockedRecording() async throws {
+        let session = LockedSession()
+        let stream = try await lockDuringPlayback(session)
+        session.savedOwner = "B"
+        do {
+            _ = try await stream.read(2..<6)
+            XCTFail("A different subject cannot renew the recording")
+        } catch {
+            XCTAssertEqual(session.renewals, 0)
+            XCTAssertEqual(session.grants, 1)
+            XCTAssertEqual(session.ranges, 0)
+        }
+    }
+
+    func testRemovedLoginCannotMintMoreGrantsWithTheCachedNativeAccessToken() async throws {
+        let session = LockedSession()
+        let stream = try await lockDuringPlayback(session)
+        _ = try await stream.read(2..<6)
+        session.signedOut = true
+        do {
+            try await stream.refresh()
+            XCTFail("The cached token cannot survive sign-out")
+        } catch {
+            XCTAssertEqual(session.renewals, 1)
+            XCTAssertEqual(session.grants, 2)
+        }
+    }
+
+    func testPreparedInterruptionRetriesPinnedThenOffersPublisherFromZeroWithoutLosingPlace() async throws {
+        changes.episodeOwner = "A"
+        let available = grant()
+        var pins: [PreparedManifest] = []
+        player.prepared.lookup = { _, pin in
+            if let pin { pins.append(pin) }
+            return available
+        }
+        player.load(episode("one"), at: 23, play: true, following: [episode("two")])
+        _ = try await waitForLoad(standard, count: 1)
+        let generation = try play(standard, to: 39)
+        standard.currentTime = 0
+        standard.callbacks.onFailed?(generation, URLError(.networkConnectionLost), Date())
+        let retry = try await waitForLoad(standard, count: 2)
+        XCTAssertEqual(pins, [available.manifest])
+        XCTAssertEqual(standard.loadedSources.last?.prepared?.manifest, available.manifest)
+        XCTAssertEqual(standard.loadedPositions.last, 39)
+        standard.callbacks.onFailed?(retry, URLError(.fileDoesNotExist), Date())
+        standard.callbacks.onEnded?(retry, Date())
+        let state = try XCTUnwrap(player.state["loaded"] as? [String: Any])
+        XCTAssertEqual(state["status"] as? String, "failed")
+        XCTAssertEqual(state["offerPublisher"] as? Bool, true)
+        XCTAssertEqual(state["position"] as? Double, 39)
+        XCTAssertEqual(standard.loadedSources.count, 2)
+        player.playPublisher()
+        XCTAssertEqual(standard.loadedSources.last?.url, episode("one").url)
+        XCTAssertNil(standard.loadedSources.last?.prepared)
+        XCTAssertEqual(standard.loadedPositions.last, 0)
+        player.enterBackground()
+        XCTAssertEqual(try journal("sequence").last?["position"] as? Double, 39)
+        let failed = try XCTUnwrap(standard.loadedGenerations.last)
+        standard.callbacks.onFailed?(failed, URLError(.fileDoesNotExist), Date())
+        standard.callbacks.onEnded?(failed, Date())
+        XCTAssertEqual(try journal("sequence").last?["position"] as? Double, 39)
+        XCTAssertTrue(try journal("finished").isEmpty)
+        XCTAssertEqual(player.loadedId, "one")
+    }
+
+    func testMissingPreparedBytesBeforePlaybackPreserveOriginalResumeAndDropManifest() async throws {
+        changes.episodeOwner = "A"
+        let available = grant()
+        player.prepared.lookup = { _, _ in available }
+        player.load(episode("one"), at: 100, play: true)
+        let generation = try await waitForLoad(standard, count: 1)
+        standard.isReady = true
+        standard.duration = 90
+        standard.deferSeeks = true
+        standard.callbacks.onReady?(generation, PlaybackEngineReadyInfo(duration: 90), Date())
+        standard.callbacks.onFailed?(generation, URLError(.fileDoesNotExist), Date())
+        XCTAssertEqual(standard.loadedSources.last?.url, episode("one").url)
+        XCTAssertNil(standard.loadedSources.last?.prepared)
+        XCTAssertEqual(standard.loadedPositions.last, 100)
+        let publisher = try XCTUnwrap(standard.loadedGenerations.last)
+        standard.callbacks.onFailed?(publisher, URLError(.fileDoesNotExist), Date())
+        standard.callbacks.onEnded?(publisher, Date())
+        player.stop()
+        XCTAssertTrue(try changes.read(owner: "A").isEmpty)
+    }
+
+    func testAnIneligibleListenerOfTheSameShowCannotInheritALateGrant() async throws {
+        changes.episodeOwner = "A"
+        var pending: CheckedContinuation<PreparedGrant?, Never>?
+        let started = expectation(description: "Initial grant requested")
+        let returned = expectation(description: "Old request returned")
+        player.prepared.lookup = { _, _ in
+            let reply = await withCheckedContinuation { pending = $0; started.fulfill() }
+            returned.fulfill()
+            return reply
+        }
+        player.load(episode("one"), at: 30, play: true)
+        await fulfillment(of: [started], timeout: 3)
+        player.prepared.lookup = nil
+        player.stop()
+        changes.episodeOwner = "B"
+        player.load(episode("one"), at: 7, play: true)
+        try XCTUnwrap(pending).resume(returning: grant())
+        await fulfillment(of: [returned], timeout: 3)
+        XCTAssertEqual(standard.loadedSources.map(\.url), [try XCTUnwrap(episode("one").url)])
+        XCTAssertNil(standard.loadedSources.last?.prepared)
+        XCTAssertEqual(standard.loadedPositions, [7])
+        XCTAssertTrue(try changes.read(owner: "B").isEmpty)
+    }
+
+    func testFailureAfterSoundStartsButBeforeFirstTickCannotSilentlySwitchVersions() async throws {
+        changes.episodeOwner = "A"
+        let available = grant()
+        player.prepared.lookup = { _, _ in available }
+        player.load(episode("one"), at: 0, play: true)
+        let first = try await waitForLoad(standard, count: 1)
+        standard.isReady = true
+        standard.callbacks.onReady?(first, PlaybackEngineReadyInfo(duration: 90), Date())
+        standard.callbacks.onStatusChanged?(first, .playing, false, false, Date())
+        standard.callbacks.onFailed?(first, URLError(.networkConnectionLost), Date())
+        _ = try await waitForLoad(standard, count: 2)
+        XCTAssertEqual(standard.loadedSources.last?.prepared?.manifest, available.manifest)
+        XCTAssertTrue(try journal("finished").isEmpty)
     }
 
     private func book(_ id: String) -> CatalogBook {
@@ -710,6 +1442,358 @@ extension QueuePlayerTests {
                        checkpoints.dropFirst().compactMap { $0["id"] as? String })
         XCTAssertFalse(pending.contains { $0["synced"] as? Bool == true })
         XCTAssertTrue(try reopened.read(owner: "second").isEmpty)
+    }
+
+    func testTrailingSkipFinishesOnceAndTakesTheLatestManualQueueWhileLocked() async throws {
+        changes.episodeOwner = "A"
+        let prepared = grant(intervals: [.init(start: 60, end: 90)])
+        player.prepared.lookup = { id, _ in id == "one" ? prepared : nil }
+        player.setAutomaticAdSkipping(true)
+        var events = [QueuePlayer.AdSkip]()
+        player.onAdSkipped = { events.append($0) }
+        player.load(episode("one"), at: 0, play: true)
+        player.setQueue([.init(item: episode("old"), position: 2)], known: [])
+        _ = try await waitForLoad(custom, count: 1)
+        let generation = try play(custom, to: 59)
+        player.enterBackground()
+        player.setQueue([.init(item: episode("new"), position: 13)], known: [])
+        custom.currentTime = 90
+        custom.callbacks.onAdSkipped?(generation, .init(start: 60, end: 90))
+        XCTAssertEqual(player.lockScreen.now?.position, 90)
+        XCTAssertEqual(player.loadedId, "one")
+        let end = Date()
+        custom.callbacks.onEnded?(generation, end)
+        custom.callbacks.onEnded?(generation, end)
+        custom.callbacks.onAdSkipped?(generation, .init(start: 60, end: 90))
+        _ = try await waitForLoad(standard, count: 1)
+        XCTAssertEqual(player.loadedId, "new")
+        XCTAssertEqual(standard.loadedPositions.last, 13)
+        XCTAssertEqual(events.count, 1)
+        XCTAssertEqual(events.first?.episode.id, "one")
+        XCTAssertEqual(events.first?.manifest, prepared.manifest)
+        XCTAssertEqual(events.first?.interval, .init(start: 60, end: 90))
+        XCTAssertEqual(try journal("finished").compactMap { $0["position"] as? Double }, [90])
+        XCTAssertEqual(try journal("taken").compactMap { $0["episodeId"] as? String }, ["new"])
+    }
+
+    private var undoToken: String? {
+        (player.state["loaded"] as? [String: Any])?["undoSkip"] as? String
+    }
+
+    func testOnlyAnActualSkipOffersTemporaryUndoToTheSameListener() async throws {
+        changes.episodeOwner = "A"
+        let prepared = grant()
+        player.prepared.lookup = { _, _ in prepared }
+        player.setAutomaticAdSkipping(true)
+        player.load(episode("one"), at: 0, play: true)
+        _ = try await waitForLoad(custom, count: 1)
+        let generation = try play(custom, to: 1)
+        XCTAssertNil(undoToken)
+        custom.currentTime = 4
+        custom.callbacks.onAdSkipped?(generation, .init(start: 2, end: 4))
+        let token = try XCTUnwrap(undoToken)
+        changes.episodeOwner = "B"
+        XCTAssertNil(undoToken)
+        player.undoSkip(token)
+        XCTAssertEqual(custom.currentTime, 4)
+        changes.episodeOwner = "A"
+        elapsed = 16
+        XCTAssertNil(undoToken)
+        player.undoSkip(token)
+        XCTAssertEqual(custom.currentTime, 4)
+    }
+
+    func testManualRewindAndLockScreenSeekOverrideResumeUntilAnotherPass() async throws {
+        changes.episodeOwner = "A"
+        let prepared = grant(intervals: [.init(start: 10, end: 30)])
+        player.prepared.lookup = { _, _ in prepared }
+        player.setAutomaticAdSkipping(true)
+        player.load(episode("one"), at: 12, play: true)
+        _ = try await waitForLoad(custom, count: 1)
+        let generation = try play(custom, to: 30)
+        XCTAssertNil(custom.lastEffects.manualPosition)
+        custom.callbacks.onAdSkipped?(generation, .init(start: 12, end: 30))
+        player.lockScreen.use(.skipBack(offered: 40))
+        XCTAssertEqual(custom.currentTime, 15)
+        XCTAssertEqual(custom.lastEffects.manualPosition, 15)
+        XCTAssertNil(undoToken)
+        player.lockScreen.use(.seek(to: 20))
+        player.setAudioEffects(voiceBoost: true, smartSpeed: false)
+        XCTAssertEqual(custom.lastEffects.manualPosition, 20)
+        player.seek(to: 8)
+        XCTAssertEqual(custom.lastEffects.manualPosition, 8)
+        player.pause(by: "app")
+        player.adopt(13)
+        XCTAssertNil(custom.lastEffects.manualPosition)
+        player.seek(to: 12)
+        player.load(episode("two"), at: 14, play: true)
+        _ = try await waitForLoad(custom, count: 2)
+        XCTAssertNil(custom.lastEffects.manualPosition)
+    }
+
+    func testTimestampLoadsWithTheOverrideBeforeTheFirstFrameEvenAtZero() async throws {
+        changes.episodeOwner = "A"
+        let prepared = grant(intervals: [.init(start: 0, end: 8)])
+        player.prepared.lookup = { _, _ in prepared }
+        player.setAutomaticAdSkipping(true)
+        player.load(episode("one"), at: 0, play: true, manualSeek: true)
+        _ = try await waitForLoad(custom, count: 1)
+        XCTAssertEqual(custom.lastEffects.manualPosition, 0)
+        _ = try play(custom, to: 4)
+        player.load(episode("one"), at: 2, play: true, manualSeek: true)
+        XCTAssertEqual(custom.currentTime, 2)
+        XCTAssertEqual(custom.lastEffects.manualPosition, 2)
+    }
+
+    func testUndoUsesTheLatestActualIntervalOnceAndRejectsStaleCommands() async throws {
+        changes.episodeOwner = "A"
+        let prepared = grant(intervals: [.init(start: 2, end: 4), .init(start: 8, end: 20)])
+        player.prepared.lookup = { _, _ in prepared }
+        player.setAutomaticAdSkipping(true)
+        player.load(episode("one"), at: 3, play: true)
+        _ = try await waitForLoad(custom, count: 1)
+        let generation = try play(custom, to: 4)
+        custom.callbacks.onAdSkipped?(generation, .init(start: 3, end: 4))
+        let first = try XCTUnwrap(undoToken)
+        custom.currentTime = 20
+        custom.callbacks.onAdSkipped?(generation, .init(start: 8, end: 20))
+        let latest = try XCTUnwrap(undoToken)
+        player.undoSkip(first)
+        XCTAssertEqual(custom.currentTime, 20)
+        player.undoSkip(latest)
+        XCTAssertEqual(custom.currentTime, 8)
+        XCTAssertEqual(custom.lastEffects.manualPosition, 8)
+        XCTAssertNil(undoToken)
+        custom.currentTime = 10
+        player.undoSkip(latest)
+        XCTAssertEqual(custom.currentTime, 10)
+
+        player.seek(to: 1)
+        custom.currentTime = 4
+        custom.callbacks.onAdSkipped?(generation, .init(start: 2, end: 4))
+        let disabled = try XCTUnwrap(undoToken)
+        player.setAutomaticAdSkipping(false)
+        player.setAutomaticAdSkipping(true)
+        player.undoSkip(disabled)
+        XCTAssertNil(undoToken)
+        XCTAssertEqual(custom.loadedPositions.last, 4)
+    }
+
+    func testTrailingUndoReplaysThePinnedStreamThenReturnsToTheAlreadyTakenEpisode() async throws {
+        changes.episodeOwner = "A"
+        let first = grant("a", intervals: [.init(start: 60, end: 90)])
+        let replacement = grant("b")
+        var published = first
+        player.prepared.lookup = { id, _ in id == "one" ? published : nil }
+        player.setAutomaticAdSkipping(true)
+        player.load(episode("one"), at: 0, play: true)
+        player.setQueue([.init(item: episode("two"), position: 13), .init(item: episode("three"), position: 6)], known: [])
+        _ = try await waitForLoad(custom, count: 1)
+        let pin = try XCTUnwrap(custom.loadedSources.last?.prepared)
+        let generation = try play(custom, to: 90)
+        custom.callbacks.onAdSkipped?(generation, .init(start: 60, end: 90))
+        custom.callbacks.onEnded?(generation, Date())
+        _ = try await waitForLoad(standard, count: 1)
+        let interrupted = try play(standard, to: 18)
+        let token = try XCTUnwrap(undoToken)
+        published = replacement
+        player.undoSkip(token)
+        XCTAssertEqual(player.loadedId, "one")
+        XCTAssertEqual(custom.loadedPositions.last, 60)
+        XCTAssertTrue(custom.loadedSources.last?.prepared === pin)
+        XCTAssertEqual(custom.lastEffects.manualPosition, 60)
+        XCTAssertNil(undoToken)
+        guard player.loadedId == "one" else { return }
+        let replay = try play(custom, to: 90)
+        standard.callbacks.onEnded?(interrupted, Date())
+        custom.callbacks.onEnded?(generation, Date())
+        XCTAssertEqual(player.loadedId, "one")
+        custom.callbacks.onEnded?(replay, Date())
+        custom.callbacks.onEnded?(replay, Date())
+        _ = try await waitForLoad(standard, count: 2)
+        XCTAssertEqual(player.loadedId, "two")
+        XCTAssertEqual(standard.loadedPositions.last, 18)
+        XCTAssertEqual(try journal("finished").compactMap { $0["episodeId"] as? String }, ["one"])
+        XCTAssertEqual(try journal("taken").compactMap { $0["episodeId"] as? String }, ["two"])
+        XCTAssertEqual(player.state["queued"] as? Int, 1)
+        player.lockScreen.use(.next)
+        XCTAssertEqual(player.loadedId, "three")
+    }
+
+    func testSequentialUndoDoesNotReplaceTheSuccessorCheckpointOrResumeAClearedOrder() async throws {
+        changes.episodeOwner = "A"
+        let prepared = grant(intervals: [.init(start: 60, end: 90)])
+        player.prepared.lookup = { id, _ in id == "one" ? prepared : nil }
+        player.setAutomaticAdSkipping(true)
+        player.setQueue([.init(item: episode("manual"), position: 5)], known: [])
+        player.load(episode("one"), at: 0, play: true, following: [episode("two"), episode("three")])
+        _ = try await waitForLoad(custom, count: 1)
+        let generation = try play(custom, to: 90)
+        custom.callbacks.onAdSkipped?(generation, .init(start: 60, end: 90))
+        custom.callbacks.onEnded?(generation, Date())
+        _ = try await waitForLoad(standard, count: 1)
+        _ = try play(standard, to: 7)
+        player.undoSkip(try XCTUnwrap(undoToken))
+        XCTAssertEqual((player.state["loaded"] as? [String: Any])?["sequenceNext"] as? String, "two")
+        let replay = try play(custom, to: 81)
+        player.enterBackground()
+        let checkpoint = try XCTUnwrap(try journal("sequence").last)
+        XCTAssertEqual(checkpoint["episodeId"] as? String, "two")
+        XCTAssertEqual(checkpoint["position"] as? Double, 7)
+        player.detachSequence("show")
+        custom.currentTime = 90
+        custom.callbacks.onEnded?(replay, Date())
+        XCTAssertEqual(player.loadedId, "one")
+        XCTAssertFalse(player.lockScreen.hasNext)
+        XCTAssertEqual(try journal("finished").count, 1)
+        XCTAssertTrue(try journal("taken").isEmpty)
+    }
+
+    func testUndoAfterCaughtUpPlaysTheActualTailOnceWithoutRedatingCompletion() async throws {
+        changes.episodeOwner = "A"
+        let prepared = grant(intervals: [.init(start: 60, end: 90)])
+        player.prepared.lookup = { _, _ in prepared }
+        player.setAutomaticAdSkipping(true)
+        player.load(episode("one"), at: 70, play: true, following: [])
+        _ = try await waitForLoad(custom, count: 1)
+        let generation = try play(custom, to: 90)
+        custom.callbacks.onAdSkipped?(generation, .init(start: 70, end: 90))
+        custom.callbacks.onEnded?(generation, Date())
+        let checkpoint = try XCTUnwrap(try journal("sequence").last?["id"] as? String)
+        player.undoSkip(try XCTUnwrap(undoToken))
+        XCTAssertEqual(custom.loadedPositions.last, 70)
+        XCTAssertEqual(custom.lastEffects.manualPosition, 70)
+        // A tail can finish before the first periodic callback.
+        let replay = try XCTUnwrap(custom.loadedGenerations.last)
+        custom.isReady = true
+        custom.duration = 90
+        custom.callbacks.onReady?(replay, PlaybackEngineReadyInfo(duration: 90, isPositionedAtStart: true), Date())
+        custom.currentTime = 90
+        custom.callbacks.onEnded?(replay, Date())
+        XCTAssertEqual(try journal("sequence").last?["id"] as? String, checkpoint)
+        XCTAssertEqual(try journal("finished").count, 1)
+        XCTAssertEqual((player.state["loaded"] as? [String: Any])?["caughtUp"] as? Bool, true)
+        player.play(by: "app")
+        XCTAssertNil(custom.lastEffects.manualPosition)
+        custom.currentTime = 12
+        custom.callbacks.onPeriodicPosition?(replay, 12)
+        player.enterBackground()
+        XCTAssertEqual(try journal("sequence").last?["position"] as? Double, 12)
+    }
+
+    func testUndoCannotRecoverAfterASecondAdvanceOrALaterSelectionOfTheSameEpisode() async throws {
+        changes.episodeOwner = "A"
+        let prepared = grant(intervals: [.init(start: 60, end: 90)])
+        player.prepared.lookup = { _, _ in prepared }
+        player.setAutomaticAdSkipping(true)
+        player.load(episode("one"), at: 0, play: true, following: [episode("two"), episode("three")])
+        _ = try await waitForLoad(custom, count: 1)
+        let first = try play(custom, to: 90)
+        custom.callbacks.onAdSkipped?(first, .init(start: 60, end: 90))
+        let token = try XCTUnwrap(undoToken)
+        custom.callbacks.onEnded?(first, Date())
+        _ = try await waitForLoad(custom, count: 2)
+        let second = try play(custom, to: 120)
+        custom.callbacks.onEnded?(second, Date())
+        _ = try await waitForLoad(custom, count: 3)
+        XCTAssertNil(undoToken)
+        player.undoSkip(token)
+        XCTAssertEqual(player.loadedId, "three")
+        player.load(episode("one"), at: 12, play: true, following: [])
+        _ = try await waitForLoad(custom, count: 4)
+        player.undoSkip(token)
+        XCTAssertEqual(player.lockScreen.now?.position, 12)
+    }
+
+    func testAStaleUndoCannotSeekAReopenedSourceOrThePublisherAfterRecovery() async throws {
+        changes.episodeOwner = "A"
+        let prepared = grant()
+        player.prepared.lookup = { _, _ in prepared }
+        player.setAutomaticAdSkipping(true)
+        player.load(episode("one"), at: 0, play: true)
+        _ = try await waitForLoad(custom, count: 1)
+        let generation = try play(custom, to: 4)
+        custom.callbacks.onAdSkipped?(generation, .init(start: 2, end: 4))
+        let token = try XCTUnwrap(undoToken)
+        custom.callbacks.onFailed?(generation, URLError(.networkConnectionLost), Date())
+        let retry = try await waitForLoad(custom, count: 2)
+        XCTAssertNil(undoToken)
+        player.undoSkip(token)
+        XCTAssertEqual(custom.currentTime, 4)
+        custom.callbacks.onFailed?(retry, URLError(.fileDoesNotExist), Date())
+        player.playPublisher()
+        player.undoSkip(token)
+        XCTAssertEqual(standard.loadedSources.last?.url, episode("one").url)
+        XCTAssertEqual(standard.currentTime, 0)
+        XCTAssertNil(undoToken)
+    }
+
+    func testTrailingResumeBeforeFirstTickCompletesSequenceWithoutTakingManualQueue() async throws {
+        changes.episodeOwner = "A"
+        let prepared = grant(intervals: [.init(start: 60, end: 90)])
+        player.prepared.lookup = { _, _ in prepared }
+        player.setAutomaticAdSkipping(true)
+        player.setQueue([.init(item: episode("manual"), position: 5)], known: [])
+        player.load(episode("last"), at: 70, play: true, following: [])
+        player.enterBackground()
+        let generation = try await waitForLoad(custom, count: 1)
+        custom.duration = 90
+        custom.isReady = true
+        custom.callbacks.onReady?(generation, PlaybackEngineReadyInfo(duration: 90, isPositionedAtStart: true), Date())
+        custom.currentTime = 90
+        custom.callbacks.onAdSkipped?(generation, .init(start: 70, end: 90))
+        custom.callbacks.onEnded?(generation, Date())
+        custom.callbacks.onEnded?(generation, Date())
+        XCTAssertEqual(player.loadedId, "last")
+        XCTAssertEqual(player.state["queued"] as? Int, 1)
+        XCTAssertEqual(try journal("finished").count, 1)
+        XCTAssertTrue(try journal("taken").isEmpty)
+        let boundary = try XCTUnwrap(try journal("sequence").last)
+        XCTAssertEqual(boundary["sequenceState"] as? String, "caughtUp")
+        XCTAssertEqual(boundary["position"] as? Double, 90)
+    }
+
+    func testDisablingCancelsCutsAndDecoderFallbackKeepsTheSamePreparedStream() async throws {
+        changes.episodeOwner = "A"
+        let prepared = grant()
+        player.prepared.lookup = { _, _ in prepared }
+        player.onAdSkipped = { _ in XCTFail("Stale cut") }
+        player.load(episode("one"), at: 0, play: true)
+        _ = try await waitForLoad(standard, count: 1)
+        let pin = try XCTUnwrap(standard.loadedSources.last?.prepared)
+        player.setAutomaticAdSkipping(true)
+        let generation = try play(custom, to: 1)
+        player.setAutomaticAdSkipping(false)
+        XCTAssertTrue(standard.loadedSources.last?.prepared === pin)
+        XCTAssertEqual(standard.loadedPositions.last, 1)
+        custom.callbacks.onAdSkipped?(generation, .init(start: 2, end: 4))
+        player.setAutomaticAdSkipping(true)
+        let retry = try play(custom, to: 1.5)
+        custom.callbacks.onFallbackToStandard?(retry, .unsupportedFormat, Date())
+        XCTAssertTrue(standard.loadedSources.last?.prepared === pin)
+        XCTAssertEqual(standard.loadedPositions.last, 1.5)
+        player.setAudioEffects(voiceBoost: true, smartSpeed: false)
+        XCTAssertEqual(custom.loadedGenerations.count, 2)
+        XCTAssertTrue(try journal("finished").isEmpty)
+    }
+
+    func testInterruptionJustAfterCrossingABreakKeepsSourceTimeBeforeTheNextTick() async throws {
+        changes.episodeOwner = "A"
+        let prepared = grant(intervals: [.init(start: 10, end: 55)])
+        player.prepared.lookup = { _, _ in prepared }
+        player.setAutomaticAdSkipping(true)
+        player.load(episode("one"), at: 0, play: true)
+        _ = try await waitForLoad(custom, count: 1)
+        _ = try play(custom, to: 9.9)
+        player.enterBackground()
+        custom.currentTime = 55.1
+        player.session.tell(.interrupted(isClear: true), Date())
+        XCTAssertEqual(player.lockScreen.now?.position, 55.1)
+        XCTAssertEqual(try journal("position").last?["position"] as? Double, 55.1)
+        player.lockScreen.use(.seek(to: 72))
+        XCTAssertEqual(custom.currentTime, 72)
+        XCTAssertEqual(player.lockScreen.now?.position, 72)
+        XCTAssertTrue(try journal("finished").isEmpty)
     }
 
     func testSequenceFinishesInBackgroundWithoutTakingTheQueue() async throws {

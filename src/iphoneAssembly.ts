@@ -62,6 +62,7 @@ export function assembleIphoneServices({
     upgradeReady,
     canSync: session.confirmed,
     listenerId: session.owner,
+    setAutomaticAdSkipping: bridge.audio.setAutomaticAdSkipping,
     async prepareAccount() {
       const previous = await session.pendingCleanup()
       const owner = session.owner()

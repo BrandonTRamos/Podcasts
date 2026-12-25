@@ -24,6 +24,8 @@ export class FakeNativeAudio {
   skip: SkipSeconds | null = null
   voiceBoost = false
   smartSpeed = false
+  automaticAdSkipping = false
+  manualPosition?: number
   /** The name of each call made, in order, but those that only read. */
   readonly calls: string[] = []
   #command: string | undefined
@@ -98,12 +100,17 @@ export class FakeNativeAudio {
       return this.#state()
     }
     return {
+      setAutomaticAdSkipping: async ({ owner, enabled }) => {
+        if (page.open && this.#changes.episodeOwner === owner) this.automaticAdSkipping = enabled
+      },
+      configurePrepared: async () => {},
       bindAccount: ({ command: id, owner }) =>
         command('bindAccount', id, () => {
           if (!owner || this.#changes.episodeOwner !== owner) {
             this.#stop()
             this.queue = []
             this.#controls++
+            this.automaticAdSkipping = false
             this.#changes.episodeOwner = owner
           }
         }),
@@ -128,10 +135,11 @@ export class FakeNativeAudio {
             bookFinished: saved?.kind === 'book' && saved.finished,
           }
         }),
-      load: ({ command: id, episode, position, play, localCopy, following, caughtUp, expectedSelection }) =>
+      load: ({ command: id, episode, position, play, localCopy, following, caughtUp, expectedSelection, manualSeek }) =>
         command('load', id, () => {
           if (expectedSelection !== undefined && this.#selection !== expectedSelection) return
           this.#storePlace()
+          this.manualPosition = manualSeek ? position : undefined
           if (play) this.#selectSequence(following && episode.podcastId)
           this.#following = following?.map((episode) => ({ episode, position: 0, localCopy: null }))
           if (following) {
@@ -142,18 +150,29 @@ export class FakeNativeAudio {
           if (play) this.queue = this.queue.filter((queued) => queued.episode.id !== episode.id)
           if (episode.id !== this.loaded?.episode?.id) this.#load({ episode, position, localCopy }, play)
           else if (play) {
+            if (manualSeek) this.#seek(position)
             delete this.loaded.sequenceNext
             delete this.loaded.stopsAfterCurrent
             delete this.loaded.caughtUp
             this.#play(localCopy)
           }
         }),
-      play: ({ command: id, localCopy, ...item }) => command('play', id, () => this.#play(localCopy), ...target(item)),
+      play: ({ command: id, localCopy, publisher, ...item }) => command('play', id, () => {
+        if (publisher) {
+          if (!this.loaded?.offerPublisher || this.loaded.status !== 'failed') return
+          this.#change({ position: 0, offerPublisher: undefined })
+        }
+        this.#play(localCopy)
+      }, ...target(item)),
       pause: ({ command: id }) =>
         command('pause', id, () => {
           this.#storePlace()
           if (this.loaded?.status !== 'failed') this.#change({ status: 'paused' })
         }),
+      undoSkip: ({ command: id, token }) => command('undoSkip', id, () => {
+        if (!this.automaticAdSkipping || token !== this.#skip?.token || token !== this.loaded?.undoSkip) return
+        this.#seek(this.#skip.start)
+      }),
       seek: ({ command: id, position, ...item }) =>
         command(
           'seek',
@@ -297,9 +316,18 @@ export class FakeNativeAudio {
     this.#report({})
   }
 
+  /** Delivers the state change from an audible automatic skip. */
+  skippedAd(token: string, start: number, end: number) {
+    this.#skip = { token, start }
+    this.#report({ position: end, undoSkip: token })
+  }
+
+  #skip?: { token: string; start: number }
+
   #seek(position: number) {
+    this.manualPosition = position
     if (!this.loaded?.book) {
-      this.#change({ position, caughtUp: undefined })
+      this.#change({ position, caughtUp: undefined, undoSkip: undefined })
       if (this.loaded?.sequenceNext !== undefined) {
         this.#storePlace()
         this.#sequenceSeeks++
@@ -347,9 +375,9 @@ export class FakeNativeAudio {
   }
 
   /** Native code gives up on the file. */
-  fail(error = 'NSURLErrorDomain -1100') {
+  fail(error = 'NSURLErrorDomain -1100', offerPublisher?: boolean) {
     this.#storePlace()
-    this.#report({ status: 'failed', error })
+    this.#report({ status: 'failed', error, offerPublisher })
   }
 
   /** The next call of this name is not done, and rejects. */

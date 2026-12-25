@@ -14,7 +14,20 @@ enum BookStreamError: Error {
     }
 }
 
-struct BookStream: Sendable {
+/// Supported containers for private range requests. M4B is book-only.
+enum RangeAudioFormat: String, Sendable {
+    case mp3 = "MP3", m4a = "M4A", m4b = "M4B", wav = "WAV"
+
+    var mimeType: String {
+        switch self {
+        case .mp3: return "audio/mpeg"
+        case .m4a, .m4b: return "audio/mp4"
+        case .wav: return "audio/wav"
+        }
+    }
+}
+
+struct RangeStream: Sendable {
     static let chunkSize: Int64 = 256 * 1024
     let format: String
     let length: Int64

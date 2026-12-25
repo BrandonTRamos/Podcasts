@@ -290,11 +290,13 @@ describe('timestamps in show notes', () => {
     await chooseAction(user, within(screen.getByRole('list', { name: 'Episodes' })).getAllByRole('listitem')[0], 'Add to queue')
     await user.click(screen.getByRole('button', { name: plays(other.title) }))
     await playTo(native, 300)
+    expect(native.audio.manualPosition).toBeUndefined()
     await openEpisode(user)
 
     await user.click(within(await showNotes()).getByRole('button', { name: 'Seek to 1:22' }))
 
     expect(playback(native)).toMatchObject({ address: episode.enclosureUrl, position: 82, playing: true })
+    expect(native.audio.manualPosition).toBe(82)
     expect(data.savedState(otherId)).toMatchObject({ positionSeconds: 300 })
     await user.click(screen.getByRole('button', { name: 'Queue' }))
     expect(screen.getByText(/^Nothing queued\./)).toBeInTheDocument()

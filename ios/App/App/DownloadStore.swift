@@ -71,16 +71,22 @@ struct Download: Codable, Equatable {
     var isKnownLost: Bool?
     /// The listener has removed it. This is kept while its files are deleted, in case the app ends meanwhile.
     var isRemoved: Bool?
+    /// A transfer pin until the complete file is verified. Only a stored copy exposes it to playback.
+    var prepared: PreparedManifest?
+    var verified: PreparedFile?
+    var didRenewGrant: Bool?
 
-    var task: DownloadTask { DownloadTask(attempt: attempt, episode: wanted.episode) }
+    var task: DownloadTask { DownloadTask(attempt: attempt, episode: wanted.episode, prepared: prepared != nil) }
 }
 
 /// Which try at which download one of iOS's tasks is. iOS keeps this with the task, and it holds no address.
 struct DownloadTask: Hashable {
     let attempt: String
     let episode: String
+    let prepared: Bool
 
-    init(attempt: String, episode: String) {
+    init(attempt: String, episode: String, prepared: Bool = false) {
+        self.prepared = prepared
         self.attempt = attempt
         self.episode = episode
     }
@@ -88,10 +94,12 @@ struct DownloadTask: Hashable {
     /// From a task's description. Nil if it isn't one of these.
     init?(_ description: String?) {
         guard let parts = description?.split(separator: " ", maxSplits: 1), parts.count == 2 else { return nil }
-        self.init(attempt: String(parts[0]), episode: String(parts[1]))
+        let prepared = parts[0].hasPrefix("prepared:")
+        self.init(attempt: String(parts[0].dropFirst(prepared ? "prepared:".count : 0)),
+                  episode: String(parts[1]), prepared: prepared)
     }
 
-    var description: String { "\(attempt) \(episode)" }
+    var description: String { (prepared ? "prepared:" : "") + "\(attempt) \(episode)" }
 }
 
 /// Keeps the downloads, and their files, in a folder of their own: the records
@@ -164,6 +172,7 @@ final class DownloadStore {
     private let records: DownloadRecords
     /// Oldest first. Nil until they have been read.
     private var kept: [Download]?
+    private var resumes: [String: PreparedResume] = [:]
     private var hasToldOfRecovery = false
 
     /// `protect` gives the folder and each file whatever protection they need, whenever one is made, moved or replaced.
@@ -227,7 +236,9 @@ final class DownloadStore {
         let waiting = Dictionary(all.lazy.filter(isWaiting).map { ($0.attempt, $0) }, uniquingKeysWith: { first, _ in first })
         for file in try storedFiles() where file.isAudio {
             guard let download = waiting[file.download] else { continue }
-            let stored = folder.appending(path: "\(download.name).\(file.url.pathExtension)")
+            guard download.prepared?.valid != false else { continue }
+            let suffix = download.prepared?.format.lowercased() ?? file.url.pathExtension
+            let stored = folder.appending(path: "\(download.name).\(suffix)")
             try delete(stored)
             try FileManager.default.moveItem(at: file.url, to: stored)
         }
@@ -268,6 +279,12 @@ final class DownloadStore {
         )
         for download in kept ?? [] where isWaiting(download) {
             guard let audio = audioFiles[download.name] else { continue }
+            if let pin = download.prepared,
+               audio.url.pathExtension != pin.format.lowercased() || !pin.verifies(audio.url, size: audio.size) {
+                try delete(audio.url)
+                _ = fail(download.task, .unavailable)
+                continue
+            }
             protect(audio.url)
             hasStored(audio.url, size: audio.size, for: download)
             findings.append(.stored(episode: download.wanted.episode, bytes: audio.size))
@@ -310,7 +327,7 @@ final class DownloadStore {
 
     /// The episode is to be downloaded. Returns the task to start, with what to go on from if there is any, or nil if
     /// it is downloading or downloaded already. Say when it has been started (`hasStarted`).
-    func start(_ wanted: Download.Wanted) throws -> (task: DownloadTask, resumeData: Data?)? {
+    func start(_ wanted: Download.Wanted, prepared: PreparedGrant? = nil) throws -> (task: DownloadTask, resumeData: Data?)? {
         var all = try downloads()
         let index = all.firstIndex { $0.wanted.episode == wanted.episode }
         let before = index.map { all[$0] }
@@ -322,7 +339,14 @@ final class DownloadStore {
         var download = Download(
             wanted: wanted, name: before?.name ?? UUID().uuidString, attempt: UUID().uuidString, state: .downloading
         )
-        let resumeData = try? Data(contentsOf: resumeFile(of: download))
+        download.prepared = prepared?.manifest
+        if before?.state == .interrupted { download.didRenewGrant = before?.didRenewGrant }
+        let resumeData: Data?
+        if let prepared {
+            resumeData = resumes[download.name]?.resume(prepared)
+        } else {
+            resumeData = before?.prepared == nil ? try? Data(contentsOf: resumeFile(of: download)) : nil
+        }
         if resumeData != nil {
             download.bytes = before?.bytes ?? 0
             download.total = before?.total
@@ -332,6 +356,11 @@ final class DownloadStore {
         try records.write(all)
         kept = all
         records.writeCopy(of: download)
+        if resumeData != nil, prepared != nil {
+            resumes[download.name]?.data = nil // The resumed request still uses its original grant.
+        } else {
+            resumes[download.name] = prepared.map { PreparedResume(grant: $0) }
+        }
         return (download.task, resumeData)
     }
 
@@ -365,6 +394,7 @@ final class DownloadStore {
             change(download) { $0.isRemoved = nil }
             throw error
         }
+        resumes[download.name] = nil
         let rest = (kept ?? []).filter { $0.name != download.name }
         kept = rest
         // If it can't be written now, the mark is still there for the next launch.
@@ -397,11 +427,19 @@ final class DownloadStore {
     func finished(_ task: DownloadTask, file: URL, answer: DownloadAnswer) -> Outcome {
         guard (try? downloads()) != nil else { return keep(file, of: task, answer) ? .waiting : .failed(.other) }
         guard let download = find(task.episode), storedFile(of: download) == nil else { return .none }
+        if task.prepared || download.prepared != nil {
+            guard task == download.task, download.state == .downloading || download.state == .interrupted,
+                  download.isRemoved != true else { return .none }
+        }
         do {
             let size = Int64(try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
             let verdict = answer.verdict(size: size)
             if case .whole(let ending) = verdict {
-                let stored = folder.appending(path: "\(download.name).\(ending)")
+                if let pin = download.prepared, !pin.verifies(file, size: size) {
+                    return fail(task, .unavailable)
+                }
+                let suffix = download.prepared?.format.lowercased() ?? ending
+                let stored = folder.appending(path: "\(download.name).\(suffix)")
                 // One that an earlier launch moved there, but couldn't record.
                 try delete(stored)
                 try FileManager.default.moveItem(at: file, to: stored)
@@ -410,6 +448,9 @@ final class DownloadStore {
                 return .stored(bytes: size)
             }
             guard isWanted(task) else { return .none }
+            if task.prepared, [401, 403].contains(answer.status), download.didRenewGrant != true {
+                return interrupt(task, at: 0, resumeData: nil, startsAgain: true, renewGrant: true)
+            }
             switch verdict {
             case .startAgain:
                 return interrupt(task, at: 0, resumeData: nil, startsAgain: download.isResumed == true)
@@ -477,6 +518,11 @@ final class DownloadStore {
         return find(episode).flatMap(storedFile)
     }
 
+    func localCopy(of episode: String) -> DownloadCopy? {
+        guard let url = copy(of: episode) else { return nil }
+        return DownloadCopy(url: URL(filePath: url.path), manifest: find(episode)?.prepared)
+    }
+
     /// The picture at this address, if it was kept with a download.
     func artwork(at address: URL) -> URL? {
         guard let all = try? downloads() else { return nil }
@@ -506,18 +552,22 @@ final class DownloadStore {
 
     /// It can be gone on from where it was only with what iOS gave for that.
     private func interrupt(
-        _ task: DownloadTask, at bytes: Int64, resumeData: Data?, startsAgain: Bool = false
+        _ task: DownloadTask, at bytes: Int64, resumeData: Data?, startsAgain: Bool = false, renewGrant: Bool = false
     ) -> Outcome {
         guard let download = find(task.episode) else { return .none }
         let file = resumeFile(of: download)
         var isKept = false
-        if let resumeData {
+        if task.prepared {
+            resumes[download.name]?.data = resumeData
+            isKept = resumes[download.name]?.data != nil
+        } else if let resumeData {
             isKept = (try? resumeData.write(to: file, options: .atomic)) != nil
             if isKept { protect(file) }
         }
         if !isKept { try? delete(file) }
         change(download) {
             $0.state = .interrupted
+            if renewGrant { $0.didRenewGrant = true }
             $0.bytes = isKept ? bytes : 0
             $0.startsAgain = startsAgain ? true : nil
         }
@@ -526,11 +576,13 @@ final class DownloadStore {
 
     /// Its whole file is now here, in this folder.
     private func hasStored(_ file: URL, size: Int64, for download: Download) {
+        resumes[download.name] = nil
         change(download) {
             $0.state = .downloaded
             $0.bytes = size
             $0.total = size
             $0.file = file.lastPathComponent
+            $0.verified = download.prepared.flatMap { PreparedFile(file, episode: download.wanted.episode, manifest: $0) }
             $0.reason = nil
             $0.startsAgain = nil
             $0.isKnownLost = nil
@@ -538,9 +590,16 @@ final class DownloadStore {
         try? delete(resumeFile(of: download))
     }
 
+    /// Preserve the verified pin and any resumable bytes through a temporary outage.
+    func renewalUnavailable(_ download: Download) {
+        guard download.state == .interrupted, download.prepared != nil else { return }
+        change(download) { $0.reason = .unavailable }
+    }
+
     private func fail(_ task: DownloadTask, _ reason: Download.Reason) -> Outcome {
         guard let download = find(task.episode) else { return .none }
         try? delete(resumeFile(of: download))
+        resumes[download.name] = nil
         change(download) {
             $0.state = .failed
             $0.reason = reason
@@ -578,6 +637,11 @@ final class DownloadStore {
     private func storedFile(of download: Download) -> URL? {
         guard download.state == .downloaded, let name = download.file else { return nil }
         let file = folder.appending(path: name)
+        if let pin = download.prepared {
+            guard let receipt = download.verified, name == "\(download.name).\(pin.format.lowercased())",
+                  receipt == PreparedFile(file, episode: download.wanted.episode, manifest: pin) else { return nil }
+            return file
+        }
         do {
             // Single stat syscall for existence and size; if size is absent, nothing says it isn't whole.
             let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize
@@ -619,6 +683,8 @@ final class DownloadLibraries {
     private let protect: (URL) -> Void
     private(set) var active: DownloadStore?
     private(set) var library: UUID?
+    private(set) var owner: String?
+    var pending: [String: UUID] = [:]
     private var cachedAdopted: UUID?
 
     init(in root: URL, protect: @escaping (URL) -> Void = { _ in }) {
@@ -639,6 +705,8 @@ final class DownloadLibraries {
     }
 
     func bind(_ owner: String?) throws {
+        pending.removeAll()
+        self.owner = owner
         active = nil
         library = nil
         guard let owner, !owner.isEmpty else { return }

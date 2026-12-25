@@ -1,0 +1,11 @@
+[Unit]
+Description=Prepare approved TinCan episodes
+ConditionPathExists=%h/.config/tincan/worker.env
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/.local/share/tincan-worker
+EnvironmentFile=%h/.config/tincan/worker.env
+ExecStart=/usr/bin/env node --import tsx scripts/adSkipping/schedule.ts
+UMask=0077
+NoNewPrivileges=yes

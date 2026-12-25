@@ -128,8 +128,8 @@ export class FakeNativeDownloads {
   }
 
   /** iOS gives up on it, keeping this many bytes to go on from. */
-  interrupt(title: string, bytes: number) {
-    this.#report(title, { status: 'interrupted', bytes })
+  interrupt(title: string, bytes: number, reason?: 'unavailable') {
+    this.#report(title, { status: 'interrupted', bytes, reason })
   }
 
   /** iOS can't go on from what it had kept of it. */

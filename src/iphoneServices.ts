@@ -24,7 +24,7 @@ export function iphoneServices(bridge: NativeBridge = capacitorBridge()): Servic
       cognitoUserPoolsTokenProvider.setKeyValueStorage(session.storage)
       // Native audio can outlast the page. This is how the log shows that the page was loaded again beside it.
       log.record(`page loaded ${navigator.userAgent}`)
-      const { auth, data } = amplifyServices(recordLatestFailures(log))
+      const { auth, data } = amplifyServices(recordLatestFailures(log), bridge.audio.configurePrepared)
       return { auth, data: recordLatestLoads(data, log) }
     },
   })

@@ -30,7 +30,11 @@ final class LocalFilePCMSource: PCMAudioSource {
     /// Reusable non-interleaved scratch memory and `AudioBufferList` owned strictly on the decode queue.
     private let scratch = PCMScratchBuffer()
 
-    init(url: URL) {
+    private let manifest: PreparedManifest?
+    private var gapless: PreparedMP3Frames?
+
+    init(url: URL, manifest: PreparedManifest? = nil) {
+        self.manifest = manifest
         self.url = url
     }
 
@@ -92,8 +96,10 @@ final class LocalFilePCMSource: PCMAudioSource {
             &lengthFrames
         )
         if lengthStatus == noErr, lengthFrames > 0 {
-            totalFrames = lengthFrames
-            duration = Double(lengthFrames) / pcmFormat.sampleRate
+            gapless = PreparedMP3Frames(manifest: manifest, rate: pcmFormat.sampleRate, fileURL: url,
+                                        decodedFrames: lengthFrames)
+            totalFrames = gapless?.count ?? lengthFrames
+            duration = Double(totalFrames) / pcmFormat.sampleRate
         } else {
             totalFrames = 0
             duration = nil
@@ -134,7 +140,8 @@ final class LocalFilePCMSource: PCMAudioSource {
             isAtEOF = true
             return .ready(actualSeconds: Double(totalFrames) / format.sampleRate)
         }
-        targetFrame = max(targetFrame, 0)
+        let leading = gapless?.leading ?? 0
+        targetFrame = targetFrame > 0 ? targetFrame + leading : 0
 
         let seekStatus = ExtAudioFileSeek(fileRef, targetFrame)
         guard seekStatus == noErr else {
@@ -149,10 +156,15 @@ final class LocalFilePCMSource: PCMAudioSource {
             currentMediaFrame = targetFrame
         }
         isAtEOF = false
-        return .ready(actualSeconds: Double(currentMediaFrame) / format.sampleRate)
+        return .ready(actualSeconds: Double(max(0, currentMediaFrame - leading)) / format.sampleRate)
     }
 
     func read(maxFrames: Int) -> PCMSourceReadResult {
+        guard let gapless else { return decode(maxFrames: maxFrames) }
+        return gapless.read { decode(maxFrames: maxFrames) }
+    }
+
+    private func decode(maxFrames: Int) -> PCMSourceReadResult {
         guard let fileRef = extAudioFile, let format else {
             return .failure(Self.osStatusError(kAudioFileNotOpenError))
         }
@@ -240,6 +252,7 @@ final class LocalFilePCMSource: PCMAudioSource {
         duration = nil
         isReady = false
         totalFrames = 0
+        gapless = nil
         currentMediaFrame = 0
         isAtEOF = false
     }

@@ -253,6 +253,19 @@ describe('what the screens show', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
+  it('offers a different recording only by explicit choice, from the start, keeping the last heard place', async () => {
+    const app = await renderShow()
+    await playTo(app, 750)
+    await act(async () => app.audio.fail('unavailable', true))
+    expect(app.audio.loaded).toMatchObject({ status: 'failed', position: 750 })
+    await app.user.click(within(miniPlayer()).getByRole('button', { name: 'View error' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('may differ')
+    await app.user.click(screen.getByRole('button', { name: 'Play publisher version from start' }))
+    expect(app.audio.loaded).toMatchObject({ status: 'waiting', position: 0 })
+    expect(app.data.stateWrites()).toEqual([{ positionSeconds: 750 }])
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
   it('is that message with nothing more saved for the episode, wherever it is moved to', async () => {
     const app = await renderShow()
     await playTo(app, 750)

@@ -24,6 +24,10 @@
 		9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9582B6822FE993A50072D4E8 /* SceneDelegate.swift */; };
 		DEDBA9CE51C84260867BC7CC /* QueuePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 262870D930D64DCD9D9C72E6 /* QueuePlayer.swift */; };
 		7A4C1E0B52D94F3680A1C7D2 /* RecordingFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A4C1E0B52D94F3680A1C7D1 /* RecordingFile.swift */; };
+		FE10873EE5B44609B7D0F112 /* LoadedRecording.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE10873EE5B44609B7D0F111 /* LoadedRecording.swift */; };
+		27C2101A0B154DF2AF8603E2 /* PreparedStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27C2101A0B154DF2AF8603E1 /* PreparedStream.swift */; };
+		BDF293EE46014FFE879E2452 /* PreparedDownload.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDF293EE46014FFE879E2451 /* PreparedDownload.swift */; };
+		27C2101A0B154DF2AF8603F2 /* PreparedSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27C2101A0B154DF2AF8603F1 /* PreparedSession.swift */; };
 		7A4C1E0B52D94F3680A1C782 /* PlaybackInterruptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A4C1E0B52D94F3680A1C781 /* PlaybackInterruptions.swift */; };
 		7A4C1E0B52D94F3680A1C792 /* StoredPlace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A4C1E0B52D94F3680A1C791 /* StoredPlace.swift */; };
 		0DC82E168AA041B4B8110086 /* AudioPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5042292547924297ABB9D288 /* AudioPlugin.swift */; };
@@ -35,9 +39,9 @@
 		1455E3A4FC5948B5BA2440FC /* BookCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE1A460131494D0A91A283D0 /* BookCatalog.swift */; };
 		BC01E3A4FC5948B5BA2440FC /* BookDownloads.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC03460131494D0A91A283D0 /* BookDownloads.swift */; };
 		8FDF058AE9CA444ABDEB9287 /* BookServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8272868F140449D99E91B355 /* BookServer.swift */; };
-		35AEF9D6BB094460B4BB0C89 /* BookResourceLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8BBC7EF662A4D6093F25E71 /* BookResourceLoader.swift */; };
+		35AEF9D6BB094460B4BB0C89 /* RangeResourceLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8BBC7EF662A4D6093F25E71 /* RangeResourceLoader.swift */; };
 		79746AD9E1404534BB59767A /* BookRangeSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A41C5F7F25B42959721C9E0 /* BookRangeSession.swift */; };
-		2F5955F8EE784A72B815E216 /* BookStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B87925E0D444EC8BD8402C5 /* BookStream.swift */; };
+		2F5955F8EE784A72B815E216 /* RangeStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B87925E0D444EC8BD8402C5 /* RangeStream.swift */; };
 		9132B4FE354E4A0498844104 /* BookPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A14C51DBCBE49C7A53C74C6 /* BookPlayback.swift */; };
 		08A1C3D5E7F90B2D4F6A8C01 /* Interruptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08A1C3D5E7F90B2D4F6A8C04 /* Interruptions.swift */; };
 		1CADD2661B7DAAF066225EFA /* UpcomingQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E660502C268C49E5762102F /* UpcomingQueue.swift */; };
@@ -53,9 +57,9 @@
 		6692AC014B564509B978B6CE /* BookCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE1A460131494D0A91A283D0 /* BookCatalog.swift */; };
 		BC02AC014B564509B978B6CE /* BookDownloads.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC03460131494D0A91A283D0 /* BookDownloads.swift */; };
 		3B1D27B402B44A7AB816D602 /* BookServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8272868F140449D99E91B355 /* BookServer.swift */; };
-		98BB49C0D89B4A0A9E666CEE /* BookResourceLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8BBC7EF662A4D6093F25E71 /* BookResourceLoader.swift */; };
+		98BB49C0D89B4A0A9E666CEE /* RangeResourceLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8BBC7EF662A4D6093F25E71 /* RangeResourceLoader.swift */; };
 		62D1717258D1484F81A2FCD9 /* BookRangeSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A41C5F7F25B42959721C9E0 /* BookRangeSession.swift */; };
-		51F76B0E1914402FBED64D71 /* BookStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B87925E0D444EC8BD8402C5 /* BookStream.swift */; };
+		51F76B0E1914402FBED64D71 /* RangeStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B87925E0D444EC8BD8402C5 /* RangeStream.swift */; };
 		944656046B4545EBA3537141 /* BookPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A14C51DBCBE49C7A53C74C6 /* BookPlayback.swift */; };
 		08A1C3D5E7F90B2D4F6A8C02 /* Interruptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08A1C3D5E7F90B2D4F6A8C04 /* Interruptions.swift */; };
 		67F9B86A57146E12243887AE /* UpcomingQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E660502C268C49E5762102F /* UpcomingQueue.swift */; };
@@ -144,6 +148,10 @@
 		D3D94B258401437198330024 /* QueuePlayerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3D94B258401437198330004 /* QueuePlayerTests.swift */; };
 		D3D94B258401437198330025 /* QueuePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 262870D930D64DCD9D9C72E6 /* QueuePlayer.swift */; };
 		7A4C1E0B52D94F3680A1C7D3 /* RecordingFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A4C1E0B52D94F3680A1C7D1 /* RecordingFile.swift */; };
+		FE10873EE5B44609B7D0F113 /* LoadedRecording.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE10873EE5B44609B7D0F111 /* LoadedRecording.swift */; };
+		27C2101A0B154DF2AF8603E3 /* PreparedStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27C2101A0B154DF2AF8603E1 /* PreparedStream.swift */; };
+		BDF293EE46014FFE879E2453 /* PreparedDownload.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDF293EE46014FFE879E2451 /* PreparedDownload.swift */; };
+		27C2101A0B154DF2AF8603F3 /* PreparedSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27C2101A0B154DF2AF8603F1 /* PreparedSession.swift */; };
 		7A4C1E0B52D94F3680A1C783 /* PlaybackInterruptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A4C1E0B52D94F3680A1C781 /* PlaybackInterruptions.swift */; };
 		7A4C1E0B52D94F3680A1C793 /* StoredPlace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A4C1E0B52D94F3680A1C791 /* StoredPlace.swift */; };
 		E2B820019C4B4D208F2B0011 /* PCMAudioSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2B820019C4B4D208F2B0001 /* PCMAudioSource.swift */; };
@@ -151,7 +159,13 @@
 		E2B820029C4B4D208F2B0012 /* LookaheadSilenceTrimmer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2B820029C4B4D208F2B0002 /* LookaheadSilenceTrimmer.swift */; };
 		E2B820029C4B4D208F2B0022 /* LookaheadSilenceTrimmer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2B820029C4B4D208F2B0002 /* LookaheadSilenceTrimmer.swift */; };
 		E2B820039C4B4D208F2B0013 /* RenderTimelineMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2B820039C4B4D208F2B0003 /* RenderTimelineMap.swift */; };
+		A8BEF5341E45CB8821980013 /* SampleBufferState.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8BEF5341E45CB8821980003 /* SampleBufferState.swift */; };
+		A8BEF5341E45CB8821990013 /* AdBreakReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8BEF5341E45CB8821990003 /* AdBreakReader.swift */; };
+		C9BEF5341E45CB8821990013 /* QueuePlayerTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9BEF5341E45CB8821990003 /* QueuePlayerTypes.swift */; };
 		E2B820039C4B4D208F2B0023 /* RenderTimelineMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2B820039C4B4D208F2B0003 /* RenderTimelineMap.swift */; };
+		A8BEF5341E45CB8821980023 /* SampleBufferState.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8BEF5341E45CB8821980003 /* SampleBufferState.swift */; };
+		A8BEF5341E45CB8821990023 /* AdBreakReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8BEF5341E45CB8821990003 /* AdBreakReader.swift */; };
+		C9BEF5341E45CB8821990023 /* QueuePlayerTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9BEF5341E45CB8821990003 /* QueuePlayerTypes.swift */; };
 		E2B820049C4B4D208F2B0014 /* LocalFilePCMSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2B820049C4B4D208F2B0004 /* LocalFilePCMSource.swift */; };
 		E2B820049C4B4D208F2B0024 /* LocalFilePCMSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2B820049C4B4D208F2B0004 /* LocalFilePCMSource.swift */; };
 		E2B820059C4B4D208F2B0015 /* SampleBufferSink.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2B820059C4B4D208F2B0005 /* SampleBufferSink.swift */; };
@@ -191,6 +205,10 @@
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
 		262870D930D64DCD9D9C72E6 /* QueuePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueuePlayer.swift; sourceTree = "<group>"; };
 		7A4C1E0B52D94F3680A1C7D1 /* RecordingFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingFile.swift; sourceTree = "<group>"; };
+		FE10873EE5B44609B7D0F111 /* LoadedRecording.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoadedRecording.swift; sourceTree = "<group>"; };
+		27C2101A0B154DF2AF8603E1 /* PreparedStream.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreparedStream.swift; sourceTree = "<group>"; };
+		BDF293EE46014FFE879E2451 /* PreparedDownload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreparedDownload.swift; sourceTree = "<group>"; };
+		27C2101A0B154DF2AF8603F1 /* PreparedSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreparedSession.swift; sourceTree = "<group>"; };
 		7A4C1E0B52D94F3680A1C781 /* PlaybackInterruptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackInterruptions.swift; sourceTree = "<group>"; };
 		7A4C1E0B52D94F3680A1C791 /* StoredPlace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoredPlace.swift; sourceTree = "<group>"; };
 		5042292547924297ABB9D288 /* AudioPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioPlugin.swift; sourceTree = "<group>"; };
@@ -202,9 +220,9 @@
 		CE1A460131494D0A91A283D0 /* BookCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookCatalog.swift; sourceTree = "<group>"; };
 		BC03460131494D0A91A283D0 /* BookDownloads.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookDownloads.swift; sourceTree = "<group>"; };
 		8272868F140449D99E91B355 /* BookServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookServer.swift; sourceTree = "<group>"; };
-		B8BBC7EF662A4D6093F25E71 /* BookResourceLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookResourceLoader.swift; sourceTree = "<group>"; };
+		B8BBC7EF662A4D6093F25E71 /* RangeResourceLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RangeResourceLoader.swift; sourceTree = "<group>"; };
 		2A41C5F7F25B42959721C9E0 /* BookRangeSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookRangeSession.swift; sourceTree = "<group>"; };
-		6B87925E0D444EC8BD8402C5 /* BookStream.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookStream.swift; sourceTree = "<group>"; };
+		6B87925E0D444EC8BD8402C5 /* RangeStream.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RangeStream.swift; sourceTree = "<group>"; };
 		9A14C51DBCBE49C7A53C74C6 /* BookPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookPlayback.swift; sourceTree = "<group>"; };
 		08A1C3D5E7F90B2D4F6A8C04 /* Interruptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Interruptions.swift; sourceTree = "<group>"; };
 		0E660502C268C49E5762102F /* UpcomingQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpcomingQueue.swift; sourceTree = "<group>"; };
@@ -275,6 +293,9 @@
 		E2B820019C4B4D208F2B0001 /* PCMAudioSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PCMAudioSource.swift; sourceTree = "<group>"; };
 		E2B820029C4B4D208F2B0002 /* LookaheadSilenceTrimmer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LookaheadSilenceTrimmer.swift; sourceTree = "<group>"; };
 		E2B820039C4B4D208F2B0003 /* RenderTimelineMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenderTimelineMap.swift; sourceTree = "<group>"; };
+		A8BEF5341E45CB8821980003 /* SampleBufferState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleBufferState.swift; sourceTree = "<group>"; };
+		A8BEF5341E45CB8821990003 /* AdBreakReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdBreakReader.swift; sourceTree = "<group>"; };
+		C9BEF5341E45CB8821990003 /* QueuePlayerTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueuePlayerTypes.swift; sourceTree = "<group>"; };
 		E2B820049C4B4D208F2B0004 /* LocalFilePCMSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalFilePCMSource.swift; sourceTree = "<group>"; };
 		E2B820059C4B4D208F2B0005 /* SampleBufferSink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleBufferSink.swift; sourceTree = "<group>"; };
 		E2B820069C4B4D208F2B0006 /* SampleBufferPlaybackEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleBufferPlaybackEngine.swift; sourceTree = "<group>"; };
@@ -334,6 +355,10 @@
 				50B271D01FEDC1A000F3C39B /* public */,
 				262870D930D64DCD9D9C72E6 /* QueuePlayer.swift */,
 				7A4C1E0B52D94F3680A1C7D1 /* RecordingFile.swift */,
+				FE10873EE5B44609B7D0F111 /* LoadedRecording.swift */,
+				27C2101A0B154DF2AF8603E1 /* PreparedStream.swift */,
+				BDF293EE46014FFE879E2451 /* PreparedDownload.swift */,
+				27C2101A0B154DF2AF8603F1 /* PreparedSession.swift */,
 				7A4C1E0B52D94F3680A1C781 /* PlaybackInterruptions.swift */,
 				7A4C1E0B52D94F3680A1C791 /* StoredPlace.swift */,
 				5042292547924297ABB9D288 /* AudioPlugin.swift */,
@@ -345,9 +370,9 @@
 				CE1A460131494D0A91A283D0 /* BookCatalog.swift */,
 				BC03460131494D0A91A283D0 /* BookDownloads.swift */,
 				8272868F140449D99E91B355 /* BookServer.swift */,
-				B8BBC7EF662A4D6093F25E71 /* BookResourceLoader.swift */,
+				B8BBC7EF662A4D6093F25E71 /* RangeResourceLoader.swift */,
 				2A41C5F7F25B42959721C9E0 /* BookRangeSession.swift */,
-				6B87925E0D444EC8BD8402C5 /* BookStream.swift */,
+				6B87925E0D444EC8BD8402C5 /* RangeStream.swift */,
 				9A14C51DBCBE49C7A53C74C6 /* BookPlayback.swift */,
 				08A1C3D5E7F90B2D4F6A8C04 /* Interruptions.swift */,
 				0E660502C268C49E5762102F /* UpcomingQueue.swift */,
@@ -391,6 +416,9 @@
 				E2B820019C4B4D208F2B0001 /* PCMAudioSource.swift */,
 				E2B820029C4B4D208F2B0002 /* LookaheadSilenceTrimmer.swift */,
 				E2B820039C4B4D208F2B0003 /* RenderTimelineMap.swift */,
+				A8BEF5341E45CB8821980003 /* SampleBufferState.swift */,
+				A8BEF5341E45CB8821990003 /* AdBreakReader.swift */,
+				C9BEF5341E45CB8821990003 /* QueuePlayerTypes.swift */,
 				E2B820049C4B4D208F2B0004 /* LocalFilePCMSource.swift */,
 				E2B820059C4B4D208F2B0005 /* SampleBufferSink.swift */,
 				E2B820069C4B4D208F2B0006 /* SampleBufferPlaybackEngine.swift */,
@@ -555,6 +583,10 @@
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
 				DEDBA9CE51C84260867BC7CC /* QueuePlayer.swift in Sources */,
 				7A4C1E0B52D94F3680A1C7D2 /* RecordingFile.swift in Sources */,
+				FE10873EE5B44609B7D0F112 /* LoadedRecording.swift in Sources */,
+				27C2101A0B154DF2AF8603E2 /* PreparedStream.swift in Sources */,
+				BDF293EE46014FFE879E2452 /* PreparedDownload.swift in Sources */,
+				27C2101A0B154DF2AF8603F2 /* PreparedSession.swift in Sources */,
 				7A4C1E0B52D94F3680A1C782 /* PlaybackInterruptions.swift in Sources */,
 				7A4C1E0B52D94F3680A1C792 /* StoredPlace.swift in Sources */,
 				0DC82E168AA041B4B8110086 /* AudioPlugin.swift in Sources */,
@@ -566,9 +598,9 @@
 				1455E3A4FC5948B5BA2440FC /* BookCatalog.swift in Sources */,
 				BC01E3A4FC5948B5BA2440FC /* BookDownloads.swift in Sources */,
 				8FDF058AE9CA444ABDEB9287 /* BookServer.swift in Sources */,
-				35AEF9D6BB094460B4BB0C89 /* BookResourceLoader.swift in Sources */,
+				35AEF9D6BB094460B4BB0C89 /* RangeResourceLoader.swift in Sources */,
 				79746AD9E1404534BB59767A /* BookRangeSession.swift in Sources */,
-				2F5955F8EE784A72B815E216 /* BookStream.swift in Sources */,
+				2F5955F8EE784A72B815E216 /* RangeStream.swift in Sources */,
 				9132B4FE354E4A0498844104 /* BookPlayback.swift in Sources */,
 				08A1C3D5E7F90B2D4F6A8C01 /* Interruptions.swift in Sources */,
 				1CADD2661B7DAAF066225EFA /* UpcomingQueue.swift in Sources */,
@@ -612,6 +644,9 @@
 				E2B820019C4B4D208F2B0011 /* PCMAudioSource.swift in Sources */,
 				E2B820029C4B4D208F2B0012 /* LookaheadSilenceTrimmer.swift in Sources */,
 				E2B820039C4B4D208F2B0013 /* RenderTimelineMap.swift in Sources */,
+				A8BEF5341E45CB8821980013 /* SampleBufferState.swift in Sources */,
+				A8BEF5341E45CB8821990013 /* AdBreakReader.swift in Sources */,
+				C9BEF5341E45CB8821990013 /* QueuePlayerTypes.swift in Sources */,
 				E2B820049C4B4D208F2B0014 /* LocalFilePCMSource.swift in Sources */,
 				E2B820059C4B4D208F2B0015 /* SampleBufferSink.swift in Sources */,
 				E2B820069C4B4D208F2B0016 /* SampleBufferPlaybackEngine.swift in Sources */,
@@ -630,9 +665,9 @@
 				6692AC014B564509B978B6CE /* BookCatalog.swift in Sources */,
 				BC02AC014B564509B978B6CE /* BookDownloads.swift in Sources */,
 				3B1D27B402B44A7AB816D602 /* BookServer.swift in Sources */,
-				98BB49C0D89B4A0A9E666CEE /* BookResourceLoader.swift in Sources */,
+				98BB49C0D89B4A0A9E666CEE /* RangeResourceLoader.swift in Sources */,
 				62D1717258D1484F81A2FCD9 /* BookRangeSession.swift in Sources */,
-				51F76B0E1914402FBED64D71 /* BookStream.swift in Sources */,
+				51F76B0E1914402FBED64D71 /* RangeStream.swift in Sources */,
 				944656046B4545EBA3537141 /* BookPlayback.swift in Sources */,
 				08A1C3D5E7F90B2D4F6A8C02 /* Interruptions.swift in Sources */,
 				67F9B86A57146E12243887AE /* UpcomingQueue.swift in Sources */,
@@ -697,11 +732,18 @@
 				D3D94B258401437198330024 /* QueuePlayerTests.swift in Sources */,
 				D3D94B258401437198330025 /* QueuePlayer.swift in Sources */,
 				7A4C1E0B52D94F3680A1C7D3 /* RecordingFile.swift in Sources */,
+				FE10873EE5B44609B7D0F113 /* LoadedRecording.swift in Sources */,
+				27C2101A0B154DF2AF8603E3 /* PreparedStream.swift in Sources */,
+				BDF293EE46014FFE879E2453 /* PreparedDownload.swift in Sources */,
+				27C2101A0B154DF2AF8603F3 /* PreparedSession.swift in Sources */,
 				7A4C1E0B52D94F3680A1C783 /* PlaybackInterruptions.swift in Sources */,
 				7A4C1E0B52D94F3680A1C793 /* StoredPlace.swift in Sources */,
 				E2B820019C4B4D208F2B0021 /* PCMAudioSource.swift in Sources */,
 				E2B820029C4B4D208F2B0022 /* LookaheadSilenceTrimmer.swift in Sources */,
 				E2B820039C4B4D208F2B0023 /* RenderTimelineMap.swift in Sources */,
+				A8BEF5341E45CB8821980023 /* SampleBufferState.swift in Sources */,
+				A8BEF5341E45CB8821990023 /* AdBreakReader.swift in Sources */,
+				C9BEF5341E45CB8821990023 /* QueuePlayerTypes.swift in Sources */,
 				E2B820049C4B4D208F2B0024 /* LocalFilePCMSource.swift in Sources */,
 				E2B820059C4B4D208F2B0025 /* SampleBufferSink.swift in Sources */,
 				E2B820069C4B4D208F2B0026 /* SampleBufferPlaybackEngine.swift in Sources */,

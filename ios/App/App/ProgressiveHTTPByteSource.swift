@@ -283,6 +283,17 @@ final class ProgressiveHTTPByteSource: @unchecked Sendable {
     var fallbackReason: PlaybackEngineFallbackReason? { withLock { _fallbackReason } }
     var terminalError: Error? { withLock { _terminalError } }
     var isAtSequentialEOF: Bool { withLock { isSequentialEOF } }
+    struct Startup {
+        let prefix: Int64
+        let eof: Bool
+        let fallback: PlaybackEngineFallbackReason?
+        let error: Error?
+    }
+    // Data and completion can both arrive between two polls. Observe them under one lock.
+    var startup: Startup {
+        withLock { Startup(prefix: cachedRanges.availableLength(from: 0), eof: isSequentialEOF,
+                           fallback: _fallbackReason, error: _terminalError) }
+    }
     var activeCacheFileURL: URL? { withLock { cacheFileURL } }
     var totalCachedBytes: Int64 { withLock { cachedRanges.totalCachedBytes } }
 

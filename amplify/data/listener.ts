@@ -1,4 +1,4 @@
-import { isObject } from '../feeds/isObject'
+import { isObject } from '../feeds/isObject.js'
 
 /** AppSync supplies the Cognito identity outside the client's arguments. */
 export interface ListenerEvent {

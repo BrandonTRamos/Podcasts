@@ -368,13 +368,13 @@ actor Audiobookshelf {
         try downloads?.remove(connection.cache, id: id)
     }
 
-    func stream(id: String, owner: String) throws -> BookStream {
+    func stream(id: String, owner: String) throws -> RangeStream {
         guard let connection, connection.owner == owner else { throw BookStreamError.reconnect }
         guard let item = catalog.items[id], let book = catalog.books.first(where: { $0.id == id }),
               book.supported, let track = catalog.tracks?[id] else { throw BookStreamError.unsupported }
         let request = try connection.address.request("/api/items/\(item)/file/\(track.file)")
         let epoch = generation
-        return BookStream(format: book.format, length: track.length, chapters: track.chapters ?? []) { range in
+        return RangeStream(format: book.format, length: track.length, chapters: track.chapters ?? []) { range in
             do { return try await self.readAudio(request, id: id, epoch: epoch, range: range, length: track.length) }
             catch BookProblem.expired { throw BookStreamError.reconnect }
             catch is CancellationError { throw CancellationError() }
@@ -386,7 +386,7 @@ actor Audiobookshelf {
     private func readAudio(_ request: URLRequest, id: String, epoch: UUID, range: Range<Int64>, length: Int64) async throws -> Data {
         guard epoch == generation else { throw CancellationError() }
         guard !range.isEmpty, range.lowerBound >= 0, range.upperBound <= length,
-              range.upperBound - range.lowerBound <= BookStream.chunkSize else { throw BookStreamError.range }
+              range.upperBound - range.lowerBound <= RangeStream.chunkSize else { throw BookStreamError.range }
         if let key = connection?.cache, let url = request.url,
            let bytes = downloads?.read(key, id: id, address: url, length: length, range: range) { return bytes }
         var bearer = try await token()

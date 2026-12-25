@@ -2,7 +2,7 @@
 
 There is one environment: `main` is production. Development uses the sandbox ([README](../README.md#start-the-sandbox-backend)). Work lands by pull request; nothing is committed to `main` directly.
 
-- **CI** (GitHub Actions, `.github/workflows/ci.yml`): on every pull request and every push to `main`, runs `npm ci`, fails if that rewrote `package-lock.json`, then runs `npm run check` (lint, typecheck, tests) and `npm run build`. Any failure marks the check red.
+- **CI** (GitHub Actions, `.github/workflows/ci.yml`): on every pull request and every push to `main`, runs `npm ci`, fails if that rewrote `package-lock.json`, then runs `npm run check` (lint, typecheck, tests) and `npm run build`. The separate **Disposable worker and storage** job runs both prepared audio suites with FFmpeg, synthetic recordings and local Moto services for S3 and DynamoDB. A failure in either job fails CI.
 - **CD** (AWS Amplify Hosting, `amplify.yml`): Amplify Hosting is connected to this repo's `main` branch. Every push to `main` (a merged pull request) starts a build that:
   1. runs the same lockfile check, `npm run check` and a trial `npm run build`. If any fails, the build stops and **nothing is deployed**, backend or published site;
   2. deploys the backend (`npx ampx pipeline-deploy`, CloudFormation), which writes `amplify_outputs.json` for this build;

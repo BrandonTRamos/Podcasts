@@ -1,0 +1,628 @@
+import assert from 'node:assert/strict'
+import { execFileSync, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { readFileSync, readdirSync, writeFileSync, unlinkSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { after, test } from 'node:test'
+import { CreateTableCommand, DeleteItemCommand, DynamoDBClient, PutItemCommand } from '@aws-sdk/client-dynamodb'
+import { marshall } from '@aws-sdk/util-dynamodb'
+import { CreateBucketCommand, PutBucketVersioningCommand, S3Client } from '@aws-sdk/client-s3'
+import { adSkippingEligible } from '../../../amplify/data/adSkipping.ts'
+import { createPreparedAudio } from '../../../amplify/preparedAudio/audio.ts'
+import { awsAudioStorage } from '../../../amplify/preparedAudio/aws.ts'
+import { runSchedule } from '../worker.ts'
+import { render } from './render.ts'
+import { request as sessionReply } from './astra.ts'
+
+assert.match(process.env.AWS_ENDPOINT_URL ?? '', /^http:\/\/127\.0\.0\.1:\d+$/)
+const db = new DynamoDBClient({})
+const s3 = new S3Client({ forcePathStyle: true })
+const Bucket = 'pilot-audio'
+const TableName = 'prepared'
+const episodes = 'episodes'
+const podcasts = 'podcasts'
+const index = 'listingByDate'
+const owner = '11111111-1111-1111-1111-111111111111'
+const activatedAt = '2026-01-01T00:00:00.000Z'
+const config = { Bucket, TableName, episodes, podcasts, index, owner, activatedAt }
+const storage = awsAudioStorage({ s3, db, Bucket, TableName })
+const audio = createPreparedAudio(storage, async () => ({ listenerId: owner }), adSkippingEligible)
+const grant = (id: string) => audio.grant({ identity: { sub: owner, claims: { sub: owner } } }, id)
+
+await s3.send(new CreateBucketCommand({ Bucket }))
+await s3.send(new PutBucketVersioningCommand({ Bucket, VersioningConfiguration: { Status: 'Enabled' } }))
+for (const table of ['pilot-gate', podcasts, episodes, TableName]) {
+  const fields = table === TableName ? ['listenerId', 'episodeId'] : ['id']
+  const dateKeys = table === episodes ? ['listing', 'publishedAt'] : []
+  const keys = (names: string[]) => names.map((AttributeName, i) => ({ AttributeName, KeyType: i ? 'RANGE' as const : 'HASH' as const }))
+  await db.send(new CreateTableCommand({
+    TableName: table, BillingMode: 'PAY_PER_REQUEST', KeySchema: keys(fields),
+    AttributeDefinitions: [...fields, ...dateKeys].map(AttributeName => ({ AttributeName, AttributeType: 'S' })),
+    GlobalSecondaryIndexes: dateKeys.length ? [{
+      IndexName: index, KeySchema: keys(dateKeys), Projection: { ProjectionType: 'ALL' },
+    }] : undefined,
+  }))
+}
+
+const put = (TableName: string, row: object) => db.send(new PutItemCommand({ TableName, Item: marshall(row) }))
+const gate = (enabled: boolean) => put('pilot-gate', { id: 'pilot', owner, enabled })
+await gate(true)
+const wav = process.env.TMPDIR + '/fixture.wav'
+execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=8',
+  '-af', "volume=enable='between(t,1.75,2.25)':volume=0", wav])
+const original = readFileSync(wav)
+const downloads: string[] = []
+const requests: string[] = []
+const offline = new Set<string>()
+const formats = new Map<string, Buffer>()
+const publisher = createServer((req, res) => {
+  downloads.push(req.url!)
+  if (req.url === '/spots' || req.url === '/review') {
+    return res.end(readFileSync(new URL('./pilot' + req.url + '.mp3', import.meta.url)))
+  }
+  const fixture = formats.get(req.url!)
+  if (fixture) return res.end(fixture)
+  if (offline.has(req.url!)) return req.socket.destroy()
+  const curl = req.headers['user-agent']?.startsWith('curl/')
+  requests.push((curl ? 'curl' : 'ordinary') + req.url)
+  if (req.url === '/slow-down' || req.url === '/always-limited') return res.writeHead(429).end()
+  if (req.url === '/redirect') {
+    res.writeHead(302, { Location: '/ok' }).end()
+  } else if (req.url === '/broken' || (curl && req.url === '/bad-curl')) {
+    res.end('corrupt recording')
+  } else if (req.url === '/truncated') {
+    res.end(original.subarray(0, original.length / 2))
+  } else if (req.url === '/short-response') {
+    res.writeHead(206, { 'Content-Range': 'bytes 0-99/1000' }).end(original)
+  } else if (req.url === '/unavailable' && curl) {
+    res.writeHead(503).end()
+  } else res.end(original)
+})
+await new Promise<void>(resolve => publisher.listen(0, '127.0.0.1', resolve))
+after(() => publisher.close())
+const address = publisher.address()
+assert(address && typeof address === 'object')
+const origin = 'http://publisher.example:' + address.port
+async function release(id: string, podcastId: string, changes = {}) {
+  await put(podcasts, { id: podcastId, listenerId: owner, feedUrl: origin + '/feed/' + podcastId })
+  await put(episodes, { id, listenerId: owner, listing: owner, podcastId, publishedAt: activatedAt,
+    enclosureUrl: origin + '/' + id, ...changes })
+}
+
+const turns: unknown[][] = []
+let revoke = false
+const connect = () => ({
+  request: (method: string) => sessionReply(method),
+  async readTurn() {
+    if (revoke) await gate(false)
+    return JSON.stringify({ complete: true, candidates: turns.shift() })
+  },
+  close() {},
+})
+const run = async (approvedShows: Record<string, 'ordinary' | 'curl'>) => {
+  const { published, failed } = await runSchedule({ ...config, approvedShows }, { db, s3, connect, resolve: async () => '127.0.0.1' })
+  return { published, failed }
+}
+
+void test('a scheduled run serves the exact approved recording with a rechecked opening break', async () => {
+  await release('first', 'news')
+  const ad = { start: 0, end: 2, category: 'paid-spot', confidence: 0.99,
+    evidence: 'Purchase instructions', continuesBefore: false, continuesAfter: false }
+  turns.push([ad], [ad])
+  assert.deepEqual(await run({ news: 'ordinary' }), { published: 1, failed: 0 })
+  const result = await grant('first')
+  assert(result)
+  assert.equal(result.durationSeconds, 8)
+  assert.equal(result.digest, createHash('sha256').update(original).digest('hex'))
+  assert.equal(result.intervals.length, 1)
+  assert.equal(result.intervals[0].start, 0)
+  assert(Math.abs(result.intervals[0].end - 2) < 0.1)
+  assert.equal(new URL(result.url).origin, process.env.AWS_ENDPOINT_URL)
+  assert.deepEqual(Buffer.from(await (await fetch(result.url)).arrayBuffer()), original)
+})
+
+void test('only subscribed owner releases since activation and explicitly approved for analysis are sent, once', async () => {
+  downloads.length = 0
+  const other = '22222222-2222-2222-2222-222222222222'
+  await release('history', 'news', { publishedAt: '2025-12-31T23:59:59.999Z' })
+  await release('upcoming', 'news', { publishedAt: '2099-01-01T00:00:00.000Z' })
+  await release('theirs', 'news', { listenerId: other, listing: other })
+  await release('misindexed', 'news', { listenerId: other })
+  await release('wrong-parent', 'foreign')
+  await put(podcasts, { id: 'foreign', listenerId: other })
+  for (const id of ['private', 'paid', 'unknown']) await release(id, id)
+  const approved = { news: 'ordinary', foreign: 'ordinary', paid: 'ordinary' } as const
+  turns.push([])
+  assert.deepEqual(await run({}), { published: 0, failed: 0 })
+  assert.deepEqual(await run(approved), { published: 1, failed: 0 })
+  assert.deepEqual(await run(approved), { published: 0, failed: 0 })
+  assert.deepEqual(downloads, ['/paid'])
+  assert.deepEqual((await grant('paid'))?.intervals, [])
+  assert.equal(await grant('private'), null)
+  assert.equal(await grant('wrong-parent'), null)
+})
+
+void test('revocation during the first pass prevents another audio turn, publication and further downloads', async () => {
+  downloads.length = 0
+  await release('revoked', 'interviews')
+  await release('next', 'interviews', { publishedAt: '2026-01-02T00:00:00.000Z' })
+  turns.push([{ start: 0, end: 2, category: 'paid-spot', confidence: 0.99,
+    evidence: 'Purchase instructions', continuesBefore: false, continuesAfter: false }], [])
+  revoke = true
+  try {
+    assert.deepEqual(await run({ interviews: 'ordinary' }), { published: 0, failed: 1 })
+    assert.deepEqual(await run({ interviews: 'ordinary' }), { published: 0, failed: 0 })
+    assert.deepEqual(downloads, ['/revoked'])
+    assert.equal(turns.length, 1)
+  } finally {
+    turns.length = 0
+    revoke = false
+    await gate(true)
+  }
+  assert.equal(await grant('revoked'), null)
+})
+
+void test('a tested show uses curl, with ordinary retrieval only on HTTP or decode failure', async () => {
+  requests.length = 0
+  for (const id of ['redirect', 'bad-curl', 'unavailable']) await release(id, 'tested', { durationSeconds: 300 })
+  turns.push([], [], [])
+  assert.deepEqual(await run({ tested: 'curl' }), { published: 3, failed: 0 })
+  assert.deepEqual(requests.sort(), [
+    'curl/redirect', 'curl/ok', 'curl/bad-curl', 'ordinary/bad-curl', 'curl/unavailable', 'ordinary/unavailable',
+  ].sort())
+  assert.equal(turns.length, 0)
+  assert.equal((await grant('redirect'))?.durationSeconds, 8)
+})
+
+void test('corrupt, truncated and partial sources never reach Astra or playback and leave no temp files', async () => {
+  const ids = ['broken', 'truncated', 'short-response']
+  for (const id of ids) await release(id, 'invalid')
+  turns.push([])
+  assert.deepEqual(await run({ invalid: 'ordinary' }), { published: 0, failed: 3 })
+  for (const id of ids) assert.equal(await grant(id), null)
+  assert.equal(turns.length, 1)
+  turns.length = 0
+  assert.deepEqual(readdirSync(process.env.TMPDIR!).filter(name => name.startsWith('tincan-')), [])
+})
+
+void test('the timer command with no show list defaults to no work, even under an enabled gate', () => {
+  const stdout = execFileSync(process.execPath, ['--import', 'tsx', 'scripts/adSkipping/schedule.ts'], {
+    encoding: 'utf8', env: {
+      ...process.env, ACTIVATED_AT: activatedAt, PREPARED_AUDIO_LISTENER_ID: owner,
+      PREPARED_AUDIO_BUCKET: Bucket, PREPARED_AUDIO_TABLE: TableName,
+      PLAYBACK_EPISODES_TABLE: episodes, PODCASTS_TABLE: podcasts, EPISODES_DATE_INDEX: index,
+    },
+  })
+  assert.partialDeepStrictEqual(JSON.parse(stdout), { published: 0, failed: 0 })
+})
+
+const day = 86_400_000
+let now = Date.now()
+const clock = () => now
+const poll = (show: string, options = {}) => runSchedule({
+  ...config, approvedShows: { [show]: 'ordinary' }, ...options,
+}, { db, s3, connect, now: clock, resolve: async () => '127.0.0.1' })
+
+void test('checkpoint overlaps late index writes, skips older history and remembers playback TTL deletion', async () => {
+  await release('prepared', 'daily')
+  turns.push([])
+  assert.equal((await poll('daily')).published, 1)
+  await release('late', 'daily', { publishedAt: new Date(now - 60_000).toISOString() })
+  await release('backfill', 'daily', { publishedAt: new Date(now - 2 * day).toISOString() })
+  downloads.length = 0
+  turns.push([])
+  assert.equal((await poll('daily')).published, 1)
+  assert.deepEqual(downloads, ['/late'])
+  await db.send(new DeleteItemCommand({ TableName, Key: marshall({ listenerId: owner, episodeId: 'prepared' }) }))
+  await db.send(new DeleteItemCommand({ TableName: episodes, Key: marshall({ id: 'backfill' }) }))
+  now += 31 * day
+  // Changing the approval list causes rediscovery from activation, even after TTL removal.
+  const report = await runSchedule({ ...config, approvedShows: { daily: 'ordinary', added: 'ordinary' } },
+    { db, s3, connect, now: clock, resolve: async () => '127.0.0.1' })
+  assert.equal(report.expired, 2)
+  assert(!downloads.includes('/prepared'))
+  now = Date.now()
+})
+
+const media = () => readdirSync(process.env.HOME!, { recursive: true })
+  .filter(file => /\/(recording|decoded\.pcm|source|\d+\.mp3)$/.test(String(file)))
+
+void test('process death leaves one claim. Only an expired lease allows cleanup and recovery', async () => {
+  await release('interrupted', 'recover')
+  downloads.length = 0
+  const child = spawn(process.execPath, ['--import', 'tsx', 'scripts/adSkipping/test/crash.ts',
+    JSON.stringify({ ...config, approvedShows: { recover: 'ordinary' } }), String(now)], { stdio: 'inherit' })
+  assert.equal(await new Promise(resolve => child.once('exit', resolve)), 77)
+  assert.equal(media().length, 4)
+  assert.equal(await grant('interrupted'), null)
+  assert.equal((await poll('recover')).processing, 1)
+  assert.deepEqual(downloads, ['/interrupted'])
+  assert.equal(media().length, 4)
+  now += day * 2
+  turns.push([])
+  const runs = await Promise.all([poll('recover'), poll('recover')])
+  assert.equal(runs[0].published + runs[1].published, 1)
+  assert.deepEqual(downloads, ['/interrupted', '/interrupted'])
+  assert(await grant('interrupted'))
+  assert.deepEqual(media(), [])
+})
+
+void test('offline failures yield to later work, back off across polls and stop at the attempt limit', async () => {
+  downloads.length = 0
+  const options = { maxAttempts: 2 }
+  for (const id of ['lost', 'stuck']) {
+    await release(id, 'radio')
+    offline.add('/' + id)
+  }
+  await release('working', 'radio', { publishedAt: new Date(now - 1_000).toISOString() })
+  turns.push([])
+  const first = await poll('radio', options)
+  assert.partialDeepStrictEqual(first, { published: 1, failed: 2, retryable: 2, backlog: 2, retries: 0 })
+  assert(await grant('working'))
+  offline.delete('/lost')
+  assert.equal((await poll('radio', options)).published, 0)
+  assert.equal(downloads.length, 3)
+  now += 2 * day
+  turns.push([])
+  const second = await poll('radio', options)
+  assert.partialDeepStrictEqual(second, { published: 1, failed: 1, retries: 2, exhausted: 1, backlog: 0 })
+  assert(await grant('lost'))
+  now += day
+  await poll('radio', options)
+  assert.equal(downloads.length, 5)
+  offline.delete('/stuck')
+  turns.push([])
+  assert.equal((await poll('radio', { maxAttempts: 3 })).published, 1)
+  assert.deepEqual(downloads.filter(url => url === '/working'), ['/working'])
+})
+
+void test('concurrent timers share daily job and model budgets. Limits can be raised or reset at UTC midnight', async () => {
+  now += day
+  downloads.length = 0
+  for (const id of ['budget-one', 'budget-two', 'budget-three']) await release(id, 'budget')
+  const options = { dailyJobs: 1, dailyTurns: 2, concurrency: 2 }
+  turns.push([], [], [])
+  const results = await Promise.all([poll('budget', options), poll('budget', options)])
+  assert.equal(results[0].published + results[1].published, 1)
+  assert.partialDeepStrictEqual(await poll('budget', options), { paused: true, backlog: 2, pending: 2 })
+  assert.equal(downloads.length, 1)
+  options.dailyJobs = 3
+  options.concurrency = 1
+  const resumed = await poll('budget', options)
+  assert.partialDeepStrictEqual(resumed, { published: 1, paused: true, backlog: 1, jobsToday: 2, turnsToday: 2 })
+  assert.equal(downloads.length, 2)
+  now += day
+  assert.partialDeepStrictEqual(await poll('budget', options), { published: 1, backlog: 0, jobsToday: 1, turnsToday: 1 })
+  assert.equal(new Set(downloads).size, 3)
+  assert.equal(turns.length, 0)
+})
+
+void test('app-server throttling stops new work across runs and records only aggregate usage', async () => {
+  now += day
+  downloads.length = 0
+  await release('limited', 'quota')
+  await release('queued', 'quota')
+  const home = process.env.HOME!
+  writeFileSync(home + '/astra.ts', readFileSync(new URL('./astra.ts', import.meta.url)))
+  writeFileSync(home + '/codex', readFileSync(new URL('./replay.mjs', import.meta.url)), { mode: 0o700 })
+  writeFileSync(home + '/limit', '')
+  const replay = () => runSchedule({ ...config, approvedShows: { quota: 'ordinary' } },
+    { db, s3, now: clock, resolve: async () => '127.0.0.1' })
+  try {
+    const limited = await replay()
+    assert.partialDeepStrictEqual(limited, { failed: 1, paused: true, modelTokens: 33, backlog: 2 })
+    assert.doesNotMatch(JSON.stringify(limited), /private-error|publisher|quota|11111111|limited/)
+    now += 15 * 60_000
+    assert.equal((await replay()).paused, true)
+    assert.equal(downloads.length, 1)
+    for (let hour = 0; hour < 7; hour++) {
+      now += 60 * 60_000
+      assert.partialDeepStrictEqual(await replay(), { failed: 1, paused: true, exhausted: 0, backlog: 2 })
+    }
+    unlinkSync(home + '/limit')
+    now += 15 * 60_000
+    assert.equal((await replay()).paused, true)
+    assert.equal(downloads.length, 8)
+    now += 60 * 60_000
+    const resumed = await replay()
+    assert.partialDeepStrictEqual(resumed, { published: 2, retries: 2, modelTokens: 66, bytes: original.length * 2 })
+    assert.equal(resumed.audioMinutes, 16 / 60)
+    assert(resumed.elapsedMs > 0)
+    assert.equal(resumed.paused, false)
+  } finally {
+    unlinkSync(home + '/codex')
+    unlinkSync(home + '/astra.ts')
+  }
+})
+
+void test('revocation at the final database write leaves the uploaded object unavailable', async () => {
+  now += day
+  await release('last-moment', 'withdrawn')
+  turns.push([])
+  const publisherDB = new DynamoDBClient({})
+  publisherDB.middlewareStack.add((next, context) => async args => {
+    if (['PutItemCommand', 'TransactWriteItemsCommand'].includes(context.commandName!)) await gate(false)
+    return next(args)
+  }, { step: 'initialize' })
+  try {
+    const report = await runSchedule({ ...config, approvedShows: { withdrawn: 'ordinary' } },
+      { db: publisherDB, s3, connect, now: clock, resolve: async () => '127.0.0.1' })
+    assert.equal(await adSkippingEligible(owner), false)
+    assert.partialDeepStrictEqual(report, { published: 0, failed: 1 })
+  } finally {
+    await gate(true)
+    publisherDB.destroy()
+  }
+  assert.equal(await grant('last-moment'), null)
+  assert.deepEqual(media(), [])
+})
+
+void test('an interrupted upload stays unavailable and recovers the verified object on retry', async () => {
+  now += day
+  const Bucket = 'interrupted-upload'
+  await s3.send(new CreateBucketCommand({ Bucket }))
+  await s3.send(new PutBucketVersioningCommand({ Bucket, VersioningConfiguration: { Status: 'Enabled' } }))
+  const interrupted = new S3Client({ forcePathStyle: true })
+  interrupted.middlewareStack.add((next, context) => async args => {
+    const response = await next(args)
+    if (context.commandName === 'PutObjectCommand') throw new Error('Connection lost after upload')
+    return response
+  }, { step: 'initialize' })
+  await release('upload', 'partial')
+  turns.push([], [])
+  const options = { ...config, Bucket, approvedShows: { partial: 'ordinary' } as const }
+  const services = { db, now: clock, connect, resolve: async () => '127.0.0.1' }
+  const objects = awsAudioStorage({ ...options, db, s3 })
+  const playback = createPreparedAudio(objects, async () => ({ listenerId: owner }), adSkippingEligible)
+  const play = () => playback.grant({ identity: { sub: owner, claims: { sub: owner } } }, 'upload')
+  assert.equal((await runSchedule(options, { ...services, s3: interrupted })).failed, 1)
+  interrupted.destroy()
+  const object = await objects.inspect(owner + '/sha256-' + createHash('sha256').update(original).digest('hex'))
+  assert(object)
+  assert.equal(await play(), null)
+  assert.deepEqual(media(), [])
+  now += day
+  assert.equal((await runSchedule(options, { ...services, s3 })).published, 1)
+  assert.equal((await play())?.objectVersion, object.version)
+})
+
+void test('lost acknowledgement on the last attempt reconciles ready without spending another job', async () => {
+  now += day
+  downloads.length = 0
+  await release('ack', 'uncertain')
+  turns.push([])
+  const ambiguous = new DynamoDBClient({})
+  ambiguous.middlewareStack.add((next, context) => async args => {
+    const response = await next(args)
+    if (context.commandName === 'TransactWriteItemsCommand') throw new Error('No acknowledgement')
+    return response
+  }, { step: 'initialize' })
+  await runSchedule({ ...config, approvedShows: { uncertain: 'ordinary' }, maxAttempts: 1 },
+    { db: ambiguous, s3, connect, now: clock, resolve: async () => '127.0.0.1' })
+  ambiguous.destroy()
+  assert(await grant('ack'))
+  const resumed = await poll('uncertain', { maxAttempts: 1, dailyJobs: 1 })
+  assert.partialDeepStrictEqual(resumed, { ready: 1, published: 0, exhausted: 0, jobsToday: 1 })
+  assert.deepEqual(downloads, ['/ack'])
+})
+
+void test('a throttled publisher backs off without an immediate fallback request', async () => {
+  now += day
+  await release('slow-down', 'polite')
+  requests.length = 0
+  const run = () => runSchedule({ ...config, approvedShows: { polite: 'curl' } },
+    { db, s3, connect, now: clock, resolve: async () => '127.0.0.1' })
+  assert.equal((await run()).retryable, 1)
+  await run()
+  assert.deepEqual(requests, ['curl/slow-down'])
+})
+
+void test('a second turn cannot exceed the cap or restart the same partial analysis forever', async () => {
+  downloads.length = 0
+  await release('two-turns', 'multi')
+  const ad = { start: 0, end: 2, category: 'paid-spot', confidence: 0.99,
+    evidence: 'Purchase instructions', continuesBefore: false, continuesAfter: false }
+  turns.push([ad], [ad])
+  const options = { maxAttempts: 2, dailyTurns: 1 }
+  for (let i = 0; i < 2; i++) {
+    now += day
+    assert.partialDeepStrictEqual(await poll('multi', options), { published: 0, turnsToday: 1, paused: true })
+    assert.equal(await grant('two-turns'), null)
+    assert.deepEqual(media(), [])
+  }
+  now += day
+  assert.equal((await poll('multi', options)).exhausted, 1)
+  assert.equal(downloads.length, 2)
+  turns.push([ad], [ad])
+  assert.equal((await poll('multi', { maxAttempts: 3, dailyTurns: 2 })).published, 1)
+  assert.equal((await grant('two-turns'))?.intervals.length, 1)
+})
+
+void test('a sleeping publisher cannot finish after its slot expires and another timer takes over', async () => {
+  now += day
+  downloads.length = 0
+  await release('sleeper', 'sleep')
+  await release('other-slot', 'parallel')
+  turns.push([], [], [])
+  const delayed = new S3Client({ forcePathStyle: true })
+  const publications: number[] = []
+  delayed.middlewareStack.add((next, context) => async args => {
+    const response = await next(args)
+    if (context.commandName === 'HeadObjectCommand') {
+      publications.push((await poll('parallel')).published)
+      publications.push((await poll('parallel', { concurrency: 2 })).published)
+      now += 31 * 60_000
+      publications.push((await poll('sleep')).published)
+    }
+    return response
+  }, { step: 'initialize' })
+  const stale = await runSchedule({ ...config, approvedShows: { sleep: 'ordinary' } },
+    { db, s3: delayed, connect, now: clock, resolve: async () => '127.0.0.1' })
+  delayed.destroy()
+  assert.deepEqual(publications, [0, 1, 1])
+  assert.deepEqual(downloads, ['/sleeper', '/other-slot', '/sleeper'])
+  assert.partialDeepStrictEqual(stale, { published: 0, ready: 1, retryable: 0 })
+  assert(await grant('sleeper'))
+  assert.deepEqual(media(), [])
+})
+
+void test('owner pilot delivers the two speech fixtures to native playback and rolls back without a build', async t => {
+  const other = '22222222-2222-2222-2222-222222222222'
+  Object.assign(process.env, {
+    PREPARED_AUDIO_BUCKET: Bucket, PREPARED_AUDIO_TABLE: TableName, PLAYBACK_EPISODES_TABLE: episodes,
+  })
+  const { handler } = await import(new URL('../../../amplify/functions/prepared-playback/handler.ts', import.meta.url).href)
+  const lookup = (sub: string, episodeId: string, pin = {}) =>
+    handler({ identity: { sub, claims: { sub } }, arguments: { episodeId, ...pin } })
+  const spot = (start: number, end: number, category = 'paid-spot') => ({
+    start, end, category, confidence: 0.99, evidence: 'Explicit offer', continuesBefore: false, continuesAfter: false,
+  })
+  const review = { ...spot(2, 5, 'editorial'), evidence: 'Brand criticism' }
+  // A new budget day keeps counts independent of the preceding retries.
+  now += day
+  downloads.length = 0
+  await release('spots', 'pilot')
+  await release('mine', 'unapproved')
+  await release('shared', 'their-pilot', { listing: other, listenerId: other, enclosureUrl: origin + '/spots' })
+  await release('theirs-private', 'their-private', { listing: other, listenerId: other })
+  await put(podcasts, { id: 'their-pilot', listenerId: other, feedUrl: origin + '/feed/pilot' })
+  await put(podcasts, { id: 'their-private', listenerId: other, feedUrl: origin + '/feed/their-private' })
+
+  // First pass, then four clip-local replies. The presenter voices the review and sponsor read.
+  turns.push([spot(0, 2), review, spot(5, 8, 'sponsor-read'), spot(11, 12.96), spot(13.04, 15)],
+    [spot(0, 2)], [spot(4, 7, 'sponsor-read')], [spot(4, 5.95)], [spot(4.05, 6)])
+  const first = await poll('pilot')
+  await release('review', 'pilot', { publishedAt: new Date(now - 1000).toISOString() })
+  turns.push([{ ...review, start: 0, end: 18 }])
+  const second = await poll('pilot')
+  assert.equal(first.published, 1)
+  assert.equal(second.published, 1)
+  assert.equal(turns.length, 0)
+  assert.deepEqual(downloads, ['/spots', '/review'])
+  assert.equal(await lookup(owner, 'mine'), null)
+  assert.equal(await lookup(owner, 'shared'), null)
+  assert.equal(await lookup(other, 'shared'), null)
+  assert.equal(await lookup(other, 'theirs-private'), null)
+
+  async function delivered(id: string) {
+    const response = await lookup(owner, id)
+    assert(response)
+    const { url, expiresAt, objectVersion, ...manifest } = JSON.parse(response)
+    const signed = new URL(url)
+    assert.equal(signed.origin, process.env.AWS_ENDPOINT_URL)
+    assert.equal(signed.searchParams.get('versionId'), objectVersion)
+    assert(expiresAt > Date.now() / 1000)
+    const chunks = []
+    for (const [start, end] of [[0, 65535], [65536, manifest.size - 1]]) {
+      const part = await fetch(url, { headers: { Range: `bytes=${start}-${end}` }, redirect: 'error' })
+      assert.equal(part.status, 206)
+      assert.equal(part.headers.get('content-range'), `bytes ${start}-${end}/${manifest.size}`)
+      assert.equal(part.headers.get('x-amz-version-id'), objectVersion)
+      chunks.push(Buffer.from(await part.arrayBuffer()))
+    }
+    const bytes = Buffer.concat(chunks)
+    assert.deepEqual(bytes, readFileSync(new URL(`./pilot/${id}.mp3`, import.meta.url)))
+    assert.equal(manifest.digest, createHash('sha256').update(bytes).digest('hex'))
+    // Only the disposable bucket version and temporary link differ on each run.
+    const native = JSON.parse(readFileSync(new URL(`./pilot/${id}.json`, import.meta.url), 'utf8'))
+    assert.deepEqual({ ...manifest, objectVersion: id }, native)
+    // Decode the assembled ranges at native rate. The authoring script places
+    // Alpha, Bravo and Charlie in these three windows, independently of Astra.
+    const source = process.env.TMPDIR + '/' + id + '.mp3'
+    writeFileSync(source, bytes)
+    const full = render(source, 18, [])
+    const second = 44_100 * 2
+    assert.equal(full.length, 18 * second)
+    const expected = id === 'review' ? full : Buffer.concat([
+      full.subarray(2 * second, 5 * second), full.subarray(8 * second, 11 * second), full.subarray(15 * second),
+    ])
+    assert(render(source, manifest.durationSeconds, manifest.intervals).equals(expected), 'Changed editorial samples')
+    return { ...manifest, objectVersion }
+  }
+
+  const spots = await delivered('spots')
+  const alternate = await delivered('review')
+  assert.deepEqual(spots.intervals, [{ start: 0, end: 2 }, { start: 5, end: 8 }, { start: 11, end: 15 }])
+  assert.deepEqual(alternate.intervals, [])
+  assert.equal(alternate.durationSeconds, spots.durationSeconds)
+  assert.equal(alternate.size, spots.size)
+  assert.notEqual(alternate.digest, spots.digest)
+  const { recordingId, digest, objectVersion } = spots
+  const pin = { recordingId, digest, objectVersion }
+  assert(await lookup(owner, 'spots', pin))
+  assert.equal(await lookup(other, 'spots', pin), null)
+  assert.equal(await lookup(owner, 'review', pin), null)
+  await gate(false)
+  try {
+    await release('after-stop', 'pilot', { publishedAt: new Date(now).toISOString() })
+    assert.equal((await poll('pilot')).published, 0)
+    assert.deepEqual(downloads, ['/spots', '/review'])
+    assert.equal(await lookup(owner, 'spots'), null)
+    assert.equal(await lookup(owner, 'spots', pin), null)
+  } finally {
+    await gate(true)
+  }
+  assert(await lookup(owner, 'spots', pin))
+  t.diagnostic(JSON.stringify({ elapsedMs: first.elapsedMs + second.elapsedMs,
+    turns: second.turnsToday, audioMinutes: first.audioMinutes + second.audioMinutes,
+    bytes: first.bytes + second.bytes, modelTokens: second.modelTokens }))
+})
+
+void test('an unsupported but decodable recording spends no model turns and never grants playback', async () => {
+  formats.set('/flac', execFileSync('ffmpeg', ['-v', 'error', '-i', wav, '-f', 'flac', '-']))
+  await release('flac', 'unsupported')
+  turns.push([])
+  const result = await poll('unsupported')
+  assert.partialDeepStrictEqual(result, { failed: 1, published: 0, audioMinutes: 0 })
+  assert.equal(await grant('flac'), null)
+  assert.equal(turns.length, 1)
+  turns.length = 0
+})
+
+void test('MP3s with multiple ID3 tags, padding or a v2.4 footer keep their format and exact bytes', async () => {
+  const mp3 = execFileSync('ffmpeg', ['-v', 'error', '-i', wav, '-id3v2_version', '0', '-f', 'mp3', '-'])
+  const tag = Buffer.from([73, 68, 51, 4, 0, 0, 0, 0, 0, 0])
+  const withFooter = Buffer.from([73, 68, 51, 4, 0, 16, 0, 0, 0, 0])
+  const footer = Buffer.concat([Buffer.from('3DI'), withFooter.subarray(3)])
+  const prefixes = {
+    'double-tag': Buffer.concat([tag, tag]),
+    padded: Buffer.concat([tag, Buffer.alloc(1)]),
+    footer: Buffer.concat([withFooter, footer]),
+  }
+  for (const [id, prefix] of Object.entries(prefixes)) {
+    formats.set('/' + id, Buffer.concat([prefix, mp3]))
+    await release(id, 'tagged')
+    turns.push([])
+  }
+  assert.partialDeepStrictEqual(await poll('tagged'), { published: 3, failed: 0 })
+  for (const id of Object.keys(prefixes)) {
+    const result = await grant(id)
+    assert(result)
+    assert.equal(result.format, 'MP3')
+    assert.deepEqual(Buffer.from(await (await fetch(result.url)).arrayBuffer()), formats.get('/' + id))
+  }
+})
+
+void test('persistent publisher limits exhaust only that episode while another show recovers', async () => {
+  now += day
+  await release('recovers', 'other-show')
+  offline.add('/recovers')
+  const options = { maxAttempts: 2, approvedShows: { 'other-show': 'ordinary', limited: 'curl' } }
+  assert.equal((await poll('other-show', options)).failed, 1)
+  offline.delete('/recovers')
+  await release('always-limited', 'limited', { publishedAt: new Date(now).toISOString() })
+  downloads.length = 0
+  now += 15 * 60_000
+  turns.push([])
+  const result = await poll('other-show', options)
+  assert.partialDeepStrictEqual(result, { failed: 1, published: 1, throttled: false, retryable: 1 })
+  assert(await grant('recovers'))
+  await poll('other-show', options)
+  assert.deepEqual(downloads, ['/always-limited', '/recovers'])
+  now += 15 * 60_000
+  assert.equal((await poll('other-show', options)).exhausted, 1)
+  now += day
+  assert.equal((await poll('other-show', options)).exhausted, 1)
+  assert.deepEqual(downloads, ['/always-limited', '/recovers', '/always-limited'])
+  assert.equal(await grant('always-limited'), null)
+})

@@ -21,6 +21,9 @@ import type { PlayableEpisode, SkipSeconds } from '../services'
  * one hears of changes, and a command from any other is refused.
  */
 export interface NativeAudio {
+  setAutomaticAdSkipping(options: { owner: string; enabled: boolean }): Promise<void>
+  /** In-memory authorization for new grants. Owner alone revokes access. */
+  configurePrepared(options: { owner: string; endpoint?: string; token?: string }): Promise<void>
   /** A surviving player can be joined only by the same listener. No owner stops and empties it. */
   bindAccount(options: Command & { owner?: string }): Promise<NativeAudioState>
   /** The native shelf resolves the opaque ID. Reopening a loaded book keeps its playback intent. */
@@ -36,6 +39,8 @@ export interface NativeAudio {
     episode: PlayableEpisode
     position: number
     play: boolean
+    /** A timestamp link, even when this episode just became current in the background. */
+    manualSeek?: boolean
     following?: PlayableEpisode[]
     expectedSelection?: number
     /** Restore a finished sequence paused, without arming any new releases. */
@@ -46,9 +51,11 @@ export interface NativeAudio {
    * afresh, where it was, if it failed. If there is a stored copy that isn't
    * what is loaded, that is loaded in its place.
    */
-  play(options: ForItem & Copy): Promise<NativeAudioState>
+  play(options: ForItem & Copy & { publisher?: boolean }): Promise<NativeAudioState>
   /** Whatever is loaded, even if JavaScript hadn't heard that native code moved on to it: the listener wants silence. */
   pause(options: Command): Promise<NativeAudioState>
+  /** May refer to the preceding recording. Only the current native token can replay it. */
+  undoSkip(options: Command & { token: string }): Promise<NativeAudioState>
   seek(options: ForItem & { position: number }): Promise<NativeAudioState>
   /**
    * Moves to a place that was saved on another device, unless it is playing.
@@ -171,6 +178,8 @@ export type NativeLoaded = (
   /** After a clear, only an explicit new selection can resume queue advancement. */
   stopsAfterCurrent?: boolean
   caughtUp?: boolean
+  offerPublisher?: boolean
+  undoSkip?: string
   bookProblem?: BookPlaybackProblem
   /** The latest failure's domain and code, which hold no address. Missing if there was none. */
   error?: string

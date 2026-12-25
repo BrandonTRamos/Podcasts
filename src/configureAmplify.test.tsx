@@ -38,6 +38,11 @@ const deployedOutputs = {
           fields: { success: { name: 'success', isArray: false, type: 'Boolean', isRequired: true, attributes: [] } },
         },
       },
+      queries: {
+        adSkippingEligible: {
+          name: 'adSkippingEligible', isArray: false, type: 'Boolean', isRequired: true, arguments: {},
+        },
+      },
       mutations: {
         refreshPodcast: {
           name: 'refreshPodcast',
@@ -55,10 +60,12 @@ const deployedOutputs = {
 let refreshed: string[]
 /** The calls made to the identity pool. */
 let identityCalls: string[]
+let eligibility: () => Promise<boolean | null>
 
 const json = (body: object, status = 200) => new Response(JSON.stringify(body), { status })
 
 beforeEach(() => {
+  eligibility = async () => false
   refreshed = []
   identityCalls = []
   new FakeCognito()
@@ -67,6 +74,7 @@ beforeEach(() => {
     const headers = new Headers(init?.headers)
     if (String(url) === DATA_API) {
       if (!headers.get('authorization')?.startsWith('fake-access.')) return json({ errors: [{ message: 'Unauthorized' }] }, 401)
+      if (String(init?.body).includes('adSkippingEligible')) return json({ data: { adSkippingEligible: await eligibility() } })
       const { variables } = JSON.parse(String(init!.body)) as { variables: { podcastId: string } }
       refreshed.push(variables.podcastId)
       return json({ data: { refreshPodcast: { success: true } } })
@@ -109,4 +117,35 @@ it('refreshes every podcast of a large library at once, with no call to the iden
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   expect([...refreshed].sort()).toEqual([...ids].sort())
   expect(identityCalls).toEqual([])
+})
+
+it('shares a current pilot credential only after server approval and revokes it despite a late grant', async () => {
+  configureAmplify(deployedOutputs)
+  const configure = vi.fn(async () => {})
+  const { auth } = amplifyServices(undefined, configure)
+  expect(await auth.signIn('owner@example.com', 'correct horse battery')).toMatchObject({ ok: true })
+  const read = () => auth.refreshPreparedAccess!(subject => subject === 'example-user')
+  eligibility = async () => true
+  expect(await read()).toBe(true)
+  expect(configure).toHaveBeenCalledWith({
+    owner: 'example-user', endpoint: DATA_API, token: expect.stringMatching(/^fake-access\./),
+  })
+
+  eligibility = async () => null
+  await expect(read()).rejects.toThrow()
+  expect(configure).toHaveBeenCalledTimes(1)
+
+  let release!: (allowed: boolean) => void
+  let began!: () => void
+  const started = new Promise<void>(resolve => { began = resolve })
+  eligibility = () => new Promise(resolve => { release = resolve; began() })
+  const old = read()
+  await started
+  eligibility = async () => false
+  expect(await read()).toBe(false)
+  release(true)
+  await old
+  expect(configure).toHaveBeenCalledTimes(2)
+  expect(configure).toHaveBeenLastCalledWith({ owner: 'example-user' })
+  await auth.signOut()
 })

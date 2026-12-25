@@ -27,7 +27,8 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
 
     /// Made again if iOS restarts media services.
     private var player: AVQueuePlayer
-    private var bookLoader: BookResourceLoader?
+    private var rangeLoader: RangeResourceLoader?
+    private var bookLoader: RangeResourceLoader? { currentSource?.book == nil ? nil : rangeLoader }
     private var bookFailed = false
     private var lastBookPosition = 0.0
     private var pendingBookSeek: UUID?
@@ -115,12 +116,12 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
     func load(source: PlaybackEngineSource, at position: Double, generation: Int) {
         unload()
         let file: AVPlayerItem
-        if let book = source.book {
-            let loader = BookResourceLoader(book)
-            bookLoader = loader
-            lastBookPosition = position
+        if let stream = source.book ?? source.prepared?.resource {
+            let loader = RangeResourceLoader(stream)
+            rangeLoader = loader
+            if source.book != nil { lastBookPosition = position }
             loader.onFailure = { [weak self, weak loader] problem in
-                guard let self, let loader, self.bookLoader === loader else { return }
+                guard let self, let loader, self.rangeLoader === loader else { return }
                 self.failed(problem, at: Date())
             }
             let asset = AVURLAsset(url: source.url)
@@ -209,7 +210,8 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
     }
 
     func prepareForReplacement() {
-        bookLoader?.cancel()
+        rangeLoader?.cancel()
+        rangeLoader = nil
         if let file = currentItem {
             retire(file, generation: currentGeneration)
         }
@@ -219,8 +221,8 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
     }
 
     func unload() {
-        bookLoader?.cancel()
-        bookLoader = nil
+        rangeLoader?.cancel()
+        rangeLoader = nil
         bookFailed = false
         pendingBookSeek = nil
         if let file = currentItem {
