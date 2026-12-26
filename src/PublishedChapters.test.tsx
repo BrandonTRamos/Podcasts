@@ -6,7 +6,7 @@ import type { Chapter } from './services'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { loadLength, playback } from './test/nativePlayback'
 import { withSessionMemory } from './sessionMemory'
-import { openLibrary, plays, signOutFromSettings } from './test/ui'
+import { openLibrary, plays, seekGaps, signOutFromSettings } from './test/ui'
 import { owner, episode } from './test/shows'
 
 const show = { title: 'The Example Show', author: 'Example Media' }
@@ -52,18 +52,12 @@ async function play({
   return { native, data, episodeId, user }
 }
 
-/** The seek bar's chapter marks: each one's place along it, as a fraction of the file. */
-function marks() {
-  const style = screen.getByRole('slider', { name: 'Seek' }).style.getPropertyValue('--chapter-marks')
-  return [...new Set([...style.matchAll(/\* ([\d.]+)\)/g)].map((match) => Number(match[1])))]
-}
-
 describe('published chapters in now playing', () => {
   it('show in the chapter’s title, the steps and the seek bar’s marks', async () => {
     const { native, user } = await play({ publishedChapters: published })
 
     expect(await screen.findByRole('button', { name: 'Chapter 1 of 3: Cold open. Show all chapters' })).toBeInTheDocument()
-    expect(marks()).toEqual([90 / 3600, 1500 / 3600])
+    expect(seekGaps()).toEqual([90 / 3600, 1500 / 3600])
 
     await user.click(screen.getByRole('button', { name: 'Next chapter' }))
     expect(playback(native).position).toBe(90)
@@ -81,7 +75,7 @@ describe('which chapters are used', () => {
     await play({ showNotes: notes, publishedChapters: published })
 
     expect(await showingPublished()).toBeInTheDocument()
-    expect(marks()).toEqual([90 / 3600, 1500 / 3600])
+    expect(seekGaps()).toEqual([90 / 3600, 1500 / 3600])
   })
 
   it('show-notes chapters until published chapters arrive, which then take over', async () => {
@@ -93,7 +87,7 @@ describe('which chapters are used', () => {
     act(() => data.releasePublishedChapters())
 
     expect(await showingPublished()).toBeInTheDocument()
-    expect(marks()).toEqual([90 / 3600, 1500 / 3600])
+    expect(seekGaps()).toEqual([90 / 3600, 1500 / 3600])
   })
 
   it('published chapters at once, without waiting for the show notes, and still once they arrive', async () => {
@@ -133,7 +127,7 @@ describe('which chapters are used', () => {
     await play({ showNotes: notes, publishedChapters: [...published, { start: 3600, title: 'At the very end' }] })
 
     expect(await showingPublished()).toBeInTheDocument()
-    expect(marks()).toEqual([90 / 3600, 1500 / 3600])
+    expect(seekGaps()).toEqual([90 / 3600, 1500 / 3600])
   })
 
   it('none offline, as today, where neither can be had', async () => {

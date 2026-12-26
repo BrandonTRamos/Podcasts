@@ -136,7 +136,8 @@ describe('searching a podcast’s older episodes', () => {
     const list = screen.getByRole('list', { name: 'More from the feed' })
     expect(within(rowIn(list, guest.title)).getByRole('button', { name: `More actions for ${guest.title}` })).toBeInTheDocument()
     expect(within(rowIn(list, fall.title)).getByRole('button', { name: `Add ${fall.title}` })).toBeInTheDocument()
-    expect(rowIn(list, fall.title)).toHaveTextContent('Feb 1, 2019 · 1 hr 7 min')
+    expect(within(rowIn(list, fall.title)).getByText('Feb 1, 2019')).toBeVisible()
+    expect(within(rowIn(list, fall.title)).getByText('1 hr 7 min')).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Search older episodes' })).not.toBeInTheDocument()
   })
 

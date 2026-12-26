@@ -23,8 +23,8 @@
   /* Behind what takes something away, in white. */
   --remove: #b3261e;
   --shadow: 0 8px 28px rgb(20 38 61 / 0.18);
-  --cover-shadow: 0 8px 20px rgb(20 38 61 / 0.15);
-  --play-shadow: 0 6px 16px rgb(31 58 95 / 0.26);
+  /* Under Now Playing's cover. */
+  --cover-shadow: 0 22px 50px rgb(6 24 37 / 0.35), 0 2px 8px rgb(0 0 0 / 0.2);
   --switch-checked-thumb: light-dark(#ffffff, #14263d);
   --card: light-dark(#f2f5f8, #152136);
   --field: light-dark(#ffffff, #1d2d45);
@@ -36,6 +36,8 @@
   /* The icons and words in a screen's top row. */
   --header-ink: color-mix(in srgb, var(--ink) 82%, transparent);
   --row-cover: clamp(52px, 25vw - 24px, 68px);
+  /* The ring that plays a row, and what a finger needs to hit it. */
+  --ring: 2.75rem;
   /* The mini player has words to read, so its panel lets almost nothing through. */
   --mini-player-bg: light-dark(#fffffff0, #1d2d45f2);
   /* The tabs' glass: the Wellbeing app's, in this app's colors. */
@@ -73,15 +75,11 @@
 :root[data-theme='dark'] {
   color-scheme: dark;
   --shadow: 0 8px 28px rgb(0 0 0 / 0.5);
-  --cover-shadow: 0 8px 22px rgb(0 0 0 / 0.45);
-  --play-shadow: 0 6px 18px rgb(0 0 0 / 0.42);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
     --shadow: 0 8px 28px rgb(0 0 0 / 0.5);
-    --cover-shadow: 0 8px 22px rgb(0 0 0 / 0.45);
-    --play-shadow: 0 6px 18px rgb(0 0 0 / 0.42);
   }
 }
 

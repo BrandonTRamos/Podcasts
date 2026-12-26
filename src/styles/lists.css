@@ -77,7 +77,6 @@
   margin-bottom: 0;
 }
 
-.episode-row,
 .queued li,
 .downloads-list li,
 .search-results li,
@@ -95,7 +94,6 @@
   box-sizing: border-box;
 }
 
-.episodes > li + li,
 .queued > li + li,
 .downloads-list > li + li,
 .search-results > li + li {

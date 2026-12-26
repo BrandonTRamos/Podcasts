@@ -58,8 +58,7 @@ button.category-toggle {
   letter-spacing: normal;
 }
 
-.category-heading .more-actions .icon-button,
-.episode-row .more-actions .icon-button {
+.category-heading .more-actions .icon-button {
   margin-right: -0.75rem;
   color: var(--muted);
 }

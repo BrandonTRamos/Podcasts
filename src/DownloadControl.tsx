@@ -21,12 +21,13 @@ const downloadLabels: Partial<Record<DownloadState['status'], string>> = {
   failed: 'Try again',
 }
 
-/** Downloads offers removal and shows file sizes. Elsewhere a stored copy gets a badge. */
-export function DownloadControl({ download, onDownload, onRemove, book = false }: {
+/** Downloads offers removal and shows file sizes. Elsewhere a stored copy gets a badge, and `onCancel` only stops one running. */
+export function DownloadControl({ download, onDownload, onRemove, onCancel, book = false }: {
   book?: boolean
   download: DownloadState
   onDownload?: () => void
   onRemove?: () => void
+  onCancel?: () => void
 }) {
   const { status } = download
   const label = downloadLabels[status]
@@ -44,6 +45,9 @@ export function DownloadControl({ download, onDownload, onRemove, book = false }
       )}
       {status === 'failed' && <p role="alert">{(book ? bookFailures : failureMessages)[download.reason]}</p>}
       {label && onDownload && <button type="button" onClick={onDownload}>{label}</button>}
+      {onCancel && status === 'downloading' && (
+        <button type="button" className="cancel-download" onClick={onCancel}>Cancel download</button>
+      )}
       {onRemove && (
         <button type="button" onClick={onRemove}>
           {status === 'lost' || status === 'failed' ? 'Dismiss' : status === 'downloaded' ? 'Delete download' : 'Cancel download'}

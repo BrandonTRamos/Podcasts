@@ -45,6 +45,12 @@ export const plays = (title: string) => (name: string) => name === `Play ${title
 /** As `plays`, for the button that pauses it while it plays. */
 export const pauses = (title: string) => (name: string) => name === `Pause ${title}` || name.startsWith(`Pause ${title}, `)
 
+/** How much of the ring round a play button is drawn as heard, in whole percent. Null if its arc is empty. */
+export function heardShare(playButton: HTMLElement) {
+  const drawn = playButton.querySelector('circle[stroke-dasharray]')?.getAttribute('stroke-dasharray')
+  return drawn ? Math.round(parseFloat(drawn)) : null
+}
+
 /** Chooses one of the library's own actions (New category, Import OPML file) from its "More actions". */
 export async function chooseLibraryAction(user: User, name: string) {
   await user.click(await screen.findByRole('button', { name: 'More actions' }))
@@ -145,3 +151,13 @@ export function episodeRow(title: string) {
   if (!item) throw new Error(`No episode row titled ${title}`)
   return item
 }
+
+/** The seek bar as drawn, which the slider lies over. */
+const seekSegments = () => screen.getByRole('slider', { name: 'Seek' }).previousElementSibling as HTMLElement
+
+/** How much of the seek bar is filled, as a share of it. */
+export const seekFill = () => Number(seekSegments().style.getPropertyValue('--at'))
+
+/** Where the seek bar has a gap for a chapter's start, as shares of it. */
+export const seekGaps = () =>
+  Array.from(seekSegments().children).slice(1).map((segment) => Number((segment as HTMLElement).style.getPropertyValue('--from')))
