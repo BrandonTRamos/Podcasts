@@ -1,5 +1,6 @@
 import { type CSSProperties, type RefObject, useRef, useState, useSyncExternalStore } from 'react'
 import { BookDetails } from './Audiobooks'
+import { Backdrop, BookBackdrop } from './Backdrop'
 import { BookCover } from './BookCover'
 import { shortTitle } from './books'
 import type { Books } from './useBooks'
@@ -113,6 +114,7 @@ export function NowPlayingScreen({
   const holdForward = useLongPress(() => setChoosingSkip('forward'))
   const { chapters, finding } = useChapters(data, episode?.id, duration, state.embeddedChapters, preview)
   const chapter = useSyncExternalStore(player.subscribe, () => chapterIndexAt(chapters, position()))
+  const chapterPicture = useChapterPicture(chapters[chapter], online)
   // The chapter's title opens the list of chapters, and has focus back once it closes.
   const [chapterListOpen, setChapterListOpen] = useState(false)
   const chapterListButton = useRef<HTMLButtonElement>(null)
@@ -142,6 +144,11 @@ export function NowPlayingScreen({
   const hasActiveEffects = activeEffects.length > 0
   return (
     <main className="now-playing" data-loading={finding || undefined}>
+      {book ? (
+        <BookBackdrop book={book} service={shelf.service} />
+      ) : (
+        <Backdrop url={chapterPicture.url ?? episode.artworkUrl} referrerPolicy={chapterPicture.url ? 'no-referrer' : undefined} />
+      )}
       <nav>
         <button
           type="button"
@@ -158,7 +165,7 @@ export function NowPlayingScreen({
           {book ? (
             <BookCover key={book.id} book={book} service={shelf.service} size="hero" />
           ) : (
-            <Cover chapter={chapters[chapter]} artworkUrl={episode.artworkUrl} online={online} />
+            <Cover chapterPicture={chapterPicture} artworkUrl={episode.artworkUrl} />
           )}
         </div>
         <div className="now-playing-titles">
@@ -333,25 +340,38 @@ export function NowPlayingScreen({
 }
 
 /**
- * The playing chapter's picture, or the podcast's artwork when there is none
- * to show: the chapter has no picture, it fails to load, or the device is
- * offline. Only now playing shows chapter pictures; the mini player and the OS
- * media controls keep the podcast's.
+ * The playing chapter's picture, or null when there is none to show: the
+ * chapter has no picture, it fails to load, or the device is offline.
  */
-function Cover({ chapter, artworkUrl, online }: { chapter: Chapter | undefined; artworkUrl: string | null; online: boolean }) {
+function useChapterPicture(chapter: Chapter | undefined, online: boolean): { url: string | null; onFailed: () => void } {
   const picture = pictureAddress(chapter?.picture)
   // Pictures that failed to load this time on the screen, so returning to their chapter doesn't try them again.
   const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set())
-  if (!picture || !online || failed.has(picture)) return <Artwork url={artworkUrl} size="hero" />
+  return {
+    url: picture && online && !failed.has(picture) ? picture : null,
+    onFailed: () => picture && setFailed((before) => new Set(before).add(picture)),
+  }
+}
+
+/**
+ * The playing chapter's picture, or the podcast's artwork when there is none
+ * to show. Only now playing shows chapter pictures; the mini player and the OS
+ * media controls keep the podcast's.
+ */
+function Cover({ chapterPicture: { url, onFailed }, artworkUrl }: {
+  chapterPicture: ReturnType<typeof useChapterPicture>
+  artworkUrl: string | null
+}) {
+  if (!url) return <Artwork url={artworkUrl} size="hero" />
   return (
     <img
       // A new element for each picture, so one still loading never shows the chapter before's.
-      key={picture}
+      key={url}
       className="artwork artwork-hero"
-      src={picture}
+      src={url}
       alt=""
       referrerPolicy="no-referrer"
-      onError={() => setFailed((before) => new Set(before).add(picture))}
+      onError={onFailed}
     />
   )
 }

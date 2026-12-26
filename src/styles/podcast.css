@@ -71,6 +71,7 @@ button.show-description-toggle {
 .subscribed-show {
   --gutter: 1.25rem;
   --inset: 0rem;
+  position: relative;
 }
 
 .subscribed-show > nav {

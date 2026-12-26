@@ -2,6 +2,7 @@ import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useS
 import { flushSync } from 'react-dom'
 import { newestFirst } from '../amplify/data/latestEpisodes'
 import { wordMatcher } from '../amplify/feeds/matchWords'
+import { Backdrop } from './Backdrop'
 import { OTHER } from './categories'
 import { CategoryPicker } from './CategoryPicker'
 import { ContinueListening, type SequencePlace } from './ContinueListening'
@@ -92,6 +93,7 @@ export function PodcastScreen({
 
   return (
     <main className="podcast subscribed-show">
+      <Backdrop url={podcast?.artworkUrl} />
       <BackButton label={backLabel} destination={backLabel === 'Library' ? 'library' : backLabel} onBack={onBack}>
         {podcast && <FavoriteToggle podcast={podcast} data={data} />}
         {podcast && sequence && (

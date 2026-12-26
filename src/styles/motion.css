@@ -285,6 +285,7 @@
   .modal-overlay .dialog,
   .sheet-overlay .confirm-sheet,
   .tab-bar[data-pill-animate] .tab-bar-pill,
+  .now-playing-foot::before,
   .segmented[data-pill-animate] .segmented-pill,
   .category-toggle .icon,
   input.switch,
