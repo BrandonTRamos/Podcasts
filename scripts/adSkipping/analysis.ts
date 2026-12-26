@@ -79,8 +79,9 @@ async function analyzeSource(path: string, dir: string, server: Server, firstThr
     await beforeClip?.(window.duration)
     return analyzeClip(server, thread, clip, window.duration)
   }
-  const candidates = await analyzeWindows(duration, read)
-  const intervals = selectIntervals(duration, candidates)
+  const predictions = await analyzeWindows(duration, read)
+  const intervals = selectIntervals(duration, predictions)
+  const candidates = predictions.filter(item => item.category !== 'editorial')
   return { recordingId: 'sha256-' + sha256, sha256, duration, format, analysisVersion, candidates, intervals }
 }
 

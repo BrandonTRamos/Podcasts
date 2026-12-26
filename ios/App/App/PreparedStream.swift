@@ -19,6 +19,23 @@ struct PreparedManifest: Codable, Equatable, Sendable {
     let analysisVersion: String
     let intervals: [Interval]
 
+    /// Legacy Astra pins carry individual qualified spots but no gap labels.
+    /// From v7 on the worker already joined every unprotected short gap.
+    /// Never rewrite the intervals used for download receipts or grant renewal.
+    var playbackIntervals: [Interval] {
+        let legacy = (1...6).contains { analysisVersion == "astra-6.3-v\($0)" }
+
+        var groups = [Interval]()
+        for interval in intervals {
+            if let last = groups.last, interval.start <= last.end || (legacy && interval.start <= (last.end + 2).nextUp) {
+                groups[groups.count - 1] = Interval(start: last.start, end: max(last.end, interval.end))
+            } else {
+                groups.append(interval)
+            }
+        }
+        return groups
+    }
+
     var valid: Bool {
         guard version == 1, size > 0, durationSeconds > 0,
               !recordingId.isEmpty, !objectVersion.isEmpty, digest.count == 64,

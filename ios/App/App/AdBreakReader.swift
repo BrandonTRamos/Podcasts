@@ -13,11 +13,7 @@ final class AdBreakReader {
     private let maxGapFrames: Double
     private let duration: Double
     private var closingStart: Int64?
-    fileprivate static func frameBudget(for format: PCMFormat) -> Int64 {
-        48 * 1024 * 1024 / (Int64(max(1, format.channelCount)) * 4)
-    }
-
-    private let maxFrames: Int64
+    private let retention: PCMRetention
     private let lookaheadFrames: Int64
     private(set) var manualOverride = false
     var isPreparing: Bool { !held.isEmpty }
@@ -25,14 +21,15 @@ final class AdBreakReader {
         if case .failure? = terminal { return true }
         return false
     }
-    private var held = [PCMChunk]()
-    private var replay = ArraySlice<PCMChunk>()
+    private var held = [PCMRetention.Block]()
+    private var replay = ArraySlice<PCMRetention.Block>()
     private var remainder: PCMChunk?
+    private var unstored: PCMChunk?
     private var terminal: PCMSourceReadResult?
 
     init(
         manifest: PreparedManifest, format: PCMFormat, baseSpeed: Float, smartSpeed: Bool,
-        manualPosition: Double?, startingAt position: Double? = nil
+        manualPosition: Double?, startingAt position: Double? = nil, retention: PCMRetention = PCMRetention()
     ) {
         let rate = format.sampleRate
         self.rate = rate
@@ -45,25 +42,21 @@ final class AdBreakReader {
         let guardTime = smartSpeed ? LookaheadSilenceTrimmer.preSpeechGuardSeconds
             + LookaheadSilenceTrimmer.windowSeconds : 0
         lookaheadFrames = Int64(((0.2 * Double(baseSpeed) + guardTime) * rate).rounded(.up))
-        // Bound rollback storage even for malformed or very long intervals.
-        maxFrames = Self.frameBudget(for: format)
+        self.retention = retention
         // Join consecutive commercials before rounding inward to whole frames. Otherwise
         // a fractional boundary could leak one sample between two parts of the same ad.
-        var intervals = manifest.intervals[...]
         var ranges = [Range<Int64>]()
-        while let entry = intervals.popFirst() {
-            var limit = entry.end
-            while let next = intervals.first, next.start == limit {
-                limit = next.end
-                intervals.removeFirst()
-            }
+        for entry in manifest.playbackIntervals {
+            let limit = entry.end
             // Suppress the entire contiguous break, including through a renderer refill.
             if let manualPosition, entry.start <= manualPosition, manualPosition < limit {
                 manualOverride = true
                 continue
             }
-            guard let start = Int64(exactly: (entry.start * rate).rounded(.up)),
-                  let end = Int64(exactly: (limit * rate).rounded(.down)),
+            // A decimal on a frame boundary can multiply to the adjacent Double
+            // (2894.2 × 44100 is just below 127634220). Still round real fractions inward.
+            guard let start = Int64(exactly: (entry.start * rate).nextDown.rounded(.up)),
+                  let end = Int64(exactly: (limit * rate).nextUp.rounded(.down)),
                   start >= 0, start < end else { continue }
             if limit == duration { closingStart = start }
             ranges.append(start..<end)
@@ -156,8 +149,13 @@ final class AdBreakReader {
         if let tail = remainder {
             remainder = nil
             input = .frames(tail)
-        } else if let chunk = replay.popFirst() {
-            if replay.isEmpty { replay = [] } // Release the slice's backing storage.
+        } else if let block = replay.popFirst() {
+            if replay.isEmpty { replay = [] }
+            guard let chunk = try? block.read() else { return (.fallback(.decoderFailure), nil) }
+            retention.reusing(block)
+            input = .frames(chunk)
+        } else if let chunk = unstored {
+            unstored = nil
             input = .frames(chunk)
         } else if let terminal {
             input = terminal
@@ -204,11 +202,16 @@ final class AdBreakReader {
         }
 
         let contiguous = held.last.map { $0.mediaEndFrame == start } ?? true
-        held.append(chunk)
-        let first = held[0].mediaStartFrame
+        do {
+            held.append(try retention.hold(chunk))
+        } catch {
+            // Never discard the pull that hit the storage limit. It follows
+            // the retained prefix and precedes the next decoder read.
+            unstored = chunk
+            return abandon("size", queued: playableSeconds)
+        }
         guard contiguous else { return abandon("discontinuity", queued: playableSeconds) }
         guard canPrepare else { return miss("low-buffer", queued: playableSeconds) }
-        guard ad.upperBound - first <= maxFrames else { return abandon("size", queued: playableSeconds) }
         // Require a little playable audio after the cut, or the full intervening
         // passage if another break follows closely. EOF can prove a shorter tail.
         let next = breaks.dropFirst().first?.lowerBound ?? Int64.max
@@ -230,7 +233,7 @@ final class AdBreakReader {
         waitingForBytes = false
         let ad = breaks.removeFirst()
         onLog?("ad retained", Date(), [
-            "start": .seconds(Double(held[0].mediaStartFrame) / rate),
+            "start": .seconds(Double(held.first?.mediaStartFrame ?? ad.lowerBound) / rate),
             "end": .seconds(Double(ad.upperBound) / rate), "why": .word(reason), "queued": .number(queued)
         ])
         replay = held[...] + replay
@@ -246,7 +249,8 @@ final class AdBreakReader {
         if !primingOpening { deadline = .none }
         let tail = held.drop(while: { $0.mediaEndFrame <= ad.upperBound })
         if let first = tail.first {
-            remainder = first.slice(ad.upperBound..<first.mediaEndFrame)
+            guard let chunk = try? first.read() else { return (.fallback(.decoderFailure), nil) }
+            remainder = chunk.slice(ad.upperBound..<first.mediaEndFrame)
             replay = tail.dropFirst() + replay
         }
         held.removeAll()
@@ -254,7 +258,133 @@ final class AdBreakReader {
     }
 }
 
+/// Decode-queue only. The cut and stream rewind window share each block, including
+/// its storage charge. Keep the head in RAM so a missed deadline can play at once.
+/// Spill only overflow, in small unlinked files released as playback advances.
+final class PCMRetention {
+    private let memoryLimit: Int
+    private let spillLimit: Int
+    private var blockCount = 0
+
+    init(memoryLimit: Int = 48 * 1024 * 1024, spillLimit: Int = 256 * 1024 * 1024) {
+        self.memoryLimit = memoryLimit
+        self.spillLimit = spillLimit
+    }
+
+    private(set) var memoryBytes = 0
+    private var spillBytes = 0
+    private weak var segment: Segment?
+    private weak var latest: Block?
+
+    fileprivate final class Segment {
+        let file: FileHandle
+        var length = 0
+
+        init() throws {
+            let url = try StreamCacheStorage.createTempFile()
+            defer { StreamCacheStorage.removeFile(at: url) }
+            file = try FileHandle(forUpdating: url)
+        }
+
+        func append(_ chunk: PCMChunk) throws -> Int {
+            let offset = length
+            try file.seek(toOffset: UInt64(offset))
+            for channel in chunk.channels {
+                try channel.withUnsafeBytes { try file.write(contentsOf: $0) }
+            }
+            length += chunk.byteCount
+            return offset
+        }
+    }
+
+    fileprivate final class Block {
+        let mediaStartFrame: Int64
+        let mediaEndFrame: Int64
+        private let format: PCMFormat
+        var sampleRate: Double { format.sampleRate }
+        private let samples: PCMChunk?
+        private let spill: (Segment, Int)?
+        private let owner: PCMRetention
+
+        init(_ chunk: PCMChunk, owner: PCMRetention, segment: Segment?) throws {
+            self.owner = owner
+            format = chunk.format
+            mediaStartFrame = chunk.mediaStartFrame
+            mediaEndFrame = chunk.mediaEndFrame
+            if let segment {
+                spill = (segment, try segment.append(chunk))
+                samples = nil
+                owner.spillBytes += chunk.byteCount
+            } else {
+                samples = chunk
+                spill = nil
+                owner.memoryBytes += chunk.byteCount
+            }
+        }
+
+        deinit {
+            owner.blockCount -= 1
+            let bytes = Int(mediaEndFrame - mediaStartFrame) * Int(format.channelCount) * MemoryLayout<Float>.stride
+            if spill == nil { owner.memoryBytes -= bytes } else { owner.spillBytes -= bytes }
+        }
+
+        func read() throws -> PCMChunk {
+            if let samples { return samples }
+            guard let (segment, offset) = spill else { throw CocoaError(.fileReadUnknown) }
+            let count = Int(mediaEndFrame - mediaStartFrame)
+            try segment.file.seek(toOffset: UInt64(offset))
+            var channels = [[Float]]()
+            for _ in 0..<format.channelCount {
+                var samples = [Float](repeating: 0, count: count)
+                try samples.withUnsafeMutableBytes { bytes in
+                    guard let data = try segment.file.read(upToCount: bytes.count), data.count == bytes.count else {
+                        throw CocoaError(.fileReadCorruptFile)
+                    }
+                    data.copyBytes(to: bytes)
+                }
+                channels.append(samples)
+            }
+            return PCMChunk(channels: channels, mediaStartFrame: mediaStartFrame, format: format)
+        }
+    }
+
+    fileprivate func store(_ chunk: PCMChunk) throws -> Block {
+        // Bound metadata too, even for a source returning one frame per pull.
+        guard blockCount < 32_768 else { throw CocoaError(.fileWriteOutOfSpace) }
+        let block: Block
+        if memoryBytes + chunk.byteCount <= memoryLimit {
+            block = try Block(chunk, owner: self, segment: nil)
+        } else {
+            guard spillBytes + chunk.byteCount <= spillLimit else { throw CocoaError(.fileWriteOutOfSpace) }
+            let current: Segment
+            if let segment, segment.length < 4 * 1024 * 1024 {
+                current = segment
+            } else {
+                current = try Segment()
+                segment = current
+            }
+            block = try Block(chunk, owner: self, segment: current)
+        }
+        blockCount += 1
+        return block
+    }
+
+    // Share only the block just supplied by stream read or replay. A decoder
+    // discontinuity can supply different samples at identical frame offsets.
+    fileprivate func reusing(_ block: Block?) { latest = block }
+
+    fileprivate func hold(_ chunk: PCMChunk) throws -> Block {
+        defer { latest = nil }
+        if let latest, latest.mediaStartFrame == chunk.mediaStartFrame, latest.mediaEndFrame == chunk.mediaEndFrame {
+            return latest
+        }
+        return try store(chunk)
+    }
+}
+
 private extension PCMChunk {
+    var byteCount: Int { frameCount * Int(format.channelCount) * MemoryLayout<Float>.stride }
+
     func slice(_ frames: Range<Int64>) -> PCMChunk {
         let range = Int(frames.lowerBound - mediaStartFrame)..<Int(frames.upperBound - mediaStartFrame)
         return PCMChunk(channels: channels.map { Array($0[range]) }, mediaStartFrame: frames.lowerBound, format: format)
@@ -266,18 +396,30 @@ private extension PCMChunk {
 /// after an interruption or settings change. Chunks share storage with the ad
 /// reader, including its rollback audio. Only the decode queue accesses this.
 final class BufferedStreamFrames {
-    private var chunks: [PCMChunk] = []
-    private var replay = ArraySlice<PCMChunk>()
+    let retention = PCMRetention()
+    private var chunks: [PCMRetention.Block] = []
+    private var replay = ArraySlice<PCMRetention.Block>()
     private var replayStart: Int64 = 0
     private var decoderFrame: Int64?
+    private var undo: (frame: Int64, expires: ContinuousClock.Instant)?
+
+    // Undo uses the same exact samples even after the renderer crosses the
+    // jump and normal pruning has caught up with the post-break playhead.
+    func preserveUndo(for interval: PreparedManifest.Interval) {
+        guard let rate = chunks.first?.sampleRate,
+              let frame = Int64(exactly: (interval.start * rate).rounded()) else { return }
+        undo = (frame, .now.advanced(by: .seconds(15)))
+    }
 
     func read(from source: any PCMAudioSource, maxFrames: Int) -> PCMSourceReadResult {
         if let next = replay.popFirst() {
             if replay.isEmpty { replay = [] }
+            guard let chunk = try? next.read() else { return .fallback(.decoderFailure) }
+            retention.reusing(next)
             if replayStart > next.mediaStartFrame {
-                return .frames(next.slice(replayStart..<next.mediaEndFrame))
+                return .frames(chunk.slice(replayStart..<next.mediaEndFrame))
             }
-            return .frames(next)
+            return .frames(chunk)
         }
         let input = source.read(maxFrames: maxFrames)
         guard case .frames(let chunk) = input else { return input }
@@ -285,15 +427,21 @@ final class BufferedStreamFrames {
             chunks.removeAll()
         }
         decoderFrame = chunk.mediaEndFrame
-        chunks.append(chunk)
-        // Even very long silences and multiple successive ads must fit a bounded window.
-        let limit = AdBreakReader.frameBudget(for: chunk.format)
-        discard(before: chunk.mediaEndFrame - limit)
+        let stored = try? retention.store(chunk)
+        retention.reusing(stored)
+        if let stored {
+            chunks.append(stored)
+        } else {
+            // Never rewind through a hole. The reader still owns its prefix.
+            chunks.removeAll()
+        }
         return input
     }
 
     func discard(before frame: Int64) {
-        let count = chunks.prefix { $0.mediaEndFrame <= frame }.count
+        if let undo, undo.expires <= .now { self.undo = nil }
+        let boundary = min(frame, undo?.frame ?? frame)
+        let count = chunks.prefix { $0.mediaEndFrame <= boundary }.count
         if count > 0 { chunks.removeFirst(count) }
     }
 
@@ -315,14 +463,15 @@ extension AdBreakReader {
     /// the worker reject stale callbacks before touching the current reader.
     static func prepare(
         engine: PlaybackEngineSource?, source: (any PCMAudioSource)?, at seconds: Double, format: PCMFormat?,
-        effects: PlaybackEngineEffects, speed: Float, playing: Bool, queue: DispatchQueue,
+        effects: PlaybackEngineEffects, speed: Float, playing: Bool, queue: DispatchQueue, retention: PCMRetention?,
         log: ((StaticString, Date, LogDetails) -> Void)?, wake: @escaping @Sendable (Int64?) -> Void
     ) -> AdBreakReader? {
         guard let engine, let manifest = engine.manifest, let source, let format else { return nil }
         var reader: AdBreakReader?
         if effects.skipsAds(in: engine) && source.canPrepareAdBreak {
             reader = AdBreakReader(manifest: manifest, format: format, baseSpeed: speed,
-                                   smartSpeed: effects.smartSpeed, manualPosition: effects.manualPosition, startingAt: seconds)
+                                   smartSpeed: effects.smartSpeed, manualPosition: effects.manualPosition, startingAt: seconds,
+                                   retention: retention ?? PCMRetention())
             reader?.onLog = log
             reader?.onWait = { delay, start in
                 queue.asyncAfter(deadline: .now() + delay) { wake(start) }

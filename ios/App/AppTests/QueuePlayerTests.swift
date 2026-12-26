@@ -81,7 +81,7 @@ final class QueuePlayerTests: XCTestCase {
     private func grant(_ take: String = "a", expiry: TimeInterval = Date().timeIntervalSince1970 + 300,
                        intervals: [PreparedManifest.Interval] = [.init(start: 2, end: 4)]) -> PreparedGrant {
         let manifest = PreparedManifest(version: 1, recordingId: take, digest: String(repeating: take, count: 64),
-            objectVersion: "v1", size: 8, format: "MP3", durationSeconds: 90, analysisVersion: "fixture",
+            objectVersion: "v1", size: 8, format: "MP3", durationSeconds: 90, analysisVersion: "astra-6.3-v6",
             intervals: intervals)
         return PreparedGrant(manifest: manifest, url: URL(string: "https://fixture.invalid/\(take)?signature=private")!,
                              expiresAt: expiry)
@@ -95,7 +95,7 @@ final class QueuePlayerTests: XCTestCase {
         let manifest = PreparedManifest(version: 1, recordingId: "original",
             digest: "ef797c8118f02dfb649607dd5d3f8c7623048c9c063d532cc95c5ed7a898a64f",
             objectVersion: "version-one", size: 8, format: "MP3", durationSeconds: 90,
-            analysisVersion: "fixture", intervals: [.init(start: 2, end: 4), .init(start: 13, end: 17)])
+            analysisVersion: "astra-6.3-v6", intervals: [.init(start: 2, end: 4), .init(start: 5, end: 8), .init(start: 13, end: 17)])
         return PreparedGrant(manifest: manifest, url: grant().url, expiresAt: Date().timeIntervalSince1970 + 120)
     }
 
@@ -142,6 +142,7 @@ final class QueuePlayerTests: XCTestCase {
         XCTAssertTrue(source.isCopy)
         XCTAssertEqual(try Data(contentsOf: source.url), Data("12345678".utf8))
         XCTAssertEqual(source.manifest, offlineGrant.manifest)
+        XCTAssertEqual(source.manifest?.playbackIntervals, [.init(start: 2, end: 8), .init(start: 13, end: 17)])
         XCTAssertNil(source.prepared)
         player.setAudioEffects(voiceBoost: true, smartSpeed: true)
         XCTAssertEqual(custom.loadedSources.last?.manifest, offlineGrant.manifest)
@@ -1581,7 +1582,7 @@ extension QueuePlayerTests {
 
     func testTrailingUndoReplaysThePinnedStreamThenReturnsToTheAlreadyTakenEpisode() async throws {
         changes.episodeOwner = "A"
-        let first = grant("a", intervals: [.init(start: 60, end: 90)])
+        let first = grant("a", intervals: [.init(start: 60, end: 69), .init(start: 70, end: 79), .init(start: 81, end: 90)])
         let replacement = grant("b")
         var published = first
         player.prepared.lookup = { id, _ in id == "one" ? published : nil }
@@ -1591,7 +1592,9 @@ extension QueuePlayerTests {
         _ = try await waitForLoad(custom, count: 1)
         let pin = try XCTUnwrap(custom.loadedSources.last?.prepared)
         let generation = try play(custom, to: 90)
-        custom.callbacks.onAdSkipped?(generation, .init(start: 60, end: 90))
+        let group = try XCTUnwrap(pin.manifest.playbackIntervals.first)
+        XCTAssertEqual(group, .init(start: 60, end: 90))
+        custom.callbacks.onAdSkipped?(generation, group)
         custom.callbacks.onEnded?(generation, Date())
         _ = try await waitForLoad(standard, count: 1)
         let interrupted = try play(standard, to: 18)

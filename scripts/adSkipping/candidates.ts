@@ -66,15 +66,21 @@ function uniqueFragment(items: Detection[]) {
 
 export async function analyzeWindows(duration: number, read: (window: Window) => Promise<string>) {
   if (!Number.isFinite(duration) || duration <= 0) throw new Error('Invalid recording duration')
-  const candidates: Candidate[] = []
+  const candidates: Prediction[] = []
   let pending: Detection | undefined
   let sawPartial = false
   for (let start = 0; start < duration; start += 440) {
     const window = { start, duration: Math.min(480, duration - start) }
-    const ads = parseDetections(await read(window), window.duration)
-      .filter(item => item.category !== 'editorial')
-      .filter(item => item.confidence >= minimumConfidence || (!item.continuesBefore && !item.continuesAfter))
-      .map(item => ({ ...item, start: start + item.start, end: start + item.end }))
+    const ads: Detection[] = []
+    for (const item of parseDetections(await read(window), window.duration)) {
+      const edges = { start: start + item.start, end: start + item.end }
+      if (item.category === 'editorial') {
+        // Even a clipped observation protects the audible part of a gap.
+        candidates.push({ ...edges, category: item.category, confidence: item.confidence, evidence: item.evidence })
+      } else if (item.confidence >= minimumConfidence || (!item.continuesBefore && !item.continuesAfter)) {
+        ads.push({ ...item, ...edges })
+      }
+    }
 
     // Only stitch complementary fragments that cover the whole overlap.
     // A complete detection never depends on what the other window heard.
@@ -89,16 +95,16 @@ export async function analyzeWindows(duration: number, read: (window: Window) =>
     pending = outgoing?.continuesBefore ? undefined : outgoing
     for (const { start, end, category, confidence, evidence, continuesBefore, continuesAfter } of ads) {
       if (continuesBefore || continuesAfter) sawPartial = true
-      else if (category !== 'editorial') candidates.push({ start, end, category, confidence, evidence })
+      else candidates.push({ start, end, category, confidence, evidence })
     }
     if (start + window.duration >= duration) break
   }
   // Do not classify a recording with only partial evidence as ad-free.
-  if (sawPartial && !candidates.some(ad => ad.confidence >= minimumConfidence)) throw new Error('Unresolved ad')
+  if (sawPartial && !candidates.some(ad => ad.category !== 'editorial' && ad.confidence >= minimumConfidence)) throw new Error('Unresolved ad')
   return candidates.sort((a, b) => a.start - b.start || a.end - b.end)
 }
 
-export const analysisVersion = 'astra-6.3-v6'
+export const analysisVersion = 'astra-6.3-v7'
 
 export function selectIntervals(duration: number, candidates: readonly Prediction[]): Interval[] {
   if (!Number.isFinite(duration) || duration <= 0) throw new Error('Invalid recording duration')
@@ -109,10 +115,15 @@ export function selectIntervals(duration: number, candidates: readonly Predictio
       || ('continuesAfter' in ad && ad.continuesAfter !== false)) throw new Error('Invalid source candidate')
     return ad.category !== 'editorial' && ad.confidence >= minimumConfidence
   })
+  const editorial = candidates.filter(item => item.category === 'editorial')
   for (const { start, end } of qualified.sort((a, b) => a.start - b.start)) {
     const last = intervals.at(-1)
-    if (last && start <= last.end) last.end = Math.max(last.end, end)
-    else intervals.push({ start, end })
+    // Only the open gap can be protected. A conflicting label inside an ad
+    // cannot shorten it or prevent the union of overlapping detections.
+    if (last && (start <= last.end || (start - last.end <= 2 + start * Number.EPSILON
+      && !editorial.some(item => item.start < start && item.end > last.end)))) {
+      last.end = Math.max(last.end, end)
+    } else intervals.push({ start, end })
   }
   return intervals
 }

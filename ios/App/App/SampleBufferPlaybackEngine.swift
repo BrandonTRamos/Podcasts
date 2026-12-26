@@ -647,7 +647,7 @@ private final class DecodeWorker: @unchecked Sendable {
             streamFrames = BufferedStreamFrames()
         }
         adReader = AdBreakReader.prepare(engine: loadedEngineSource, source: source, at: seconds, format: currentFormat,
-            effects: effects, speed: baseSpeed, playing: isPlayingWanted, queue: queue, log: onLog
+            effects: effects, speed: baseSpeed, playing: isPlayingWanted, queue: queue, retention: streamFrames?.retention, log: onLog
         ) { [weak self, generation = activeGeneration] start in
             guard let self, self.activeGeneration == generation, self.activeEpoch == epoch,
                   self.adReader?.expireWait(for: start, playableSeconds: self.queuedPlaybackSeconds) == true else { return }
@@ -866,6 +866,7 @@ private final class DecodeWorker: @unchecked Sendable {
 
         shared.setWantsDataAvailable(true)
         if let streamFrames {
+            if isSynchronizerPlaying { reportSkips(through: sink.currentTime) }
             let now = shared.mediaTime(forRenderTime: sink.currentTime.seconds)
             streamFrames.discard(before: Int64((now * format.sampleRate).rounded()))
         }
@@ -1131,6 +1132,7 @@ private final class DecodeWorker: @unchecked Sendable {
         while let first = pendingSkips.first, CMTimeCompare(first.time, time) <= 0 {
             pendingSkips.removeFirst()
             if let token = first.token { sink.removeTimeObserver(token) }
+            streamFrames?.preserveUndo(for: first.interval)
             shared.skipped(to: first.interval.end, epoch: activeEpoch)
             onAdSkipped?(activeGeneration, activeEpoch, first.interval)
         }

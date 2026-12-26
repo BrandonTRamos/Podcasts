@@ -59,7 +59,7 @@ mediaTest('a single pass skips both ad types at 90% over continuous music and pr
     spot(14, 20, 'sponsor-read', 0.9), spot(26, 30),
   ])
   expect(result.lengths).toEqual([30])
-  expect(result.analysisVersion).toBe('astra-6.3-v6')
+  expect(result.analysisVersion).toBe('astra-6.3-v7')
   expect(result.intervals).toEqual([{ start: 0, end: 4 }, { start: 14, end: 20 }, { start: 26, end: 30 }])
   const played = render(result.source, result.duration, result.intervals)
   expect(played.equals(Buffer.concat([
@@ -67,16 +67,16 @@ mediaTest('a single pass skips both ad types at 90% over continuous music and pr
   ]))).toBe(true)
 })
 
-mediaTest('joins only touching spots, retaining a silent gap and a short marker exactly once', async ctx => {
+mediaTest('joins close spots while preserving a short editorial marker exactly once', async ctx => {
   const marker = tone(0.2, 420)
   const silence = tone(0.1)
   const audio = Buffer.concat([tone(6, 880), silence, tone(4, 770), marker, tone(2, 330)])
   const result = await processFixture(ctx, audio, [
-    spot(0, 3), spot(3, 6), spot(6.1, 10.1), spot(10.3, 12.3),
+    spot(0, 3), spot(3, 6), spot(6.1, 10.1), spot(10.15, 10.2, 'editorial'), spot(10.3, 12.3),
   ])
-  expect(result.intervals).toEqual([{ start: 0, end: 6 }, { start: 6.1, end: 10.1 }, { start: 10.3, end: 12.3 }])
+  expect(result.intervals).toEqual([{ start: 0, end: 10.1 }, { start: 10.3, end: 12.3 }])
   const played = render(result.source, result.duration, result.intervals)
-  expect(played.equals(Buffer.concat([silence, marker]))).toBe(true)
+  expect(played.equals(marker)).toBe(true)
 })
 
 const hasFlite = spawnSync('ffmpeg', ['-hide_banner', '-filters'], { encoding: 'utf8' }).stdout?.includes(' flite ')
