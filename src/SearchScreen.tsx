@@ -169,7 +169,7 @@ function SearchResult({
   }
 
   return (
-    <li className="search-result" onClick={handleCardClick}>
+    <li className="list-row" onClick={handleCardClick}>
       <Artwork url={result.artworkUrl} />
       <h2>
         <button type="button" className="plain search-result-open" onClick={open}>
