@@ -272,6 +272,7 @@ final class PCMScratchBuffer {
 /// return whole MPEG packets. Normalize before seeking, buffering or applying cuts,
 /// and only when the recorded duration corroborates the encoder's exact bounds.
 struct PreparedMP3Frames {
+    let tagFrames: Int64
     let leading: Int64
     let count: Int64
     private let decodedEnd: Int64
@@ -334,11 +335,13 @@ struct PreparedMP3Frames {
         case .file(let decodedFrames):
             // ExtAudioFile may have already removed the padding.
             guard decodedFrames == raw else { return nil }
+            tagFrames = 0
             leading = priming
         case .packets(let firstPacket):
             // AudioConverter gets whole packets. Some parsers pass through
             // the Xing packet as well, so check the actual first packet.
-            leading = priming + (firstPacket.starts(with: frame.prefix(tag + 12)) ? samplesPerPacket : 0)
+            tagFrames = firstPacket.starts(with: frame.prefix(tag + 12)) ? samplesPerPacket : 0
+            leading = priming + tagFrames
         }
         decodedEnd = leading + count + padding
     }

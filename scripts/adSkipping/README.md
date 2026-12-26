@@ -6,7 +6,7 @@ The Pop!_OS user timer runs every quarter hour. A missed run catches up after sl
 
 For the combined worker, delivery and native checks, see [Owner pilot verification](PILOT.md).
 
-From the repo root with Node 22.18+, npm dependencies, FFmpeg with libmp3lame, curl 7.84+ and uv installed, run these commands.
+From the repo root with Node 22.18+, npm dependencies, FFmpeg with libmp3lame and FFprobe, curl 7.84+ and uv installed, run these commands.
 
 ```sh
 npm test -- scripts/adSkipping amplify/preparedAudio
@@ -88,6 +88,12 @@ An unresolved fragment cannot create a skip. If any qualifying fragment remains 
 A lower score, partial detection or editorial label in another window cannot veto a complete qualifying ad. Join overlapping and touching qualifying ads. Also join consecutive qualifying ads across at most two source seconds, repeating until the group ends. Any first-pass editorial label intersecting the open gap protects the entire gap, even across analysis windows. It cannot shorten an ad. A label that only touches a gap edge leaves the join intact.
 
 Install the updated native player before processing new episodes. It uses the worker's v7 groups directly. For older Astra v1–v6 downloads and streams it groups at playback because those manifests contain only qualifying intervals. They carry no editorial gap labels, so a short unlabeled passage can be skipped. Undo Skip or manual entry plays the original recording. No manifest revision, new analysis or replacement download is needed.
+
+### Exact stream seeks
+
+At publication the worker counts complete MPEG-1 Layer III frames in the original MP3 for recordings over 90 seconds. It stores an optional packet index outside the manifest and binds its checksum to the recording digest, object version and byte length. Unresolved frame boundaries, inconsistent packet counts or more than 16,384 offsets leave the normal playback path intact. Only authenticated grants with skip intervals include offsets. Estimated positions remain ineligible for automatic cuts.
+
+For an existing recording, build the index from its pinned object version only. Check the digest, length and every offset against FFprobe. Add only the missing index under a conditional write checking the live gate, episode owner, ready row, original manifest, object version and expiry. Do not replace the recording, revise any analysis or reset the worker journal. Check fresh and renewed grants against the same pin.
 
 ### One-time correction of an empty skip manifest
 

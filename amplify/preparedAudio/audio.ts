@@ -1,3 +1,4 @@
+import { indexMP3, playbackIndex, type StoredIndex } from './mp3Index.js'
 import type { AudioFormat } from './format.js'
 import { createHash } from 'node:crypto'
 import { isListenerId, listenerIdOf, type ListenerEvent } from '../data/listener.js'
@@ -28,6 +29,7 @@ export interface StoredRecording {
   listenerId: string
   episodeId: string
   status: 'ready' | 'correction'
+  mp3Index?: StoredIndex
   correctionFor?: string
   manifest: Manifest
   objectVersion: string
@@ -140,7 +142,7 @@ export function createPreparedAudio(
       // Only the public pin changes. Keep the original review ID derivation for existing sessions.
       return corrected?.intervals.length ? { ...corrected, recordingId: 'review-' + fingerprint(id, corrected) } : null
     }
-    return { key, object, manifest, expires, correctionKey, review }
+    return { key, object, manifest, expires, correctionKey, review, index: row.mp3Index }
   }
 
   return {
@@ -158,7 +160,9 @@ export function createPreparedAudio(
       const expires = expiry(object.created)
       if (!(expires > Date.now() / 1000)) throw new Error('Expired recording')
       if (!await allowed(listenerId, episodeId)) throw new Error('Cannot publish recording')
-      await storage.save({ listenerId, episodeId, status: 'ready', manifest, objectVersion: object.version, expires })
+      const mp3Index = await indexMP3(body, object)
+      await storage.save({ listenerId, episodeId, status: 'ready', manifest, objectVersion: object.version, expires,
+        ...(mp3Index && { mp3Index }) })
     },
 
     /** Operator only. Supply verified intervals measured on the original object. */
@@ -213,7 +217,8 @@ export function createPreparedAudio(
       const seconds = Math.min(300, expires - now)
       if (!(seconds > 0)) return null
       const url = await storage.sign(key, object.version, seconds, signingDate)
-      return { ...clean, size: object.size, format: object.format, objectVersion: object.version, url, expiresAt: now + seconds }
+      const mp3Index = clean.intervals.length ? playbackIndex(object, source.index) : undefined
+      return { ...clean, ...(mp3Index && { mp3Index }), size: object.size, format: object.format, objectVersion: object.version, url, expiresAt: now + seconds }
     },
   }
 }

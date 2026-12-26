@@ -40,6 +40,8 @@ final class Downloader: NSObject, @unchecked Sendable {
     private var events = WaitingEvents()
     private var reports = ReportWait()
     private var hasChecked = false
+    private let verificationQueue = DispatchQueue(label: "com.brandontramos.tincan.verify", qos: .utility)
+    private var checks: [(job: ReceiptCheck, done: DispatchGroup)] = []
     /// The check couldn't be done, and that has been written. It is tried again each time that the app is opened.
     private var checkHasFailed = false
     private var version = 0
@@ -150,6 +152,8 @@ final class Downloader: NSObject, @unchecked Sendable {
 
     private func detach() {
         binding = nil
+        for check in checks { check.done.leave() }
+        checks.removeAll()
         for task in fetching.values { task.cancel() }
         fetching.removeAll()
         pendingArtwork.removeAll()
@@ -172,6 +176,9 @@ final class Downloader: NSObject, @unchecked Sendable {
         queue.async {
             do {
                 self.check(try self.current(id))
+                if self.checks.contains(where: { $0.job.episode == wanted.episode }) {
+                    return answer(Result { try self.state(id) })
+                }
                 guard let request = try self.libraries.request(wanted) else {
                     return answer(Result { try self.state(id) })
                 }
@@ -218,6 +225,43 @@ final class Downloader: NSObject, @unchecked Sendable {
     }
 
     // MARK: - For the player
+
+    /// Return immediately during account binding. Only the player selecting a
+    /// suspect copy waits, and it takes priority over other queued checks.
+    func verification(of episode: String) -> Task<Bool, Never>? {
+        queue.sync {
+            guard let id = binding, let index = checks.firstIndex(where: { $0.job.episode == episode }) else { return nil }
+            let done = checks[index].done
+            if index > 1 {
+                let selected = checks.remove(at: index)
+                checks.insert(selected, at: 1)
+            }
+            return Task {
+                await withCheckedContinuation { result in
+                    done.notify(queue: self.queue) { result.resume(returning: self.binding == id) }
+                }
+            }
+        }
+    }
+
+    private func verifyNext() {
+        guard let id = binding, let job = checks.first?.job else { return }
+        verificationQueue.async {
+            let verified = job.verify()
+            self.queue.async {
+                guard let store = try? self.current(id) else { return }
+                let finished = self.checks.removeFirst()
+                if let verified, store.accept(verified) {
+                    self.record("download reverified", about: job.episode)
+                } else {
+                    self.record("download verification failed", about: job.episode)
+                }
+                finished.done.leave()
+                self.arrived()
+                self.verifyNext()
+            }
+        }
+    }
 
     /// The episode's stored copy, if it has one now.
     func copy(of episode: String) -> DownloadCopy? {
@@ -267,6 +311,12 @@ final class Downloader: NSObject, @unchecked Sendable {
             return
         }
         hasChecked = true
+        checks = store.receiptChecks().map { job in
+            let done = DispatchGroup()
+            done.enter()
+            return (job, done)
+        }
+        verifyNext()
         for finding in findings {
             switch finding {
             case .recovered(let count):
@@ -298,7 +348,8 @@ final class Downloader: NSObject, @unchecked Sendable {
                     self.check(store)
                     if (try? store.downloads()) != nil {
                         self.match(tasks, in: store)
-                        for episode in store.newlyLost() { self.record("download lost", about: episode) }
+                        let pending = Set(self.checks.map { $0.job.episode })
+                        for episode in store.newlyLost(excluding: pending) { self.record("download lost", about: episode) }
                         self.fetchMissingArtwork(store)
                     }
                 }
@@ -412,6 +463,7 @@ final class Downloader: NSObject, @unchecked Sendable {
         let store = try current(id)
         let list = try store.downloads()
         var activeIds = Set<String>(minimumCapacity: list.count)
+        let pending = Set(checks.map { $0.job.attempt })
         let downloads = try list.map { download -> [String: Any] in
             let episodeId = download.wanted.episode
             activeIds.insert(episodeId)
@@ -427,7 +479,7 @@ final class Downloader: NSObject, @unchecked Sendable {
             let isLost = download.state == .downloaded && copy == nil
             var state: [String: Any] = [
                 "episode": episode,
-                "status": isLost ? "lost" : download.state.rawValue,
+                "status": pending.contains(download.attempt) ? "downloading" : (isLost ? "lost" : download.state.rawValue),
                 "bytes": Int(clamping: download.bytes)
             ]
             if download.state == .interrupted, download.startsAgain == true { state["startAgain"] = true }

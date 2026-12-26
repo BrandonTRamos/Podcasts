@@ -14,7 +14,7 @@ try:
     _, port = server.get_host_and_port()
     with tempfile.TemporaryDirectory() as home:
         # Never resolve the real Codex executable, even if the replay is missing.
-        for name in ("node", "curl", "ffmpeg"):
+        for name in ("node", "curl", "ffmpeg", "ffprobe"):
             os.symlink(shutil.which(name), os.path.join(home, name))
         subprocess.run(
             ["node", "--import", "tsx", "scripts/adSkipping/test/schedule.ts"],

@@ -273,10 +273,8 @@ final class DownloadStore {
             guard let removal = try? discard(download) else { continue }
             findings.append(.removed(episode: download.wanted.episode, removal))
         }
-        let audioFiles = Dictionary(
-            files.lazy.filter { $0.isAudio && $0.size > 0 }.map { ($0.download, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
+        let audio = files.lazy.filter { $0.isAudio && $0.size > 0 }
+        let audioFiles = Dictionary(audio.map { ($0.download, $0) }, uniquingKeysWith: { first, _ in first })
         for download in kept ?? [] where isWaiting(download) {
             guard let audio = audioFiles[download.name] else { continue }
             if let pin = download.prepared,
@@ -306,17 +304,26 @@ final class DownloadStore {
         return findings
     }
 
+    func receiptChecks() -> [ReceiptCheck] {
+        (kept ?? []).compactMap { $0.receiptCheck(in: folder, protect: protect) }
+    }
+
+    func accept(_ verified: ReceiptCheck.Verified) -> Bool {
+        let job = verified.check
+        guard let item = find(job.episode), job.stillMatches(item, in: folder) else { return false }
+        change(item) { $0.verified = job.before; $0.isKnownLost = nil }
+        return true
+    }
+
     /// The episodes whose stored files have gone, or aren't whole any more, each only once.
-    func newlyLost() -> [String] {
-        let lost = (kept ?? []).filter { isLost($0) && $0.isKnownLost != true }
+    func newlyLost(excluding pending: Set<String> = []) -> [String] {
+        let lost = (kept ?? []).filter { !pending.contains($0.wanted.episode) && isLost($0) && $0.isKnownLost != true }
         for download in lost { change(download) { $0.isKnownLost = true } }
         return lost.map(\.wanted.episode)
     }
 
     /// The download's verified audio file, if it is downloaded and whole on disk.
-    func verifiedFile(of download: Download) -> URL? {
-        storedFile(of: download)
-    }
+    func verifiedFile(of download: Download) -> URL? { storedFile(of: download) }
 
     /// It was downloaded, but its file has gone, or isn't whole any more.
     func isLost(_ download: Download) -> Bool {
@@ -546,9 +553,7 @@ final class DownloadStore {
 
     // MARK: - Helpers
 
-    private func find(_ episode: String) -> Download? {
-        kept?.first { $0.wanted.episode == episode }
-    }
+    private func find(_ episode: String) -> Download? { kept?.first { $0.wanted.episode == episode } }
 
     /// It can be gone on from where it was only with what iOS gave for that.
     private func interrupt(
@@ -637,11 +642,7 @@ final class DownloadStore {
     private func storedFile(of download: Download) -> URL? {
         guard download.state == .downloaded, let name = download.file else { return nil }
         let file = folder.appending(path: name)
-        if let pin = download.prepared {
-            guard let receipt = download.verified, name == "\(download.name).\(pin.format.lowercased())",
-                  receipt == PreparedFile(file, episode: download.wanted.episode, manifest: pin) else { return nil }
-            return file
-        }
+        if download.prepared != nil { return download.matchesReceipt(file) ? file : nil }
         do {
             // Single stat syscall for existence and size; if size is absent, nothing says it isn't whole.
             let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize

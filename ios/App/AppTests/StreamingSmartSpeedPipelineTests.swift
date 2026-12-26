@@ -1345,7 +1345,7 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
     }
 
     private func longPreparedMP3(
-        repeats: Int = 12, intervals: [PreparedManifest.Interval] = [.init(start: 50.5, end: 65)]
+        repeats: Int = 12, version: String = "fixture", intervals: [PreparedManifest.Interval] = [.init(start: 50.5, end: 65)]
     ) throws -> (Data, PreparedManifest) {
         // Repeat the 231 MPEG packets without repeating the 45-byte ID3 prefix.
         let fixture = try SyntheticAudioFixtures.cbr96kMP3Data()
@@ -1353,9 +1353,142 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
         for _ in 1..<repeats { bytes.append(fixture.dropFirst(45)) }
         let manifest = PreparedManifest(version: 1, recordingId: "long", digest: String(repeating: "a", count: 64),
             objectVersion: "original", size: Int64(bytes.count), format: "MP3",
-            durationSeconds: Double(repeats) * 266_112 / 44_100, analysisVersion: "fixture",
+            durationSeconds: Double(repeats) * 266_112 / 44_100, analysisVersion: version,
             intervals: intervals)
         return (bytes, manifest)
+    }
+
+    func testPacketIndexRequiresTheRightTimelineAndOrderedInBoundsOffsets() throws {
+        let (_, manifest) = try longPreparedMP3(repeats: 26)
+        let offsets = (0..<94).map { Int64(45 + 20_000 * $0) }
+        func index(_ values: [Int64], tagged: Bool = false, packets: Int64 = 6006) -> PreparedMP3Index {
+            PreparedMP3Index(rate: 44100, tagged: tagged, packets: packets, offsets: values)
+        }
+        let plain = index(offsets)
+        XCTAssertTrue(plain.valid(for: manifest))
+        XCTAssertFalse(index(Array(offsets.dropLast())).valid(for: manifest))
+        XCTAssertFalse(index(Array(offsets.reversed())).valid(for: manifest))
+        XCTAssertFalse(index(Array(offsets.dropLast()) + [manifest.size]).valid(for: manifest))
+        XCTAssertFalse(index(offsets, packets: 6005).valid(for: manifest))
+        XCTAssertNil(plain.anchor(target: 44_099, rate: 44100, tagFrames: nil))
+        XCTAssertEqual(plain.anchor(target: 44_100, rate: 44100, tagFrames: nil)?.frame, 0)
+        XCTAssertNil(plain.anchor(target: 44_100, rate: 44100, tagFrames: 0))
+        let tagged = index(offsets, tagged: true)
+        XCTAssertNil(tagged.anchor(target: 100_000, rate: 44100, tagFrames: nil))
+        XCTAssertNil(tagged.anchor(target: 100_000, rate: 48000, tagFrames: 0))
+        for tag: Int64 in [0, 1152] {
+            let last = try XCTUnwrap(tagged.anchor(target: 6006 * 1152 - 1 + tag, rate: 44100, tagFrames: tag))
+            XCTAssertEqual(last.offset, offsets[93])
+            XCTAssertEqual(last.frame, 93 * 64 * 1152 + tag)
+        }
+    }
+
+    func testDeepPreparedResumeAndScrubUseIndexedPacketsAndRenderTheOriginalSpeech() throws {
+        let (bytes, manifest) = try longPreparedMP3(repeats: 26, version: "astra-6.3-v6", intervals: [
+            .init(start: 134, end: 137), .init(start: 137.8, end: 141), .init(start: 142.1, end: 145)
+        ])
+        let url = URL(string: "https://fixture.invalid/deep.mp3")!
+        var offsets = [Int64]()
+        var byte = 45
+        for packet in 0..<(26 * 231) {
+            if packet % 64 == 0 { offsets.append(Int64(byte)) }
+            byte += 313 + Int((bytes[byte + 2] >> 1) & 1)
+        }
+        XCTAssertEqual(byte, bytes.count)
+        let index = PreparedMP3Index(rate: 44_100, tagged: false, packets: 26 * 231, offsets: offsets)
+        func opened(_ seconds: Double) throws -> StreamingPCMSource {
+            let transport = ScriptedHTTPByteTransport()
+            let source = StreamingPCMSource(url: url, transport: transport, manifest: manifest,
+                                            mp3Index: index, cacheDirectory: tempCacheDir)
+            guard case .pending = source.open(at: seconds) else { throw URLError(.cannotDecodeRawData) }
+            let task = try XCTUnwrap(transport.tasks.first)
+            task.sendResponse(.init(statusCode: 200, finalURL: url, contentLength: Int64(bytes.count),
+                                    acceptsRanges: true, contentType: "audio/mpeg"))
+            task.sendData(bytes)
+            guard case .ready(_, _, let actual) = source.pollOpen(requestedStartSeconds: seconds) else {
+                throw URLError(.cannotDecodeContentData)
+            }
+            XCTAssertEqual(actual, seconds, accuracy: 1 / 44_100)
+            return source
+        }
+
+        let reference = try opened(0)
+        defer { reference.close() }
+        var original = [Float]()
+        while original.count < 147 * 44_100 {
+            guard case .frames(let chunk) = reference.read(maxFrames: 4096) else { return XCTFail("Short reference") }
+            original += chunk.channels[0]
+        }
+        let source = try opened(140)
+        defer { source.close() }
+        XCTAssertTrue(source.canPrepareAdBreak)
+        let resume = AdBreakReader(manifest: manifest, format: try XCTUnwrap(source.format), baseSpeed: 1.15,
+                                   smartSpeed: true, manualPosition: nil, startingAt: 140)
+        var resumed: PreparedManifest.Interval?
+        for _ in 0..<100 {
+            resumed = resume.read(canPrepare: true) { source.read(maxFrames: 4096) }.skipped
+            if resumed != nil { break }
+        }
+        XCTAssertEqual(resumed, .init(start: 140, end: 145))
+        for seconds in [146.0, 137.0, 129.0] {
+            guard case .ready(let actual) = source.seek(to: seconds) else { return XCTFail("Missing cached seek") }
+            XCTAssertEqual(actual, seconds, accuracy: 1 / 44_100)
+            XCTAssertTrue(source.canPrepareAdBreak)
+        }
+        let reader = AdBreakReader(manifest: manifest, format: try XCTUnwrap(source.format), baseSpeed: 1.15,
+                                   smartSpeed: true, manualPosition: 129, startingAt: 129)
+        var output = [Float]()
+        var cuts = [PreparedManifest.Interval]()
+        for _ in 0..<400 {
+            let step = reader.read(canPrepare: true) { source.read(maxFrames: 4096) }
+            if let skipped = step.skipped { cuts.append(skipped) }
+            if case .frames(let chunk)? = step.output { output += chunk.channels[0] }
+            if output.count >= 6 * 44_100 { break }
+        }
+        XCTAssertEqual(cuts, [.init(start: 134, end: 145)])
+        let expected = Array(original[(129 * 44_100)..<(134 * 44_100)]) + Array(original[(145 * 44_100)..<(146 * 44_100)])
+        XCTAssertTrue(output.prefix(expected.count).elementsEqual(expected))
+
+        // Cold start with only the header cached. A scrub wins even if the
+        // original deep range replies after cancellation.
+        let transport = ScriptedHTTPByteTransport()
+        let cold = StreamingPCMSource(url: url, transport: transport, manifest: manifest,
+                                      mp3Index: index, cacheDirectory: tempCacheDir)
+        defer { cold.close() }
+        guard case .pending = cold.open(at: 146) else { return XCTFail("Missing cold open") }
+        let total = Int64(bytes.count)
+        let prefix = try XCTUnwrap(transport.tasks.first)
+        prefix.sendResponse(.init(statusCode: 200, finalURL: url, contentLength: total,
+                                  acceptsRanges: true, contentType: "audio/mpeg"))
+        prefix.sendData(Data(bytes.prefix(64 * 1024)))
+        guard case .ready(_, _, let actual) = cold.pollOpen(requestedStartSeconds: 146) else {
+            return XCTFail("Did not start an indexed range")
+        }
+        XCTAssertEqual(actual, 146)
+        let stale = try XCTUnwrap(transport.tasks.last)
+        XCTAssertEqual(stale.request.byteRange, .init(start: offsets[86]))
+        guard case .pending(let pending) = cold.seek(to: 129) else { return XCTFail("Expected new range") }
+        XCTAssertEqual(pending, 129)
+        let current = try XCTUnwrap(transport.tasks.last)
+        XCTAssertEqual(current.request.byteRange, .init(start: offsets[76]))
+        XCTAssertTrue(stale.isCancelled)
+        func response(_ start: Int64) -> HTTPByteResponse {
+            .init(statusCode: 206, finalURL: url, contentLength: total - start,
+                  contentRange: .init(start: start, end: total - 1, totalLength: total), acceptsRanges: true)
+        }
+        stale.callbacks.onResponse(response(offsets[86]))
+        stale.forceDeliverLateData(Data(repeating: 0, count: 16_384))
+        stale.callbacks.onComplete(URLError(.timedOut))
+        XCTAssertNil(cold.byteSource.terminalError)
+        XCTAssertEqual(cold.byteSource.totalCachedBytes, 64 * 1024)
+        current.sendResponse(response(offsets[76]))
+        current.sendData(bytes.subdata(in: Int(offsets[76])..<bytes.count))
+        current.finish()
+        guard case .frames(let first) = cold.read(maxFrames: 4096) else { return XCTFail("Missing audio") }
+        let frame = 129 * 44_100
+        XCTAssertEqual(first.mediaStartFrame, Int64(frame))
+        XCTAssertTrue(first.channels[0].elementsEqual(original[frame..<(frame + first.frameCount)]))
+        XCTAssertTrue(cold.canPrepareAdBreak)
     }
 
     func testLatePreferenceEnablesCutsAtTheExactResumeInsideABreak() async throws {
