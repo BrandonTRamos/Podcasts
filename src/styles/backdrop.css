@@ -1,0 +1,68 @@
+/*
+ * The cover's color behind the top of a podcast's page and all of Now Playing: a blurred copy of the picture
+ * under a wash of the page's color, which is solid by the end, so no edge shows. The wash is what keeps text
+ * readable over any cover: over it use ink, or ink at 88%, never muted.
+ */
+.backdrop {
+  --wash: linear-gradient(
+    color-mix(in srgb, var(--bg) 76%, transparent),
+    color-mix(in srgb, var(--bg) 84%, transparent) 45%,
+    var(--bg) 92%
+  );
+  position: absolute;
+  z-index: -1;
+  inset: 0 calc(50% - 50vw) auto;
+  height: 21.875rem;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.now-playing > .backdrop {
+  position: fixed;
+  inset: 0;
+  height: auto;
+}
+
+/* Blurred at a quarter of its size and enlarged, which costs a phone far less than blurring it whole. */
+.backdrop > img {
+  position: absolute;
+  top: -15%;
+  left: -15%;
+  width: 32.5%;
+  height: 32.5%;
+  object-fit: cover;
+  opacity: 0;
+  filter: blur(11px) saturate(1.25);
+  transform: scale(4);
+  transform-origin: 0 0;
+  transition: opacity var(--dur-base) ease;
+  will-change: transform;
+}
+
+.backdrop[data-loaded] > img {
+  opacity: 1;
+}
+
+.backdrop::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--wash);
+}
+
+/* Under a notice the page starts lower down, so the color fades in there too. */
+.with-tab-bar .notices:not(:empty) + .screen-stage .backdrop::after {
+  background: linear-gradient(var(--bg), transparent 5rem), var(--wash);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .backdrop > img {
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .backdrop {
+    display: none;
+  }
+}

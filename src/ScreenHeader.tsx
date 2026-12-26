@@ -1,9 +1,11 @@
-import type { ReactNode, Ref } from 'react'
+import { type ReactNode, type Ref, useState } from 'react'
 import { ChevronLeftIcon } from './Icons'
 
+/** A cover. One that fails to load leaves the same plain square as having none, not a broken picture. */
 export function Artwork({ url, size = 'small' }: { url: string | null; size?: 'mini' | 'small' | 'large' | 'hero' }) {
   const className = `artwork artwork-${size}`
-  return url ? <img className={className} src={url} alt="" /> : <span className={className} aria-hidden="true" />
+  const [failed, setFailed] = useState<string | null>(null)
+  return url && url !== failed ? <img className={className} src={url} alt="" onError={() => setFailed(url)} /> : <span className={className} aria-hidden="true" />
 }
 
 export function BackButton({ label, onBack, destination = label, children }: {
