@@ -60,6 +60,14 @@ mediaTest('each temporary clip requests whole ads including attached disclosures
         expect(instructions).toMatch(/exclude standalone legal disclosures.*editorial/i)
         expect(instructions).toMatch(/label .*non-ad material .*gap between ads as editorial/i)
         expect(instructions).not.toMatch(/never include legal disclosures/i)
+        if (clips.length === 0) {
+          expect(instructions).toContain('recording continues after this clip')
+          expect(instructions).not.toContain('true end')
+        } else {
+          expect(instructions).not.toContain('for a clipped end')
+          expect(instructions).toMatch(/true end.*exactly 41 and continuesAfter=false/i)
+          expect(instructions).toMatch(/omit uncertain or genuinely truncated.*outro, credits, music, previews and discussion/i)
+        }
         expect(input[1].type).toBe('localAudio')
         const clip = input[1].path
         clips.push(clip)

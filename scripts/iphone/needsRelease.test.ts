@@ -58,6 +58,31 @@ it.each(['.claude/settings.json', 'AGENTS.md', '.oxlintrc.json', '.graphifyignor
   expect(needsRelease(repo, before, after)).toBe(false)
 })
 
+it('skips a worker-only push including the release filter change itself', () => {
+  const before = commit({ 'README.md': 'base' })
+  commit({ 'scripts/iphone/needsRelease.ts': 'filter', 'scripts/iphone/needsRelease.test.ts': 'tests' })
+  const worker = commit({
+    'scripts/adSkipping/clipWorkers.ts': 'pool',
+    'scripts/adSkipping/test/schedule.ts': 'integration',
+    'scripts/adSkipping/candidates.test.ts': 'test',
+    'scripts/adSkipping/README.md': 'settings',
+  })
+  expect(needsRelease(repo, before, worker)).toBe(false)
+  expect(needsRelease(repo, before, commit({ 'src/useAdSkipping.ts': 'app' }))).toBe(true)
+})
+
+it.each(['spots-edited.json', 'review.mp3'])('preserves the native pilot input %s even on a move into worker tests', name => {
+  const base = commit({ 'README.md': 'base' })
+  const path = 'scripts/adSkipping/test/pilot/' + name
+  const added = commit({ [path]: 'shared fixture' })
+  renameSync(join(repo, path), join(repo, 'scripts/adSkipping/test/' + name))
+  const moved = commit({})
+  for (const nativeOnly of [false, true]) {
+    expect(needsRelease(repo, base, added, nativeOnly)).toBe(true)
+    expect(needsRelease(repo, added, moved, nativeOnly)).toBe(true)
+  }
+})
+
 it('builds when an app file is renamed to a client test', () => {
   const before = commit({ 'src/Queue.tsx': 'app' })
   renameSync(join(repo, 'src/Queue.tsx'), join(repo, 'src/Queue.test.tsx'))

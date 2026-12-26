@@ -60,7 +60,7 @@ mediaTest('a single pass skips both ad types at 90% over continuous music and pr
     spot(14, 20, 'sponsor-read', 0.9), spot(26, 30),
   ])
   expect(result.lengths).toEqual([30])
-  expect(result.analysisVersion).toBe('astra-6.3-v7')
+  expect(result.analysisVersion).toBe('astra-6.3-v8')
   expect(result.intervals).toEqual([{ start: 0, end: 4 }, { start: 14, end: 20 }, { start: 26, end: 30 }])
   const played = render(result.source, result.duration, result.intervals)
   expect(played.equals(Buffer.concat([

@@ -54,15 +54,24 @@ const outputSchema = {
   },
 }
 
-export async function analyzeClip(server: Server, threadId: string, path: string, duration: number) {
+export async function analyzeClip(server: Server, threadId: string, path: string, duration: number, endsRecording: boolean) {
+  const boundary = endsRecording
+    ? `If the clip start cuts through an ad, even during a disclosure, report the audible portion with
+start 0 and continuesBefore=true.
+This clip ends at the true end of the recording. A final ad can finish with a tagline or its own
+music fade without any return to the show. If it finishes at the last sample, use exactly ${duration}
+and continuesAfter=false. Omit uncertain or genuinely truncated final ads. Position alone is no evidence.
+Preserve the show's outro, credits, music, previews and discussion, even next to a clear ad.`
+    : `If a clip edge cuts through the ad, even during a disclosure, report the full audible portion.
+Use 0 and continuesBefore for a clipped start, ${duration} and continuesAfter for a clipped end.
+The recording continues after this clip. Use continuesAfter=true only for an ad cut by this boundary.`
   const text = `Listen to this entire ${duration}-second clip. Set complete only if you heard it all.
 Report each clear paid spot or standalone host sponsor read as one continuous interval in clip-local
 seconds. Give one confidence score from 0 to 1 for the whole ad, from its first sound to its last.
 Include the ad's own disclaimers, fine print, required terms, safety and legal notices wherever
 they occur, along with all intervening copy and the closing call to action. Keep these together
 even if the speaker, pace or music changes. Never bridge unrelated material between ads.
-If a clip edge cuts through the ad, even during a disclosure, report the full audible portion.
-Use 0 and continuesBefore for a clipped start, ${duration} and continuesAfter for a clipped end.
+${boundary}
 Set each flag only when cut off. Give brief supporting cues without quoting speech or including URLs.
 Mark precise edges. Exclude standalone legal disclosures, editorial clips, news, jokes,
 reviews, interviews, house mentions, ambiguous endorsements or promotions intertwined with commentary.
