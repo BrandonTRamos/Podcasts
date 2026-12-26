@@ -123,11 +123,17 @@ it('uses current approval if storage is full and clears cloud markers if a later
   await screen.findByText('Ad-free ready')
   device.storage.full = true
   read.mockResolvedValueOnce(ready('second'))
+  vi.useFakeTimers()
   await pull(300)
-  await waitFor(() => expect(read).toHaveBeenCalledTimes(2))
+  expect(read).toHaveBeenCalledTimes(2)
   expect(screen.getByText('Ad-free ready').closest('li')).toHaveTextContent(second.title)
   device.storage.full = false
-  await waitFor(() => expect(screen.queryByText('Refreshing…')).toBeNull())
+  // Flush the spinner's minimum duration and the effect that re-enables
+  // the gesture listener together before starting the next pull.
+  expect(screen.getByText('Refreshing…')).toBeInTheDocument()
+  await act(() => vi.advanceTimersByTimeAsync(600))
+  expect(screen.queryByText('Refreshing…')).toBeNull()
+  vi.useRealTimers()
   eligible.mockRejectedValueOnce(new Error('Unavailable'))
   await pull(300)
   await waitFor(() => expect(eligible).toHaveBeenCalledTimes(3))
