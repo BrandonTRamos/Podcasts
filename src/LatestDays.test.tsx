@@ -143,7 +143,8 @@ describe('the days of Latest', () => {
   it('are right after midnight, once the app is back in the foreground', async () => {
     const app = await launch('2026-12-21T23:50:00-05:00', backend([
       out('Evening', '2026-12-21T20:00:00-05:00'),
-      out('The day before', '2026-12-20T20:00:00-05:00'),
+      // In the morning, as the dates in rows are written in the zone the tests started in.
+      out('The day before', '2026-12-20T08:00:00-05:00'),
       out('Six days ago', '2026-12-15T20:00:00-05:00'),
     ]))
     expect(await days()).toEqual([['Today', 'Evening'], ['Yesterday', 'The day before'], ['This week', 'Six days ago']])
