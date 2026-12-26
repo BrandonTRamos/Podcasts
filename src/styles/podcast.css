@@ -67,46 +67,52 @@ button.show-description-toggle {
   font-weight: 600;
 }
 
-/* A subscribed show shares one navigation row, leaving the list close to the top. */
-.with-tab-bar .subscribed-show {
-  padding-top: var(--pill-top);
-  padding-inline: 0.875rem;
+/* A subscribed show's page has no cards at its edges, so all of it stands in as text does. */
+.subscribed-show {
+  --gutter: 1.25rem;
+  --inset: 0rem;
+  position: relative;
 }
 
 .subscribed-show > nav {
-  margin: 0 -0.5rem 0.875rem;
-}
-
-.subscribed-show .back {
-  margin: 0 auto 0 0;
-  padding: 0;
-  min-height: 2.75rem;
-  background: none;
-  font-size: 1rem;
-  font-weight: 500;
-}
-
-.subscribed-show .back .icon {
-  width: 1.375rem;
-  height: 1.375rem;
+  margin-bottom: 0.875rem;
 }
 
 .subscribed-show > header {
   align-items: center;
-  gap: 0.9375rem;
+  gap: 1rem;
   padding: 0;
-  margin-bottom: 1rem;
+  margin-bottom: 1.125rem;
+}
+
+.subscribed-show > header > .artwork {
+  width: 7rem;
+  border-radius: 0.875rem;
+  outline: 0.5px solid rgb(255 255 255 / 0.22);
+  outline-offset: -0.5px;
+  box-shadow: 0 10px 26px rgb(10 28 42 / 0.28);
 }
 
 .subscribed-show header h1 {
   margin: 0 0 0.25rem;
-  font-size: clamp(1.25rem, 6vw, 1.5rem);
+  font-size: clamp(1.25rem, 6.4vw, 1.5625rem);
   line-height: 1.15;
   letter-spacing: -0.03em;
+  /* Beside the larger cover, a long name needs more lines to show in full. */
+  -webkit-line-clamp: 8;
+  line-clamp: 8;
+}
+
+/* Given the focus only when the menu it was in has gone. */
+.subscribed-show header h1:focus {
+  outline: none;
 }
 
 .subscribed-show header .podcast-author {
   overflow-wrap: anywhere;
+  color: var(--over-backdrop);
+  -webkit-line-clamp: 5;
+  line-clamp: 5;
 }
 
 .show-details-button {
@@ -129,11 +135,7 @@ button.show-description-toggle {
   text-align: right;
 }
 
-.favorite-toggle .icon-button {
-  color: var(--muted);
-}
-
-.favorite-toggle .icon-button.starred {
+main .favorite-toggle .icon-button.starred {
   color: var(--star);
   animation: star-pop 260ms var(--ease-out);
 }
@@ -157,10 +159,6 @@ button.show-description-toggle {
   margin: 0.25rem 0 0;
   font-size: 0.875rem;
   text-align: right;
-}
-
-.preview-episode-row {
-  grid-template-columns: 1fr;
 }
 
 .preview-error {

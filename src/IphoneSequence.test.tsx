@@ -53,7 +53,8 @@ it.each(['dark', 'light'])('plays the next release outside search and Unplayed i
   expect(document.documentElement.dataset.theme).toBe(theme)
   const list = screen.getByRole('list', { name: 'Episodes' })
   expect(within(list).getAllByRole('heading').map((h) => h.textContent)).toEqual([last.title, next.title, start.title])
-  await user.click(screen.getByRole('checkbox', { name: 'Unplayed only' }))
+  await user.click(screen.getByRole('button', { name: 'Unplayed' }))
+  await user.click(screen.getByRole('button', { name: 'Search episodes' }))
   await user.type(screen.getByRole('searchbox'), 'Transmission')
   expect(within(list).getAllByRole('heading')).toHaveLength(1)
   await chooseAction(user, episodeRow(start.title), 'Play from here')
@@ -165,7 +166,7 @@ it('starts from Latest only after the complete saved order arrives, even with an
   const between = { ...second, title: 'Bonus', publishedAt: '2026-11-05T12:00:00Z' }
   act(() => { data.ingest(podcast, [between]) })
   slow = true
-  const row = within(list).getAllByRole('listitem').find((li) => within(li).queryByText(start.title))!
+  const row = within(list).getByRole('heading', { name: start.title }).closest('li')!
   await chooseAction(user, row, 'Play from here')
   expect(audio.loaded).toBeNull()
   await act(async () => deliver())
@@ -240,7 +241,7 @@ it.each(['dark', 'light'])('restores the last sequence paused on Latest after an
     audio.scrubTo(930)
   })
   const fresh = reopen(phone)
-  expect(await screen.findByRole('heading', { name: 'Latest episodes' })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: 'Latest' })).toBeVisible()
   const mini = await screen.findByRole('region', { name: 'Mini player' })
   expect(within(mini).getByRole('button', { name: /42.*The Example Show.*Playing in order/ })).toBeVisible()
   expect(fresh.loaded).toMatchObject({ episode: { id: id42 }, status: 'paused', position: 930, sequenceNext: next.title })
@@ -359,7 +360,7 @@ it('forgets the active show on unsubscribe even with an outstanding read', async
   await user.click(within(dialog).getByRole('button', { name: 'Unsubscribe' }))
   await act(async () => native.changes.releaseReads())
   const fresh = reopen(phone)
-  await screen.findByRole('heading', { name: 'Latest episodes' })
+  await screen.findByRole('heading', { name: 'Latest' })
   expect(fresh.loaded).toBeNull()
   expect(native.changes.stored.filter((c) => c.podcastId === phone.podcast)).toEqual([])
 })

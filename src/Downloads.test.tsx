@@ -24,7 +24,7 @@ async function setUpIphone() {
 
 /** The episode's entry in the list on screen. */
 function row(title: string) {
-  const item = screen.getAllByRole('listitem').find((li) => within(li).queryByRole('heading', { name: title }))
+  const item = screen.getAllByRole('heading', { name: title }).map((heading) => heading.closest('li')).find((li) => li !== null)
   if (!item) throw new Error(`No episode "${title}" in the list`)
   return item
 }

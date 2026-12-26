@@ -8,18 +8,24 @@
 .skip-choices button {
   min-height: 2.75rem;
   padding: 0;
+  background: none;
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 
+.skip-choices button[aria-pressed='true'] {
+  background: var(--card);
+  color: var(--ink);
+}
+
 .transport .play-pause {
-  width: 4rem;
-  height: 4rem;
+  width: 4.625rem;
+  height: 4.625rem;
   min-height: 0;
   padding: 0;
   border-radius: 50%;
   background: var(--accent);
   color: var(--on-accent);
-  box-shadow: var(--play-shadow);
 }
 
 /* Optical centering for the play triangle inside the filled circle. */
@@ -42,7 +48,7 @@
   animation: play-pause-loading 0.9s linear infinite;
 }
 
-/* On the filled play/pause circle, the loading ring matches the circle's colour against the card. */
+/* On the filled play/pause circle, the loading ring matches the circle's colour against the page. */
 .transport .play-pause.loading::after {
   inset: -4px;
   border-top-color: var(--accent);
@@ -66,20 +72,59 @@
   }
 }
 
-.now-playing-extras {
-  display: flex;
+/* Speed, show notes and the queue, at the bottom of the screen, with the speed's drawer opening above them. */
+.now-playing-foot {
+  position: relative;
+  z-index: 0;
+  margin-top: auto;
+  padding-top: clamp(0.25rem, 2dvh, 1rem);
+}
+
+/* Where a very short screen has to scroll, the open drawer and the row that closes it stay in view. */
+.now-playing-foot:has([aria-expanded='true']) {
+  position: sticky;
+  bottom: 0;
+}
+
+/* The page's color under the open drawer, for what scrolls beneath it. It covers the screen's width and fades in down the drawer, which is a card, so no edge shows on the backdrop. */
+.now-playing-foot::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0 calc(-1 * var(--gutter)) calc(-1 * max(0.75rem, env(safe-area-inset-bottom)));
+  background: linear-gradient(transparent, var(--bg) calc(100% - 5rem));
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 200ms ease;
+}
+
+.now-playing-foot:has([aria-expanded='true'])::before {
+  opacity: 1;
+}
+
+.now-playing-foot-row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+}
+
+.now-playing-foot-row > button {
   flex-direction: column;
-  margin-top: 0.5rem;
+  gap: 0.3125rem;
+  min-height: 3.25rem;
+  padding: 0.25rem;
+  border-radius: 0.875rem;
+  background: none;
+  color: var(--over-backdrop);
+  font-size: 0.75rem;
+  font-weight: 500;
 }
 
-.now-playing-extras-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-}
-
-.now-playing-extras-row > button {
-  min-height: 2.375rem;
+.now-playing-foot-row > button[aria-expanded='true'] {
   background: var(--card);
+}
+
+.now-playing-foot-row .icon {
+  color: var(--ink);
+  stroke-width: 1.8;
 }

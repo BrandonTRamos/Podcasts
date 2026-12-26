@@ -13,21 +13,26 @@
 @import './styles/dialog.css';
 @import './styles/library.css';
 @import './styles/segmented.css';
+@import './styles/chips.css';
 @import './styles/lists.css';
 @import './styles/categories.css';
 @import './styles/dragging.css';
 @import './styles/artwork.css';
+@import './styles/library-covers.css';
 
 /*
  * Screens, and the pieces that came in with them. `podcast.css` stays after `controls.css`: its category
  * picker undoes the box a select has there.
  */
 @import './styles/podcast.css';
+@import './styles/backdrop.css';
 @import './styles/confirm-sheet.css';
 @import './styles/feed-health.css';
 @import './styles/episode-filters.css';
 @import './styles/switch.css';
+@import './styles/play-ring.css';
 @import './styles/episode-rows.css';
+@import './styles/latest.css';
 @import './styles/queue.css';
 @import './styles/downloads.css';
 @import './styles/search.css';

@@ -1,5 +1,6 @@
-import { type CSSProperties, type RefObject, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { type CSSProperties, type RefObject, useRef, useState, useSyncExternalStore } from 'react'
 import { BookDetails } from './Audiobooks'
+import { Backdrop, BookBackdrop } from './Backdrop'
 import { BookCover } from './BookCover'
 import { shortTitle } from './books'
 import type { Books } from './useBooks'
@@ -9,8 +10,10 @@ import { useChapters } from './chapterSources'
 import { chapterIndexAt, nextChapterStart, previousChapterStart } from './chapters'
 import { pictureAddress } from './webAddresses'
 import { formatClock } from './format'
+import { HeardLine } from './HeardLine'
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, InfoIcon, NextIcon, OrderIcon, PauseIcon, PlayIcon, QueueIcon, SkipBackIcon, SkipForwardIcon } from './Icons'
 import { Artwork } from './ScreenHeader'
+import { SeekSegments } from './SeekSegments'
 import { useLongPress } from './longPress'
 import { AnimatedOverlay, Collapsible } from './MotionViews'
 import { useRetainedPresence } from './motion'
@@ -67,6 +70,7 @@ export function MiniPlayer({
       ) : (
         <PlayPauseButton state={state} player={player} iconSize={24} />
       )}
+      {!!state.duration && <HeardLine player={player} position={position} duration={state.duration} />}
     </section>
   )
 }
@@ -110,6 +114,7 @@ export function NowPlayingScreen({
   const holdForward = useLongPress(() => setChoosingSkip('forward'))
   const { chapters, finding } = useChapters(data, episode?.id, duration, state.embeddedChapters, preview)
   const chapter = useSyncExternalStore(player.subscribe, () => chapterIndexAt(chapters, position()))
+  const chapterPicture = useChapterPicture(chapters[chapter], online)
   // The chapter's title opens the list of chapters, and has focus back once it closes.
   const [chapterListOpen, setChapterListOpen] = useState(false)
   const chapterListButton = useRef<HTMLButtonElement>(null)
@@ -139,27 +144,28 @@ export function NowPlayingScreen({
   const hasActiveEffects = activeEffects.length > 0
   return (
     <main className="now-playing" data-loading={finding || undefined}>
+      {book ? (
+        <BookBackdrop book={book} service={shelf.service} />
+      ) : (
+        <Backdrop url={chapterPicture.url ?? episode.artworkUrl} referrerPolicy={chapterPicture.url ? 'no-referrer' : undefined} />
+      )}
       <nav>
         <button
           type="button"
-          className="icon-button now-playing-close"
+          className="icon-button"
           onClick={onClose}
           aria-label="Close now playing"
         >
-          <ChevronDownIcon size={22} />
-        </button>
-        <button type="button" className="now-playing-notes" onClick={book ? () => showDetails(true) : onOpenShowNotes}>
-          <InfoIcon size={18} />
-          {book ? 'Book details' : 'Show notes'}
+          <ChevronDownIcon size={26} />
         </button>
       </nav>
       {book && details && <BookDetails shelf={shelf} recording={book} close={() => showDetails(false)} />}
-      <header className="now-playing-header tray">
+      <header className="now-playing-header">
         <div className="now-playing-cover">
           {book ? (
             <BookCover key={book.id} book={book} service={shelf.service} size="hero" />
           ) : (
-            <Cover chapter={chapters[chapter]} artworkUrl={episode.artworkUrl} online={online} />
+            <Cover chapterPicture={chapterPicture} artworkUrl={episode.artworkUrl} />
           )}
         </div>
         <div className="now-playing-titles">
@@ -167,13 +173,12 @@ export function NowPlayingScreen({
           {author && <p className="podcast-author">{author}</p>}
         </div>
       </header>
-      {failed && !state.offerPublisher && state.mode.kind !== 'sequence' && (book ? <BookError state={state} player={player} shelf={shelf} /> : <FailedMessage />)}
-      <div className="now-playing-deck tray">
+      <div className="now-playing-deck">
         {failed && (state.offerPublisher || state.mode.kind === 'sequence') ? (
           <PlaybackError next={state.mode.next ?? null} position={state.position} online={online}
             player={player} offerPublisher={state.offerPublisher} />
         ) : (
-          <div className="now-playing-card">
+          <>
             <Seek
               player={player}
               state={state}
@@ -192,9 +197,9 @@ export function NowPlayingScreen({
                 aria-label={`Skip back ${state.skip.back} seconds`}
                 aria-description="Hold to change how far it skips"
               >
-                <SkipBackIcon size={32} seconds={state.skip.back} />
+                <SkipBackIcon size={38} seconds={state.skip.back} />
               </button>
-              <PlayPauseButton state={state} player={player} iconSize={30} />
+              <PlayPauseButton state={state} player={player} iconSize={34} />
               <button
                 type="button"
                 className="icon-button"
@@ -204,9 +209,10 @@ export function NowPlayingScreen({
                 aria-label={`Skip forward ${state.skip.forward} seconds`}
                 aria-description="Hold to change how far it skips"
               >
-                <SkipForwardIcon size={32} seconds={state.skip.forward} />
+                <SkipForwardIcon size={38} seconds={state.skip.forward} />
               </button>
             </div>
+            {failed && (book ? <BookError state={state} player={player} shelf={shelf} /> : <FailedMessage />)}
             {state.mode.kind === 'sequence' && (
               <div className="playing-in-order">
                 <OrderIcon size={24} />
@@ -222,77 +228,82 @@ export function NowPlayingScreen({
                 )}
               </div>
             )}
-          </div>
+          </>
         )}
-        <div className="now-playing-extras">
-          <div className="now-playing-extras-row">
-            <button
-              type="button"
-              className={hasActiveEffects ? 'speed-value speed-effects-active' : 'speed-value'}
-              onClick={() => setSpeedOpen((open) => !open)}
-              aria-expanded={speedOpen}
-              aria-controls="speed-controls"
-              aria-label={`Speed ${formatSpeed(state.speed)}${hasActiveEffects ? `, ${activeEffects.join(' and ')} on` : ''}. ${speedOpen ? 'Hide' : 'Change'} speed`}
-            >
-              {formatSpeed(state.speed)}
-            </button>
-            {episode && (
-              <button type="button" onClick={onOpenQueue}>
-                <QueueIcon size={18} />
-                Queue
+      </div>
+      <div className="now-playing-foot">
+        <Collapsible open={speedOpen} id="speed-controls" className="speed-drawer">
+          <div className="speed-controls">
+            <div className="speed-slider-row">
+              <input
+                type="range"
+                className="seek-bar speed-bar"
+                style={rangeProgress(state.speed, MIN_SPEED, MAX_SPEED)}
+                aria-label="Playback speed"
+                aria-valuetext={formatSpeed(state.speed)}
+                min={MIN_SPEED}
+                max={MAX_SPEED}
+                step={SPEED_STEP}
+                value={state.speed}
+                onChange={(e) => player.setSpeed(Number(e.target.value))}
+              />
+              <button
+                type="button"
+                className="speed-reset"
+                onClick={() => player.setSpeed(1)}
+                disabled={state.speed === 1}
+                aria-label="Reset to normal speed"
+              >
+                1×
               </button>
+            </div>
+            {episode && (
+              <div className="speed-effects">
+                {audioEffects.map((effect) => (
+                  <label key={effect.id} className="speed-effect">
+                    <span className="speed-effect-copy">
+                      <span className="speed-effect-name">{effect.name}</span>
+                      <span id={effect.id} className="speed-effect-hint">
+                        {effect.hint}
+                      </span>
+                    </span>
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      className="switch"
+                      aria-label={effect.name}
+                      aria-describedby={effect.id}
+                      checked={effect.enabled}
+                      onChange={(e) => effect.onChange(e.target.checked)}
+                    />
+                  </label>
+                ))}
+              </div>
             )}
           </div>
-          <Collapsible open={speedOpen} id="speed-controls" className="speed-drawer">
-            <div className="speed-controls">
-              <div className="speed-slider-row">
-                <input
-                  type="range"
-                  className="seek-bar speed-bar"
-                  style={rangeProgress(state.speed, MIN_SPEED, MAX_SPEED)}
-                  aria-label="Playback speed"
-                  aria-valuetext={formatSpeed(state.speed)}
-                  min={MIN_SPEED}
-                  max={MAX_SPEED}
-                  step={SPEED_STEP}
-                  value={state.speed}
-                  onChange={(e) => player.setSpeed(Number(e.target.value))}
-                />
-                <button
-                  type="button"
-                  className="speed-reset"
-                  onClick={() => player.setSpeed(1)}
-                  disabled={state.speed === 1}
-                  aria-label="Reset to normal speed"
-                >
-                  1×
-                </button>
-              </div>
-              {episode && (
-                <div className="speed-effects">
-                  {audioEffects.map((effect) => (
-                    <label key={effect.id} className="speed-effect">
-                      <span className="speed-effect-copy">
-                        <span className="speed-effect-name">{effect.name}</span>
-                        <span id={effect.id} className="speed-effect-hint">
-                          {effect.hint}
-                        </span>
-                      </span>
-                      <input
-                        type="checkbox"
-                        role="switch"
-                        className="switch"
-                        aria-label={effect.name}
-                        aria-describedby={effect.id}
-                        checked={effect.enabled}
-                        onChange={(e) => effect.onChange(e.target.checked)}
-                      />
-                    </label>
-                  ))}
-                </div>
-              )}
-            </div>
-          </Collapsible>
+        </Collapsible>
+        <div className="now-playing-foot-row">
+          <button
+            type="button"
+            className={hasActiveEffects ? 'speed-effects-active' : undefined}
+            onClick={() => setSpeedOpen((open) => !open)}
+            aria-expanded={speedOpen}
+            aria-controls="speed-controls"
+            aria-label={`Speed ${formatSpeed(state.speed)}${hasActiveEffects ? `, ${activeEffects.join(' and ')} on` : ''}. ${speedOpen ? 'Hide' : 'Change'} speed`}
+          >
+            <span className="speed-value">{formatSpeed(state.speed)}</span>
+            <span>Speed</span>
+          </button>
+          <button type="button" onClick={book ? () => showDetails(true) : onOpenShowNotes}>
+            <InfoIcon size={24} />
+            {book ? 'Book details' : 'Show notes'}
+          </button>
+          {episode && (
+            <button type="button" onClick={onOpenQueue}>
+              <QueueIcon size={24} />
+              Queue
+            </button>
+          )}
         </div>
       </div>
       {chapterListPresence && (
@@ -329,28 +340,44 @@ export function NowPlayingScreen({
 }
 
 /**
- * The playing chapter's picture, or the podcast's artwork when there is none
- * to show: the chapter has no picture, it fails to load, or the device is
- * offline. Only now playing shows chapter pictures; the mini player and the OS
- * media controls keep the podcast's.
+ * The playing chapter's picture, or null when there is none to show: the
+ * chapter has no picture, it fails to load, or the device is offline.
  */
-function Cover({ chapter, artworkUrl, online }: { chapter: Chapter | undefined; artworkUrl: string | null; online: boolean }) {
+function useChapterPicture(chapter: Chapter | undefined, online: boolean): { url: string | null; onFailed: () => void } {
   const picture = pictureAddress(chapter?.picture)
   // Pictures that failed to load this time on the screen, so returning to their chapter doesn't try them again.
   const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set())
-  if (!picture || !online || failed.has(picture)) return <Artwork url={artworkUrl} size="hero" />
+  return {
+    url: picture && online && !failed.has(picture) ? picture : null,
+    onFailed: () => picture && setFailed((before) => new Set(before).add(picture)),
+  }
+}
+
+/**
+ * The playing chapter's picture, or the podcast's artwork when there is none
+ * to show. Only now playing shows chapter pictures; the mini player and the OS
+ * media controls keep the podcast's.
+ */
+function Cover({ chapterPicture: { url, onFailed }, artworkUrl }: {
+  chapterPicture: ReturnType<typeof useChapterPicture>
+  artworkUrl: string | null
+}) {
+  if (!url) return <Artwork url={artworkUrl} size="hero" />
   return (
     <img
       // A new element for each picture, so one still loading never shows the chapter before's.
-      key={picture}
+      key={url}
       className="artwork artwork-hero"
-      src={picture}
+      src={url}
       alt=""
       referrerPolicy="no-referrer"
-      onError={() => setFailed((before) => new Set(before).add(picture))}
+      onError={onFailed}
     />
   )
 }
+
+/** An audiobook's bar covers only the chapter playing, so it isn't split. */
+const NO_CHAPTERS: Chapter[] = []
 
 function Seek({ player, state, position: readPosition, chapters, onOpenList, listButton }: {
   player: Player
@@ -369,8 +396,8 @@ function Seek({ player, state, position: readPosition, chapters, onOpenList, lis
   const offset = Math.min(position - start, span ?? position)
   const elapsed = formatClock(offset)
   const length = span === null ? null : formatClock(span)
-  const marks = useMemo(() => book ? undefined : chapterMarks(chapters, duration), [book, chapters, duration])
-  const style = { ...rangeProgress(offset, 0, span ?? 0), '--chapter-marks': marks }
+  // Set while a finger is on the bar, as iOS doesn't count that as `:active`.
+  const [touched, setTouched] = useState(false)
   return (
     <div className="seek">
       {chapters.length > 0 && (
@@ -384,19 +411,25 @@ function Seek({ player, state, position: readPosition, chapters, onOpenList, lis
           listButton={listButton}
         />
       )}
-      <input
-        type="range"
-        className="seek-bar"
-        style={style}
-        aria-label="Seek"
-        aria-valuetext={`${elapsed} of ${length ?? 'unknown length'}`}
-        min={0}
-        max={span ?? 0}
-        step={book ? 'any' : 1}
-        value={offset}
-        disabled={failed || duration === null}
-        onChange={(e) => player.seekTo(start + Number(e.target.value))}
-      />
+      <div className="seek-track">
+        <SeekSegments chapters={book ? NO_CHAPTERS : chapters} length={span} at={offset} />
+        <input
+          type="range"
+          className="seek-bar"
+          data-touched={touched || undefined}
+          onTouchStart={() => setTouched(true)}
+          onTouchEnd={() => setTouched(false)}
+          onTouchCancel={() => setTouched(false)}
+          aria-label="Seek"
+          aria-valuetext={`${elapsed} of ${length ?? 'unknown length'}`}
+          min={0}
+          max={span ?? 0}
+          step={book ? 'any' : 1}
+          value={offset}
+          disabled={failed || duration === null}
+          onChange={(e) => player.seekTo(start + Number(e.target.value))}
+        />
+      </div>
       <p className="seek-times">
         <span>{elapsed}</span>
         <span>{index >= 0 && end !== null ? `${formatClock(end - position)} left in chapter` : length ?? '--:--'}</span>
@@ -435,21 +468,22 @@ function ChapterSteps({ chapters, book, position, disabled, onSeek, onOpenList, 
         {index < 0 ? (
           `${chapters.length} chapters`
         ) : book && chapters[index].title === `Chapter ${index + 1}` ? (
-          `Chapter ${index + 1} of ${chapters.length}`
+          <>
+            {chapters[index].title}{' '}
+            <span className="visually-hidden">of {chapters.length}</span>
+          </>
         ) : (
           <>
-            <span className="chapter-number" aria-hidden="true">
-              Ch {index + 1} / {chapters.length}
-            </span>
             <span className="visually-hidden">
               Chapter {index + 1} of {chapters.length}:
             </span>{' '}
-            <span aria-hidden="true"> · </span>
             {chapters[index].title}
           </>
         )}
         <span className="visually-hidden">. Show all chapters</span>
       </button>
+      {/* The title's name already gives it. */}
+      {index >= 0 && <span className="chapter-place" aria-hidden="true">{`${index + 1} of ${chapters.length}`}</span>}
       <button
         type="button"
         className="chapter-step"
@@ -477,22 +511,6 @@ function rangeProgress(value: number, min: number, max: number): CSSProperties {
   if (max <= min) return { '--progress': '0%' } as CSSProperties
   const ratio = Math.min(1, Math.max(0, (value - min) / (max - min)))
   return { '--progress': `calc(0.5rem + (100% - 1rem) * ${ratio})` } as CSSProperties
-}
-
-/**
- * A notch in the seek bar's track where each chapter after the first starts,
- * under where the thumb's centre sits at that time. Drawn as gradients the
- * track's own CSS layers over its colour.
- */
-function chapterMarks(chapters: Chapter[], duration: number | null): string | undefined {
-  if (!duration || chapters.length === 0) return undefined
-  const marks = chapters
-    .filter((chapter) => chapter.start > 0)
-    .map((chapter) => {
-      const at = `(0.5rem + (100% - 1rem) * ${chapter.start / duration})`
-      return `linear-gradient(to right, transparent calc(${at} - 1px), var(--mark) 0 calc(${at} + 1px), transparent 0)`
-    })
-  return marks.length > 0 ? marks.join(', ') : undefined
 }
 
 /**
@@ -570,7 +588,7 @@ function PlaybackError({ next, position, online, player, offerPublisher }: {
   player: Player
 }) {
   return (
-    <section className="now-playing-card sequence-error">
+    <section className="sequence-error">
       <div role="alert">
         <h2>{online ? 'Couldn’t play this episode' : 'Episode unavailable offline'}</h2>
         <p>

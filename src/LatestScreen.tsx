@@ -1,7 +1,8 @@
 import { type EpisodeActions, EpisodeRow } from './EpisodeRow'
+import { FilterChips } from './FilterChips'
 import { Loading } from './Loading'
 import { useNewEpisodeIds } from './newEpisodes'
-import { StarIcon } from './Icons'
+import { groupByDay, useStartOfToday } from './latestDays'
 import { useEpisodeList } from './lists'
 import { usePreparedReleases } from './preparedEpisodes'
 import { DirectionalView } from './MotionViews'
@@ -17,8 +18,8 @@ const emptyMessages: Record<Exclude<LatestFilter, 'all'>, string> = {
 }
 
 /**
- * The newest episodes across every subscription, newest first, kept current as
- * refreshes find new ones. Quick filters over the list narrow it to those
+ * The newest episodes across every subscription, newest first, under the days
+ * they came out, kept current as refreshes find new ones. Quick filters over the list narrow it to those
  * unplayed, from a favorite, or short.
  */
 export function LatestScreen({
@@ -38,6 +39,8 @@ export function LatestScreen({
   usePreparedReleases(episodes.status === 'loaded' ? episodes.items : null, actions.prepared)
   const fresh = useNewEpisodeIds(episodes.status === 'loaded' ? episodes.items : [], actions)
 
+  const today = useStartOfToday()
+
   let content
   if (episodes.status === 'failed') content = <p role="alert">Couldn’t load the latest episodes.</p>
   else if (episodes.status === 'loading' || !ready) content = <Loading>Loading episodes…</Loading>
@@ -49,34 +52,41 @@ export function LatestScreen({
       if (filter === 'short') return durationSeconds !== null && durationSeconds < 30 * 60
       return true
     })
-    const labels = {
-      all: `All (${episodes.items.length})`,
-      unplayed: 'Unplayed',
-      favorites: (
-        <>
-          <StarIcon filled size={12} />
-          Favorites
-        </>
-      ),
-      short: '< 30 min',
-    }
+    const chips = [
+      { chip: 'all', label: 'All' },
+      { chip: 'unplayed', label: 'Unplayed' },
+      { chip: 'favorites', label: 'Favorites' },
+      { chip: 'short', label: 'Under 30 min' },
+    ] as const
     content = (
       <>
-        <div className="quick-filters" role="group" aria-label="Quick filters">
-          {LATEST_FILTER_ORDER.map((key) => (
-            <button key={key} type="button" aria-pressed={filter === key} onClick={() => onSelectFilter(key)}>
-              {labels[key]}
-            </button>
-          ))}
-        </div>
+        <FilterChips label="Quick filters" chips={chips} value={filter} onSelect={onSelectFilter} />
         <DirectionalView value={filter} order={LATEST_FILTER_ORDER}>
           {shown.length === 0 && filter !== 'all' ? (
             <p>{emptyMessages[filter]}</p>
           ) : (
-            <ol className="episodes" aria-label="Latest episodes">
-              {shown.map((episode) => (
-                <EpisodeRow key={episode.id} episode={episode} isNew={fresh.has(episode.id)} actions={actions} showPodcast />
-              ))}
+            <ol className="latest-days" aria-label="Latest episodes">
+              {groupByDay(shown, today).map((day) => {
+                const headingId = `latest-${day.name.toLowerCase().replace(' ', '-')}`
+                return (
+                  <li key={day.name}>
+                    <h2 id={headingId}>{day.name}</h2>
+                    <ol className="episodes" aria-labelledby={headingId}>
+                      {day.episodes.map((episode) => (
+                        <EpisodeRow
+                          key={episode.id}
+                          episode={episode}
+                          isNew={fresh.has(episode.id)}
+                          actions={actions}
+                          showPodcast
+                          underHeading
+                          hideDate={day.name === 'Today' || day.name === 'Yesterday'}
+                        />
+                      ))}
+                    </ol>
+                  </li>
+                )
+              })}
             </ol>
           )}
         </DirectionalView>
@@ -87,7 +97,7 @@ export function LatestScreen({
   return (
     <main className="latest">
       <div className="tray">
-        <h1>Latest episodes</h1>
+        <h1>Latest</h1>
         {statesStatus === 'failed' && <p role="alert">Couldn’t load what you’ve played.</p>}
         {content}
       </div>

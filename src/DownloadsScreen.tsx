@@ -53,7 +53,7 @@ export function DownloadsScreen({ actions, onRemove, shelf, onOpenBook }: {
         {hint && <p>{hint}</p>}
         <ul className="downloads-list" aria-label={label}>
           {files.map(({ episodeId, episode, state }) => (
-            <li key={episodeId}>
+            <li key={episodeId} className="list-row">
               <DownloadHeading episode={episode} actions={actions} playable={state.status === 'downloaded'}
                 adFree={adFreeStatus(actions.prepared, episodeId, state)} />
               <DownloadControl
@@ -85,7 +85,7 @@ export function DownloadsScreen({ actions, onRemove, shelf, onOpenBook }: {
           <h2>Audiobooks</h2>
           <ul className="downloads-list" aria-label="Audiobook downloads">
             {books.map(({ book, current, status }) => (
-              <li key={book.id}>
+              <li key={book.id} className="list-row">
                 <div className="cover-heading">
                   <BookCover book={book} service={shelf.service} size="mini" />
                   <div>

@@ -1,9 +1,11 @@
-import type { ReactNode } from 'react'
+import { type ReactNode, type Ref, useState } from 'react'
 import { ChevronLeftIcon } from './Icons'
 
+/** A cover. One that fails to load leaves the same plain square as having none, not a broken picture. */
 export function Artwork({ url, size = 'small' }: { url: string | null; size?: 'mini' | 'small' | 'large' | 'hero' }) {
   const className = `artwork artwork-${size}`
-  return url ? <img className={className} src={url} alt="" /> : <span className={className} aria-hidden="true" />
+  const [failed, setFailed] = useState<string | null>(null)
+  return url && url !== failed ? <img className={className} src={url} alt="" onError={() => setFailed(url)} /> : <span className={className} aria-hidden="true" />
 }
 
 export function BackButton({ label, onBack, destination = label, children }: {
@@ -15,7 +17,7 @@ export function BackButton({ label, onBack, destination = label, children }: {
   return (
     <nav>
       <button type="button" className="back" onClick={onBack} aria-label={`Back to ${destination}`}>
-        <ChevronLeftIcon size={18} />
+        <ChevronLeftIcon size={22} />
         <span>{label}</span>
       </button>
       {children}
@@ -23,8 +25,10 @@ export function BackButton({ label, onBack, destination = label, children }: {
   )
 }
 
-export function PodcastHeading({ artworkUrl, title, author, category, children }: {
+export function PodcastHeading({ artworkUrl, title, author, category, headingRef, children }: {
   category?: string
+  /** The title's, for a caller that moves the focus to it. */
+  headingRef?: Ref<HTMLHeadingElement>
   children?: ReactNode
   artworkUrl: string | null
   title: string
@@ -34,7 +38,7 @@ export function PodcastHeading({ artworkUrl, title, author, category, children }
     <>
       <Artwork url={artworkUrl} size="large" />
       <div className="podcast-heading">
-        <h1>{title}</h1>
+        <h1 ref={headingRef} tabIndex={headingRef ? -1 : undefined}>{title}</h1>
         {(author || category) && (
           <p className="podcast-author">
             {author}{author && category && ' · '}{category}

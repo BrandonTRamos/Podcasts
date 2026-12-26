@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, within } from '@testing-library/react'
 import type userEvent from '@testing-library/user-event'
-import { type MockInstance, vi } from 'vitest'
+import { vi } from 'vitest'
 import { HOLD_MS } from '../pressToDrag'
 import type { DataApi, EpisodeStateChange } from '../services'
 import type { FakeNativeBridge } from './fakeNativeBridge'
@@ -44,6 +44,12 @@ export const plays = (title: string) => (name: string) => name === `Play ${title
 
 /** As `plays`, for the button that pauses it while it plays. */
 export const pauses = (title: string) => (name: string) => name === `Pause ${title}` || name.startsWith(`Pause ${title}, `)
+
+/** How much of the ring round a play button is drawn as heard, in whole percent. Null if its arc is empty. */
+export function heardShare(playButton: HTMLElement) {
+  const drawn = playButton.querySelector('circle[stroke-dasharray]')?.getAttribute('stroke-dasharray')
+  return drawn ? Math.round(parseFloat(drawn)) : null
+}
 
 /** Chooses one of the library's own actions (New category, Import OPML file) from its "More actions". */
 export async function chooseLibraryAction(user: User, name: string) {
@@ -116,31 +122,6 @@ export const lifted = (y: number) => ({ touches: [], changedTouches: [{ clientX:
 /** Lets a press last long enough to pick up what the finger is on. */
 export const hold = () => act(() => new Promise((resolve) => setTimeout(resolve, HOLD_MS + 50)))
 
-/** Where the last drag's `to` was stood in for. */
-let standIn: MockInstance | null = null
-
-/**
- * Holds `row` with a finger, then drags it over `to` (in its top half, or its
- * bottom), and gives where the finger is. jsdom has no layout, so `to` is
- * stood in for, and everything else lies nowhere: an earlier drag's stand-in
- * is taken away. A touch's events all go to what it began on.
- */
-export async function holdAndMove(row: HTMLElement, to: HTMLElement, half: 'top' | 'bottom' = 'top') {
-  standIn?.mockRestore()
-  standIn = vi.spyOn(to, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 300, 60))
-  fireEvent.touchStart(row, finger(10))
-  await hold()
-  const y = half === 'top' ? 110 : 150
-  fireEvent.touchMove(row, finger(y))
-  return y
-}
-
-/** As `holdAndMove`, then lets go. */
-export async function holdAndDrag(row: HTMLElement, to: HTMLElement, half: 'top' | 'bottom' = 'top') {
-  const y = await holdAndMove(row, to, half)
-  fireEvent.touchEnd(row, lifted(y))
-}
-
 /** Opens Search, taps the listed podcast titled `title`, and waits for its preview episodes to load. */
 export async function openPreview(user: User, title: string) {
   if (!screen.queryByRole('heading', { name: 'Search' })) {
@@ -170,3 +151,13 @@ export function episodeRow(title: string) {
   if (!item) throw new Error(`No episode row titled ${title}`)
   return item
 }
+
+/** The seek bar as drawn, which the slider lies over. */
+const seekSegments = () => screen.getByRole('slider', { name: 'Seek' }).previousElementSibling as HTMLElement
+
+/** How much of the seek bar is filled, as a share of it. */
+export const seekFill = () => Number(seekSegments().style.getPropertyValue('--at'))
+
+/** Where the seek bar has a gap for a chapter's start, as shares of it. */
+export const seekGaps = () =>
+  Array.from(seekSegments().children).slice(1).map((segment) => Number((segment as HTMLElement).style.getPropertyValue('--from')))

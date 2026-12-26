@@ -132,7 +132,7 @@ describe('an app iOS closed while it was in the background', () => {
 
     const app = await launchOnIphone(data, device)
 
-    expect(await app.ui.findByRole('heading', { level: 1, name: 'Latest episodes' })).toBeInTheDocument()
+    expect(await app.ui.findByRole('heading', { level: 1, name: 'Latest' })).toBeInTheDocument()
   })
 
   it('opens on Latest if what was kept of the screen makes no sense', async () => {
@@ -141,7 +141,7 @@ describe('an app iOS closed while it was in the background', () => {
 
     const app = await launchOnIphone(data, device)
 
-    expect(await app.ui.findByRole('heading', { level: 1, name: 'Latest episodes' })).toBeInTheDocument()
+    expect(await app.ui.findByRole('heading', { level: 1, name: 'Latest' })).toBeInTheDocument()
   })
 })
 

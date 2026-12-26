@@ -54,7 +54,7 @@ it('fills Latest from the signed-in library across short pages and merges live r
     data.observeLatestEpisodes = api.data.observeLatestEpisodes
     const app = render(<App services={fakeIphoneServices({ auth: api.auth, data })} />)
     const list = within(await screen.findByRole('list', { name: 'Latest episodes' }))
-    const titles = () => list.getAllByRole('heading').map(item => item.textContent)
+    const titles = () => list.getAllByRole('heading', { level: 3 }).map(item => item.textContent)
     const initial = titles()
     expect(initial).toHaveLength(50)
     expect(initial[0]).toBe(solo + ' 60')

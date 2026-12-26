@@ -1,9 +1,10 @@
 import { type CSSProperties, type ReactElement, type ReactNode, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { DownloadedBadge } from './DownloadControl'
-import { AdFreeBadge, type EpisodeActions, EpisodeCard, PlayOriginalButton, UnavailableOffline } from './EpisodeRow'
+import { PlayOriginalButton } from './EpisodeMenu'
+import { AdFreeBadge, type EpisodeActions, EpisodeCard, UnavailableOffline } from './EpisodeRow'
 import { adFreeStatus } from './preparedEpisodes'
 import { formatDuration, hasLength } from './format'
-import { HandleIcon, PlayIcon } from './Icons'
+import { CheckIcon, HandleIcon, PlayIcon } from './Icons'
 import { useListDrag, type Zone } from './listDrag'
 import { Loading } from './Loading'
 import { MoreActions } from './MoreActions'
@@ -123,7 +124,7 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
       const item = queue.find((episode) => episode.id === id)
       return item && { item, origin: {} }
     },
-    targetAt: (zones, y, { row }) => placeAt(zones, y, listening.queue(), row),
+    targetAt: (zones, { y }, { row }) => placeAt(zones, y, listening.queue(), row),
     same: (a, b) => a.above === b.above && a.below === b.below,
     onDrop({ id }, place) {
       const now = listening.queue()
@@ -146,6 +147,7 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
       : [
           <EpisodeCard
             key={episode.id}
+            className="list-row queued-row"
             data-queue-id={episode.id}
             data-drop="row"
             data-flip={episode.id}
@@ -164,13 +166,13 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
       rows.splice(
         gapAt,
         0,
-        <li key="drop-gap" className="drop-gap" data-drop="gap" data-flip="gap" style={{ height: drag.height }} aria-hidden="true" />,
+        <li key="drop-gap" className="list-row queued-row drop-gap" data-drop="gap" data-flip="gap" style={{ height: drag.height }} aria-hidden="true" />,
       )
     }
     // Kept in the page for the touch that holds it, even once off the queue. First, where no change to the
     // queue moves it, and the same component as its row, or React would put a new one in its place.
     rows.unshift(
-      <EpisodeCard key={drag.row} hidden data-flip={drag.row} onOpen={() => onOpen(drag.item)}>
+      <EpisodeCard key={drag.row} className="list-row queued-row" hidden data-flip={drag.row} onOpen={() => onOpen(drag.item)}>
         {contentOf(drag.item, heldAt)}
       </EpisodeCard>,
     )
@@ -255,7 +257,7 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
           style={{ width: drag.width }}
         >
           <ol className="queued">
-            <li className="dragged-card">
+            <li className="list-row dragged-card">
               <QueuedEpisode episode={drag.item} actions={actions}>
                 <MoreActions icon={<HandleIcon size={22} />}>{null}</MoreActions>
               </QueuedEpisode>
@@ -309,7 +311,7 @@ function QueuedEpisode({ episode, actions, children }: { episode: Episode; actio
       >
         <Artwork url={podcast?.artworkUrl ?? null} />
         <span className="queued-play-mark">
-          <PlayIcon size={14} />
+          <PlayIcon size={13} />
         </span>
       </button>
       <div className="queued-episode">
@@ -324,7 +326,12 @@ function QueuedEpisode({ episode, actions, children }: { episode: Episode; actio
           {hasLength(episode) && <span>{formatDuration(episode.durationSeconds)}</span>}
           {adFree && <>{(podcast || hasLength(episode)) && ' · '}<AdFreeBadge status={adFree} /></>}
         </p>
-        {downloaded && <DownloadedBadge />}
+        {downloaded && (
+          <div className="queued-downloaded">
+            <CheckIcon size={13} />
+            <DownloadedBadge />
+          </div>
+        )}
         {unavailable && <UnavailableOffline />}
       </div>
       <div data-swipe-ignore>{children}</div>

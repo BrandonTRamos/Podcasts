@@ -4,23 +4,16 @@
   grid-template-columns: 1fr auto;
   gap: 0.5rem;
   align-items: end;
-  margin-bottom: 0.75rem;
-}
-
-/* The charts to browse: one row that scrolls sideways out to its tray's edges, the chart showing filled in. */
-.genres {
-  gap: 0.5rem;
-  padding: 0.125rem 0;
-  -webkit-overflow-scrolling: touch;
-}
-
-.genres button {
-  flex: none;
+  margin: 0 var(--inset) 0.75rem;
 }
 
 .search-results li {
-  position: relative;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  display: grid;
+  grid-template: auto auto / auto minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--row-gap);
+  padding: 0.75rem var(--row-inset);
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 
@@ -30,7 +23,17 @@
 
 .search-results h2 {
   align-self: end;
-  font-size: 1rem;
+}
+
+/* With no author, it is level with the cover's middle. */
+.search-results h2:not(:has(+ .podcast-author)) {
+  grid-row: 1 / 3;
+  align-self: center;
+}
+
+.search-results p {
+  font-size: 0.8125rem;
+  line-height: 1.35;
 }
 
 button.search-result-open::after {
@@ -48,7 +51,7 @@ button.search-result-open::after {
   align-items: center;
   gap: 0.5rem;
   color: var(--muted);
-  font-size: 0.875rem;
+  font-size: 0.8125rem;
 }
 
 @media (max-width: 22rem) {

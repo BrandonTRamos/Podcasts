@@ -1,42 +1,3 @@
-/* The Library segments share one row, including on a narrow phone. */
-.library .segmented button {
-  min-width: 0;
-  padding-inline: 0.125rem;
-  font-size: clamp(0.75rem, 3.7vw, 0.875rem);
-}
-
-/*
- * Over the audiobooks: filters, one on at a time. The one on has a softer fill
- * than the segment above it. The row runs to the screen's edges, and on a
- * narrow screen it scrolls. Its own padding leaves room for a focus outline.
- */
-.book-filters {
-  display: flex;
-  gap: 0.375rem;
-  margin: -0.25rem calc(-1 * var(--gutter)) 0;
-  padding: 0.25rem calc(var(--gutter) + 0.125rem);
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.book-filters::-webkit-scrollbar {
-  display: none;
-}
-
-.book-filters button {
-  flex: none;
-  padding: 0 0.75rem;
-  background: var(--card);
-  color: var(--muted);
-  font-size: 0.8125rem;
-  transition: background-color 200ms ease, color 200ms ease;
-}
-
-.book-filters button[aria-pressed='true'] {
-  background: var(--fill);
-  color: var(--accent);
-}
-
 /* Books in a list, a hairline apart. */
 .book-list {
   list-style: none;
@@ -47,7 +8,7 @@
 }
 
 .books-heading {
-  margin: 0.25rem 0.375rem 0;
+  margin: 0.25rem var(--inset) 0;
 }
 
 .book-row {
@@ -57,7 +18,6 @@
 /* What a row shows, which slides aside from over its download action. */
 .book-card {
   --cover: clamp(3.25rem, 16.7vw, 3.875rem);
-  --ring: 2.75rem;
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--ring);
@@ -124,32 +84,8 @@ button.plain.book-open {
   color: var(--accent);
 }
 
-.book-ring,
-button.plain.book-ring {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: var(--ring);
-  height: var(--ring);
-  color: var(--accent);
-}
-
-button.plain.book-ring {
+.book-card > .play-ring {
   grid-area: 1 / 2;
-}
-
-.book-ring-arc {
-  position: absolute;
-  inset: 0.125rem;
-  fill: none;
-  stroke: var(--line);
-  stroke-width: 3;
-  stroke-linecap: round;
-  transform: rotate(-90deg);
-}
-
-.book-ring-arc circle + circle {
-  stroke: var(--accent);
 }
 
 /* Swiped, a row reaches the screen's edges, over the page's gutters. */
@@ -255,14 +191,14 @@ button.book-action:not(.behind, :focus-visible) {
 }
 
 .book-connection h2 {
-  margin: 0.25rem 0.375rem 0.625rem;
+  margin: 0.25rem var(--inset) 0.625rem;
 }
 
 .book-connection button {
   max-width: calc(100% - 0.75rem);
   white-space: normal;
   overflow-wrap: anywhere;
-  margin: 0.25rem 0.375rem;
+  margin: 0.25rem var(--inset);
   min-height: 2.75rem;
 }
 

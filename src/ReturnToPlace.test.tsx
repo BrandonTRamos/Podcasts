@@ -420,15 +420,15 @@ describe('what is kept', () => {
 
   it('keeps the Latest filter through show notes and other tabs, and forgets it and every place on signing out', async () => {
     const { user } = await launch()
-    await user.click(await filter(/< 30 min/))
+    await user.click(await filter(/Under 30 min/))
     await tapTab(user, 'Queue')
     await tapTab(user, 'Latest')
-    expect(await filter(/< 30 min/)).toHaveAttribute('aria-pressed', 'true')
+    expect(await filter(/Under 30 min/)).toHaveAttribute('aria-pressed', 'true')
 
     page.scroll(300)
     await openShowNotes(user, await rowIn('Latest episodes', short.title))
     await goBack(user)
-    expect(await filter(/< 30 min/)).toHaveAttribute('aria-pressed', 'true')
+    expect(await filter(/Under 30 min/)).toHaveAttribute('aria-pressed', 'true')
     expect(page.offset).toBe(300)
 
     await signOutFromSettings(user)

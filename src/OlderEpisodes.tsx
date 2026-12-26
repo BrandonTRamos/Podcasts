@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { type EpisodeActions, EpisodeMeta, EpisodeRow } from './EpisodeRow'
+import { AddButton, type EpisodeActions, EpisodeMeta, EpisodeRow } from './EpisodeRow'
 import type { FeedSearchLoad } from './feedSearch'
+import { formatDuration, hasLength } from './format'
 import type { DataApi, Episode, KeepEpisodeOutcome } from './services'
 
 /**
@@ -108,22 +109,19 @@ function FeedEpisodeRow({
   }
 
   return (
-    <li className="episode-row">
+    <li className="episode-row episode-row-with-add">
       <div className="episode-row-main">
+        <EpisodeMeta episode={episode} inList />
         <h2>{episode.title}</h2>
-        <EpisodeMeta episode={episode} />
+        {hasLength(episode) && (
+          <div className="episode-line">
+            <p>{formatDuration(episode.durationSeconds)}</p>
+          </div>
+        )}
         {step === 'adding' && <p role="status">Adding…</p>}
         {step !== 'idle' && step !== 'adding' && <p role="alert">{keepFailures[step]}</p>}
       </div>
-      <button
-        type="button"
-        className="outline"
-        aria-label={`Add ${episode.title}`}
-        onClick={() => void add()}
-        disabled={step === 'adding'}
-      >
-        Add
-      </button>
+      <AddButton title={episode.title} disabled={step === 'adding'} onClick={() => void add()} />
     </li>
   )
 }

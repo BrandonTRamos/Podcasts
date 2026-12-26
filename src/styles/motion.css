@@ -274,11 +274,7 @@
   .tab-bar button,
   .segmented button,
   .segmented label,
-  .quick-filters button,
-  .book-filters button,
-  .genres button,
-  .show-notes-sections button,
-  .settings-gear,
+  .chips button,
   .queued-card,
   .book-card,
   .queued li[data-swiped] > .queued-card,
@@ -289,10 +285,17 @@
   .modal-overlay .dialog,
   .sheet-overlay .confirm-sheet,
   .tab-bar[data-pill-animate] .tab-bar-pill,
+  .now-playing-foot::before,
+  .dragged-podcast .podcasts,
   .segmented[data-pill-animate] .segmented-pill,
   .category-toggle .icon,
   input.switch,
   input.switch::after {
+    transition: none;
+  }
+
+  /* On its own, as a browser without this part drops the whole rule. */
+  .seek-track > .seek-bar::-webkit-slider-thumb {
     transition: none;
   }
 

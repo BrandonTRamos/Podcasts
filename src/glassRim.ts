@@ -38,7 +38,7 @@ export function rimMap(width: number, height: number): string | null {
  * can also paint a whole podcast row blank when the rim crosses it. Let those
  * lists show through the tinted bar without displacing them or their parents.
  */
-const UNFILTERED = '.dialog-backdrop, .confirm-sheet, .more-actions-panel, .dragged-podcast, .dragged-episode, [role="dialog"], .podcasts'
+const UNFILTERED = '.backdrop, .dialog-backdrop, .confirm-sheet, .more-actions-panel, .dragged-podcast, .dragged-episode, [role="dialog"], .podcasts'
 
 /** An element taller than this is filtered by its parts, as a filter over a whole list is slow and loses sharpness. */
 const TALLEST_PX = 320

@@ -1,4 +1,5 @@
 import { type FormEvent, type MouseEvent, useEffect } from 'react'
+import { FilterChips } from './FilterChips'
 import { Loading } from './Loading'
 import { Artwork } from './ScreenHeader'
 import {
@@ -81,7 +82,6 @@ export function SearchScreen({
   const { listing, load } = shown
   const words = wording(listing)
   const found = load.status === 'done' && load.result.outcome === 'found' ? load.result.podcasts : null
-  const browsing = (chart: DirectoryGenre | null) => listing.kind === 'chart' && listing.genre === chart
 
   return (
     <main className="search">
@@ -96,16 +96,7 @@ export function SearchScreen({
             Search
           </button>
         </form>
-        <div className="genres" role="group" aria-label="Top shows by genre">
-          <button type="button" aria-pressed={browsing(null)} onClick={() => browse(null)}>
-            Top shows
-          </button>
-          {DIRECTORY_GENRES.map((each) => (
-            <button key={each} type="button" aria-pressed={browsing(each)} onClick={() => browse(each)}>
-              {genreNames[each]}
-            </button>
-          ))}
-        </div>
+        <FilterChips label="Top shows by genre" chips={charts} value={listing.kind === 'chart' ? listing.genre : undefined} onSelect={browse} />
       </div>
       {load.status === 'loading' && <Loading role="status">{words.loading}</Loading>}
       {load.status === 'offline' && <p role="alert">{words.offline}</p>}
@@ -132,6 +123,12 @@ export function SearchScreen({
     </main>
   )
 }
+
+/** The charts to browse, by genre. */
+const charts = [
+  { chip: null, label: 'Top shows' },
+  ...DIRECTORY_GENRES.map((genre) => ({ chip: genre, label: genreNames[genre] })),
+]
 
 function SearchResult({
   data,
@@ -172,7 +169,7 @@ function SearchResult({
   }
 
   return (
-    <li className="search-result" onClick={handleCardClick}>
+    <li className="list-row" onClick={handleCardClick}>
       <Artwork url={result.artworkUrl} />
       <h2>
         <button type="button" className="plain search-result-open" onClick={open}>

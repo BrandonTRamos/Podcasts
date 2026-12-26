@@ -5,12 +5,16 @@
 }
 
 .downloads .tray > h1 + p {
-  margin: 0 0.375rem 0.25rem;
+  margin: 0 var(--inset) 0.25rem;
   color: var(--muted);
+  font-size: 0.875rem;
 }
 
 .downloads section > h2 {
-  margin: 0.25rem 0.375rem 0.75rem;
+  margin: 0.25rem var(--inset) 0.125rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 600;
 }
 
 .downloads section > p {
@@ -19,9 +23,19 @@
 }
 
 .downloads-list li {
-  padding: 0.75rem;
+  padding: 0.75rem var(--row-inset);
+}
+
+.downloads-list .cover-heading {
+  gap: var(--row-gap);
+}
+
+.downloads-list .episode-meta {
+  margin: 0;
+  line-height: 1.35;
 }
 
 .downloads-list .episode-download {
   justify-content: space-between;
+  font-size: 0.8125rem;
 }

@@ -151,7 +151,7 @@ export function PreviewScreen({
                 const context: PreviewEpisodeContext = { podcastTitle: title, artworkUrl }
                 const open = () => onOpenEpisode(episode, context)
                 return (
-                  <EpisodeCard key={episode.id} className="episode-row preview-episode-row" onOpen={open}>
+                  <EpisodeCard key={episode.id} className="episode-row" onOpen={open}>
                     <EpisodeRowMain
                       episode={episode}
                       playing={isPlaying(episode.id)}

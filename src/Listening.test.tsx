@@ -5,7 +5,7 @@ import { App } from './App'
 import type { DataApi } from './services'
 import { fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { loadLength, playback, playTo } from './test/nativePlayback'
-import { chooseAction, openLibrary, plays, saveOn, setIphoneVisibility } from './test/ui'
+import { chooseAction, heardShare, openLibrary, plays, saveOn, setIphoneVisibility } from './test/ui'
 import { owner, first, show, second, third } from './test/shows'
 
 const feedUrl = 'https://feeds.example.com/show.xml'
@@ -199,13 +199,14 @@ describe('played state', () => {
     const device = await openShowOnIphone(data)
 
     const partPlayed = device.row(first.title)
-    expect(within(partPlayed).getByRole('progressbar', { hidden: true })).toHaveAttribute('value', '900')
-    expect(within(partPlayed).getByRole('progressbar', { hidden: true })).toHaveAttribute('max', '2700')
+    const heard = (title: string) => heardShare(within(device.row(title)).getByRole('button', { name: plays(title) }))
+    // 15 minutes of 45.
+    expect(heard(first.title)).toBe(33)
     expect(partPlayed).toHaveTextContent('30 min left')
     expect(within(device.row(second.title)).getByText('Played')).toBeInTheDocument()
-    expect(within(device.row(second.title)).queryByRole('progressbar', { hidden: true })).not.toBeInTheDocument()
+    expect(heard(second.title)).toBeNull()
     expect(within(device.row(third.title)).getByText('New')).toBeInTheDocument()
-    expect(within(device.row(third.title)).queryByRole('progressbar', { hidden: true })).not.toBeInTheDocument()
+    expect(heard(third.title)).toBeNull()
   })
 
   it('calls only the podcast’s most recent episode new', async () => {
@@ -285,14 +286,14 @@ describe('played state', () => {
         .getAllByRole('heading')
         .map((heading) => heading.textContent)
 
-    await device.user.click(device.ui.getByRole('checkbox', { name: 'Unplayed only' }))
+    await device.user.click(device.ui.getByRole('button', { name: 'Unplayed' }))
 
     expect(titles()).toEqual([third.title, first.title])
 
     await chooseAction(device.user, device.row(third.title), 'Mark played')
     expect(titles()).toEqual([first.title])
 
-    await device.user.click(device.ui.getByRole('checkbox', { name: 'Unplayed only' }))
+    await device.user.click(device.ui.getByRole('button', { name: 'All' }))
     expect(titles()).toEqual([third.title, second.title, first.title])
   })
 
@@ -302,7 +303,7 @@ describe('played state', () => {
     data.seedEpisodeState({ episodeId: secondId, podcastId, positionSeconds: 3723, played: true })
     const device = await openShowOnIphone(data)
 
-    await device.user.click(device.ui.getByRole('checkbox', { name: 'Unplayed only' }))
+    await device.user.click(device.ui.getByRole('button', { name: 'Unplayed' }))
 
     expect(device.ui.getByText('No unplayed episodes.')).toBeInTheDocument()
   })

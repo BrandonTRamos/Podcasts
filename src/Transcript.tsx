@@ -15,7 +15,7 @@ type CueShown = { cue: Cue; marks?: WordMark[][] }
  */
 export function TranscriptView({ transcript, search, onSearch, onRetry, onSeek, seekDisabled }: {
   transcript: TranscriptState
-  /** The words searched for, as typed: kept by the episode's screen, so they outlast a change of pill. */
+  /** The words searched for, as typed: kept by the episode's screen, so they outlast a change of section. */
   search: string
   onSearch: (search: string) => void
   onRetry: () => void
