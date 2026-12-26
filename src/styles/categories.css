@@ -1,20 +1,11 @@
 /*
  * A category is a tray: its heading opens and closes it. Closed, the tray is
- * the heading alone; open, its podcasts sit under the heading.
+ * the heading alone; open, its covers sit under the heading.
  */
 .category {
   padding-block: 0;
+  border-radius: 1rem;
   transition: box-shadow 0.15s;
-}
-
-.category-body > .collapsible-inner {
-  padding-bottom: 0.625rem;
-}
-
-/* The gap under a tray's last podcast is the tray's own padding. */
-.tray > .podcasts:last-child,
-.category-body .podcasts {
-  margin-bottom: -0.5rem;
 }
 
 .category-heading {
@@ -32,14 +23,18 @@
 
 button.category-toggle {
   justify-content: flex-start;
-  gap: 0.5rem;
+  gap: 0.4375rem;
   width: 100%;
-  min-height: 3rem;
+  min-height: 2.75rem;
   padding: 0;
   border-radius: 0;
   background: none;
   color: var(--ink);
-  font-size: 1.0625rem;
+  font-size: 1.125rem;
+  font-weight: 650;
+  letter-spacing: -0.018em;
+  text-align: left;
+  white-space: normal;
 }
 
 .category-toggle .icon {
@@ -52,23 +47,15 @@ button.category-toggle {
 }
 
 .category-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.category-toggle .favorites-star {
-  display: flex;
-  margin-inline-start: -0.125rem;
-}
-
-.category-toggle .favorites-star .icon {
-  color: var(--star);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .category-count {
   color: var(--muted);
   font-size: 0.875rem;
   font-weight: 400;
+  letter-spacing: normal;
 }
 
 .category-heading .more-actions .icon-button,

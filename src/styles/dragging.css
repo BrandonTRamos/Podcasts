@@ -1,10 +1,8 @@
 /*
  * Press and hold a podcast to drag it: no text selection or link menu on the
- * way. The gap under its card is the row's own, so the places to drop meet
- * edge to edge and the room left for a dragged podcast keeps the gap.
+ * way.
  */
 .podcasts li {
-  padding-bottom: 0.5rem;
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
@@ -32,13 +30,13 @@ main.dragging [data-flip] {
 }
 
 /* The row picked up keeps its place in the page, out of sight, for the touch holding it. */
-.podcasts li.drag-source {
+.podcasts li[hidden] {
   display: none;
 }
 
-/* Where the dragged podcast would land: room left open under the lifted card. */
+/* Where the dragged podcast would land: room left open under the lifted cover. */
 .podcasts li.drop-gap {
-  box-sizing: border-box;
+  visibility: hidden;
 }
 
 /* A closed section the dragged podcast would go into: its tray, ringed. */

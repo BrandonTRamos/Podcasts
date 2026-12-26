@@ -18,6 +18,7 @@
 @import './styles/categories.css';
 @import './styles/dragging.css';
 @import './styles/artwork.css';
+@import './styles/library-covers.css';
 
 /*
  * Screens, and the pieces that came in with them. `podcast.css` stays after `controls.css`: its category
