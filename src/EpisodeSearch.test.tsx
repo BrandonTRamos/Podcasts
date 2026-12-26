@@ -24,9 +24,9 @@ const founding = { title: 'Episode 1: Romulus', publishedAt: '2019-01-01T08:00:0
 
 /**
  * A library holding the show, its newest three episodes stored and two older
- * ones only in its feed, open on the show.
+ * ones only in its feed, open on the show with its search open.
  */
-async function renderShow({ data = fakeDataApi(), sequelPlayed = false } = {}) {
+async function renderShow({ data = fakeDataApi(), sequelPlayed = false, unplayedOnly = false } = {}) {
   const podcastId = data.seedPodcast('https://feeds.example.com/show.xml', show)
   const [sequelId, cafeId, guestId] = data.ingest(podcastId, [sequel, cafe, guest])
   if (sequelPlayed) data.seedEpisodeState({ episodeId: sequelId, podcastId, positionSeconds: 3600, played: true })
@@ -39,9 +39,13 @@ async function renderShow({ data = fakeDataApi(), sequelPlayed = false } = {}) {
   await openLibrary(user)
   await user.click(await screen.findByRole('button', { name: /The Example Show/ }))
   await screen.findByRole('list', { name: 'Episodes' })
+  if (unplayedOnly) await user.click(screen.getByRole('button', { name: 'Unplayed' }))
+  await openSearch(user)
   return { native, data, user, podcastId, sequelId, cafeId, guestId, fallId, foundingId }
 }
 
+const openSearch = (user: ReturnType<typeof userEvent.setup>) =>
+  user.click(screen.getByRole('button', { name: 'Search episodes' }))
 const searchBox = () => screen.getByRole('searchbox', { name: 'Search episodes' })
 const titlesIn = (list: HTMLElement) =>
   within(list)
@@ -90,8 +94,7 @@ describe('searching a podcast’s episodes', () => {
   })
 
   it('searches among the unplayed only when asked to', async () => {
-    const { user } = await renderShow({ sequelPlayed: true })
-    await user.click(screen.getByRole('checkbox', { name: 'Unplayed only' }))
+    const { user } = await renderShow({ sequelPlayed: true, unplayedOnly: true })
 
     await user.type(searchBox(), 'episode 1')
     expect(listed()).toEqual([cafe.title, guest.title])
@@ -116,6 +119,7 @@ describe('searching a podcast’s episodes', () => {
     await user.click(await screen.findByRole('button', { name: /The Example Show/ }))
     await screen.findByRole('list', { name: 'Episodes' })
 
+    await openSearch(user)
     expect(searchBox()).toHaveValue('')
     expect(listed()).toEqual([sequel.title, cafe.title, guest.title])
   })

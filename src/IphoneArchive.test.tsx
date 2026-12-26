@@ -26,6 +26,7 @@ async function launch(theme = 'dark', data = fakeDataApi()) {
   const view = mount()
   const user = userEvent.setup()
   await openExampleShow(user)
+  await user.click(screen.getByRole('button', { name: 'Search episodes' }))
   await user.type(screen.getByRole('searchbox'), 'beginning{Enter}')
   const results = await screen.findByRole('list', { name: 'More from the feed' })
   expect(within(results).queryByRole('button', { name: /^More actions/ })).toBeNull()

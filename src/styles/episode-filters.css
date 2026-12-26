@@ -3,53 +3,52 @@
   margin-top: 0.25rem;
 }
 
+/* As tall with the search open as with the filters, so that the list stays where it is. */
 .episode-tools {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 0.75rem;
-}
-
-.episode-filter {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 0.5rem;
+  gap: 0.25rem;
   min-height: 2.75rem;
-  font-size: 0.875rem;
-  font-weight: 400;
-  white-space: nowrap;
 }
 
-/* The list's first card keeps clear of the filter over it. */
-.episodes-heading + .episodes,
-.episodes-heading + .episodes-view > .episodes {
-  margin-top: 0.75rem;
+.episode-tools > .chips {
+  flex: 1;
+  min-width: 0;
+  margin-block: 0;
+}
+
+/* The icon's margin reaches past the page's text, so that the icon itself ends where the text does. */
+.episode-tools > .icon-button {
+  flex: none;
+  margin-right: calc(var(--inset) - var(--icon-overhang));
+  color: var(--muted);
 }
 
 .episodes-view > p {
   margin: 0.5rem var(--inset) 0.25rem;
 }
 
-/* The search of a podcast's episodes, beside the filter over their list. */
+/* The search of a podcast's episodes, in the place of the filters over their list. */
 .episode-search {
   position: relative;
-  flex: 1;
-  min-width: 0;
 }
 
-.episode-search .icon {
+.episode-search > .icon {
   position: absolute;
-  top: 50%;
-  translate: 0 -50%;
   left: 0.625rem;
   pointer-events: none;
   color: var(--muted);
 }
 
 .episode-search input[type='search'] {
+  flex: 1;
   height: 2.5rem;
   padding-left: 2.25rem;
+}
+
+/* It has a button of its own that clears it. */
+.episode-search input::-webkit-search-cancel-button {
+  display: none;
 }
 
 input.transcript-search[type='search'] {

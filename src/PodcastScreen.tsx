@@ -1,15 +1,18 @@
 import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { newestFirst } from '../amplify/data/latestEpisodes'
 import { wordMatcher } from '../amplify/feeds/matchWords'
 import { OTHER } from './categories'
 import { CategoryPicker } from './CategoryPicker'
+import { ContinueListening, type SequencePlace } from './ContinueListening'
 import { type EpisodeActions, EpisodeRow } from './EpisodeRow'
+import { EpisodeTools } from './EpisodeTools'
 import { isStored, useDownloadUpdates } from './downloads'
 import { recentlyAdded } from './episodes'
 import { Loading } from './Loading'
 import { useNewEpisodeIds } from './newEpisodes'
-import { formatClock, formatDateTime } from './format'
-import { ChevronRightIcon, CloseIcon, PlayIcon, RefreshIcon, SearchIcon, SettingsIcon, StarIcon } from './Icons'
+import { formatDateTime } from './format'
+import { ChevronRightIcon, CloseIcon, RefreshIcon, SettingsIcon, StarIcon } from './Icons'
 import { Artwork, BackButton, PodcastHeading } from './ScreenHeader'
 import { useEpisodeStates } from './listening'
 import { useFeedSearch } from './feedSearch'
@@ -69,7 +72,8 @@ export function PodcastScreen({
   onSettings: () => void
   /** Removes the podcast from the library. Rejects if that failed. */
   onUnsubscribe: () => Promise<void>
-  sequence?: { episode: Pick<Episode, 'title' | 'durationSeconds'>; position: number; newRelease?: boolean; retry?: () => void }
+  /** Undefined when the podcast has no sequential playback position. */
+  sequence?: SequencePlace
   onContinue: () => void
   onClear: () => void
   sequenceActive: boolean
@@ -79,6 +83,7 @@ export function PodcastScreen({
   const episodes = useList(data, observe)
   usePreparedReleases(episodes.status === 'loaded' ? episodes.items : null, actions.prepared)
   const [clearing, setClearing] = useState(false)
+  const heading = useRef<HTMLHeadingElement>(null)
   const [unplayedOnly, setUnplayedOnly] = useState(false)
   // Episodes added from the feed while this screen is open, listed at once rather than when the library next says so.
   const [kept, setKept] = useState<Episode[]>([])
@@ -89,13 +94,20 @@ export function PodcastScreen({
     <main className="podcast subscribed-show">
       <BackButton label={backLabel} destination={backLabel === 'Library' ? 'library' : backLabel} onBack={onBack}>
         {podcast && <FavoriteToggle podcast={podcast} data={data} />}
+        {podcast && sequence && (
+          <MoreActions label="Sequence options">
+            <button type="button" className="clear-sequence" onClick={() => setClearing(true)}>
+              Clear sequential playback
+            </button>
+          </MoreActions>
+        )}
         <button type="button" className="icon-button" aria-label="Settings" onClick={onSettings}>
           <SettingsIcon size={22} />
         </button>
       </BackButton>
       {podcast ? (
         <header>
-          <PodcastHeading artworkUrl={podcast.artworkUrl} title={podcast.title} author={podcast.author} category={category}>
+          <PodcastHeading headingRef={heading} artworkUrl={podcast.artworkUrl} title={podcast.title} author={podcast.author} category={category}>
             <ShowDetails>
               <div className="cover-heading">
                 <Artwork url={podcast.artworkUrl} />
@@ -114,44 +126,24 @@ export function PodcastScreen({
       ) : (
         <Loading />
       )}
-      {podcast && sequence && (
-        <section className="sequence-resume">
-          <button type="button" onClick={sequence.retry ?? onContinue}>
-            <span className="sequence-play"><PlayIcon size={21} /></span>
-            <span>
-              <strong>Continue listening</strong>{' '}
-              <small>{sequence.episode.title}</small>{' '}
-              <span className="sequence-time">
-                {sequence.newRelease && 'New episode · '}{formatClock(sequence.position)}{sequence.episode.durationSeconds ? ` of ${formatClock(sequence.episode.durationSeconds)}` : ''}
-              </span>
-            </span>
-          </button>
-          <MoreActions label="Sequence options">
-            <button type="button" className="clear-sequence" onClick={() => setClearing(true)}>
-              Clear sequential playback
-            </button>
-          </MoreActions>
-          {sequence.retry && (
-            <div className="sequence-retry" role="alert">
-              Couldn’t load the episodes in order. Your place is saved.
-              <button type="button" onClick={sequence.retry}>Retry</button>
-            </div>
-          )}
-          {clearing && (
-            <SequenceConfirmation
-              clear
-              title="Clear sequential playback?"
-              detail={`This removes your saved place in ${podcast.title}. ` + (sequenceActive
-                ? 'The current episode will finish, then playback will stop.'
-                : 'Your listening history and queue will stay the same.')}
-              onCancel={() => setClearing(false)}
-              onConfirm={() => {
-                setClearing(false)
-                onClear()
-              }}
-            />
-          )}
-        </section>
+      {podcast && sequence && <ContinueListening place={sequence} onContinue={onContinue} />}
+      {podcast && sequence && clearing && (
+        <SequenceConfirmation
+          clear
+          title="Clear sequential playback?"
+          detail={`This removes your saved place in ${podcast.title}. ` + (sequenceActive
+            ? 'The current episode will finish, then playback will stop.'
+            : 'Your listening history and queue will stay the same.')}
+          onCancel={() => setClearing(false)}
+          onConfirm={() => {
+            flushSync(() => {
+              setClearing(false)
+              onClear()
+            })
+            // The menu this was chosen from has gone.
+            heading.current?.focus({ preventScroll: true })
+          }}
+        />
       )}
       {/* Wait for the listening state too, so an episode tapped at once still resumes. */}
       {(episodes.status === 'loading' || statesStatus === 'loading') && podcast && <Loading>Loading episodes…</Loading>}
@@ -217,7 +209,7 @@ function ShowDetails({ children }: { children: ReactNode }) {
 
 /**
  * A podcast's episodes, under two tabs. Episodes has them all, newest first,
- * with a search of them: typing filters the list at once to the titles with
+ * with a search of them behind an icon: typing filters the list at once to the titles with
  * every word (`matchWords.ts`), and submitting the search looks through the
  * podcast's whole feed as well, for episodes older than the library keeps
  * (see `OlderEpisodes`). Recently Added has those the listener added or
@@ -256,6 +248,8 @@ function EpisodeList({
   useDownloadUpdates(actions.downloads)
   const stateOf = actions.listening.get
   const formId = useId()
+  // Open from the start for words kept from before a visit to an episode.
+  const [searching, setSearching] = useState(searchTerm !== '')
   const term = searchTerm.trim()
   const matches = useMemo(() => wordMatcher(term), [term])
   const feed = useFeedSearch(data, podcastId)
@@ -291,6 +285,12 @@ function EpisodeList({
     more = found.filter((episode) => !titledIds.has(episode.id) && wanted(episode))
   }
 
+  function handleSelectView(selected: PodcastView) {
+    // A search with words in it is still open on coming back to Episodes; an empty one isn't.
+    if (selected !== view) setSearching(searchTerm !== '')
+    onSelectView(selected)
+  }
+
   function handleSubmit(event: FormEvent) {
     event.preventDefault()
     if (matches && load?.status !== 'loading') void feed.search(term)
@@ -299,33 +299,19 @@ function EpisodeList({
   return (
     <div className="show-episodes">
       <div className="episodes-heading">
-        <ViewTabs label="Episodes shown" views={views} value={view} onSelect={onSelectView} />
-        <div className="episode-tools">
-          {view === 'episodes' && (
-            <form id={formId} className="episode-search" role="search" onSubmit={handleSubmit}>
-              <SearchIcon size={19} />
-              <input
-                type="search"
-                aria-label="Search episodes"
-                placeholder="Search"
-                autoComplete="off"
-                enterKeyHint="search"
-                value={searchTerm}
-                onChange={(e) => onSearchTermChange(e.target.value)}
-              />
-            </form>
-          )}
-          <label className="episode-filter">
-            Unplayed
-            <input
-              type="checkbox"
-              aria-label="Unplayed only"
-              className="switch"
-              checked={unplayedOnly}
-              onChange={(e) => onUnplayedOnlyChange(e.target.checked)}
-            />
-          </label>
-        </div>
+        <ViewTabs label="Episodes shown" views={views} value={view} onSelect={handleSelectView} />
+        <EpisodeTools
+          unplayedOnly={unplayedOnly}
+          onUnplayedOnlyChange={onUnplayedOnlyChange}
+          search={recent ? undefined : {
+            formId,
+            term: searchTerm,
+            onTermChange: onSearchTermChange,
+            open: searching,
+            onOpenChange: setSearching,
+            onSubmit: handleSubmit,
+          }}
+        />
       </div>
       <DirectionalView value={view} order={PODCAST_VIEW_ORDER} className="episodes-view">
         {shown.length ? (

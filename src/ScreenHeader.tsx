@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { ReactNode, Ref } from 'react'
 import { ChevronLeftIcon } from './Icons'
 
 export function Artwork({ url, size = 'small' }: { url: string | null; size?: 'mini' | 'small' | 'large' | 'hero' }) {
@@ -23,8 +23,10 @@ export function BackButton({ label, onBack, destination = label, children }: {
   )
 }
 
-export function PodcastHeading({ artworkUrl, title, author, category, children }: {
+export function PodcastHeading({ artworkUrl, title, author, category, headingRef, children }: {
   category?: string
+  /** The title's, for a caller that moves the focus to it. */
+  headingRef?: Ref<HTMLHeadingElement>
   children?: ReactNode
   artworkUrl: string | null
   title: string
@@ -34,7 +36,7 @@ export function PodcastHeading({ artworkUrl, title, author, category, children }
     <>
       <Artwork url={artworkUrl} size="large" />
       <div className="podcast-heading">
-        <h1>{title}</h1>
+        <h1 ref={headingRef} tabIndex={headingRef ? -1 : undefined}>{title}</h1>
         {(author || category) && (
           <p className="podcast-author">
             {author}{author && category && ' · '}{category}
