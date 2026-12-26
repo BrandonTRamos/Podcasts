@@ -46,6 +46,9 @@ mediaTest('each temporary clip requests whole ads including attached disclosures
   const result = await analyzeEpisode(source, () => ({
     ...replies,
     async request(method, params) {
+      if (method === 'thread/start') {
+        expect(params).toMatchObject({ model, config: { model_reasoning_effort: 'medium' } })
+      }
       if (method === 'turn/start') {
         const { input } = params as { input: [{ text: string }, { type: string, path: string }] }
         expect(input[0].text).not.toContain(source)

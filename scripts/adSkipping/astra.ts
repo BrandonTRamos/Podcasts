@@ -25,6 +25,7 @@ export async function preflight(server: Server) {
 export async function startThread(server: Server) {
   const started = await server.request('thread/start', {
     model, modelProvider: 'openai', allowProviderModelFallback: false,
+    config: { model_reasoning_effort: 'medium' },
     ephemeral: true, isolatedDynamicTools: true, dynamicTools: [], environments: [],
     approvalPolicy: 'never', sandbox: 'read-only',
     baseInstructions: 'Classify podcast advertising. Return only the requested JSON.',
