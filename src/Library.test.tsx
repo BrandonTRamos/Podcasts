@@ -284,6 +284,17 @@ describe('new episodes in the library', () => {
     expect(screen.getByRole('button', { name: 'Quiet Show' })).toBeInTheDocument()
   })
 
+  it('names a podcast’s cover by its title, its author and what is new', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(Date.parse('2026-11-14T09:00:00.000Z'))
+    const data = fakeDataApi()
+    const show = data.seedPodcast(feedUrl, { title: 'The Example Show', author: 'Example Media' })
+    data.ingest(show, [episode('Just out', '2026-11-14T08:00:00.000Z')])
+    await renderSignedIn(data)
+
+    expect(await screen.findByRole('button', { name: 'The Example Show, Example Media, 1 new episode' })).toBeInTheDocument()
+  })
+
   it('updates the count as a refresh finds a new episode', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(Date.parse('2026-11-14T09:00:00.000Z'))

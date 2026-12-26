@@ -28,7 +28,7 @@ describe('getting around', () => {
 
     for (const [tab, heading] of [
       ['Library', 'Library'],
-      ['Latest', 'Latest episodes'],
+      ['Latest', 'Latest'],
       ['Queue', 'Queue'],
       ['Downloads', 'Downloads'],
       ['Search', 'Search'],
@@ -55,7 +55,7 @@ describe('access', () => {
 
     await signIn(user, owner.email, owner.password)
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Latest episodes' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Latest' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Latest' })).toHaveAttribute('aria-current', 'page')
   })
 
@@ -78,7 +78,7 @@ describe('access', () => {
     unmount()
     renderApp(fakeAuth(owner), device, native)
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Latest episodes' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Latest' })).toBeInTheDocument()
     expect(screen.queryByLabelText('Password')).not.toBeInTheDocument()
   })
 

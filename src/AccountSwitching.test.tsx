@@ -73,7 +73,7 @@ async function phone(beforeUnsubscribing?: Promise<void>, pilot?: () => Promise<
       await user.type(await screen.findByLabelText('Email'), account.email)
       await user.type(screen.getByLabelText('Password'), account.password)
       await user.click(screen.getByRole('button', { name: 'Sign in' }))
-      await screen.findByRole('heading', { name: 'Latest episodes' })
+      await screen.findByRole('heading', { name: 'Latest' })
     },
     async signOut() {
       await signOutFromSettings(user)
@@ -482,7 +482,7 @@ it('waits for a durable handover if the replacement login cannot be saved', asyn
   expect(screen.queryByRole('navigation')).toBeNull()
   app.native.tokens.unwritable = false
   await app.user.click(screen.getByRole('button', { name: 'Retry' }))
-  await screen.findByRole('heading', { name: 'Latest episodes' })
+  await screen.findByRole('heading', { name: 'Latest' })
   expect(screen.queryByText(first.title)).toBeNull()
 })
 

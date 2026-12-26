@@ -10,7 +10,7 @@ import { CategoryDialog } from './CategoryDialog'
 import type { EpisodeActions } from './EpisodeRow'
 import { InProgressEpisodes } from './InProgressEpisodes'
 import { favoritesOf, FAVORITES, inListOrder, type LibrarySection, librarySections, OTHER, type Placement, placementsFor } from './categories'
-import { ChevronDownIcon, PlusIcon, StarIcon } from './Icons'
+import { ChevronDownIcon, PlusIcon } from './Icons'
 import { type LibraryDrag, useLibraryDrag } from './libraryDrag'
 import { MoreActions } from './MoreActions'
 import { AnimatedOverlay, Collapsible, DirectionalView, ViewTabs } from './MotionViews'
@@ -93,7 +93,7 @@ export function LibraryScreen({
   const newCounts = useNewEpisodeCounts(data, episodeActions)
 
   const main = useRef<HTMLElement>(null)
-  const { drag, bind, ghost } = useLibraryDrag({
+  const { drag, bind, ghost, room } = useLibraryDrag({
     container: main,
     podcastOf(row) {
       for (const section of sections) {
@@ -128,7 +128,7 @@ export function LibraryScreen({
     },
   })
 
-  const rows = { newCounts, drag, bind, onOpen: onOpenPodcast }
+  const rows = { newCounts, drag, room, bind, onOpen: onOpenPodcast }
   return (
     <main ref={main} className={drag ? 'library dragging' : 'library'}>
       <div className="tray">
@@ -337,6 +337,8 @@ interface PodcastListProps {
   section: ShownSection
   newCounts: ReadonlyMap<string, number>
   drag: LibraryDrag | null
+  /** How tall the grid a podcast is dragged from stays. */
+  room: number
   bind: ReturnType<typeof useLibraryDrag>['bind']
   onOpen: (podcastId: string) => void
 }
@@ -367,14 +369,9 @@ function CategorySection({ open, onToggle, onRename, onDelete, ...rows }: Podcas
             aria-label={`${name}, ${podcasts.length === 1 ? '1 podcast' : `${podcasts.length} podcasts`}`}
             onClick={onToggle}
           >
-            <ChevronDownIcon size={20} />
             <span className="category-name">{name}</span>
-            {key === FAVORITES_SECTION && (
-              <span className="favorites-star">
-                <StarIcon size={16} filled />
-              </span>
-            )}
             <span className="category-count">{podcasts.length}</span>
+            <ChevronDownIcon size={18} />
           </button>
         </h2>
         {category && (
@@ -402,10 +399,10 @@ function CategorySection({ open, onToggle, onRename, onDelete, ...rows }: Podcas
 }
 
 /**
- * A section's podcasts. While one is dragged, it leaves its place (kept, out
+ * A section's podcasts, as a grid of covers. While one is dragged, it leaves its place (kept, out
  * of sight, for the touch that holds it) and a gap shows where it would land.
  */
-function PodcastList({ label, section, newCounts, drag, bind, onOpen }: PodcastListProps & { label: string }) {
+function PodcastList({ label, section, newCounts, drag, room, bind, onOpen }: PodcastListProps & { label: string }) {
   const { key, podcasts } = section
   const gapAt = drag?.target.section === key ? drag.target.index : null
   const gap = (
@@ -415,15 +412,24 @@ function PodcastList({ label, section, newCounts, drag, bind, onOpen }: PodcastL
       data-drop="gap"
       data-section={key}
       data-flip="gap"
-      style={{ height: drag?.height }}
       aria-hidden="true"
-    />
+    >
+      {/* Out of sight, for the room its name takes. */}
+      {drag && <PodcastCover podcast={drag.item} newCount={0} />}
+    </li>
   )
   // The podcast held leaves the list it was picked up from, not a copy of it in another.
   const lifted = drag?.origin.section === key ? podcasts.findIndex((p) => p.id === drag.item.id) : -1
   const count = podcasts.length - (lifted === -1 ? 0 : 1)
   return (
-    <ul className="podcasts" aria-label={label}>
+    <ul
+      className="podcasts"
+      aria-label={label}
+      data-drop="list"
+      data-section={key}
+      data-index={count}
+      style={drag?.origin.section === key ? { minHeight: room } : undefined}
+    >
       {podcasts.map((podcast, index) => {
         const row = rowKey(key, podcast.id)
         const held = drag?.row === row
@@ -432,14 +438,14 @@ function PodcastList({ label, section, newCounts, drag, bind, onOpen }: PodcastL
           <Fragment key={podcast.id}>
             {at !== null && at === gapAt && gap}
             <li
-              className={held ? 'drag-source' : undefined}
+              hidden={held}
               data-drop={held ? undefined : 'row'}
               data-section={key}
               data-index={at ?? undefined}
               data-flip={row}
               {...bind(row)}
             >
-              <PodcastRow podcast={podcast} newCount={newCounts.get(podcast.id) ?? 0} onOpen={onOpen} />
+              <PodcastCover podcast={podcast} newCount={newCounts.get(podcast.id) ?? 0} onOpen={onOpen} />
             </li>
           </Fragment>
         )
@@ -449,8 +455,8 @@ function PodcastList({ label, section, newCounts, drag, bind, onOpen }: PodcastL
   )
 }
 
-/** A podcast in the library, with how many new episodes it has on its artwork's corner. */
-function PodcastRow({
+/** A podcast in the library: its cover, with how many new episodes it has in the corner, over its name. Its author is only spoken. */
+function PodcastCover({
   podcast,
   newCount,
   onOpen,
@@ -470,10 +476,10 @@ function PodcastRow({
         )}
       </span>
       <span className="podcast-title">{podcast.title}</span>
-      {podcast.author && <span className="podcast-author">{podcast.author}</span>}
-      {newCount > 0 && (
-        <span className="visually-hidden">{newCount === 1 ? ', 1 new episode' : `, ${newCount} new episodes`}</span>
-      )}
+      <span className="visually-hidden">
+        {podcast.author && `, ${podcast.author}`}
+        {newCount > 0 && (newCount === 1 ? ', 1 new episode' : `, ${newCount} new episodes`)}
+      </span>
     </button>
   )
 }
@@ -493,8 +499,8 @@ function DraggedPodcast({
 }) {
   return (
     <div ref={card} className="dragged-podcast" aria-hidden="true" style={{ width: drag.width }}>
-      <div className="podcasts dragged-card">
-        <PodcastRow podcast={drag.item} newCount={newCount} />
+      <div className={drag.settling ? 'podcasts dragged-card settling' : 'podcasts dragged-card'}>
+        <PodcastCover podcast={drag.item} newCount={newCount} />
       </div>
     </div>
   )

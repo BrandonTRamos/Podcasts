@@ -10,8 +10,8 @@ export interface ListDrag<Item, Target> {
   row: string
   /** Where it was picked up from. */
   origin: Target
-  /** Where on the row it was held, from the row's top. */
-  grabY: number
+  /** Where on the row it was held, from its left and top. */
+  grab: Point
   left: number
   width: number
   height: number
@@ -24,6 +24,8 @@ export interface ListDrag<Item, Target> {
 export interface Zone {
   /** The `data-` attributes of the element it is. */
   data: DOMStringMap
+  left: number
+  right: number
   top: number
   bottom: number
 }
@@ -40,7 +42,8 @@ const SLIDE = { duration: 220, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' }
  * inside another alike. A row is bound by its own `data-flip` key, on itself
  * or on a handle in it.
  *
- * The lifted row follows the finger without React rendering; the list renders
+ * The lifted row follows the finger, up and down only unless the list is a grid
+ * (`across`), without React rendering; the list renders
  * only when where it would land changes, and everything that moves then slides
  * there. Let go, it glides into its place. Near the top or the bottom, the
  * page scrolls.
@@ -58,6 +61,7 @@ export function useListDrag<Item, Target>({
   landsOn,
   onDrop,
   dropOnRelease = false,
+  across = false,
 }: {
   container: RefObject<HTMLElement | null>
   press?: Parameters<typeof usePressToDrag>[1]
@@ -65,8 +69,8 @@ export function useListDrag<Item, Target>({
   covered: () => { top: number; bottom: number }
   /** What is in the row with this key, and where that is. */
   pickUp: (row: string, element: HTMLElement) => { item: Item; origin: Target } | undefined
-  /** Where it would land with the finger at `y` (in page coordinates), or null if nowhere new. */
-  targetAt: (zones: Zone[], y: number, drag: ListDrag<Item, Target>) => Target | null
+  /** Where it would land with the finger at `at` (in page coordinates), or null if nowhere new. */
+  targetAt: (zones: Zone[], at: Point, drag: ListDrag<Item, Target>) => Target | null
   same: (a: Target, b: Target) => boolean
   /** What it shrinks into when it lands where there is no gap to fill. */
   landsOn?: (root: HTMLElement, target: Target) => HTMLElement | undefined
@@ -74,6 +78,8 @@ export function useListDrag<Item, Target>({
   onDrop: (item: Item, target: Target, origin: Target) => void
   /** Whether to drop as the finger lifts, rather than once the row has glided into place. */
   dropOnRelease?: boolean
+  /** Whether what is lifted follows the finger across too, as through a grid. */
+  across?: boolean
 }) {
   type Drag = ListDrag<Item, Target>
   const [drag, setDrag] = useState<Drag | null>(null)
@@ -82,7 +88,7 @@ export function useListDrag<Item, Target>({
   const ghost = useRef<HTMLDivElement>(null)
   const zones = useRef<Zone[]>([])
   /** Where everything that slides showed before the render about to happen, to slide from. */
-  const before = useRef<Map<string, number> | null>(null)
+  const before = useRef<Map<string, Point> | null>(null)
   /** Whether the lifted card is gliding into place, let go. */
   const gliding = useRef(false)
   const latest = useRef({ covered, onDrop, retarget: () => {} })
@@ -92,17 +98,20 @@ export function useListDrag<Item, Target>({
     setDrag(next)
   }
 
+  /** Where the lifted card shows from the left, under the finger or in its list. */
+  const leftOf = (now: Drag) => (across ? point.current.x - now.grab.x : now.left)
+
   function placeGhost() {
     const now = current.current
     if (ghost.current && now && !now.settling) {
-      ghost.current.style.transform = `translate3d(${now.left}px, ${point.current.y - now.grabY}px, 0)`
+      ghost.current.style.transform = `translate3d(${leftOf(now)}px, ${point.current.y - now.grab.y}px, 0)`
     }
   }
 
   function retarget() {
     const now = current.current
     if (!now || now.settling) return
-    const target = targetAt(zones.current, point.current.y + window.scrollY, now)
+    const target = targetAt(zones.current, { x: point.current.x + window.scrollX, y: point.current.y + window.scrollY }, now)
     if (target === null || same(target, now.target)) return
     before.current = positions(container.current)
     set({ ...now, target })
@@ -136,7 +145,7 @@ export function useListDrag<Item, Target>({
       set({
         ...found,
         row,
-        grabY: at.y - rect.top,
+        grab: { x: at.x - rect.left, y: at.y - rect.top },
         left: rect.left,
         width: rect.width,
         height: rect.height,
@@ -167,17 +176,19 @@ export function useListDrag<Item, Target>({
     if (!root || (!first && !now)) return
     const last = layout(root)
     if (first && animates()) {
-      const tops = new Map(last.flips)
-      for (const [element, top] of last.flips) {
+      const places = new Map(last.flips)
+      for (const [element, to] of last.flips) {
         const from = first.get(element.dataset.flip!)
         if (from === undefined) continue
         // What it sits in (a row in its section) carries it as that slides: it slides only the rest of its way.
         const holder = element.parentElement?.closest<HTMLElement>('[data-flip]')
         const holderFrom = holder ? first.get(holder.dataset.flip!) : undefined
-        const carried = holder && holderFrom !== undefined ? holderFrom - tops.get(holder)! : 0
-        const by = from - top - carried
-        if (Math.abs(by) < 0.5) continue
-        element.animate([{ transform: `translateY(${by}px)` }, { transform: 'none' }], SLIDE)
+        const holderTo = holder ? places.get(holder) : undefined
+        const carried = holderFrom && holderTo ? { x: holderFrom.x - holderTo.x, y: holderFrom.y - holderTo.y } : { x: 0, y: 0 }
+        const x = from.x - to.x - carried.x
+        const y = from.y - to.y - carried.y
+        if (Math.abs(x) < 0.5 && Math.abs(y) < 0.5) continue
+        element.animate([{ transform: `translate(${x}px, ${y}px)` }, { transform: 'none' }], SLIDE)
       }
     }
     if (!now) return
@@ -185,7 +196,7 @@ export function useListDrag<Item, Target>({
     placeGhost()
     if (now.settling && !gliding.current) {
       gliding.current = true
-      settle(root, now, ghost.current, landsOn?.(root, now.target), finish)
+      settle(root, now, ghost.current, landsOn?.(root, now.target), leftOf(now), finish)
     }
   })
 
@@ -212,17 +223,20 @@ export function useListDrag<Item, Target>({
   return { drag, bind, ghost }
 }
 
+/** The corner of something on the screen, in page coordinates. */
+const onPage = (rect: DOMRect): Point => ({ x: rect.left + window.scrollX, y: rect.top + window.scrollY })
+
 /** Where each thing that slides shows now, animation included, by its `data-flip` key; `alias` takes another's place. */
-function positions(root: HTMLElement | null, alias: Record<string, string> = {}): Map<string, number> {
-  const shown = new Map<string, number>()
+function positions(root: HTMLElement | null, alias: Record<string, string> = {}): Map<string, Point> {
+  const shown = new Map<string, Point>()
   if (!root) return shown
   for (const element of Array.from(root.querySelectorAll<HTMLElement>('[data-flip]'))) {
     const rect = element.getBoundingClientRect()
-    if (rect.height > 0) shown.set(element.dataset.flip!, rect.top + window.scrollY)
+    if (rect.height > 0) shown.set(element.dataset.flip!, onPage(rect))
   }
   for (const [key, as] of Object.entries(alias)) {
-    const top = shown.get(as)
-    if (top !== undefined) shown.set(key, top)
+    const at = shown.get(as)
+    if (at) shown.set(key, at)
   }
   return shown
 }
@@ -231,33 +245,32 @@ function positions(root: HTMLElement | null, alias: Record<string, string> = {})
  * Where everything lies once laid out, with any slide still going stopped: what
  * slides, and the places to drop.
  */
-function layout(root: HTMLElement): { flips: [HTMLElement, number][]; zones: Zone[] } {
+function layout(root: HTMLElement): { flips: [HTMLElement, Point][]; zones: Zone[] } {
   const sliding = Array.from(root.querySelectorAll<HTMLElement>('[data-flip]'))
   for (const element of sliding) for (const animation of element.getAnimations?.() ?? []) animation.cancel()
-  const flips: [HTMLElement, number][] = []
-  for (const element of sliding) flips.push([element, element.getBoundingClientRect().top + window.scrollY])
+  const flips: [HTMLElement, Point][] = []
+  for (const element of sliding) flips.push([element, onPage(element.getBoundingClientRect())])
   const zones: Zone[] = []
   for (const element of Array.from(root.querySelectorAll<HTMLElement>('[data-drop]'))) {
     const rect = element.getBoundingClientRect()
     if (rect.height === 0) continue
-    zones.push({
-      data: element.dataset,
-      top: rect.top + window.scrollY,
-      bottom: rect.bottom + window.scrollY,
-    })
+    const { x: left, y: top } = onPage(rect)
+    zones.push({ data: element.dataset, left, right: left + rect.width, top, bottom: top + rect.height })
   }
   return { flips, zones }
 }
 
 /**
  * Glides the lifted card into the gap it leaves for itself, or if there is
- * none, fades it into `otherwise`, then finishes the drag.
+ * none, fades it into `otherwise` from where it is across (`left`), then
+ * finishes the drag.
  */
 function settle(
   root: HTMLElement,
   drag: ListDrag<unknown, unknown>,
   card: HTMLElement | null,
   otherwise: HTMLElement | undefined,
+  left: number,
   finish: () => void,
 ) {
   const gap = root.querySelector<HTMLElement>('[data-drop="gap"]')
@@ -269,7 +282,7 @@ function settle(
     [
       { transform: card.style.transform, opacity: 1 },
       {
-        transform: `translate3d(${drag.left}px, ${lands ? rect.top : rect.top + rect.height / 2 - drag.height / 2}px, 0) scale(${lands ? 1 : 0.85})`,
+        transform: `translate3d(${lands ? rect.left : left}px, ${lands ? rect.top : rect.top + rect.height / 2 - drag.height / 2}px, 0) scale(${lands ? 1 : 0.85})`,
         opacity: lands ? 1 : 0,
       },
     ],

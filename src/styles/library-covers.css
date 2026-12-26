@@ -1,0 +1,85 @@
+/*
+ * The library's podcasts: covers, three across, each over its name. The space
+ * around a cover is its own, so that the places to drop one meet edge to edge.
+ */
+.podcasts {
+  --beside: 0.4375rem;
+  --between: 0.5rem;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-content: start;
+  margin-inline: calc(var(--inset) - var(--beside));
+}
+
+.podcasts li,
+.dragged-podcast .podcasts {
+  padding: var(--between) var(--beside);
+}
+
+.podcasts button.plain {
+  width: 100%;
+}
+
+/* A touch is on the button, not the picture, which iOS would drag by itself. */
+.podcasts .artwork {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: 0.75rem;
+  pointer-events: none;
+}
+
+.podcast-artwork {
+  position: relative;
+  display: block;
+}
+
+.podcast-title {
+  display: -webkit-box;
+  overflow: hidden;
+  margin-top: 0.4375rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: -0.005em;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* How many new episodes a podcast has, in its cover's corner. */
+.new-count {
+  position: absolute;
+  top: 0.4375rem;
+  right: 0.4375rem;
+  box-sizing: border-box;
+  min-width: 1.3125rem;
+  height: 1.3125rem;
+  padding: 0 0.3125rem;
+  border-radius: 999px;
+  background: var(--count);
+  color: var(--on-count);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.33);
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.3125rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The space over a grid is the first line's own, and its heading's. */
+.category-body .podcasts {
+  margin-top: -0.25rem;
+}
+
+/* Lifted, a cover and its name lie on a card, to be read over the others. It fades as they land. */
+.dragged-podcast .podcasts {
+  display: block;
+  margin: 0;
+  background: var(--card);
+  transition: background-color 0.2s ease;
+}
+
+.dragged-podcast .podcasts.settling {
+  background: none;
+}

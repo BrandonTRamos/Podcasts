@@ -49,7 +49,7 @@
 }
 
 /* Touched where that opens it, and not on another control, or an episode's with its menu open. */
-:is(.episode-row, .list-row):active:has(h2 > button):not(:has(button:not(h2 > button):active, .more-actions-panel:active)),
+:is(.episode-row, .list-row):active:has(:is(h2, h3) > button):not(:has(button:not(:is(h2, h3) > button):active, .more-actions-panel:active)),
 .episode-row:has(.more-actions-panel[data-phase='open']) {
   --row-bg: var(--card);
   background: var(--row-bg);
@@ -97,8 +97,7 @@ button.add-button[aria-pressed='true'] {
   color: var(--accent);
 }
 
-.episode-row h2,
-.list-row :is(h2, h3) {
+:is(.episode-row, .list-row) :is(h2, h3) {
   margin: 0.125rem 0 0.1875rem;
   font-size: 1rem;
   line-height: 1.25;
@@ -107,7 +106,7 @@ button.add-button[aria-pressed='true'] {
   text-wrap: pretty;
 }
 
-.episode-row-played h2 {
+.episode-row-played :is(h2, h3) {
   color: var(--muted);
   font-weight: 500;
 }

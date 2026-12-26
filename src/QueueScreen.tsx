@@ -124,7 +124,7 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
       const item = queue.find((episode) => episode.id === id)
       return item && { item, origin: {} }
     },
-    targetAt: (zones, y, { row }) => placeAt(zones, y, listening.queue(), row),
+    targetAt: (zones, { y }, { row }) => placeAt(zones, y, listening.queue(), row),
     same: (a, b) => a.above === b.above && a.below === b.below,
     onDrop({ id }, place) {
       const now = listening.queue()

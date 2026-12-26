@@ -90,7 +90,7 @@ describe('unsubscribing from a podcast', () => {
 
     await user.click(screen.getByRole('button', { name: 'Latest' }))
     const latest = await screen.findByRole('list', { name: 'Latest episodes' })
-    expect(within(latest).getAllByRole('listitem').map((item) => within(item).getByRole('heading').textContent)).toEqual([
+    expect(within(latest).getAllByRole('heading', { level: 3 }).map((title) => title.textContent)).toEqual([
       elsewhere.title,
     ])
   })
