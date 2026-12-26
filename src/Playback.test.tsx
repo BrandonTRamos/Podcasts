@@ -6,7 +6,7 @@ import { LONG_PRESS_MS } from './longPress'
 import { MAX_SPEED, MIN_SPEED, PLAY_ON_GRACE_MS } from './playerSettings'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { failFile, loadLength, playback, playTo } from './test/nativePlayback'
-import { openLibrary, pauses, plays } from './test/ui'
+import { openLibrary, pauses, plays, seekFill } from './test/ui'
 import { owner, first, second } from './test/shows'
 
 const show = {
@@ -347,9 +347,7 @@ describe('the mini player and now playing', () => {
     await playTo(native, 678, 2712)
     await openNowPlaying(user, first.title)
 
-    expect(screen.getByRole('slider', { name: 'Seek' }).style.getPropertyValue('--progress')).toBe(
-      'calc(0.5rem + (100% - 1rem) * 0.25)',
-    )
+    expect(seekFill()).toBe(0.25)
 
     await user.click(screen.getByRole('button', { name: /Change speed/ }))
     expect(screen.getByRole('slider', { name: 'Playback speed' }).style.getPropertyValue('--progress')).toBe(

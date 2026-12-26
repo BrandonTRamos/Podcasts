@@ -5,7 +5,7 @@ import { App } from './App'
 import { chapterIndexAt, nextChapterStart, parseChapters, previousChapterStart } from './chapters'
 import { fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { failFile, loadLength, playback, playTo } from './test/nativePlayback'
-import { openLibrary, plays } from './test/ui'
+import { openLibrary, plays, seekGaps } from './test/ui'
 import { owner, episode } from './test/shows'
 
 const show = { title: 'The Example Show', author: 'Example Media' }
@@ -45,18 +45,18 @@ describe('chapters in now playing', () => {
     const { native, user } = await playWithNotes(chapterNotes)
 
     expect(await screen.findByText('Intro')).toBeInTheDocument()
-    expect(screen.getByText('Ch 1 / 3')).toBeInTheDocument()
+    expect(screen.getByText('1 of 3')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Previous chapter' })).toBeDisabled()
 
     await user.click(screen.getByRole('button', { name: 'Next chapter' }))
     expect(playback(native).position).toBe(330)
     expect(screen.getByText('Why RSS still wins')).toBeInTheDocument()
-    expect(screen.getByText('Ch 2 / 3')).toBeInTheDocument()
+    expect(screen.getByText('2 of 3')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Next chapter' }))
     expect(playback(native).position).toBe(720)
     // The chapter past the file's end is left out, so this is the last.
-    expect(screen.getByText('Ch 3 / 3')).toBeInTheDocument()
+    expect(screen.getByText('3 of 3')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Next chapter' })).toBeDisabled()
 
     // A minute in, back returns to this chapter's start; right at it, to the one before.
@@ -71,10 +71,7 @@ describe('chapters in now playing', () => {
     await playWithNotes(chapterNotes)
     await screen.findByText('Intro')
 
-    const marks = screen.getByRole('slider', { name: 'Seek' }).style.getPropertyValue('--chapter-marks')
-    expect(marks.match(/linear-gradient/g)).toHaveLength(2)
-    expect(marks).toContain(`* ${330 / 3600})`)
-    expect(marks).toContain(`* ${720 / 3600})`)
+    expect(seekGaps()).toEqual([330 / 3600, 720 / 3600])
   })
 
   it('shows no chapters when the notes list none', async () => {
@@ -82,7 +79,7 @@ describe('chapters in now playing', () => {
     await screen.findByRole('slider', { name: 'Seek' })
 
     expect(screen.queryByRole('button', { name: 'Next chapter' })).not.toBeInTheDocument()
-    expect(screen.getByRole('slider', { name: 'Seek' }).style.getPropertyValue('--chapter-marks')).toBe('')
+    expect(seekGaps()).toEqual([])
   })
 })
 
