@@ -5,6 +5,7 @@ import { BookDownloadControl } from './BookDownloadControl'
 import { BookList } from './BookList'
 import type { BookActions } from './BookRow'
 import { Dialog, DialogActions } from './Dialog'
+import { FilterChips } from './FilterChips'
 import { formatDuration } from './format'
 import { type Book, isStored } from './books'
 import { DirectionalView } from './MotionViews'
@@ -22,13 +23,13 @@ export function BooksInProgress({ shelf, actions }: { shelf: Books; actions: Boo
 }
 
 const BOOK_FILTERS = [
-  { filter: 'all', label: 'All' },
-  { filter: 'notStarted', label: 'Not started' },
-  { filter: 'downloaded', label: 'Downloaded' },
-  { filter: 'finished', label: 'Finished' },
+  { chip: 'all', label: 'All' },
+  { chip: 'notStarted', label: 'Not started' },
+  { chip: 'downloaded', label: 'Downloaded' },
+  { chip: 'finished', label: 'Finished' },
 ] as const
-export type BookFilter = (typeof BOOK_FILTERS)[number]['filter']
-const BOOK_FILTER_ORDER = BOOK_FILTERS.map(({ filter }) => filter)
+export type BookFilter = (typeof BOOK_FILTERS)[number]['chip']
+const BOOK_FILTER_ORDER = BOOK_FILTERS.map(({ chip }) => chip)
 
 const emptyMessages: Record<Exclude<BookFilter, 'all'>, string> = {
   notStarted: 'No books left to start.',
@@ -53,13 +54,7 @@ export function Audiobooks({ shelf, actions, filter, onSelectFilter }: {
       <BookConnectionNotice shelf={shelf} />
       <BookDownloadProblem shelf={shelf} />
       {shelf.ordered.length > 0 && (
-        <div className="book-filters" role="group" aria-label="Filter audiobooks">
-          {BOOK_FILTERS.map((one) => (
-            <button key={one.filter} type="button" aria-pressed={filter === one.filter} onClick={() => onSelectFilter(one.filter)}>
-              {one.label}
-            </button>
-          ))}
-        </div>
+        <FilterChips label="Filter audiobooks" chips={BOOK_FILTERS} value={filter} onSelect={onSelectFilter} />
       )}
       <DirectionalView value={filter} order={BOOK_FILTER_ORDER} className="books-view">
         <FilteredBooks shelf={shelf} actions={rowActions} filter={filter} />

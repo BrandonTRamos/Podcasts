@@ -12,6 +12,8 @@
   grid-template-columns: minmax(0, 1fr) var(--ring);
   align-items: center;
   column-gap: 0.75rem;
+  /* Its text is in line with the rest of the page, whichever gutter that has. */
+  margin-inline: calc(var(--inset) - var(--row-inset));
   /* The ring is drawn a little inside its target, and lines up with the line's end. */
   padding: 0.75rem calc(var(--row-inset) - 0.125rem) 0.75rem var(--row-inset);
   border-radius: 0.875rem;
@@ -219,8 +221,8 @@ button.show-notes-button::after {
   box-shadow:
     var(--shadow),
     0 0 0 1px var(--line);
-  /* It is scrolled to while still small and raised, so a little further than the bars need. */
-  scroll-margin-bottom: calc(var(--bar-clearance) + 1rem);
+  /* It is scrolled to while still small and raised, so further than the bars and the fade over them need. */
+  scroll-margin-bottom: calc(var(--bar-clearance) + 2.75rem);
   transform-origin: top right;
   opacity: 0;
   transform: translate3d(0, -6px, 0) scale(0.94);
@@ -235,7 +237,7 @@ button.show-notes-button::after {
   content: '';
   position: absolute;
   top: 100%;
-  height: calc(var(--bar-clearance) + 1rem);
+  height: calc(var(--bar-clearance) + 2.75rem);
   width: 1px;
   pointer-events: none;
 }

@@ -15,7 +15,7 @@ export function BackButton({ label, onBack, destination = label, children }: {
   return (
     <nav>
       <button type="button" className="back" onClick={onBack} aria-label={`Back to ${destination}`}>
-        <ChevronLeftIcon size={18} />
+        <ChevronLeftIcon size={22} />
         <span>{label}</span>
       </button>
       {children}

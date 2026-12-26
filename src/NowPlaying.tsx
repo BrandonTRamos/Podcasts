@@ -9,6 +9,7 @@ import { useChapters } from './chapterSources'
 import { chapterIndexAt, nextChapterStart, previousChapterStart } from './chapters'
 import { pictureAddress } from './webAddresses'
 import { formatClock } from './format'
+import { HeardLine } from './HeardLine'
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, InfoIcon, NextIcon, OrderIcon, PauseIcon, PlayIcon, QueueIcon, SkipBackIcon, SkipForwardIcon } from './Icons'
 import { Artwork } from './ScreenHeader'
 import { useLongPress } from './longPress'
@@ -67,6 +68,7 @@ export function MiniPlayer({
       ) : (
         <PlayPauseButton state={state} player={player} iconSize={24} />
       )}
+      {!!state.duration && <HeardLine player={player} position={position} duration={state.duration} />}
     </section>
   )
 }
@@ -142,7 +144,7 @@ export function NowPlayingScreen({
       <nav>
         <button
           type="button"
-          className="icon-button now-playing-close"
+          className="icon-button"
           onClick={onClose}
           aria-label="Close now playing"
         >

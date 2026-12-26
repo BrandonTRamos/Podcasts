@@ -1,16 +1,20 @@
 /* Settings */
 .settings h2 {
-  margin: 0.25rem 0.375rem 0.625rem;
+  margin: 0.25rem var(--inset) 0.625rem;
 }
 
 .settings section > button {
-  margin-left: 0.375rem;
+  margin-left: var(--inset);
 }
 
 .settings fieldset {
   min-width: 0;
-  margin: 0;
   border: 0;
+}
+
+/* The section it is in is the color of a track. */
+.settings .segmented {
+  background: var(--track-on-card);
 }
 
 .settings-switch {
@@ -19,7 +23,7 @@
   justify-content: space-between;
   gap: 0.75rem;
   min-height: 2.75rem;
-  margin-inline: 0.375rem;
+  margin-inline: var(--inset);
 }
 
 .settings-hint {

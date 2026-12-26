@@ -4,18 +4,7 @@
   grid-template-columns: 1fr auto;
   gap: 0.5rem;
   align-items: end;
-  margin-bottom: 0.75rem;
-}
-
-/* The charts to browse: one row that scrolls sideways out to its tray's edges, the chart showing filled in. */
-.genres {
-  gap: 0.5rem;
-  padding: 0.125rem 0;
-  -webkit-overflow-scrolling: touch;
-}
-
-.genres button {
-  flex: none;
+  margin: 0 var(--inset) 0.75rem;
 }
 
 .search-results li {

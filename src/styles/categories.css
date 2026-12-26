@@ -22,7 +22,7 @@
   display: flex;
   align-items: center;
   gap: 0.25rem;
-  padding-inline: 0.375rem;
+  padding-inline: var(--inset);
 }
 
 .category-heading h2 {
@@ -77,7 +77,7 @@ button.category-toggle {
 }
 
 .category-body .category-empty {
-  margin: 0 0.375rem 0.25rem;
+  margin: 0 var(--inset) 0.25rem;
   color: var(--muted);
   font-size: 0.875rem;
 }
