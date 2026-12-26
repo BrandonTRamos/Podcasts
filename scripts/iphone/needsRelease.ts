@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 
-// For signed releases, only exclude files known to
-// be outside the app, native tests and their build inputs.
+// These files are outside the signed app. The PR's native test inputs are
+// separate: changing an AppTests fixture must run the tests, not ship an app.
 const tooling = new Set([
   '.claude/settings.json',
   '.github/workflows/ci.yml',
@@ -15,6 +15,14 @@ const tooling = new Set([
   'README.md',
   'scripts/iphone/needsRelease.ts',
   'scripts/iphone/needsRelease.test.ts',
+  '.github/workflows/iphone-push.yml',
+  'scripts/iphone/releaseInputs.ts',
+  'scripts/iphone/releaseInputs.test.ts',
+  'ios/.gitignore',
+  'ios/debug.xcconfig',
+  'ios/App/CapApp-SPM/.gitignore',
+  'ios/App/CapApp-SPM/README.md',
+  'ios/App/App.xcodeproj/xcshareddata/xcschemes/AppTests.xcscheme',
   'scripts/iphone/upload.py',
   'scripts/iphone/upload.test.ts',
   'scripts/iphone/release.test.ts',
@@ -47,18 +55,18 @@ export function nativeInput(path: string) {
   ].includes(path)
 }
 
-export function needsRelease(repo: string, before: string, after: string, nativeOnly = false): boolean {
+export function changedInputs(repo: string, before: string, after: string, nativeOnly = false) {
   const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: 'pipe' })
-  if (![before, after].every(sha => /^[0-9a-f]{40}$/.test(sha))) return true
+  if (![before, after].every(sha => /^[0-9a-f]{40}$/.test(sha))) return undefined
   try {
     // Compare the entire PR or push. Treat renames as deletion + addition so moving
     // an app file into an ignored directory cannot hide the deletion.
     const files = git('diff', '--no-renames', '--name-only', '-z', before, after, '--').split('\0').filter(Boolean)
-    if (nativeOnly) return files.some(nativeInput)
-    return files.some(file => {
+    if (nativeOnly) return files.filter(nativeInput)
+    return files.filter(file => {
       if (tooling.has(file) || file.startsWith('docs/') || file.startsWith('.scratch/') || clientTest.test(file)) return false
-      // Xcode bundles the pilot directory from the otherwise local Linux worker.
-      if (file.startsWith('scripts/adSkipping/')) return nativeInput(file)
+      // The pilot fixtures are resources of AppTests only. They still trigger native PR checks.
+      if (file.startsWith('scripts/adSkipping/') || file.startsWith('ios/App/AppTests/')) return false
       const read = (sha: string) => git('show', sha + ':' + file)
       if (file === 'scripts/iphone/release.sh') return withoutUpload(read(before)) !== withoutUpload(read(after))
       if (file === '.github/workflows/iphone-release.yml') {
@@ -71,8 +79,12 @@ export function needsRelease(repo: string, before: string, after: string, native
     })
   } catch {
     // Missing history, an initial push or an unreadable diff is never proof of a safe skip.
-    return true
+    return undefined
   }
+}
+
+export function needsRelease(repo: string, before: string, after: string, nativeOnly = false): boolean {
+  return changedInputs(repo, before, after, nativeOnly)?.length !== 0
 }
 
 if (import.meta.main) {

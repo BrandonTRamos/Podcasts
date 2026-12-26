@@ -69,4 +69,5 @@ jobs:
             ios/App/App/capacitor.config.json
             ios/App/App/config.xml
           if-no-files-found: error
-          retention-days: 1
+          # The next push compares these public app files with the last verified main upload.
+          retention-days: ${{ inputs.production && github.ref == 'refs/heads/main' && 90 || 1 }}

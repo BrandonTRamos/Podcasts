@@ -1,0 +1,137 @@
+# Keep skipped pushes out of the release history. Only the dispatch job can
+# start a release. It has no checkout and never runs code from the repository.
+name: Check iPhone release
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+# Share the release queue so a later push compares with the completed upload.
+concurrency:
+  group: iphone-release
+  queue: max
+
+jobs:
+  compare:
+    name: Compare with the last TestFlight upload
+    if: vars.IPHONE_RELEASE_READY == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      decision: ${{ steps.result.outputs.decision }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Check native inputs and find the last signed bundle
+        id: previous
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/iphone/releaseInputs.ts >> "$GITHUB_OUTPUT"
+      # Older releases kept the web files for just one day. Prefer the release
+      # artifact, and only accept a cache hit for this exact run and attempt.
+      - name: Find the previous upload in the main branch cache
+        id: saved
+        if: steps.previous.outputs.decision == 'compare'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/previous-iphone
+          key: ${{ steps.previous.outputs.key }}
+          lookup-only: ${{ steps.previous.outputs.artifact != '' }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.previous.outputs.decision == 'compare' && steps.previous.outputs.artifact != ''
+        with:
+          artifact-ids: ${{ steps.previous.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/previous-iphone
+          run-id: ${{ steps.previous.outputs.run }}
+          github-token: ${{ github.token }}
+      - name: Preserve a copy before the release artifact expires
+        if: steps.previous.outputs.decision == 'compare' && steps.previous.outputs.artifact != '' && steps.saved.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/previous-iphone
+          key: ${{ steps.saved.outputs.cache-primary-key }}
+      - name: Request a release if neither copy is available
+        id: baseline
+        env:
+          DECISION: ${{ steps.previous.outputs.decision }}
+          ARTIFACT: ${{ steps.previous.outputs.artifact }}
+          CACHED: ${{ steps.saved.outputs.cache-hit }}
+        run: |
+          if [[ "$DECISION" == compare && -z "$ARTIFACT" && "$CACHED" != true ]]; then
+            DECISION=release
+          fi
+          echo "decision=$DECISION" >> "$GITHUB_OUTPUT"
+      - if: steps.baseline.outputs.decision == 'compare'
+        run: npm ci
+      - name: Wait for compatible production settings
+        id: production
+        if: steps.baseline.outputs.decision == 'compare'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/iphone/fetchProductionOutputs.ts --this-commit --for-push
+      - name: Compare the files Xcode would bundle
+        id: bundle
+        if: steps.baseline.outputs.decision == 'compare' && steps.production.outputs.decision != 'defer'
+        run: |
+          npm run sync:iphone
+          git diff --exit-code -- ios
+          node scripts/iphone/releaseInputs.ts compare >> "$GITHUB_OUTPUT"
+      - name: Check again for a newer push after the production wait
+        if: steps.baseline.outputs.decision == 'release' || steps.bundle.outputs.decision == 'release'
+        id: confirm
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/iphone/releaseInputs.ts confirm >> "$GITHUB_OUTPUT"
+      - name: Record the decision
+        id: result
+        env:
+          DECISION: ${{ steps.confirm.outputs.decision || steps.bundle.outputs.decision || steps.production.outputs.decision || steps.baseline.outputs.decision }}
+          PREVIOUS: ${{ steps.previous.outputs.run }}
+        run: |
+          case "$DECISION" in
+            defer) echo "A newer push will check all changes since the last upload." ;;
+            skip) echo "No iPhone changes since release run $PREVIOUS. Skipping TestFlight." ;;
+            release) echo "The iPhone app changed or no comparable release is available." ;;
+            *) exit 1 ;;
+          esac >> "$GITHUB_STEP_SUMMARY"
+          echo "decision=$DECISION" >> "$GITHUB_OUTPUT"
+
+  dispatch:
+    name: Request a main release
+    needs: compare
+    if: needs.compare.outputs.decision == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Release only the current branch tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          # A notes-only merge may have moved main after an earlier check queued our commit.
+          commits=("$GITHUB_SHA")
+          if [[ "$tip" != "$GITHUB_SHA" ]]; then commits+=("$tip"); fi
+          for sha in "${commits[@]}"; do
+            pending=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/iphone-release.yml/runs?branch=main&head_sha=$sha" \
+              --jq '[.workflow_runs[] | select(.status != "completed")] | length')
+            if [[ "$pending" != 0 ]]; then
+              echo "A release for this commit is already queued." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/iphone-release.yml/dispatches" -f ref=main

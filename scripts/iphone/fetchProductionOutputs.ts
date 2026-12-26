@@ -9,9 +9,10 @@
 // its backend included, is this commit, or differs from it in nothing deployed,
 // and takes only the configuration published with that marker (see
 // deployed.ts). It needs a checkout with its history.
-import { existsSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, writeFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { OUTPUTS, outputsOfThisCommit, productionOutputs, requireHistory } from './deployed.ts'
+import { newerPushWaiting } from './releaseInputs.ts'
 
 const SITE = 'https://main.d1s9jkcv1hp6j9.amplifyapp.com'
 /** A deploy runs the checks, then the backend, then publishes. */
@@ -33,6 +34,19 @@ async function waitForThisCommit(): Promise<string> {
       return await outputsOfThisCommit({ repo: '.', get })
     } catch (error) {
       problem = error instanceof Error ? error.message : String(error)
+    }
+    // Only the disposable push comparison may yield the queue. A real release must get its configuration.
+    if (process.argv.includes('--for-push')) {
+      let newer = false
+      try {
+        newer = newerPushWaiting()
+      } catch {
+        console.warn('Could not check for a newer push. Continuing the production wait.')
+      }
+      if (newer) {
+        appendFileSync(process.env.GITHUB_OUTPUT!, 'decision=defer\n')
+        process.exit(0)
+      }
     }
     if (Date.now() > deadline) throw new Error(`${problem}. The wait is over. Has Amplify Hosting deployed this commit?`)
     console.log(`${problem}. Trying again in ${RETRY_MS / 1000} seconds.`)

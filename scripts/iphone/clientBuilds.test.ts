@@ -82,6 +82,10 @@ describe('the client', () => {
     expect(client.modules.filter((id) => id === 'src/lookAtTheScreens.ts' || id.startsWith('src/test/'))).toEqual([])
   })
 
+  it('does not ship the offline ad worker, which skips automatic releases', () => {
+    expect(client.modules.filter((id) => id.startsWith('scripts/adSkipping/'))).toEqual([])
+  })
+
   it('is built with the configuration', () => {
     expect(client.scripts.includes(configuration.auth.user_pool_id)).toBe(true)
     expect(client.scripts.includes(configuration.data.url)).toBe(true)
