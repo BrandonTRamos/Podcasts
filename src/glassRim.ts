@@ -33,8 +33,12 @@ export function rimMap(width: number, height: number): string | null {
   return canvas.toDataURL()
 }
 
-/** Never filtered: a filter pins fixed descendants to its element, and puts an open menu under the rows after it. */
-const OVERLAYS = '.dialog-backdrop, .confirm-sheet, .more-actions-panel, .dragged-podcast, .dragged-episode, [role="dialog"]'
+/**
+ * Filters pin fixed descendants and put open menus behind later rows. WebKit
+ * can also paint a whole podcast row blank when the rim crosses it. Let those
+ * lists show through the tinted bar without displacing them or their parents.
+ */
+const UNFILTERED = '.dialog-backdrop, .confirm-sheet, .more-actions-panel, .dragged-podcast, .dragged-episode, [role="dialog"], .podcasts'
 
 /** An element taller than this is filtered by its parts, as a filter over a whole list is slow and loses sharpness. */
 const TALLEST_PX = 320
@@ -46,8 +50,8 @@ export function rimTargets(screen: Element, bar: DOMRect): Set<Element> {
     for (const item of Array.from(parent.children)) {
       const rect = item.getBoundingClientRect()
       if (rect.bottom <= bar.top || rect.top >= bar.bottom || rect.width === 0) continue
-      if (item.matches(OVERLAYS)) continue
-      if (item.childElementCount > 0 && (rect.height > TALLEST_PX || item.querySelector(OVERLAYS))) look(item)
+      if (item.matches(UNFILTERED)) continue
+      if (item.childElementCount > 0 && (rect.height > TALLEST_PX || item.querySelector(UNFILTERED))) look(item)
       else targets.add(item)
     }
   }
