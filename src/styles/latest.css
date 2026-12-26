@@ -1,0 +1,11 @@
+/* Latest's episodes, under the days they came out. */
+.latest-days > li + li {
+  margin-top: 1.25rem;
+}
+
+.latest-days > li > h2 {
+  margin: 0.75rem var(--inset) 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+}

@@ -117,7 +117,7 @@ describe('opening TinCan with no network', () => {
     goOffline(data, device)
     const app = before.relaunch()
 
-    expect(await app.ui.findByRole('heading', { name: 'Latest episodes' })).toBeInTheDocument()
+    expect(await app.ui.findByRole('heading', { name: 'Latest' })).toBeInTheDocument()
     await app.openShow()
     expect(within(app.row(second.title)).getByText('Played')).toBeInTheDocument()
     expect(within(app.row(third.title)).getByText('1 hr 30 min left')).toBeInTheDocument()
@@ -188,7 +188,7 @@ describe('opening TinCan with no network', () => {
     await app.user.type(app.ui.getByLabelText('Password'), owner.password)
     await app.user.click(app.ui.getByRole('button', { name: 'Sign in' }))
 
-    expect(await app.ui.findByRole('heading', { name: 'Latest episodes' })).toBeInTheDocument()
+    expect(await app.ui.findByRole('heading', { name: 'Latest' })).toBeInTheDocument()
     await waitFor(() => expect(data.savedState(firstId)).toMatchObject({ played: true }))
   })
 
@@ -485,7 +485,7 @@ it('rechecks the listener before replay when a reconnect finds a replacement ses
   const replacement = { email: 'other@example.com', password: 'another password' }
   await fakeAuth(replacement).signIn(replacement.email, replacement.password)
   act(() => device.goOnline())
-  expect(await offline.ui.findByRole('heading', { name: 'Latest episodes' })).toBeVisible()
+  expect(await offline.ui.findByRole('heading', { name: 'Latest' })).toBeVisible()
   expect(offline.ui.queryByText(first.title)).toBeNull()
   act(() => data.goOnline())
   await setIphoneVisibility(offline, 'visible')

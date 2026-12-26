@@ -30,7 +30,7 @@
 }
 
 /* Touched where that opens its show notes, and not on another control. */
-.episode-row:active:has(h2 > button):not(:has(button:not(h2 > button):active, .more-actions-panel:active)) {
+.episode-row:active:has(:is(h2, h3) > button):not(:has(button:not(:is(h2, h3) > button):active, .more-actions-panel:active)) {
   background: var(--card);
 }
 
@@ -72,7 +72,7 @@ button.add-button[aria-pressed='true'] {
   font-weight: 700;
 }
 
-.episode-row h2 {
+.episode-row :is(h2, h3) {
   margin: 0.125rem 0 0.1875rem;
   font-size: 1rem;
   line-height: 1.25;
@@ -81,7 +81,7 @@ button.add-button[aria-pressed='true'] {
   text-wrap: pretty;
 }
 
-.episode-row-played h2 {
+.episode-row-played :is(h2, h3) {
   color: var(--muted);
   font-weight: 500;
 }

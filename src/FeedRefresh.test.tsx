@@ -188,11 +188,11 @@ describe('the latest episodes', () => {
 
   async function openLatest(user: ReturnType<typeof userEvent.setup>) {
     await user.click(screen.getByRole('button', { name: 'Latest' }))
-    await screen.findByRole('heading', { name: 'Latest episodes', level: 1 })
+    await screen.findByRole('heading', { name: 'Latest', level: 1 })
   }
 
   async function latestItems() {
-    return within(await screen.findByRole('list', { name: 'Latest episodes' })).getAllByRole('listitem')
+    return within(await screen.findByRole('list', { name: 'Latest episodes' })).getAllByRole('heading', { level: 3 }).map((title) => title.closest('li')!)
   }
 
   const headings = (items: HTMLElement[]) => items.map((item) => within(item).getByRole('heading').textContent)
@@ -294,13 +294,13 @@ describe('the latest episodes', () => {
     const filter = (name: string | RegExp) =>
       within(screen.getByRole('group', { name: 'Quick filters' })).getByRole('button', { name })
 
-    it('shows all of them at first, with how many there are', async () => {
+    it('shows all of them at first', async () => {
       const { data } = backendWithTwoShows()
       const { user } = await renderSignedIn(data)
       await openLatest(user)
 
       await latestItems()
-      expect(filter('All (3)')).toHaveAttribute('aria-pressed', 'true')
+      expect(filter('All')).toHaveAttribute('aria-pressed', 'true')
       expect(filter('Unplayed')).toHaveAttribute('aria-pressed', 'false')
     })
 
@@ -355,7 +355,7 @@ describe('the latest episodes', () => {
       await openLatest(user)
       await latestItems()
 
-      await user.click(filter('< 30 min'))
+      await user.click(filter('Under 30 min'))
 
       expect(headings(await latestItems())).toEqual(['Other: quick'])
     })
