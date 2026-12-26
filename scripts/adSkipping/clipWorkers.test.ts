@@ -102,7 +102,7 @@ test('the final Big Picture spot survives either continuation flag at every disp
       [0, reply(ad(50.54, 167.18))],
       [6, reply(ad(100.4, 254.6))],
       [10, reply({ ...ad(180.88, 213.88), category: 'sponsor-read' },
-        { ...ad(214.4, duration - 4400), evidence: 'Coca-Cola spot, tagline and music fade', continuesAfter })],
+        { ...ad(214.4, 243.0040625), evidence: 'Coca-Cola spot, tagline and music fade', continuesAfter })],
     ])
     for (const concurrency of [1, 4, 6]) {
       const group = fixture()

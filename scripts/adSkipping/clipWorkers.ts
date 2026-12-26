@@ -104,7 +104,7 @@ export async function runClips(
           options.reserve?.(window.duration)
           return analyzeClip(current.server, current.thread, path, window.duration, window.endsRecording)
         })
-        results[index] = parseDetections(response, window.duration)
+        results[index] = parseDetections(response, window)
       }
     } catch (error) {
       abort.abort(error)

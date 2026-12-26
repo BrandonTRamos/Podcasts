@@ -33,7 +33,7 @@ function validPrediction(item: Prediction, duration: number) {
     && typeof item.evidence === 'string' && item.evidence.trim().length > 0
 }
 
-export function parseDetections(text: string, duration: number): Detection[] {
+export function parseDetections(text: string, { duration, start, endsRecording }: Window): Detection[] {
   let result
   try {
     result = JSON.parse(text)
@@ -44,6 +44,9 @@ export function parseDetections(text: string, duration: number): Detection[] {
     throw new Error('Incomplete analysis')
   }
   for (const item of result.candidates) {
+    // Accept subtraction noise only if both values map to the identical source
+    // time. No tolerance that could turn a genuinely shorter span into an end cut.
+    if (endsRecording && Number.isFinite(item?.end) && start + item.end === start + duration) item.end = duration
     if (!validPrediction(item, duration) || Object.keys(item).length !== 7
       || (item.continuesBefore && item.start !== 0)
       || (item.continuesAfter && item.end !== duration)
@@ -69,7 +72,11 @@ export function analysisWindows(duration: number) {
   if (!Number.isFinite(duration) || duration <= 0) throw new Error('Invalid recording duration')
   const windows: Window[] = []
   for (let start = 0; start < duration; start += 440) {
-    const window = { start, duration: Math.min(480, duration - start), endsRecording: start + 480 >= duration }
+    // A 16 kHz sample takes exactly 0.0000625 seconds. Avoid asking Astra to
+    // copy trailing binary subtraction noise from a fractional final window.
+    const remaining = Number((duration - start).toFixed(7))
+    const length = start + remaining === duration ? remaining : duration - start
+    const window = { start, duration: Math.min(480, length), endsRecording: start + 480 >= duration }
     windows.push(window)
     if (window.endsRecording) break
   }
@@ -105,7 +112,7 @@ export function reconcile(windows: Window[], results: Detection[][]) {
     }
     // The decoded end can supply a missing right edge, never a missing onset.
     // Keep ambiguous, disputed and whole-recording fragments unresolved.
-    if (endsRecording && outgoing && !outgoing.continuesBefore && outgoing.start > 0
+    if (endsRecording && outgoing && !outgoing.continuesBefore && outgoing.start > 0 && outgoing.start !== start
       && outgoing.end === start + duration
       && !candidates.some(item => item.category === 'editorial' && item.end > outgoing.start && item.start < outgoing.end)) {
       outgoing.continuesAfter = false

@@ -3,7 +3,7 @@ import { analysisWindows, parseDetections, reconcile, selectIntervals, type Wind
 
 async function analyzeWindows(duration: number, read: (window: Window) => Promise<string>) {
   const windows = analysisWindows(duration)
-  return reconcile(windows, await Promise.all(windows.map(async w => parseDetections(await read(w), w.duration))))
+  return reconcile(windows, await Promise.all(windows.map(async w => parseDetections(await read(w), w))))
 }
 
 const spot = {
@@ -106,10 +106,27 @@ test('only the real end resolves a trailing flag, including a full-length final 
   expect(selectIntervals(480, complete)).toEqual([{ start: 450, end: 479.99 }])
 })
 
+test('final clip seconds round-trip to the same decoded sample in either decimal representation', async () => {
+  for (const [duration, seconds] of [[4643.0040625, 243.0040625], [4643.000125, 243.000125]]) {
+    expect(analysisWindows(duration).at(-1)?.duration).toBe(seconds)
+    for (const end of [seconds, duration - 4400]) {
+      const result = await analyzeWindows(duration, async ({ start }) => start === 4400
+        ? recorded({ ...spot, start: 214.4, end, continuesAfter: true }) : recorded())
+      expect(selectIntervals(duration, result)).toEqual([{ start: 4614.4, end: duration }])
+    }
+    for (const end of [seconds - 1 / 16000, seconds + 1 / 16000]) {
+      await expect(analyzeWindows(duration, async ({ start }) => start === 4400
+        ? recorded({ ...spot, start: 214.4, end, continuesAfter: true }) : recorded())).rejects.toThrow(/invalid/i)
+    }
+  }
+})
+
 test('the true end cannot supply a missing onset or bypass overlap reconciliation', async () => {
   const left = { ...spot, start: 426, end: 480, continuesAfter: true }
   const right = { ...spot, end: 60, continuesBefore: true, continuesAfter: true }
   const join = (first: string) => analyzeWindows(500, async ({ start }) => start ? recorded(right) : first)
+  const ambiguousStart = recorded({ ...right, continuesBefore: false })
+  await expect(analyzeWindows(500, async ({ start }) => start ? ambiguousStart : recorded(left))).rejects.toThrow(/unresolved/i)
   expect(await join(recorded(left))).toMatchObject([{ start: 426, end: 500 }])
   for (const first of [recorded(), recorded({ ...left, confidence: 0.899 }), recorded(left, { ...left, start: 421 })]) {
     await expect(join(first)).rejects.toThrow(/unresolved/i)
