@@ -64,6 +64,7 @@ mediaTest('each temporary clip requests whole ads including attached disclosures
           expect(instructions).toContain('recording continues after this clip')
           expect(instructions).not.toContain('true end')
         } else {
+          expect(instructions).not.toContain('for a clipped end')
           expect(instructions).toMatch(/true end.*exactly 41 and continuesAfter=false/i)
           expect(instructions).toMatch(/omit uncertain or genuinely truncated.*outro, credits, music, previews and discussion/i)
         }
