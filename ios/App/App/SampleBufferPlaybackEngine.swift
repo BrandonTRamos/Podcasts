@@ -855,26 +855,23 @@ private final class DecodeWorker: @unchecked Sendable {
     }
 
     private func pumpBuffers(generation: Int, epoch: UInt64) {
-        guard generation == activeGeneration,
-              epoch == activeEpoch,
-              let source,
-              let format = currentFormat,
-              let trimmer,
-              !reachedSourceEOF else {
-            return
-        }
+        guard generation == activeGeneration, epoch == activeEpoch, !reachedSourceEOF,
+              let source, let format = currentFormat, let trimmer else { return }
 
         shared.setWantsDataAvailable(true)
-        if let streamFrames {
+        var depth = skipAds ? targetBufferDepthSeconds * max(1, Double(baseSpeed)) : targetBufferDepthSeconds
+        if streamFrames != nil || adReader != nil {
             if isSynchronizerPlaying { reportSkips(through: sink.currentTime) }
             let now = shared.mediaTime(forRenderTime: sink.currentTime.seconds)
-            streamFrames.discard(before: Int64((now * format.sampleRate).rounded()))
+            streamFrames?.discard(before: Int64((now * format.sampleRate).rounded()))
+            if isSynchronizerPlaying, let adReader {
+                depth = max(depth, adReader.preparationDepth(at: now, speed: baseSpeed))
+            }
         }
         func pull() -> PCMSourceReadResult {
             let size = SampleBufferPlaybackEngine.readChunkFrames
             return streamFrames?.read(from: source, maxFrames: size) ?? source.read(maxFrames: size)
         }
-        let depth = skipAds ? targetBufferDepthSeconds * max(1, Double(baseSpeed)) : targetBufferDepthSeconds
         var iterations = 0
         while sink.isReadyForMoreMediaData,
               enqueuedAheadSeconds() < depth,

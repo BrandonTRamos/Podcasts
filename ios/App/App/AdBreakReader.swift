@@ -72,6 +72,14 @@ final class AdBreakReader {
         }
     }
 
+    /// During ordinary playback, start decoding long breaks with up to four
+    /// listening seconds in reserve. Never make startup wait for a deeper buffer.
+    func preparationDepth(at seconds: Double, speed: Float) -> Double {
+        guard let ad = breaks.first, Double(ad.count) >= 90 * rate,
+              Double(ad.lowerBound) / rate - seconds <= 6 * Double(speed) else { return 0 }
+        return 4 * Double(speed)
+    }
+
     private func hasNearbyBreak(after ad: Range<Int64>) -> Bool {
         guard let next = breaks.dropFirst().first else { return false }
         return Double(next.lowerBound - ad.upperBound) <= maxGapFrames
@@ -275,6 +283,7 @@ final class PCMRetention {
     private var spillBytes = 0
     private weak var segment: Segment?
     private weak var latest: Block?
+    private var failedStreamEnd: Int64?
 
     fileprivate final class Segment {
         let file: FileHandle
@@ -348,7 +357,7 @@ final class PCMRetention {
         }
     }
 
-    fileprivate func store(_ chunk: PCMChunk) throws -> Block {
+    private func store(_ chunk: PCMChunk) throws -> Block {
         // Bound metadata too, even for a source returning one frame per pull.
         guard blockCount < 32_768 else { throw CocoaError(.fileWriteOutOfSpace) }
         let block: Block
@@ -371,9 +380,22 @@ final class PCMRetention {
 
     // Share only the block just supplied by stream read or replay. A decoder
     // discontinuity can supply different samples at identical frame offsets.
-    fileprivate func reusing(_ block: Block?) { latest = block }
+    fileprivate func reusing(_ block: Block) {
+        failedStreamEnd = nil
+        latest = block
+    }
+
+    fileprivate func storeStreamBlock(_ chunk: PCMChunk) -> Block? {
+        let block = try? store(chunk)
+        latest = block
+        failedStreamEnd = block == nil ? chunk.mediaEndFrame : nil
+        return block
+    }
 
     fileprivate func hold(_ chunk: PCMChunk) throws -> Block {
+        // A failed stream write clears the rewind window. Retrying now could
+        // fit in the freed space and falsely commit a cut without exact Undo.
+        guard failedStreamEnd != chunk.mediaEndFrame else { throw CocoaError(.fileWriteOutOfSpace) }
         defer { latest = nil }
         if let latest, latest.mediaStartFrame == chunk.mediaStartFrame, latest.mediaEndFrame == chunk.mediaEndFrame {
             return latest
@@ -396,7 +418,12 @@ private extension PCMChunk {
 /// after an interruption or settings change. Chunks share storage with the ad
 /// reader, including its rollback audio. Only the decode queue accesses this.
 final class BufferedStreamFrames {
-    let retention = PCMRetention()
+    let retention: PCMRetention
+
+    init(retention: PCMRetention = PCMRetention()) {
+        self.retention = retention
+    }
+
     private var chunks: [PCMRetention.Block] = []
     private var replay = ArraySlice<PCMRetention.Block>()
     private var replayStart: Int64 = 0
@@ -405,10 +432,11 @@ final class BufferedStreamFrames {
 
     // Undo uses the same exact samples even after the renderer crosses the
     // jump and normal pruning has caught up with the post-break playhead.
-    func preserveUndo(for interval: PreparedManifest.Interval) {
+    func preserveUndo(for interval: PreparedManifest.Interval, now: ContinuousClock.Instant = .now) {
         guard let rate = chunks.first?.sampleRate,
               let frame = Int64(exactly: (interval.start * rate).rounded()) else { return }
-        undo = (frame, .now.advanced(by: .seconds(15)))
+        // Allow five seconds for main-queue delivery before the 15-second UI offer.
+        undo = (frame, now.advanced(by: .seconds(20)))
     }
 
     func read(from source: any PCMAudioSource, maxFrames: Int) -> PCMSourceReadResult {
@@ -427,9 +455,7 @@ final class BufferedStreamFrames {
             chunks.removeAll()
         }
         decoderFrame = chunk.mediaEndFrame
-        let stored = try? retention.store(chunk)
-        retention.reusing(stored)
-        if let stored {
+        if let stored = retention.storeStreamBlock(chunk) {
             chunks.append(stored)
         } else {
             // Never rewind through a hole. The reader still owns its prefix.
@@ -438,8 +464,8 @@ final class BufferedStreamFrames {
         return input
     }
 
-    func discard(before frame: Int64) {
-        if let undo, undo.expires <= .now { self.undo = nil }
+    func discard(before frame: Int64, now: ContinuousClock.Instant = .now) {
+        if let undo, undo.expires <= now { self.undo = nil }
         let boundary = min(frame, undo?.frame ?? frame)
         let count = chunks.prefix { $0.mediaEndFrame <= boundary }.count
         if count > 0 { chunks.removeFirst(count) }

@@ -94,7 +94,7 @@ Install the updated native player before processing new episodes. It uses the wo
 The scheduled worker never corrects a ready episode. An operator can add one immutable correction for an approved episode after deploying the playback resolver that supports corrections. Keep the original ready row, audio and worker journal intact.
 
 1. Confirm the enabled pilot owner, Episode ownership and show approval. Use the worker's storage, current Episode ownership lookup and live eligibility check with [createPreparedAudio](../../amplify/preparedAudio/audio.ts).
-2. Read the original ready row and verify its unexpired object version, digest and duration against the exact audio being reviewed. A fresh enclosure download can contain different ads. Use [selectIntervals](candidates.ts) with the verified duration and complete source-relative candidates for those same bytes. Stop if the original already contains intervals or no breaks qualify.
+2. Read the original ready row and verify its unexpired object version, digest and duration against the exact audio being reviewed. A fresh enclosure download can contain different ads. Use [selectIntervals](candidates.ts) with the verified duration and the complete source-relative candidate list for those same bytes, including all editorial labels. Removing those labels can join ads across known speech. Stop if the original already contains intervals or no breaks qualify.
 3. Call the internal method once with the original identity, reviewed analysis version and confirmed source-second intervals.
 
 ```ts
@@ -110,7 +110,7 @@ New grants use the correction when available. Original streams and interrupted d
 
 ### Extend existing v5 spots
 
-After deploying the playback resolver with `extendSpots`, an operator can issue one v6 revision for an approved episode with existing v5 skips. The scheduled worker leaves ready episodes alone.
+After deploying the playback resolver with `extendSpots`, an operator can issue one v6 revision for an approved episode with existing v5 skips. The scheduled worker leaves ready episodes alone. The v5–v6 procedure below preserves individual detection edges for the stored pin. Updated players group gaps of at most two seconds on both versions. Neither version records editorial barriers. Do not use this legacy revision procedure to protect a known short editorial gap.
 
 1. Confirm pilot eligibility, ownership and show approval as above. Obtain the current `astra-6.3-v5` grant, including its logical recording ID (which may already be a correction). Verify the unexpired object version, digest and duration against the exact stored recording. Keep the existing object and ready row in place.
 2. Review only qualifying v6 candidates that overlap a v5 skip. Keep the old skip unchanged if no candidate matches or the difference is just timing jitter. Verify every added range belongs to the same commercial. Never bridge a gap based on distance or add a standalone spot to an existing episode.

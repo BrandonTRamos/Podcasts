@@ -141,7 +141,7 @@ export async function runSchedule(config: Schedule, { db, s3, connect, resolve, 
           if (method !== 'curl' || !(error instanceof InvalidSource)) throw error
           return analyze('ordinary')
         })
-        boundaries.candidates += result.candidates.length
+        boundaries.candidates += result.candidates.filter(item => item.category !== 'editorial').length
         boundaries.skips += result.intervals.length
         const recording = { recordingId: result.recordingId, digest: result.sha256, durationSeconds: result.duration }
         const body = await readFile(path)

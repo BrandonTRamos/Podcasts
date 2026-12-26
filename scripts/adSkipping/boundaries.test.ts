@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type TestContext, vi } from 'vitest'
 import { analyzeEpisode } from './analysis.ts'
+import { selectIntervals } from './candidates.ts'
 import { render } from './test/render.ts'
 import { request as sessionReply } from './test/astra.ts'
 
@@ -77,6 +78,9 @@ mediaTest('joins close spots while preserving a short editorial marker exactly o
   expect(result.intervals).toEqual([{ start: 0, end: 10.1 }, { start: 10.3, end: 12.3 }])
   const played = render(result.source, result.duration, result.intervals)
   expect(played.equals(marker)).toBe(true)
+  const reviewed = selectIntervals(result.duration, result.candidates)
+  expect(reviewed).toEqual(result.intervals)
+  expect(render(result.source, result.duration, reviewed).equals(marker)).toBe(true)
 })
 
 const hasFlite = spawnSync('ffmpeg', ['-hide_banner', '-filters'], { encoding: 'utf8' }).stdout?.includes(' flite ')

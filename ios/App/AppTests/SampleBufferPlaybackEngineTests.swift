@@ -574,6 +574,45 @@ final class SampleBufferPlaybackEngineTests: XCTestCase {
                               renew: { _ in throw URLError(.unsupportedURL) })
     }
 
+    func testPlayingIntoLongGroupSurvivesTwoListeningSecondsOfRangeDelay() async throws {
+        let rate = 48_000
+        var samples = [Float](repeating: 0.25, count: 112 * rate)
+        samples.replaceSubrange(0..<(8 * rate), with: repeatElement(0.125, count: 8 * rate))
+        samples.replaceSubrange((108 * rate)..., with: repeatElement(-0.5, count: 4 * rate))
+        let source = InterruptedRangeSource(samples: samples, available: 90 * rate, allowSeek: false)
+        let stream = try preparedStream(duration: 112, intervals: [
+            .init(start: 8, end: 55), .init(start: 56, end: 108)
+        ], version: "astra-6.3-v6")
+        let sink = FakeSampleBufferSink()
+        let engine = SampleBufferPlaybackEngine(sink: sink, sourceFactory: { _ in source })
+        defer { engine.unload() }
+        var cuts = [PreparedManifest.Interval]()
+        engine.callbacks.onAdSkipped = { _, interval in cuts.append(interval) }
+        engine.callbacks.onStalled = { _, _ in XCTFail("Stalled during the range delay") }
+        engine.setAudioEffects(.init(automaticAdSkipping: true))
+        engine.load(source: .init(prepared: stream), at: 0, generation: 1)
+        try await waitUntil { engine.isReady }
+        engine.play(atRate: 1)
+        try await waitUntil { sink.rate == 1 }
+        for second in 1...5 {
+            sink.advanceClock(to: Double(second))
+            sink.drainRendererQueue()
+        }
+        try await waitUntil { source.requestedMissingRange }
+        XCTAssertEqual(sink.totalEnqueuedFrames, 8 * rate)
+        sink.advanceClock(to: 7)
+        sink.drainRendererQueue()
+        source.deliver()
+        try await waitUntil { sink.totalEnqueuedFrames > 8 * rate }
+        XCTAssertTrue(cuts.isEmpty)
+        sink.advanceClock(to: 8)
+        try await waitUntil { cuts.count == 1 }
+        XCTAssertEqual(cuts, [.init(start: 8, end: 108)])
+        let rendered = try XCTUnwrap(sink.snapshotEnqueuedChannels().first)
+        XCTAssertTrue(rendered.prefix(8 * rate).allSatisfy { $0 == 0.125 })
+        XCTAssertTrue(rendered.dropFirst(8 * rate).allSatisfy { $0 == -0.5 })
+    }
+
     func testLongPreparedStreamRetainsExactUndoAcrossARefillAndRateChange() async throws {
         let rate = 48_000
         let start = rate, end = 7_430_400 // 153.8 seconds after the first marker.
@@ -1718,6 +1757,54 @@ final class AdBreakOutputTests: XCTestCase {
             }
             XCTAssertEqual(heard, expected)
         }
+    }
+
+    func testLongBreakBuildsExtraPlaybackHeadroomOnlyOnApproach() {
+        let ad = reader(48_000, .init(start: 30, end: 183.8), duration: 200)
+        XCTAssertEqual(ad.preparationDepth(at: 0, speed: 1), 0)
+        XCTAssertEqual(ad.preparationDepth(at: 25, speed: 1), 4)
+        XCTAssertEqual(ad.preparationDepth(at: 15, speed: 3), 12)
+        XCTAssertEqual(ad.preparationDepth(at: 28, speed: 0.5), 2)
+        let short = reader(48_000, .init(start: 30, end: 40), duration: 200)
+        XCTAssertEqual(short.preparationDepth(at: 29, speed: 1), 0)
+    }
+
+    func testStreamCannotCommitWhenRewindStorageFailsOnTheLastPull() {
+        // Three seconds fit in RAM. The fourth pull would fit only by throwing
+        // away the active stream's rewind window and retrying the same block.
+        let rate = 48_000
+        let samples = (1...4).flatMap { Array(repeating: Float($0), count: rate) }
+        let source = InterruptedRangeSource(samples: samples, available: samples.count, allowSeek: false)
+        let retention = PCMRetention(memoryLimit: 3 * rate * 4, spillLimit: 0)
+        let stream = BufferedStreamFrames(retention: retention)
+        let manifest = PreparedManifest(version: 1, recordingId: "stream", digest: String(repeating: "a", count: 64),
+            objectVersion: "one", size: 1, format: "MP3", durationSeconds: 4, analysisVersion: "astra-6.3-v7",
+            intervals: [.init(start: 1, end: 3.5)])
+        let reader = AdBreakReader(manifest: manifest, format: .init(sampleRate: Double(rate), channelCount: 1),
+                                   baseSpeed: 1, smartSpeed: false, manualPosition: nil, retention: retention)
+        var heard = [Float]()
+        for _ in 0..<12 {
+            let step = reader.read(canPrepare: true) { stream.read(from: source, maxFrames: rate) }
+            XCTAssertNil(step.skipped)
+            if case .frames(let chunk)? = step.output { heard += chunk.channels[0] }
+            if case .eof? = step.output { break }
+        }
+        XCTAssertTrue(heard == samples)
+    }
+
+    func testStreamUndoCoversDeliveryToTheMainQueueThenReleasesTheWindow() {
+        let stream = BufferedStreamFrames()
+        let source = InterruptedRangeSource()
+        _ = stream.read(from: source, maxFrames: 48_000)
+        let rendered = ContinuousClock.now
+        stream.preserveUndo(for: .init(start: 0, end: 0.5), now: rendered)
+        // The UI received the skip a second after the renderer crossed it.
+        stream.discard(before: 48_000, now: rendered.advanced(by: .milliseconds(15_999)))
+        XCTAssertTrue(stream.rewind(to: 0))
+        _ = stream.read(from: source, maxFrames: 48_000)
+        stream.discard(before: 48_000, now: rendered.advanced(by: .seconds(21)))
+        XCTAssertFalse(stream.rewind(to: 0))
+        XCTAssertEqual(stream.retention.memoryBytes, 0)
     }
 
     func testExhaustedRollbackStorageReplaysTheFailedPullAndPrefixOnce() {
