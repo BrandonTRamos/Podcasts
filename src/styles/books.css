@@ -57,7 +57,6 @@
 /* What a row shows, which slides aside from over its download action. */
 .book-card {
   --cover: clamp(3.25rem, 16.7vw, 3.875rem);
-  --ring: 2.75rem;
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--ring);
@@ -124,32 +123,8 @@ button.plain.book-open {
   color: var(--accent);
 }
 
-.book-ring,
-button.plain.book-ring {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: var(--ring);
-  height: var(--ring);
-  color: var(--accent);
-}
-
-button.plain.book-ring {
+.book-card > .play-ring {
   grid-area: 1 / 2;
-}
-
-.book-ring-arc {
-  position: absolute;
-  inset: 0.125rem;
-  fill: none;
-  stroke: var(--line);
-  stroke-width: 3;
-  stroke-linecap: round;
-  transform: rotate(-90deg);
-}
-
-.book-ring-arc circle + circle {
-  stroke: var(--accent);
 }
 
 /* Swiped, a row reaches the screen's edges, over the page's gutters. */

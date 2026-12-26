@@ -83,7 +83,6 @@ describe('a podcast’s Recently Added', () => {
     await user.click(addButton(episodes(), guest.title))
 
     expect(addButton(episodes(), guest.title)).toHaveAttribute('aria-pressed', 'true')
-    expect(addButton(episodes(), guest.title)).toHaveTextContent('Added')
     await waitFor(() => expect(data.savedState(guestId)?.addedAt).toBe(NOW))
 
     await user.click(tab('Recently Added'))

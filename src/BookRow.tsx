@@ -3,8 +3,9 @@ import { type BookDownloadAction, bookDownloadAction } from './bookDownloadActio
 import { type Book, type BookDownload, type BookState, isStored, shortTitle } from './books'
 import { percentOf } from './downloads'
 import { formatDuration, formatSize } from './format'
-import { CheckIcon, PauseIcon, PlayIcon } from './Icons'
+import { CheckIcon } from './Icons'
 import { usePresence } from './motion'
+import { PlayRing, RingArc } from './PlayRing'
 import type { SwipedRow } from './swipeRow'
 import { useBookDownloadState } from './useBookDownloads'
 import type { Books } from './useBooks'
@@ -83,7 +84,6 @@ export function BookRow({ book, shelf, actions, swiped, onSwipeDone }: {
   else if (unavailable) status = 'Not available offline'
   else if (finished) status = 'Finished'
 
-  const play = `${playing ? 'Pause' : 'Play'} ${title}`
   return (
     <li className="book-row" data-swipe={downloadAction ? book.id : undefined} data-swiped={swiped}>
       <div className="book-card">
@@ -103,23 +103,21 @@ export function BookRow({ book, shelf, actions, swiped, onSwipeDone }: {
             </span>
           </span>
           {finished && (
-            <span className="book-ring">
-              <Ring share={1} />
+            <span className="play-ring">
+              <RingArc share={1} />
               <CheckIcon size={18} />
             </span>
           )}
         </button>
         {book.supported && !finished && (
-          <button
-            className="plain book-ring"
-            type="button"
-            aria-label={amount === null ? play : `${play}, ${amount}`}
+          <PlayRing
+            title={title}
+            amount={amount}
+            share={shareHeard(book, place)}
+            playing={playing}
             disabled={unavailable && !playing}
             onClick={() => (playing ? actions.onPause() : actions.onPlay(book))}
-          >
-            <Ring share={shareHeard(book, place)} />
-            {playing ? <PauseIcon size={18} /> : <PlayIcon size={18} />}
-          </button>
+          />
         )}
       </div>
       {downloadAction && (
@@ -163,14 +161,5 @@ function DownloadAction({ action, title, swiped, onAct }: {
     >
       {action.label}
     </button>
-  )
-}
-
-function Ring({ share }: { share: number }) {
-  return (
-    <svg className="book-ring-arc" viewBox="0 0 40 40" aria-hidden="true">
-      <circle cx="20" cy="20" r="17" />
-      {share > 0 && <circle cx="20" cy="20" r="17" pathLength={100} strokeDasharray={`${share * 100} 100`} />}
-    </svg>
   )
 }

@@ -62,7 +62,6 @@
 }
 
 .quick-filters button[aria-pressed='true'],
-button.add-pill.added,
 .genres button[aria-pressed='true'],
 .show-notes-sections button[aria-pressed='true'],
 .skip-choices button[aria-pressed='true'] {

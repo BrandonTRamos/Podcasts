@@ -1,0 +1,24 @@
+/* The ring that plays an episode or a book from its row, and shows the share heard. */
+.play-ring,
+button.plain.play-ring {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--ring);
+  height: var(--ring);
+  color: var(--accent);
+}
+
+.play-ring-arc {
+  position: absolute;
+  inset: 0.125rem;
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 3;
+  stroke-linecap: round;
+  transform: rotate(-90deg);
+}
+
+.play-ring-arc circle + circle {
+  stroke: var(--accent);
+}

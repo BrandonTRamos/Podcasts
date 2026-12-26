@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { download, playback, playTo, startDownload } from './test/nativePlayback'
-import { chooseAction, openActions, openExampleShow, openLibrary, openPreview, pauses, plays } from './test/ui'
+import { chooseAction, heardShare, openActions, openExampleShow, openLibrary, openPreview, pauses, plays } from './test/ui'
 import { owner, rome, show } from './test/shows'
 
 // The row that Latest, In Progress, a podcast's page and a podcast's preview share.
@@ -65,6 +65,22 @@ const row = (title: string) => {
 }
 
 const playButton = (title: string) => within(row(title)).getByRole('button', { name: plays(title) })
+
+/** The length or time left of an episode: its own words under the title, which only the ring's name gives assistive technology. */
+function expectLength(title: string, amount: string | null) {
+  const button = playButton(title)
+  expect(button).toHaveAccessibleName(amount === null ? `Play ${title}` : `Play ${title}, ${amount}`)
+  expect(button).toHaveTextContent(/^$/)
+  if (amount === null) {
+    expect(row(title)).not.toHaveTextContent(/\d (sec|min|hr)\b/)
+    return
+  }
+  const words = within(row(title)).getByText(amount)
+  expect(words.closest('[aria-hidden="true"]')).not.toBeNull()
+  expect(within(row(title)).getByRole('heading').compareDocumentPosition(words) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+}
+
+const shareDrawn = (title: string) => heardShare(playButton(title))
 
 const latest = { name: 'Latest', open: async () => {} }
 const inProgress = {
@@ -133,28 +149,34 @@ describe.each(everyList)('a row in $name', ({ name, open }) => {
     if (isPreview) expect(data.stateWrites()).toEqual([])
   })
 
-  it('says on the button how much there is to hear, or that it plays', async () => {
+  it('says under the title, and in its ring’s name, how much there is to hear', async () => {
     const { user } = await launch()
     await open(user)
-    const named = (title: string) => playButton(title).getAttribute('aria-label')
-    const shown = (title: string) => playButton(title).textContent
 
     if (isPreview) {
-      expect(shown(started.title)).toBe('1 hr')
-      expect(shown(startedUnmeasured.title)).toBe('Play')
+      expectLength(started.title, '1 hr')
+      expectLength(startedUnmeasured.title, null)
     } else {
-      expect(shown(started.title)).toBe('40 min left')
-      expect(named(started.title)).toBe('Play Half Heard, 40 min left')
-      expect(within(playButton(started.title)).getByRole('progressbar', { hidden: true })).toHaveValue(placeIn.started)
-      expect(shown(startedUnmeasured.title)).toBe('12 min in')
-      expect(named(startedUnmeasured.title)).toBe('Play Half Heard, Length Unknown, 12 min in')
+      expectLength(started.title, '40 min left')
+      expectLength(startedUnmeasured.title, '12 min in')
     }
     if (name === inProgress.name) return
-    expect(shown(fresh.title)).toBe('45 min')
-    expect(named(fresh.title)).toBe('Play Never Started, 45 min')
-    expect(shown(unmeasured.title)).toBe('Play')
-    expect(named(unmeasured.title)).toBe('Play Never Started, Length Unknown')
-    expect(shown(heard.title)).toBe('30 min')
+    expectLength(fresh.title, '45 min')
+    expectLength(unmeasured.title, null)
+    expectLength(heard.title, '30 min')
+  })
+
+  it('draws the share heard round its ring, for one started whose length is known', async () => {
+    const { user } = await launch()
+    await open(user)
+
+    // 20 minutes of an hour.
+    expect(shareDrawn(started.title)).toBe(isPreview ? null : 33)
+    expect(shareDrawn(startedUnmeasured.title)).toBeNull()
+    if (name === inProgress.name) return
+    expect(shareDrawn(fresh.title)).toBeNull()
+    expect(shareDrawn(unmeasured.title)).toBeNull()
+    expect(shareDrawn(heard.title)).toBeNull()
   })
 
   it('has its date, and its podcast where podcasts mix, above its title', async () => {
@@ -259,6 +281,24 @@ describe.each(libraryLists)('a library row in $name', ({ name, open }) => {
     expect(screen.queryByRole('heading', { level: 1, name: started.title })).not.toBeInTheDocument()
   })
 
+  it('cancels a running download, and leaves the episode playing', async () => {
+    const app = await launch()
+    await open(app.user)
+    await app.user.click(playButton(started.title))
+    await startDownload(app, row(started.title))
+    await act(async () => app.native.downloads.arrive(started.title, 450, 1000))
+    expect(within(row(started.title)).getByText('45%')).toBeInTheDocument()
+
+    await app.user.click(within(row(started.title)).getByRole('button', { name: 'Cancel download' }))
+
+    await waitFor(() => expect(within(row(started.title)).queryByRole('progressbar', { name: 'Download progress' })).not.toBeInTheDocument())
+    expect(within(row(started.title)).queryByRole('button', { name: 'Cancel download' })).not.toBeInTheDocument()
+    expect(playback(app.native).playing).toBe(true)
+    await openActions(app.user, row(started.title))
+    expect(within(row(started.title)).getByRole('button', { name: 'Download' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { level: 1, name: started.title })).not.toBeInTheDocument()
+  })
+
   it('plays a downloaded episode offline', async () => {
     const app = await launch()
     await open(app.user)
@@ -282,6 +322,26 @@ describe.each(libraryLists)('a library row in $name', ({ name, open }) => {
     await chooseAction(user, row('Just Out'), 'Mark played')
     expect(within(row('Just Out')).queryByText('New')).not.toBeInTheDocument()
   })
+})
+
+it.each([latest, page])('plays a played episode again from its ring in $name', async ({ open }) => {
+  const { user, native } = await launch()
+  await open(user)
+
+  await user.click(playButton(heard.title))
+
+  expect(playback(native)).toMatchObject({ playing: true, position: 0 })
+  expect(native.audio.loaded?.episode?.title).toBe(heard.title)
+})
+
+it('reads the words of each state in order, in a row', async () => {
+  const app = await launch()
+  expect(row(started.title)).toHaveTextContent('The Example Show · Dec 14Half Heard40 min left · Queued')
+  expect(row(heard.title)).toHaveTextContent('The Example Show · Dec 10HeardPlayed · 30 min')
+
+  await download(app, started.title, row(started.title))
+
+  expect(row(started.title)).toHaveTextContent(/Half Heard ?Downloaded ?40 min left · Queued$/)
 })
 
 it('goes by the listener’s own time zone for which year it is', async () => {

@@ -159,10 +159,6 @@ button.show-description-toggle {
   text-align: right;
 }
 
-.preview-episode-row {
-  grid-template-columns: 1fr;
-}
-
 .preview-error {
   display: grid;
   justify-items: start;
