@@ -142,7 +142,7 @@ export function NowPlayingScreen({
       <nav>
         <button
           type="button"
-          className="icon-button now-playing-close"
+          className="icon-button"
           onClick={onClose}
           aria-label="Close now playing"
         >

@@ -1,13 +1,13 @@
 /* The bars at the foot of every screen but now playing: the mini player, when something is loaded, over the floating tabs. They float over the screen, so only the bars themselves take taps. */
 .bottom-bars,
 .top-bars {
-  position: fixed;
-  z-index: 10;
   inset-inline: 0;
   pointer-events: none;
 }
 
 .bottom-bars {
+  position: fixed;
+  z-index: 10;
   bottom: var(--tabbar-gap);
 }
 
@@ -15,7 +15,7 @@
   pointer-events: auto;
 }
 
-/* Room at the top and foot of each screen so the bars hide nothing. */
+/* Room at the foot of each screen, so that the bars hide nothing. */
 .with-tab-bar {
   --bar-clearance: calc(var(--tabbar-h) + var(--tabbar-gap) + 1.5rem);
 }
@@ -25,17 +25,18 @@
 }
 
 .with-tab-bar main {
-  padding-top: calc(var(--pill-top) + var(--pill-h) + 0.5rem);
+  padding-top: calc(var(--pill-top) - 0.5rem);
   padding-bottom: var(--bar-clearance);
 }
 
-/* The title shares the settings gear's line, and wraps before reaching it. */
-.with-tab-bar :is(.latest, .queue, .library) {
-  padding-top: calc(var(--pill-top) - 0.625rem);
+.with-tab-bar main:has(> nav) {
+  padding-top: var(--pill-top);
 }
 
-:is(.latest, .queue) .tray > h1,
-.library header {
+/* The title, or the way back, shares the settings gear's row, and wraps or is cut short before reaching it. */
+.with-tab-bar main > .tray:first-child > h1,
+.library header,
+.with-tab-bar:has(> .top-bars) main > nav {
   margin-right: calc(var(--gear-room) - var(--gutter));
 }
 
@@ -61,6 +62,11 @@
 
 .with-tab-bar .notices:not(:empty) + .screen-stage main {
   padding-top: 0.5rem;
+}
+
+/* The gear is on the notices' row then, so the screen's own top row has its full width. */
+.with-tab-bar .notices:not(:empty) + .screen-stage :is(main > .tray:first-child > h1, .library header, main > nav) {
+  margin-right: calc(var(--inset) - var(--icon-overhang));
 }
 
 .mini-player {
@@ -138,19 +144,6 @@ button.mini-player-open {
 
 .player-error {
   margin: 0;
-}
-
-.settings-gear,
-.now-playing-close,
-.now-playing-notes {
-  border: 1px solid var(--frost-border);
-  border-radius: 999px;
-  background: var(--frost-bg);
-  -webkit-backdrop-filter: saturate(180%) blur(20px);
-  backdrop-filter: saturate(180%) blur(20px);
-  box-shadow: var(--shadow);
-  -webkit-user-select: none;
-  user-select: none;
 }
 
 /* The glass is behind the controls, so the artwork and words stay sharp. */
@@ -278,66 +271,28 @@ button.mini-player-open {
   }
 }
 
-.tab-bar button:active,
-.settings-gear:active {
+.tab-bar button:active {
   transform: scale(0.95);
 }
 
-/* The settings gear floats at the top right of the page. Only the gear takes taps. */
+/*
+ * The settings gear, at the right of the screen's top row. It scrolls away with the title, so it covers
+ * no row, and an open menu is in front of it. Only the gear takes taps.
+ */
 .top-bars {
+  position: absolute;
+  z-index: 1;
   top: var(--pill-top);
   display: flex;
   justify-content: flex-end;
   box-sizing: border-box;
-  max-width: calc(var(--page) - 2rem);
-  margin: 0 1rem;
+  max-width: var(--page);
+  margin: 0 auto;
+  padding-right: calc(var(--gear-room) - var(--pill-h));
 }
 
-@media (min-width: 40rem) {
-  .top-bars {
-    margin-inline: auto;
-  }
-}
-
-/* In Library the gear scrolls away with the title, so it covers no row, and an open menu is in front of it. */
-.with-tab-bar:has(.library) .top-bars {
-  position: absolute;
-  z-index: 1;
-}
-
-.settings-gear,
-.now-playing-close,
-.now-playing-notes {
-  min-height: 0;
-  height: var(--pill-h);
-}
-
-.now-playing-notes {
-  gap: 0.375rem;
-  padding: 0 0.875rem 0 0.75rem;
-  font-size: 0.8125rem;
-}
-
-.settings-gear {
-  position: relative;
-  width: var(--pill-h);
-  padding: 0;
-  color: var(--muted);
+.top-bars .icon-button {
   pointer-events: auto;
-  transition: color 200ms ease, transform 120ms ease;
-}
-
-/* Drawn small; a thumb gets at least 44 points. */
-.settings-gear::after {
-  content: '';
-  position: absolute;
-  inset: -0.25rem;
-  border-radius: 50%;
-}
-
-.settings-gear[aria-current='page'] {
-  background-image: linear-gradient(var(--frost-selected), var(--frost-selected));
-  color: var(--ink);
 }
 
 .undo-skip {
