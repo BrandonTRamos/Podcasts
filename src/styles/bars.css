@@ -15,6 +15,15 @@
   pointer-events: auto;
 }
 
+/* Fades the page out behind the bars, so titles don't clash with the icons, but leaves rows faintly visible through the tabs. */
+.bottom-bars::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -1.875rem 0 calc(-1 * var(--tabbar-gap));
+  background: linear-gradient(transparent, color-mix(in srgb, var(--bg) 78%, transparent) 55%);
+}
+
 /* Room at the foot of each screen, so that the bars hide nothing. */
 .with-tab-bar {
   --bar-clearance: calc(var(--tabbar-h) + var(--tabbar-gap) + 1.5rem);
@@ -70,6 +79,7 @@
 }
 
 .mini-player {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -77,6 +87,11 @@
   max-width: calc(var(--page) - 2rem);
   margin: 0 auto 0.5rem;
   padding: 0.5rem;
+  border-radius: 1.125rem;
+  background: var(--mini-player-bg);
+  box-shadow:
+    0 6px 22px light-dark(#10253d2b, #0007),
+    0 0 0 0.5px light-dark(#10253d26, #ffffff24);
   animation: mini-player-in var(--dur-base) var(--ease-sheet);
 }
 
@@ -91,7 +106,34 @@
 }
 
 .mini-player .artwork-mini {
-  border-radius: 0.75rem;
+  border-radius: 0.625rem;
+}
+
+.mini-player button {
+  background: none;
+  color: var(--ink);
+}
+
+/* Follows the panel's corners. It is on top, so the panel needn't clip its buttons' focus rings. */
+.heard-line {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.heard-line progress {
+  position: absolute;
+  inset: auto 0 0;
+  width: 100%;
+  height: 2.5px;
+  border-radius: 0;
+}
+
+.heard-line progress,
+.heard-line progress::-webkit-progress-bar {
+  background: none;
 }
 
 button.mini-player-open {
@@ -144,29 +186,6 @@ button.mini-player-open {
 
 .player-error {
   margin: 0;
-}
-
-/* The glass is behind the controls, so the artwork and words stay sharp. */
-.mini-player {
-  border-radius: 999px;
-  background:
-    radial-gradient(ellipse at 80% 110%, #a4cfff26, transparent 60%),
-    linear-gradient(160deg, #ffffff38, transparent 48%, #ffffff13),
-    var(--glass-tint);
-  -webkit-backdrop-filter: blur(9px) saturate(175%);
-  backdrop-filter: blur(9px) saturate(175%);
-  box-shadow:
-    0 6px 20px light-dark(#1129432b, #0004),
-    inset 0 1px 2px light-dark(#fffe, #fff9),
-    inset 0 -1px 2px light-dark(#fff9, #fff5),
-    inset 0 0 3px light-dark(#fffc, #fff4);
-  outline: 1px solid light-dark(#16335517, transparent);
-}
-
-.mini-player button {
-  background: none;
-  color: var(--ink);
-  text-shadow: 0 0 4px light-dark(#fffc, #0f1826cc);
 }
 
 /* Clear glass: what is under it stays sharp, tinted here and bent at the edge by `GlassRim`. */
@@ -259,6 +278,17 @@ button.mini-player-open {
 }
 
 @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  /* Shorter than the fade, so it hides none of the last row. */
+  .bottom-bars::before {
+    top: -0.5rem;
+    background: var(--bg);
+  }
+
+  .mini-player {
+    background: var(--field);
+    outline: 1px solid var(--line);
+  }
+
   .tab-bar {
     background: var(--card);
     outline: 1px solid var(--line);

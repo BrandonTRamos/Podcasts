@@ -33,8 +33,8 @@
   /* The icons and words in a screen's top row. */
   --header-ink: color-mix(in srgb, var(--ink) 82%, transparent);
   --row-cover: clamp(52px, 25vw - 24px, 68px);
-  /* The mini player has words to read, so its glass is denser than the tabs' and blurs. */
-  --glass-tint: light-dark(#ffffff46, rgb(22 34 53 / 39%));
+  /* The mini player has words to read, so its panel lets almost nothing through. */
+  --mini-player-bg: light-dark(#fffffff0, #1d2d45f2);
   /* The tabs' glass: the Wellbeing app's, in this app's colors. */
   --tab-glass:
     linear-gradient(165deg, light-dark(#ffffff65, #44536a5c), light-dark(#f4f6f985, #0f182685) 48%, light-dark(#eaf0f566, #2f405866)),
