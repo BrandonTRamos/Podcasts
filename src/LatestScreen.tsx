@@ -3,6 +3,7 @@ import { Loading } from './Loading'
 import { useNewEpisodeIds } from './newEpisodes'
 import { StarIcon } from './Icons'
 import { useEpisodeList } from './lists'
+import { usePreparedReleases } from './preparedEpisodes'
 import { DirectionalView } from './MotionViews'
 import type { DataApi } from './services'
 
@@ -34,6 +35,7 @@ export function LatestScreen({
 }) {
   const { listening, podcastOf } = actions
   const { list: episodes, statesStatus, ready } = useEpisodeList(data, data.observeLatestEpisodes, actions)
+  usePreparedReleases(episodes.status === 'loaded' ? episodes.items : null, actions.prepared)
   const fresh = useNewEpisodeIds(episodes.status === 'loaded' ? episodes.items : [], actions)
 
   let content

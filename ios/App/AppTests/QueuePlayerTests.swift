@@ -366,6 +366,244 @@ final class QueuePlayerTests: XCTestCase {
         return try XCTUnwrap(engine.loadedGenerations.last)
     }
 
+    // A 180 s source with a 10 s pre-roll, 30 s mid-roll and 20 s post-roll.
+    private var edited: PreparedGrant {
+        let manifest = PreparedManifest(version: 2, recordingId: "edited", digest: offlineGrant.manifest.digest,
+            objectVersion: "version-two", size: 8, format: "MP3", durationSeconds: 120, analysisVersion: "astra-6.3-v7",
+            intervals: [], timeline: .init(sourceDurationSeconds: 180, removed: [
+                .init(start: 0, end: 10), .init(start: 40, end: 70), .init(start: 160, end: 180),
+            ]))
+        return PreparedGrant(manifest: manifest, url: offlineGrant.url, expiresAt: Date().timeIntervalSince1970 + 300)
+    }
+
+    func testPlayOriginalReplacesTheCurrentEditedDownloadWithoutChangingItOrTheNextSelection() async throws {
+        changes.episodeOwner = "A"
+        let libraries = try offlineLibrary()
+        let store = try XCTUnwrap(libraries.active)
+        downloads.store = store
+        let start = try XCTUnwrap(store.start(offlineEpisode, prepared: edited))
+        XCTAssertEqual(try deliver(start.task, in: store), .stored(bytes: 8))
+        var requests = [String]()
+        let available = edited
+        player.prepared.lookup = { id, _ in requests.append(id); return available }
+        player.setAutomaticAdSkipping(true)
+        player.load(episode("one"), at: 75, play: true)
+        XCTAssertEqual(standard.loadedPositions, [35])
+        let previous = try play(standard, to: 45)
+        XCTAssertEqual(player.lockScreen.now?.position, 85)
+        player.load(episode("one"), at: 85, play: true, publisher: true)
+        standard.callbacks.onEnded?(previous, Date())
+        XCTAssertTrue(requests.isEmpty)
+        XCTAssertEqual(standard.loadedURL, episode("one").url)
+        XCTAssertEqual(standard.loadedPositions.last, 0)
+        XCTAssertNil(standard.loadedSources.last?.manifest)
+        XCTAssertEqual(try journal("position").last?["position"] as? Double, 85)
+        XCTAssertTrue(try journal("finished").isEmpty)
+        _ = try play(standard, to: 7)
+        player.pause(by: "listener")
+        player.play(by: "listener")
+        XCTAssertEqual(standard.loadedURL, episode("one").url)
+        XCTAssertEqual(standard.loadedPositions.count, 2)
+        XCTAssertEqual(store.localCopy(of: "one")?.manifest, available.manifest)
+        player.load(episode("two"), at: 35, play: true)
+        _ = try await waitForLoad(standard, count: 3)
+        XCTAssertEqual(requests, ["two"])
+        XCTAssertEqual(standard.loadedSources.last?.manifest, available.manifest)
+        XCTAssertEqual(standard.loadedPositions.last, 25)
+    }
+
+    func testPlayOriginalCancelsPendingLookupAndFailureCannotChangeTheJournal() async throws {
+        changes.episodeOwner = "A"
+        var pending: CheckedContinuation<PreparedGrant?, Never>?
+        let requested = expectation(description: "Lookup in progress")
+        let returned = expectation(description: "Late lookup finished")
+        player.prepared.lookup = { _, _ in
+            let grant = await withCheckedContinuation { pending = $0; requested.fulfill() }
+            returned.fulfill()
+            return grant
+        }
+        player.load(episode("one"), at: 80, play: true)
+        await fulfillment(of: [requested], timeout: 2)
+        player.load(episode("one"), at: 0, play: true, publisher: true)
+        pending?.resume(returning: edited)
+        await fulfillment(of: [returned], timeout: 2)
+        XCTAssertEqual(standard.loadedPositions, [0])
+        XCTAssertEqual(standard.loadedURL, episode("one").url)
+        let generation = try XCTUnwrap(standard.loadedGenerations.last)
+        standard.callbacks.onFailed?(generation, URLError(.fileDoesNotExist), Date())
+        standard.callbacks.onEnded?(generation, Date())
+        player.stop()
+        XCTAssertTrue(try changes.read(owner: "A").isEmpty)
+    }
+
+    func testEditedDownloadCompletedDuringLookupTakesPriorityAndCannotChangeAfterPlayback() async throws {
+        changes.episodeOwner = "A"
+        let libraries = try offlineLibrary()
+        let store = try XCTUnwrap(libraries.active)
+        downloads.store = store
+        let start = try XCTUnwrap(store.start(offlineEpisode, prepared: edited))
+        var pending: CheckedContinuation<PreparedGrant?, Never>?
+        let requested = expectation(description: "Lookup in progress")
+        player.prepared.lookup = { _, _ in
+            await withCheckedContinuation { pending = $0; requested.fulfill() }
+        }
+        player.load(episode("one"), at: 90, play: true)
+        await fulfillment(of: [requested], timeout: 2)
+        XCTAssertEqual(try deliver(start.task, in: store), .stored(bytes: 8))
+        pending?.resume(returning: offlineGrant)
+        _ = try await waitForLoad(standard, count: 1)
+        XCTAssertEqual(standard.loadedSources.last?.manifest, edited.manifest)
+        XCTAssertTrue(standard.loadedSources.last?.isCopy == true)
+        XCTAssertEqual(standard.loadedPositions, [50])
+        let generation = try play(standard, to: 52)
+        _ = try store.remove("one")
+        standard.callbacks.onFailed?(generation, URLError(.fileDoesNotExist), Date())
+        let state = try XCTUnwrap(player.state["loaded"] as? [String: Any])
+        XCTAssertEqual(state["offerPublisher"] as? Bool, true)
+        XCTAssertEqual(standard.loadedPositions, [50])
+        player.playPublisher()
+        XCTAssertEqual(standard.loadedURL, episode("one").url)
+        XCTAssertEqual(standard.loadedPositions.last, 0)
+        XCTAssertNil(standard.loadedSources.last?.manifest)
+    }
+
+    func testEditedClockResumeInsideABreakRelativeStepsHandoffAndPauseUseSourceTime() async throws {
+        changes.episodeOwner = "A"
+        let available = edited
+        player.prepared.lookup = { _, _ in available }
+        player.setAutomaticAdSkipping(true)
+        player.load(episode("one"), at: 55, play: true)
+        _ = try await waitForLoad(standard, count: 1)
+        XCTAssertEqual(standard.loadedPositions, [30])
+        _ = try play(standard, to: 35)
+        XCTAssertEqual(player.lockScreen.now?.position, 75)
+        let state = try XCTUnwrap(player.state["loaded"] as? [String: Any])
+        XCTAssertEqual(state["duration"] as? Double, 180)
+        XCTAssertNil(state["undoSkip"])
+        player.seek(to: 60, relativeSeconds: -15)
+        XCTAssertEqual(standard.currentTime, 20)
+        XCTAssertEqual(player.lockScreen.now?.position, 30)
+        player.lockScreen.use(.skipForward(offered: 30))
+        XCTAssertEqual(standard.currentTime, 50)
+        XCTAssertEqual(player.lockScreen.now?.position, 90)
+        player.seek(to: 45)
+        XCTAssertEqual(standard.currentTime, 30)
+        XCTAssertEqual(player.lockScreen.now?.position, 70)
+        player.setAudioEffects(voiceBoost: true, smartSpeed: true)
+        XCTAssertEqual(custom.loadedPositions, [30])
+        XCTAssertEqual(custom.loadedSources.last?.manifest, available.manifest)
+        _ = try play(custom, to: 29.9)
+        custom.currentTime = 30.1
+        player.pause(by: "listener")
+        XCTAssertEqual(try journal("position").last?["position"] as? Double, 70.1)
+    }
+
+    func testEditedTrailingBreakResumesBeforeAudibleEndAndOrdinarySessionStaysOrdinary() async throws {
+        changes.episodeOwner = "A"
+        let available = edited
+        player.prepared.lookup = { _, _ in available }
+        player.load(episode("one"), at: 170, play: true)
+        let generation = try await waitForLoad(standard, count: 1)
+        standard.isReady = true
+        standard.duration = 120
+        standard.callbacks.onReady?(generation, PlaybackEngineReadyInfo(duration: 120), Date())
+        XCTAssertEqual(standard.currentTime, 115)
+        XCTAssertEqual(player.lockScreen.now?.position, 155)
+        player.stop()
+        player.setAutomaticAdSkipping(false)
+        player.load(episode("one"), at: 75, play: true)
+        XCTAssertEqual(standard.loadedURL, episode("one").url)
+        XCTAssertNil(standard.loadedSources.last?.manifest)
+        player.setAutomaticAdSkipping(true)
+        let libraries = try offlineLibrary()
+        let store = try XCTUnwrap(libraries.active)
+        downloads.store = store
+        let start = try XCTUnwrap(store.start(offlineEpisode, prepared: edited))
+        XCTAssertEqual(try deliver(start.task, in: store), .stored(bytes: 8))
+        player.pause(by: "listener")
+        player.play(by: "listener")
+        XCTAssertEqual(standard.loadedURL, episode("one").url)
+        player.stop()
+        player.networkChanged(isOnline: false)
+        player.load(episode("one"), at: 75, play: true)
+        XCTAssertEqual(standard.loadedSources.last?.manifest, available.manifest)
+        XCTAssertEqual(standard.loadedPositions.last, 35)
+        player.load(episode("one"), at: 0, play: true, publisher: true)
+        XCTAssertEqual(standard.loadedPositions.last, 35)
+    }
+
+    func testFirstPlayAfterColdCueRechecksAccessWithoutRetargetingAnAlreadyHeardEpisode() async throws {
+        changes.episodeOwner = "A"
+        let available = edited
+        player.load(episode("one"), at: 90, play: false)
+        XCTAssertEqual(standard.loadedURL, episode("one").url)
+        var requests = [String]()
+        player.prepared.lookup = { id, _ in requests.append(id); return available }
+        player.setAutomaticAdSkipping(true)
+        player.play(by: "app")
+        _ = try await waitForLoad(standard, count: 2)
+        XCTAssertEqual(standard.loadedSources.last?.manifest, available.manifest)
+        XCTAssertEqual(standard.loadedPositions.last, 50)
+        player.setAutomaticAdSkipping(false)
+        player.load(episode("two"), at: 30, play: true)
+        _ = try play(standard, to: 40)
+        player.pause(by: "listener")
+        player.setAutomaticAdSkipping(true)
+        player.play(by: "app")
+        XCTAssertEqual(standard.loadedURL, episode("two").url)
+        XCTAssertEqual(requests, ["one"])
+    }
+
+    func testExplicitPlayRecoversAnOfflineStallFromAnEditedDownloadForBothPublisherPaths() async throws {
+        changes.episodeOwner = "A"
+        let libraries = try offlineLibrary()
+        let store = try XCTUnwrap(libraries.active)
+        downloads.store = store
+        for original in [false, true] {
+            player.networkChanged(isOnline: true)
+            player.load(episode("one"), at: 0, play: true, publisher: original)
+            let generation = try play(standard, to: 90)
+            let start = try XCTUnwrap(store.start(offlineEpisode, prepared: edited))
+            XCTAssertEqual(try deliver(start.task, in: store), .stored(bytes: 8))
+            player.networkChanged(isOnline: false)
+            // Pausing buffered audio offline is still a resume of this stream.
+            player.pause(by: "app")
+            player.play(by: "app")
+            XCTAssertEqual(standard.loadedURL, episode("one").url)
+            standard.isOutOfAudio = true
+            standard.transportStatus = .waiting
+            standard.callbacks.onStatusChanged?(generation, .waiting, true, false, Date())
+            XCTAssertEqual(standard.loadedURL, episode("one").url)
+            // While waiting the UI offers Pause. Both engines clear their
+            // out-of-audio signal on pause, before the listener can retry.
+            player.pause(by: "app")
+            XCTAssertFalse(standard.isOutOfAudio)
+            player.play(by: "app")
+            XCTAssertEqual(standard.loadedSources.last?.manifest, edited.manifest)
+            XCTAssertEqual(standard.loadedPositions.last, 50)
+            XCTAssertTrue(standard.loadedSources.last?.isCopy == true)
+            player.stop()
+            _ = try store.remove("one")
+        }
+    }
+
+    func testEditedOpeningStartsWithoutAnotherSeekAndClosingBreakFinishesAtSourceEnd() async throws {
+        changes.episodeOwner = "A"
+        let available = edited
+        player.prepared.lookup = { _, _ in available }
+        player.load(episode("one"), at: 0, play: true)
+        _ = try await waitForLoad(standard, count: 1)
+        standard.deferSeeks = true
+        let generation = try play(standard, to: 1)
+        XCTAssertEqual(player.lockScreen.now?.position, 11)
+        standard.currentTime = 119.9
+        standard.callbacks.onPeriodicPosition?(generation, 119.9)
+        standard.currentTime = 120
+        standard.callbacks.onEnded?(generation, Date())
+        XCTAssertEqual(try journal("finished").last?["position"] as? Double, 180)
+        XCTAssertEqual(player.lockScreen.now?.position, 180)
+    }
+
     func testPreparedPlaybackPrefersLocalThenReadyAndNeverChangesAnOrdinaryStream() async throws {
         changes.episodeOwner = "A"
         let available = grant()

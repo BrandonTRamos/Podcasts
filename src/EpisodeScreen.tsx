@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { DownloadControl } from './DownloadControl'
 import { type EpisodeActions, EpisodeMeta, UnavailableOffline } from './EpisodeRow'
+import { adFreeStatus } from './preparedEpisodes'
 import { Artwork, BackButton } from './ScreenHeader'
 import { PlayIcon } from './Icons'
 import type { DataApi, Episode } from './services'
@@ -71,7 +72,8 @@ export function EpisodeScreen({
           <Artwork url={artworkUrl} size="large" />
           <div>
             <h1>{episode.title}</h1>
-            <EpisodeMeta episode={episode} podcastTitle={podcastTitle} />
+            <EpisodeMeta episode={episode} podcastTitle={podcastTitle}
+              adFree={download && adFreeStatus(actions.prepared, episode.id, download)} />
           </div>
         </div>
         <div className="episode-actions">

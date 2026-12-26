@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "analysisVersion": "astra-6.3-v7",
+  "recordingId": "sha256-faf9a7924b1a567dc57c1826f50c62a42b9ea3a4c1566009e7f521f19f472d89",
+  "digest": "faf9a7924b1a567dc57c1826f50c62a42b9ea3a4c1566009e7f521f19f472d89",
+  "durationSeconds": 9,
+  "format": "MP3",
+  "size": 108818,
+  "objectVersion": "spots-edited",
+  "intervals": [],
+  "timeline": {
+    "sourceDurationSeconds": 18,
+    "removed": [
+      {
+        "start": 0,
+        "end": 2
+      },
+      {
+        "start": 5,
+        "end": 8
+      },
+      {
+        "start": 11,
+        "end": 15
+      }
+    ]
+  }
+}

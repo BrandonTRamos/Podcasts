@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm } from 'node:fs/promises'
+import { mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { GetItemCommand, QueryCommand, type DynamoDBClient, type AttributeValue } from '@aws-sdk/client-dynamodb'
 import type { S3Client } from '@aws-sdk/client-s3'
@@ -9,6 +9,7 @@ import { analyzeEpisode, InvalidSource } from './analysis.ts'
 import { connectCodex, Throttled } from './appServer.ts'
 import type { Server } from './astra.ts'
 import { download, PublisherThrottled } from './download.ts'
+import { renderEpisode } from './render.ts'
 
 export interface Schedule {
   Bucket: string
@@ -143,10 +144,11 @@ export async function runSchedule(config: Schedule, { db, s3, connect, resolve, 
         })
         boundaries.candidates += result.candidates.filter(item => item.category !== 'editorial').length
         boundaries.skips += result.intervals.length
-        const recording = { recordingId: result.recordingId, digest: result.sha256, durationSeconds: result.duration }
-        const body = await readFile(path)
-        await audio.publish(owner, id, body, { ...recording, format: result.format }, {
-          ...recording, version: 1, analysisVersion: result.analysisVersion, intervals: result.intervals,
+        await check()
+        const { body, recording, format, timeline } = await renderEpisode(path, result, dir)
+        await check()
+        await audio.publish(owner, id, body, { ...recording, format }, {
+          ...recording, version: 2, analysisVersion: result.analysisVersion, intervals: [], timeline,
         })
         counts.bytes += body.length
         counts.published++

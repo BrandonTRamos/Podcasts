@@ -1,30 +1,11 @@
 import { recordingHeader } from '../../amplify/preparedAudio/format.ts'
 import { connectCodex } from './appServer.ts'
-import { execFile } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { createReadStream } from 'node:fs'
-import { copyFile, mkdtemp, open, rm, stat } from 'node:fs/promises'
+import { copyFile, mkdtemp, open, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { promisify } from 'node:util'
 import { analyzeClip, preflight, startThread, type Server } from './astra.ts'
 import { analysisVersion, analyzeWindows, selectIntervals, type Window } from './candidates.ts'
-
-async function ffmpeg(...args: string[]) {
-  try {
-    const { stderr } = await promisify(execFile)('ffmpeg', ['-nostdin', '-v', 'warning', '-xerror', ...args])
-    // The MP3 demuxer only warns on a Xing size mismatch, even with -xerror.
-    if (/filesize and duration do not match/i.test(stderr)) throw new Error()
-  } catch {
-    throw new Error('FFmpeg failed or detected a truncated recording')
-  }
-}
-
-// Decode once to a sample-addressable timeline. Do not trust container duration
-// or repeated seeks into variable-bitrate media.
-const sampleRate = 16000
-const bytesPerSecond = sampleRate * 2
-const pcm = ['-f', 's16le', '-ar', String(sampleRate), '-ac', '1']
+import { decodeForAnalysis, ffmpeg, fileDigest, pcm, recordingId } from './media.ts'
 
 export class InvalidSource extends Error {}
 
@@ -59,16 +40,12 @@ async function analyzeSource(path: string, dir: string, server: Server, firstThr
   const source = join(dir, 'source')
   await copyFile(path, source)
   const format = await sourceFormat(source)
-  const hash = createHash('sha256')
-  for await (const chunk of createReadStream(source)) hash.update(chunk)
-  const sha256 = hash.digest('hex')
+  const sha256 = await fileDigest(source)
 
   const decoded = join(dir, 'decoded.pcm')
-  await ffmpeg('-protocol_whitelist', 'file', '-format_whitelist', 'mp3,wav,mov',
-    '-err_detect', 'explode', '-i', source, '-map', '0:a:0', ...pcm, decoded).catch(() => {
+  const duration = await decodeForAnalysis(source, decoded, format).catch(() => {
     throw new InvalidSource('Invalid or truncated recording')
   })
-  const duration = (await stat(decoded)).size / bytesPerSecond
   if (!duration) throw new InvalidSource('Empty recording')
   let clipIndex = 0
   async function read(window: Window) {
@@ -81,7 +58,7 @@ async function analyzeSource(path: string, dir: string, server: Server, firstThr
   }
   const candidates = await analyzeWindows(duration, read)
   const intervals = selectIntervals(duration, candidates)
-  return { recordingId: 'sha256-' + sha256, sha256, duration, format, analysisVersion, candidates, intervals }
+  return { recordingId: recordingId(sha256), sha256, duration, format, analysisVersion, candidates, intervals }
 }
 
 export async function analyzeEpisode(

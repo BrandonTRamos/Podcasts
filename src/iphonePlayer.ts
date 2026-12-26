@@ -257,10 +257,11 @@ export function createIphonePlayer(
     return app?.localCopyOf(episodeId) ?? null
   }
 
-  function load(episode: PlayableEpisode, startAt: number, intent: 'cue' | 'play' | 'seek', following?: PlayableEpisode[], caughtUp = false, expectedSelection?: number) {
+  function load(episode: PlayableEpisode, startAt: number, intent: 'cue' | 'play' | 'seek' | 'publisher', following?: PlayableEpisode[], caughtUp = false, expectedSelection?: number) {
     const play = intent !== 'cue'
-    const localCopy = localCopyOf(episode.id)
-    const position = Math.max(startAt, 0)
+    const publisher = intent === 'publisher'
+    const localCopy = publisher ? null : localCopyOf(episode.id)
+    const position = publisher ? 0 : Math.max(startAt, 0)
     silent(false)
     last = null
     hasPlayed = false
@@ -284,6 +285,7 @@ export function createIphonePlayer(
     void send('load', (command) =>
       audio.load({
         ...command, episode: item(episode), position, play, localCopy, expectedSelection,
+        ...(publisher && { publisher }),
         ...(intent === 'seek' && { manualSeek: true }),
         ...(following && { following: following.map(item) }),
         ...(caughtUp && { caughtUp }),
@@ -300,12 +302,16 @@ export function createIphonePlayer(
     void send('play', (command) => audio.play({ ...command, ...target, localCopy }))
   }
 
-  function seekTo(seconds: number) {
+  function seekTo(seconds: number, relativeSeconds?: number) {
     if (!state.episode && !state.book) return
     const target = nativeTarget(state)
     const position = Math.min(Math.max(seconds, 0), fileDuration ?? (state.book?.duration || Infinity))
     update({ position })
-    void send('seek', (command) => audio.seek({ ...command, ...target, position }))
+    void send('seek', (command) => audio.seek({ ...command, ...target, position, relativeSeconds }))
+  }
+
+  function stepBy(seconds: number) {
+    if (state.episode || state.book) seekTo(state.position + seconds, state.episode ? seconds : undefined)
   }
 
   function stop() {
@@ -473,7 +479,7 @@ export function createIphonePlayer(
     },
     play(episode, startAt = 0, intent) {
       whenJoined(() => {
-        if (state.episode && state.episode.id === episode.id && state.mode.kind === 'ordinary') {
+        if (intent !== 'publisher' && state.episode && state.episode.id === episode.id && state.mode.kind === 'ordinary') {
           if (intent === 'seek') seekTo(startAt)
           playOn()
           return
@@ -538,8 +544,8 @@ export function createIphonePlayer(
         void send('pause', audio.pause)
       }),
     seekTo: (seconds) => whenJoined(() => seekTo(seconds)),
-    skipBack: () => whenJoined(() => (state.episode || state.book) && seekTo(state.position - state.skip.back)),
-    skipForward: () => whenJoined(() => (state.episode || state.book) && seekTo(state.position + state.skip.forward)),
+    skipBack: () => whenJoined(() => stepBy(-state.skip.back)),
+    skipForward: () => whenJoined(() => stepBy(state.skip.forward)),
     skipToNext: () =>
       whenJoined(() => {
         // As it is now: what is taken first can say that native code has moved on from it already.

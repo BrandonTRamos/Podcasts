@@ -1172,7 +1172,7 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
     }
 
     func testPilotSpeechOnPreparedStreamAndRestoredDownload() async throws {
-        for id in ["spots", "review"] {
+        for id in ["spots", "review", "spots-edited"] {
             let grant = try pilotGrant(id)
             let bytes = try pilotData(id + ".mp3")
             let stream = fixtureStream(grant, bytes: bytes)
@@ -1207,6 +1207,24 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
     }
 
     private func verifySpeech(_ id: String, source: PlaybackEngineSource) async throws {
+        if id == "spots-edited" {
+            // The worker already removed all three ads. The file contains only
+            // Alpha, Bravo and Charlie, each occupying three seconds.
+            let manifest = try XCTUnwrap(source.manifest)
+            XCTAssertEqual(manifest.version, 2)
+            XCTAssertEqual(manifest.sourceTime(forEdited: 0), 2)
+            XCTAssertEqual(manifest.sourceTime(forEdited: 3), 8)
+            XCTAssertEqual(manifest.sourceTime(forEdited: 6), 15)
+            XCTAssertEqual(manifest.sourceTime(forEdited: 9), 18)
+            let pcm = try await pilotPCM(source, skipping: false, seconds: 9)
+            let enabled = try await pilotPCM(source, skipping: true, seconds: 9)
+            XCTAssertTrue(enabled == pcm, "The native player must never repeat the worker's cuts")
+            for second in [0, 3, 6] {
+                let speech = pcm.dropFirst(second * 44_100).prefix(3 * 44_100)
+                XCTAssertTrue(speech.contains { abs($0) > 0.05 })
+            }
+            return
+        }
         let raw = try await pilotPCM(source, skipping: false, seconds: 18)
         let output = try await pilotPCM(source, skipping: true, seconds: id == "spots" ? 9 : 18)
         let hz = 44_100
@@ -1396,9 +1414,9 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
         }
         XCTAssertEqual(byte, bytes.count)
         let index = PreparedMP3Index(rate: 44_100, tagged: false, packets: 26 * 231, offsets: offsets)
-        func opened(_ seconds: Double) throws -> StreamingPCMSource {
+        func opened(_ seconds: Double, recording: PreparedManifest) throws -> StreamingPCMSource {
             let transport = ScriptedHTTPByteTransport()
-            let source = StreamingPCMSource(url: url, transport: transport, manifest: manifest,
+            let source = StreamingPCMSource(url: url, transport: transport, manifest: recording,
                                             mp3Index: index, cacheDirectory: tempCacheDir)
             guard case .pending = source.open(at: seconds) else { throw URLError(.cannotDecodeRawData) }
             let task = try XCTUnwrap(transport.tasks.first)
@@ -1412,14 +1430,35 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
             return source
         }
 
-        let reference = try opened(0)
+        let reference = try opened(0, recording: manifest)
         defer { reference.close() }
         var original = [Float]()
         while original.count < 147 * 44_100 {
             guard case .frames(let chunk) = reference.read(maxFrames: 4096) else { return XCTFail("Short reference") }
             original += chunk.channels[0]
         }
-        let source = try opened(140)
+        // The same file can be the result of a longer episode's edit. Offsets
+        // must then refer to this file, with no automatic cuts in its decoder.
+        let edited = PreparedManifest(version: 2, recordingId: "edited", digest: manifest.digest,
+            objectVersion: "rendered", size: manifest.size, format: "MP3", durationSeconds: manifest.durationSeconds,
+            analysisVersion: "fixture", intervals: [], timeline: .init(sourceDurationSeconds: manifest.durationSeconds + 20,
+                removed: [.init(start: 15, end: 35)]))
+        XCTAssertTrue(index.valid(for: edited))
+        XCTAssertTrue(PreparedMP3Start.supports(89, manifest: edited))
+        let rendered = try opened(edited.editedTime(forSource: 160), recording: edited)
+        defer { rendered.close() }
+        XCTAssertTrue(rendered.exactPosition)
+        for second in [140, 129] {
+            if second != 140 {
+                guard case .ready = rendered.seek(to: Double(second)) else { return XCTFail("Missing edited seek") }
+            }
+            guard case .frames(let audio) = rendered.read(maxFrames: 4096) else { return XCTFail("Missing edited audio") }
+            let start = second * 44_100
+            XCTAssertTrue(rendered.exactPosition)
+            XCTAssertFalse(audio.channels[0].isEmpty)
+            XCTAssertTrue(original[start...].starts(with: audio.channels[0]))
+        }
+        let source = try opened(140, recording: manifest)
         defer { source.close() }
         XCTAssertTrue(source.canPrepareAdBreak)
         let resume = AdBreakReader(manifest: manifest, format: try XCTUnwrap(source.format), baseSpeed: 1.15,

@@ -87,6 +87,10 @@ describe('the data API', () => {
     ))
   })
 
+  it('accepts only a pagination cursor for prepared episode markers', () => {
+    expect(operations()).toContainEqual(expect.stringMatching(/^preparedEpisodes\(after: String\): String @function/))
+  })
+
   it('has no rule but those two', () => {
     const rules = compiled().schema.match(/@auth\(.*?\]\)/g) ?? []
 

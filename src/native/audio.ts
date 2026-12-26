@@ -30,15 +30,17 @@ export interface NativeAudio {
   loadBook(options: Command & { book: Book; owner: string; speed: number }): Promise<NativeAudioState>
   /**
    * Loads the episode in place of whatever is loaded, at `position` seconds,
-   * and plays it if `play`. If it is what is loaded, JavaScript hadn't heard
-   * so, and `position` is older than where it is: it stays there, and plays on
-   * if `play`. Supplying `following` explicitly restarts even that episode and
-   * selects a sequence in place of queue advancement, including for an empty list.
+   * and plays it if `play`. By default an already loaded episode keeps its
+   * current position when JavaScript sends an older one. Supplying `following`
+   * explicitly restarts even that episode and selects a sequence in place
+   * of queue advancement, including for an empty list.
    */
   load(options: Command & Copy & {
     episode: PlayableEpisode
     position: number
     play: boolean
+    /** Play Original starts the publisher's stream at zero, even on the current episode. */
+    publisher?: boolean
     /** A timestamp link, even when this episode just became current in the background. */
     manualSeek?: boolean
     following?: PlayableEpisode[]
@@ -48,15 +50,16 @@ export interface NativeAudio {
   }): Promise<NativeAudioState>
   /**
    * Plays what is loaded on: from the start if it is at its end, and loaded
-   * afresh, where it was, if it failed. If there is a stored copy that isn't
-   * what is loaded, that is loaded in its place.
+   * afresh, where it was, if it failed. An ordinary stream can adopt a
+   * newly stored copy. Prepared streams and Play Original stay on their source.
    */
   play(options: ForItem & Copy & { publisher?: boolean }): Promise<NativeAudioState>
   /** Whatever is loaded, even if JavaScript hadn't heard that native code moved on to it: the listener wants silence. */
   pause(options: Command): Promise<NativeAudioState>
   /** May refer to the preceding recording. Only the current native token can replay it. */
   undoSkip(options: Command & { token: string }): Promise<NativeAudioState>
-  seek(options: ForItem & { position: number }): Promise<NativeAudioState>
+  /** Step buttons also send the signed listening-time delta for an edited recording. */
+  seek(options: ForItem & { position: number; relativeSeconds?: number }): Promise<NativeAudioState>
   /**
    * Moves to a place that was saved on another device, unless it is playing.
    * That is no change made here, so none is stored: with the time now, it
@@ -168,9 +171,9 @@ export type NativeLoaded = (
    * or waiting for the network. `failed` has given up on the file.
    */
   status: 'paused' | 'waiting' | 'playing' | 'failed'
-  /** Seconds from the start. Stays put, to the digit, while paused. */
+  /** Source seconds, including removed breaks. Stays put, to the digit, while paused. */
   position: number
-  /** The file's own length in seconds. Missing until it is known. */
+  /** Duration on the same source clock. Missing until known. */
   duration?: number
   bookFinished?: boolean
   /** Absent during ordinary playback, null on the last episode in a sequence. */

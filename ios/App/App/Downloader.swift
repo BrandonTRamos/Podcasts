@@ -475,18 +475,7 @@ final class Downloader: NSObject, @unchecked Sendable {
                 parsedDetails[episodeId] = (download.wanted.details, parsed)
                 episode = parsed
             }
-            let copy = store.verifiedFile(of: download)
-            let isLost = download.state == .downloaded && copy == nil
-            var state: [String: Any] = [
-                "episode": episode,
-                "status": pending.contains(download.attempt) ? "downloading" : (isLost ? "lost" : download.state.rawValue),
-                "bytes": Int(clamping: download.bytes)
-            ]
-            if download.state == .interrupted, download.startsAgain == true { state["startAgain"] = true }
-            if let total = download.total { state["total"] = Int(clamping: total) }
-            if let reason = download.reason { state["reason"] = reason.rawValue }
-            if let copy { state["url"] = copy.absoluteString }
-            return state
+            return store.episodeReport(for: download, episode: episode, verifying: pending.contains(download.attempt))
         }
         if parsedDetails.count > activeIds.count {
             parsedDetails = parsedDetails.filter { activeIds.contains($0.key) }

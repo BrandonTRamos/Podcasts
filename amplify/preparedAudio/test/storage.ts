@@ -73,6 +73,33 @@ test('publication serves exactly the analyzed bytes via a five-minute signed GET
   assert.deepEqual(Buffer.from(await range.arrayBuffer()), bytes.subarray(2, 7))
 })
 
+test('version 2 pairs the edited bytes with a private timing map, even across interrupted publications', async () => {
+  const source = { ...recording, recordingId: 'edited' }
+  const id = 'edited-episode'
+  const timeline = { sourceDurationSeconds: 6, removed: [{ start: 1, end: 3 }] }
+  const edited = { ...manifest, ...source, version: 2, timeline }
+  const publish = () => audio.publish(owner, id, bytes, source, edited)
+  await publish()
+  await publish()
+  const grant = await audio.grant(caller, id)
+  assert(grant)
+  assert.deepEqual(grant.timeline, timeline)
+  assert.deepEqual(grant.intervals, [])
+  assert.equal(grant.version, 2)
+  assert.deepEqual(Buffer.from(await (await fetch(grant.url)).arrayBuffer()), bytes)
+  const row = await storage.read(owner, id)
+  assert(row?.manifest.timelineDigest)
+  assert(!JSON.stringify(row).includes('removed'))
+  assert(!JSON.stringify(row).includes('sourceDurationSeconds'))
+  assert(!('timelineDigest' in grant))
+  const replacement = { ...edited, timeline: { ...timeline, removed: [{ start: 0, end: 2 }] } }
+  await assert.rejects(audio.publish(owner, id, bytes, source, replacement))
+  assert.deepEqual((await audio.grant(caller, id, grant))?.timeline, timeline)
+  await s3.send(new DeleteObjectCommand({ Bucket, Key: owner + '/edited.timeline-' + row.manifest.timelineDigest }))
+  assert.equal(await audio.grant(caller, id), null)
+  assert.equal(await audio.grant(caller, id, grant), null)
+})
+
 test('the playback resolver checks the live gate and Episode ownership for lookup and renewal', async t => {
   Object.assign(process.env, {
     AWS_ENDPOINT_URL_DYNAMODB: config.endpoint, AWS_ENDPOINT_URL_S3: config.endpoint,
@@ -105,6 +132,12 @@ test('the playback resolver checks the live gate and Episode ownership for looku
   assert.equal(await resolve(initial, 'initial-null gate-off'), null)
   await gate(true)
   assert.equal(await resolve({ ...initial, identity: { sub: other, claims: { sub: other } } }, 'initial-null gate-denied'), null)
+  const editedId = 'resolver-edit'
+  await db.send(new PutItemCommand({ TableName: 'Episodes', Item: { id: { S: editedId }, listenerId: { S: owner } } }))
+  await audio.publish(owner, editedId, bytes, recording, {
+    ...manifest, version: 2, timeline: { sourceDurationSeconds: 7, removed: [{ start: 0, end: 3 }] },
+  })
+  assert(await resolve({ ...caller, arguments: { episodeId: editedId } }, 'initial-omitted granted-edited'))
   const result = await resolve(request, 'initial-omitted granted-no-skips')
   assert(result)
   const { recordingId, digest, objectVersion, size, format, url } = JSON.parse(result)
@@ -463,4 +496,22 @@ test('a correction never uploads audio and ends with the original object or its 
   assert.equal(await audio.grant(caller, id), null)
   assert.equal(await audio.grant(caller, id, corrected), null)
   assert.equal(await audio.grant(caller, id, latest), null)
+})
+
+test('prepared markers enumerate owned edits through sparse pages without granting media', async () => {
+  Object.assign(process.env, {
+    AWS_ENDPOINT_URL_DYNAMODB: config.endpoint, AWS_ENDPOINT_URL_S3: config.endpoint,
+    AWS_REGION: config.region, AWS_ACCESS_KEY_ID: 'fixture', AWS_SECRET_ACCESS_KEY: 'fixture',
+    PREPARED_AUDIO_BUCKET: Bucket, PREPARED_AUDIO_TABLE: TableName,
+    PLAYBACK_EPISODES_TABLE: 'Episodes', AD_SKIPPING_GATE_TABLE: 'Gate',
+  })
+  const id = 'ready-marker'
+  await gate(true)
+  await audio.publish(owner, id, bytes, recording, {
+    ...manifest, version: 2, timeline: { sourceDurationSeconds: 4, removed: [] },
+  })
+  const row = await storage.read(owner, id)
+  assert(row)
+  const { verifyMarkers } = await import('./episodes')
+  await verifyMarkers(db, TableName, row)
 })

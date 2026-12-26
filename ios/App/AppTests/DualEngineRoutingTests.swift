@@ -9,6 +9,147 @@ final class DualEngineRoutingTests: XCTestCase {
     private let copyURL = URL(fileURLWithPath: "/tmp/downloads/episode-1.mp3")
     private let nextStreamURL = URL(string: "https://cdn.example.com/private-token-xyz/episode-2.m4a")!
 
+    // MARK: - Rendered recordings
+
+    private var edited: PreparedManifest {
+        PreparedManifest(version: 2, recordingId: "edited", digest: String(repeating: "a", count: 64),
+                         objectVersion: "one", size: 100, format: "MP3", durationSeconds: 90,
+                         analysisVersion: "astra-6.3-v7", intervals: [],
+                         timeline: .init(sourceDurationSeconds: 160, removed: [
+                            .init(start: 0, end: 10), .init(start: 40, end: 60),
+                            .init(start: 95, end: 105), .init(start: 130, end: 160)
+                         ]))
+    }
+
+    func testTimelineIsBoundToTheEditedFileAndLegacyReceiptsStayUnchanged() throws {
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+        let bytes = try encoder.encode(edited)
+        XCTAssertEqual(try decoder.decode(PreparedManifest.self, from: bytes), edited)
+        XCTAssertTrue(edited.valid)
+        var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        func manifest() throws -> PreparedManifest {
+            try decoder.decode(PreparedManifest.self, from: JSONSerialization.data(withJSONObject: fields))
+        }
+        fields["intervals"] = [["start": 1, "end": 2]]
+        XCTAssertFalse(try manifest().valid, "An edited recording cannot carry automatic skips")
+        fields["version"] = 1
+        XCTAssertFalse(try manifest().valid, "A legacy recording cannot have a second clock")
+        fields["timeline"] = nil
+        let legacy = try manifest()
+        XCTAssertTrue(legacy.valid)
+        let receipt = try XCTUnwrap(JSONSerialization.jsonObject(with: encoder.encode(legacy)) as? [String: Any])
+        XCTAssertNil(receipt["timeline"])
+        fields["version"] = 2
+        fields["intervals"] = []
+        XCTAssertFalse(try manifest().valid)
+        fields["timeline"] = ["sourceDurationSeconds": 100, "removed": [
+            ["start": 0, "end": 5], ["start": 4, "end": 9]
+        ]]
+        XCTAssertFalse(try manifest().valid)
+        fields["timeline"] = ["sourceDurationSeconds": 100, "removed": [["start": 91, "end": 101]]]
+        XCTAssertFalse(try manifest().valid)
+        fields["timeline"] = ["sourceDurationSeconds": 90.002, "removed": []]
+        XCTAssertFalse(try manifest().valid)
+        fields["timeline"] = ["sourceDurationSeconds": 90, "removed": []]
+        XCTAssertTrue(try manifest().valid)
+    }
+
+    func testEditedStreamMapsLoadsSeeksChaptersAndAudibleSkipsAcrossEveryCut() {
+        let standard = FakePlaybackEngine(kind: .standard)
+        let coordinator = DualEngineCoordinator(standardEngine: standard, customEngineAvailability: { _ in .supported })
+        let grant = PreparedGrant(manifest: edited, url: streamURL, expiresAt: Date().timeIntervalSince1970 + 60)
+        let stream = PreparedStream(grant: grant, send: { _ in throw URLError(.cancelled) }, renew: { _ in grant })
+        let source = PlaybackEngineSource(prepared: stream)
+        let effects = PlaybackEngineEffects(automaticAdSkipping: true)
+        XCTAssertFalse(effects.skipsAds(in: source))
+        coordinator.setAudioEffects(effects)
+        let loaded = coordinator.load(source: source, at: 50)
+        XCTAssertEqual(loaded.engine, .standard)
+        XCTAssertEqual(standard.loadedPositions, [30])
+        XCTAssertEqual(coordinator.currentTime, 60)
+        XCTAssertEqual(coordinator.duration, 160)
+        XCTAssertEqual(coordinator.editedDuration, 90)
+        XCTAssertEqual(coordinator.normalizedPosition(45), 60)
+        XCTAssertEqual(coordinator.normalizedPosition(0), 10)
+        XCTAssertEqual(coordinator.sourceTime(forEdited: 65), 105)
+        XCTAssertEqual(coordinator.skipping(15, from: 35), 70)
+        XCTAssertEqual(coordinator.skipping(-15, from: 70), 35)
+        XCTAssertEqual(coordinator.skipping(-90, from: 160), 10)
+        for (original, media, expected) in [(0.0, 0.0, 10.0), (39, 29, 39), (40, 30, 60), (60, 30, 60),
+                                             (97, 65, 105), (110, 70, 110), (130, 90, 160), (160, 90, 160)] {
+            coordinator.seek(to: original) { XCTAssertTrue($0) }
+            XCTAssertEqual(standard.currentTime, media)
+            XCTAssertEqual(coordinator.currentTime, expected)
+        }
+        var ready: PlaybackEngineReadyInfo?
+        var duration: Double?
+        var position: Double?
+        coordinator.callbacks.onReady = { _, info, _ in ready = info }
+        coordinator.callbacks.onDurationChanged = { _, value in duration = value }
+        coordinator.callbacks.onPeriodicPosition = { _, value in position = value }
+        standard.callbacks.onReady?(loaded.generation, .init(canPlaySlowForward: false, isPositionedAtStart: true), noon)
+        standard.callbacks.onDurationChanged?(loaded.generation, 90.018)
+        standard.callbacks.onPeriodicPosition?(loaded.generation, 66)
+        XCTAssertEqual(ready, .init(duration: 160, canPlaySlowForward: false, isPositionedAtStart: true))
+        XCTAssertEqual(duration, 160)
+        XCTAssertEqual(position, 106)
+        coordinator.prepareForReplacement()
+        XCTAssertEqual(coordinator.normalizedPosition(45), 45, "The next episode is still resolving")
+        XCTAssertEqual(coordinator.skipping(-15, from: 70), 55)
+    }
+
+    func testNewGrantsHonorAPreferenceChangeDuringLookupButPinnedDownloadsStillRenew() async {
+        let access = PreparedAccess()
+        let grant = PreparedGrant(manifest: edited, url: streamURL, expiresAt: Date().timeIntervalSince1970 + 60)
+        var requests: [PreparedManifest?] = []
+        access.lookup = { [weak access] _, pin in
+            requests.append(pin)
+            access?.preferEdited = false
+            return grant
+        }
+        let inFlight = await access.open("episode")
+        XCTAssertNil(inFlight)
+        let disabled = await access.grant(for: "episode", pin: nil)
+        XCTAssertNil(disabled)
+        let retry = await access.grant(for: "episode", pin: edited)
+        XCTAssertEqual(retry?.manifest, edited)
+        XCTAssertEqual(requests, [nil, edited])
+    }
+
+    func testEditedDownloadMapsPrefetchSmartSpeedFallbackAndResetOnlyOnce() throws {
+        let standard = FakePlaybackEngine(kind: .standard)
+        let custom = FakePlaybackEngine(kind: .sampleBuffer)
+        let coordinator = DualEngineCoordinator(standardEngine: standard, makeCustomEngine: { custom },
+                                                customEngineAvailability: { _ in .supported })
+        let original = PlaybackEngineSource(url: streamURL, isCopy: false)
+        let copy = PlaybackEngineSource(url: copyURL, isCopy: true, manifest: edited)
+        coordinator.load(source: original, at: 23)
+        XCTAssertTrue(coordinator.prefetchNext(source: copy, at: 110, token: 1))
+        XCTAssertEqual(coordinator.currentTime, 23)
+        let promotion = try XCTUnwrap(coordinator.promotePrefetchedNext(token: 1, source: copy, at: 110))
+        XCTAssertEqual(promotion.promoted.readyInfo?.duration, 160)
+        XCTAssertEqual(standard.currentTime, 70)
+        XCTAssertEqual(coordinator.currentTime, 110)
+        var positions: [Double] = []
+        coordinator.onEngineSwitched = { event, _ in positions.append(event.position) }
+        coordinator.setAudioEffects(.init(voiceBoost: true, smartSpeed: true, automaticAdSkipping: true))
+        XCTAssertEqual(custom.loadedPositions, [70])
+        XCTAssertEqual(coordinator.currentTime, 110)
+        custom.currentTime = 72
+        custom.callbacks.onFallbackToStandard?(coordinator.currentGeneration, .decoderFailure, noon)
+        XCTAssertEqual(positions, [110, 112])
+        XCTAssertEqual(standard.currentTime, 72)
+        XCTAssertEqual(coordinator.currentTime, 112)
+        coordinator.resetAfterMediaServicesReset()
+        XCTAssertNil(coordinator.editedDuration)
+        coordinator.load(source: copy, at: 112)
+        XCTAssertEqual(custom.currentTime, 72)
+        coordinator.swapSource(to: original)
+        XCTAssertEqual(custom.currentTime, 112)
+        XCTAssertEqual(coordinator.currentTime, 112)
+    }
+
     // MARK: - Routing policy & HLS URL detection
 
     func testPolicySelectsStandardWhenSmartSpeedIsOff() {
@@ -821,6 +962,7 @@ final class FakePlaybackEngine: PlaybackEngine {
 
     func pause() {
         pauseCount += 1
+        isOutOfAudio = false
         transportStatus = .paused
         isRateNonZero = false
     }

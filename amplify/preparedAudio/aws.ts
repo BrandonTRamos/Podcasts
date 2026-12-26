@@ -1,29 +1,51 @@
 import { publicationGate } from '../data/adSkipping.js'
 import { GetItemCommand, TransactWriteItemsCommand, type DynamoDBClient } from '@aws-sdk/client-dynamodb'
-import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3ServiceException, type S3Client } from '@aws-sdk/client-s3'
+import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3ServiceException, type PutObjectCommandInput, type S3Client } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { marshall, unmarshall } from '@aws-sdk/util-dynamodb'
 import type { AudioStorage, StoredRecording } from './audio.js'
 import { recordingHeader } from './format.js'
+import { maxTimelineBytes } from './timeline.js'
 
 export function awsAudioStorage({ s3, db, Bucket, TableName }: {
   s3: S3Client, db: DynamoDBClient, Bucket: string, TableName: string
 }): AudioStorage {
+  async function put(Key: string, Body: Uint8Array, digest: string, extra: Pick<PutObjectCommandInput, 'Metadata' | 'ContentType'>) {
+    try {
+      await s3.send(new PutObjectCommand({
+        Bucket, Key, Body, StorageClass: 'STANDARD', IfNoneMatch: '*',
+        ChecksumAlgorithm: 'SHA256', ChecksumSHA256: Buffer.from(digest, 'hex').toString('base64'),
+        ...extra,
+      }))
+    } catch (error) {
+      // An interrupted attempt may have left this key. Verify it just like a new upload.
+      if (!(error instanceof S3ServiceException && error.$metadata.httpStatusCode === 412)) throw error
+    }
+  }
+
   return {
     async upload(Key, Body, recording) {
       // Validate the uploaded bytes independently, even for a caller supplying a label.
       const header = await recordingHeader(async offset => Buffer.from(Body.subarray(offset, offset + 4096)))
       const format = recording.format ?? header.format
       if (format !== header.format) throw new Error('Unsupported audio format')
+      await put(Key, Body, recording.digest, {
+        Metadata: { format, recording: recording.recordingId, duration: String(recording.durationSeconds) },
+      })
+    },
+
+    uploadTimeline(Key, Body, digest) {
+      return put(Key, Body, digest, { ContentType: 'application/json' })
+    },
+
+    async readTimeline(Key) {
       try {
-        await s3.send(new PutObjectCommand({
-          Bucket, Key, Body, StorageClass: 'STANDARD', IfNoneMatch: '*',
-          ChecksumAlgorithm: 'SHA256', ChecksumSHA256: Buffer.from(recording.digest, 'hex').toString('base64'),
-          Metadata: { format, recording: recording.recordingId, duration: String(recording.durationSeconds) },
-        }))
+        // One extra byte distinguishes an oversized object from an exact fit.
+        const result = await s3.send(new GetObjectCommand({ Bucket, Key, Range: 'bytes=0-' + maxTimelineBytes }))
+        return await result.Body?.transformToByteArray()
       } catch (error) {
-        // An interrupted attempt may have left this key. Verify it just like a new upload.
-        if (!(error instanceof S3ServiceException && error.$metadata.httpStatusCode === 412)) throw error
+        if (error instanceof S3ServiceException && [403, 404, 416].includes(error.$metadata.httpStatusCode ?? 0)) return undefined
+        throw error
       }
     },
 

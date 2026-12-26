@@ -1,5 +1,6 @@
 import { indexMP3, playbackIndex, type StoredIndex } from './mp3Index.js'
 import type { AudioFormat } from './format.js'
+import { cleanIntervals, cleanTimeline, loadTimeline, saveTimeline, type Interval, type Timeline, type TimelineStorage } from './timeline.js'
 import { createHash } from 'node:crypto'
 import { isListenerId, listenerIdOf, type ListenerEvent } from '../data/listener.js'
 
@@ -16,7 +17,8 @@ interface MeasuredRecording extends Recording {
 export interface Manifest extends Recording {
   version: number
   analysisVersion: string
-  intervals: { start: number, end: number }[]
+  intervals: Interval[]
+  timeline?: Timeline
 }
 
 export interface PinnedRecording {
@@ -31,12 +33,12 @@ export interface StoredRecording {
   status: 'ready' | 'correction'
   mp3Index?: StoredIndex
   correctionFor?: string
-  manifest: Manifest
+  manifest: Omit<Manifest, 'timeline'> & { timelineDigest?: string }
   objectVersion: string
   expires: number
 }
 
-export interface AudioStorage {
+export interface AudioStorage extends TimelineStorage {
   upload(key: string, body: Uint8Array, recording: MeasuredRecording): Promise<void>
   inspect(key: string): Promise<Recording & { version: string, created: number, size: number, format?: string } | undefined>
   save(row: StoredRecording): Promise<void>
@@ -51,22 +53,18 @@ function validId(id: string) {
 // Copy only public fields. Analysis evidence and enclosure URLs never belong in a grant.
 function validated(input: Manifest, measured: Recording): Manifest | null {
   const { recordingId, digest, durationSeconds, version, analysisVersion, intervals } = input
-  if (version !== 1 || recordingId !== measured.recordingId || digest !== measured.digest ||
+  if ((version !== 1 && version !== 2) || recordingId !== measured.recordingId || digest !== measured.digest ||
       durationSeconds !== measured.durationSeconds || !Number.isFinite(durationSeconds) || durationSeconds <= 0 ||
       !validId(recordingId) ||
       typeof digest !== 'string' || !/^[0-9a-f]{64}$/.test(digest) ||
       typeof analysisVersion !== 'string' || !/^[a-zA-Z0-9._-]{1,128}$/.test(analysisVersion) ||
       !Array.isArray(intervals)) return null
-  const clean = []
-  let previous = 0
-  for (const interval of intervals) {
-    if (!interval) return null
-    const { start, end } = interval
-    if (!Number.isFinite(start) || !Number.isFinite(end) || start < previous || start >= end || end > durationSeconds) return null
-    clean.push({ start, end })
-    previous = end
-  }
-  return { version, recordingId, digest, durationSeconds, analysisVersion, intervals: clean }
+  const clean = cleanIntervals(intervals, durationSeconds)
+  if (!clean) return null
+  const base = { version, recordingId, digest, durationSeconds, analysisVersion, intervals: clean }
+  if (version === 1) return input.timeline === undefined ? base : null
+  const timeline = cleanTimeline(input.timeline, durationSeconds)
+  return clean.length === 0 && timeline ? { ...base, timeline } : null
 }
 
 export const retentionDays = 30
@@ -109,7 +107,7 @@ function extendsSpots(previous: Manifest, next: Manifest) {
   return index === fragments.length && expanded
 }
 
-/** The worker supplies its verified subject and measurement of the original file.
+/** The worker supplies its verified subject and measurement of the final file.
  * Delivery takes only the identity from the AppSync event. Expiry is in Unix seconds. */
 export function createPreparedAudio(
   storage: AudioStorage,
@@ -126,10 +124,13 @@ export function createPreparedAudio(
     if (row?.status !== 'ready' || row.listenerId !== listenerId || row.episodeId !== episodeId ||
         !validId(row.manifest?.recordingId)) return null
     const key = listenerId + '/' + row.manifest.recordingId
-    const object = await storage.inspect(key)
+    const [object, timeline] = await Promise.all([
+      storage.inspect(key),
+      row.manifest.version === 2 ? loadTimeline(storage, key, row.manifest.timelineDigest) : undefined,
+    ])
     if (!object?.version || object.version !== row.objectVersion ||
         object.size <= 0 || expiry(object.created) !== row.expires || !(row.expires > Date.now() / 1000)) return null
-    const manifest = validated(row.manifest, object)
+    const manifest = validated({ ...row.manifest, timeline }, object)
     if (!manifest) return null
     // Feed Episode IDs contain a colon. Bind this separate key to the complete original result.
     const correctionKey = 'correction-' + fingerprint(listenerId, episodeId, manifest, object.version, row.expires)
@@ -149,7 +150,7 @@ export function createPreparedAudio(
     async publish(listenerId: string, episodeId: string, body: Uint8Array, recording: MeasuredRecording, input: Manifest) {
       const manifest = validated(input, recording)
       if (!manifest || !body.length || createHash('sha256').update(body).digest('hex') !== manifest.digest) {
-        throw new Error('Invalid skip manifest')
+        throw new Error('Invalid recording manifest')
       }
       if (!await allowed(listenerId, episodeId)) throw new Error('Cannot publish recording')
       const key = listenerId + '/' + manifest.recordingId
@@ -159,9 +160,11 @@ export function createPreparedAudio(
           (recording.format && recording.format !== object.format)) throw new Error('Incomplete recording')
       const expires = expiry(object.created)
       if (!(expires > Date.now() / 1000)) throw new Error('Expired recording')
-      if (!await allowed(listenerId, episodeId)) throw new Error('Cannot publish recording')
+      const { timeline, ...metadata } = manifest
+      const stored = timeline ? { ...metadata, timelineDigest: await saveTimeline(storage, key, timeline) } : metadata
       const mp3Index = await indexMP3(body, object)
-      await storage.save({ listenerId, episodeId, status: 'ready', manifest, objectVersion: object.version, expires,
+      if (!await allowed(listenerId, episodeId)) throw new Error('Cannot publish recording')
+      await storage.save({ listenerId, episodeId, status: 'ready', manifest: stored, objectVersion: object.version, expires,
         ...(mp3Index && { mp3Index }) })
     },
 
@@ -170,7 +173,7 @@ export function createPreparedAudio(
       const input = structuredClone(proposal)
       const source = await original(listenerId, episodeId)
       const manifest = source && validated(input, source.object)
-      if (!source || source.manifest.intervals.length || !manifest?.intervals.length ||
+      if (!source || source.manifest.version !== 1 || source.manifest.intervals.length || !manifest?.intervals.length ||
           source.object.version !== input.objectVersion || !await allowed(listenerId, episodeId)) {
         throw new Error('Cannot correct recording')
       }
@@ -183,7 +186,7 @@ export function createPreparedAudio(
       // Snapshot the pin and nested intervals before any asynchronous checks.
       const input = structuredClone(proposal)
       const source = await original(listenerId, episodeId)
-      if (!source) throw new Error('Cannot extend spots')
+      if (!source || source.manifest.version !== 1) throw new Error('Cannot extend spots')
       const previous = source.manifest.intervals.length ? source.manifest : await source.review(source.correctionKey)
       const manifest = previous && validated(input, previous)
       if (!previous || !manifest || !extendsSpots(previous, manifest) ||
@@ -203,7 +206,7 @@ export function createPreparedAudio(
       const { key, object, manifest, expires, correctionKey, review } = source
       if (pin !== undefined && (pin?.digest !== manifest.digest || pin.objectVersion !== object.version)) return null
       let clean = manifest
-      if (!manifest.intervals.length && pin?.recordingId !== manifest.recordingId) {
+      if (manifest.version === 1 && !manifest.intervals.length && pin?.recordingId !== manifest.recordingId) {
         clean = await review(correctionKey) ?? manifest
       }
       if (clean.analysisVersion === fragmentsVersion && clean.intervals.length && pin?.recordingId !== clean.recordingId) {
@@ -217,7 +220,7 @@ export function createPreparedAudio(
       const seconds = Math.min(300, expires - now)
       if (!(seconds > 0)) return null
       const url = await storage.sign(key, object.version, seconds, signingDate)
-      const mp3Index = clean.intervals.length ? playbackIndex(object, source.index) : undefined
+      const mp3Index = clean.timeline || clean.intervals.length ? playbackIndex(object, source.index) : undefined
       return { ...clean, ...(mp3Index && { mp3Index }), size: object.size, format: object.format, objectVersion: object.version, url, expiresAt: now + seconds }
     },
   }

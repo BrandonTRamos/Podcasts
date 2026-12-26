@@ -6,6 +6,28 @@ struct DownloadCopy {
     let manifest: PreparedManifest?
 }
 
+extension DownloadStore {
+    /// Expose the edited recording marker only alongside a playable copy. A
+    /// transfer pin alone can still belong to a partial or unverified download.
+    func episodeReport(for download: Download, episode: Any, verifying: Bool) -> [String: Any] {
+        let copy = verifying || download.isRemoved == true ? nil : verifiedFile(of: download)
+        let isLost = download.state == .downloaded && copy == nil
+        var state: [String: Any] = [
+            "episode": episode,
+            "status": verifying ? "downloading" : (isLost ? "lost" : download.state.rawValue),
+            "bytes": Int(clamping: download.bytes)
+        ]
+        if download.state == .interrupted, download.startsAgain == true { state["startAgain"] = true }
+        if let total = download.total { state["total"] = Int(clamping: total) }
+        if let reason = download.reason { state["reason"] = reason.rawValue }
+        if let copy {
+            state["url"] = copy.absoluteString
+            if download.prepared?.version == 2 { state["adFree"] = true }
+        }
+        return state
+    }
+}
+
 /// A receipt for a verified, immutable file in the Listener's private directory.
 /// Check the inode and change time on every read, including after relaunch, without
 /// hashing every downloaded episode on the player's main-thread path.

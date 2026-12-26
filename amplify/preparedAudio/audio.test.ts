@@ -12,6 +12,7 @@ const manifest = { ...recording, version: 1, analysisVersion: 'test-1', interval
 function fixture() {
   const objects = new Map<string, { bytes: Uint8Array, version: string, created: number, durationSeconds: number, recordingId: string }>()
   const rows = new Map<string, StoredRecording>()
+  const timelines = new Map<string, Uint8Array>()
   function download(url: string) {
     const { pathname, searchParams } = new URL(url)
     const object = objects.get(pathname.slice(1))
@@ -20,6 +21,8 @@ function fixture() {
     return object.bytes
   }
   const storage: AudioStorage = {
+    async uploadTimeline(key, body) { timelines.set(key, body) },
+    async readTimeline(key) { return timelines.get(key) },
     async upload(key, body, { durationSeconds, recordingId }) {
       objects.set(key, { bytes: body, durationSeconds, recordingId, version: 'v1', created: Date.now() })
     },
@@ -36,8 +39,62 @@ function fixture() {
     },
   }
   const audio = createPreparedAudio(storage, async () => ({ listenerId: owner }), async () => true)
-  return { audio, objects, storage, rows, download }
+  return { audio, objects, storage, rows, timelines, download }
 }
+
+const edited = { ...manifest, version: 2, intervals: [], timeline: {
+  sourceDurationSeconds: 9, removed: [{ start: 0, end: 1 }, { start: 3, end: 6 }, { start: 8, end: 9 }],
+} }
+
+test('edited audio pins a separate source clock in S3 and exposes no player skips', async () => {
+  const { audio, download, rows, timelines } = fixture()
+  const proposal = { ...edited, timeline: { ...edited.timeline, privateURL: 'secret',
+    removed: edited.timeline.removed.map(range => ({ ...range, evidence: 'private' })) } }
+  await audio.publish(owner, episode, bytes, recording, proposal)
+  const stored = rows.get(episode)!
+  expect(stored.manifest).not.toHaveProperty('timeline')
+  expect(JSON.stringify(stored)).not.toMatch(/removed|sourceDurationSeconds|private|secret/)
+  expect(stored.mp3Index).toBeUndefined()
+  expect(timelines.size).toBe(1)
+  const [key, body] = [...timelines][0]
+  expect(key.startsWith(owner + '/')).toBe(true)
+  expect(JSON.parse(Buffer.from(body).toString())).toEqual(edited.timeline)
+  const grant = await audio.grant(caller(owner), episode)
+  expect(grant).toMatchObject(edited)
+  expect(grant).not.toHaveProperty('timelineDigest')
+  expect(download(grant!.url)).toEqual(bytes)
+  expect(await audio.grant(caller(owner), episode, grant!)).toMatchObject(edited)
+  await expect(audio.correct(owner, episode, { ...manifest, objectVersion: grant!.objectVersion })).rejects.toThrow()
+  expect(await audio.grant(caller(other), episode)).toBeNull()
+  timelines.set(key, Buffer.from(JSON.stringify({ sourceDurationSeconds: 5, removed: [{ start: 1, end: 2 }] })))
+  expect(await audio.grant(caller(owner), episode)).toBeNull()
+  timelines.clear()
+  expect(await audio.grant(caller(owner), episode, grant!)).toBeNull()
+})
+
+test.each([
+  { timeline: undefined }, { intervals: manifest.intervals }, { version: 1 },
+  { timeline: { sourceDurationSeconds: 9, removed: [] } },
+  { timeline: { sourceDurationSeconds: 5, removed: [{ start: 0, end: 0.998 }] } },
+  { timeline: { sourceDurationSeconds: 5, removed: [{ start: -1, end: 0 }] } },
+  { timeline: { sourceDurationSeconds: 5, removed: [{ start: 5, end: 6 }] } },
+  { timeline: { sourceDurationSeconds: 5, removed: [{ start: 0, end: 0.5 }, { start: 0.25, end: 0.75 }] } },
+  { timeline: { sourceDurationSeconds: Infinity, removed: [] } },
+])('does not publish an invalid edited timeline (%j)', async invalid => {
+  const { audio, rows, objects, timelines } = fixture()
+  await expect(audio.publish(owner, episode, bytes, recording, { ...edited, ...invalid })).rejects.toThrow()
+  expect([rows.size, objects.size, timelines.size]).toEqual([0, 0, 0])
+})
+
+test('a failed timeline write or verification can never expose a partial recording', async () => {
+  const { audio, storage, rows } = fixture()
+  storage.readTimeline = async () => undefined
+  await expect(audio.publish(owner, episode, bytes, recording, edited)).rejects.toThrow()
+  expect(rows.size).toBe(0)
+  storage.uploadTimeline = async () => { throw new Error('offline') }
+  await expect(audio.publish(owner, episode, bytes, recording, edited)).rejects.toThrow()
+  expect(rows.size).toBe(0)
+})
 
 test('a Listener can retrieve the unedited recording and its manifest together', async () => {
   const { audio, download } = fixture()

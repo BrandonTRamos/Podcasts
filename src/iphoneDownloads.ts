@@ -312,7 +312,7 @@ function sameDownloadState(a: DownloadState, b: DownloadState): boolean {
     case 'lost':
       return true
     case 'downloaded':
-      return a.bytes === (b as typeof a).bytes
+      return a.bytes === (b as typeof a).bytes && a.adFree === (b as typeof a).adFree
     case 'failed':
       return a.reason === (b as typeof a).reason
     case 'interrupted':
@@ -322,8 +322,8 @@ function sameDownloadState(a: DownloadState, b: DownloadState): boolean {
   }
 }
 
-function stateOf({ status, bytes, total, reason = 'other' }: NativeDownload): DownloadState {
-  if (status === 'downloaded') return { status, bytes }
+function stateOf({ status, bytes, total, adFree, url, reason = 'other' }: NativeDownload): DownloadState {
+  if (status === 'downloaded') return { status, bytes, ...(adFree === true && url && { adFree }) }
   if (status === 'lost') return LOST_STATE
   if (status === 'failed') return FAILED_STATES[reason] ?? FAILED_STATES.other
   if (status === 'interrupted' && reason === 'unavailable') return { status, bytes, total: total ?? null, unavailable: true }

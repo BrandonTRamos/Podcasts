@@ -6,12 +6,13 @@ import type { DataApi } from './services'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { download, startDownload } from './test/nativePlayback'
 import { owner, first, show, second } from './test/shows'
-import { chooseAction, episodeRow, openExampleShow, openLibrary, plays, pull, signOutFromSettings } from './test/ui'
+import { chooseAction, episodeRow, openActions, openExampleShow, openLibrary, pauses, plays, pull, signOutFromSettings } from './test/ui'
 
 const other = { email: 'other@example.com', password: 'different password' }
+const skipping = { name: 'Automatically skip ads' }
 
 /** Each API request goes to the library that was signed in when it began. */
-async function phone(beforeUnsubscribing?: Promise<void>, pilot?: () => Promise<boolean>) {
+async function phone(beforeUnsubscribing?: Promise<void>, pilot?: () => Promise<boolean>, preparedEpisodes?: DataApi['preparedEpisodes']) {
   const device = new FakeDevice()
   const one = fakeDataApi()
   const two = fakeDataApi()
@@ -33,6 +34,7 @@ async function phone(beforeUnsubscribing?: Promise<void>, pilot?: () => Promise<
   let late = () => {}
   const data: DataApi = new Proxy(one, {
     get(_, key: keyof DataApi) {
+      if (key === 'preparedEpisodes') return preparedEpisodes
       if (key === 'observePodcasts' && backend === one) {
         const observe: DataApi['observePodcasts'] = (observer) => one.observePodcasts({
           ...observer,
@@ -78,6 +80,97 @@ async function phone(beforeUnsubscribing?: Promise<void>, pilot?: () => Promise<
     },
   }
 }
+
+it('never carries a delayed ad-free list into a library with the same show and episode IDs', async () => {
+  let finish!: (value: ReadonlyMap<string, number>) => void
+  const read = vi.fn(() => new Promise<ReadonlyMap<string, number>>(resolve => { finish = resolve }))
+  const app = await phone(undefined, async () => true, read)
+  expect(read).toHaveBeenCalledTimes(1)
+  app.two.ingest(app.two.seedPodcast('https://example.com/feed', show), [{ ...first, id: app.episode }])
+  await app.signOut()
+  await app.login(other)
+  await openExampleShow(app.user)
+  await act(async () => finish(new Map([[app.episode, Math.floor(Date.now() / 1000) + 600]])))
+  expect(within(episodeRow(first.title)).queryByText(/Ad-free/)).toBeNull()
+  expect(read).toHaveBeenCalledTimes(1)
+})
+
+it('restarts a playing download from the publisher through Play Original and keeps the download intact', async () => {
+  const app = await phone(undefined, async () => true)
+  const { user, native } = app
+  const row = () => episodeRow(first.title)
+  await download(app, first.title, row())
+  const copy = native.downloads.of(first.title)?.url
+  expect(copy).toBeTruthy()
+  await user.click(within(row()).getByRole('button', { name: plays(first.title) }))
+  expect(native.audio.localCopy).toBe(copy)
+  act(() => native.audio.playTo(120))
+  await chooseAction(user, row(), 'Play Original')
+  expect(native.audio.publisherOnly).toBe(true)
+  expect(native.audio.localCopy).toBeNull()
+  expect(native.audio.loaded).toMatchObject({ episode: { enclosureUrl: first.enclosureUrl }, position: 0, status: 'waiting' })
+  expect(screen.queryByRole('button', { name: 'Undo Skip' })).toBeNull()
+  act(() => native.audio.playTo(12))
+  await user.click(within(row()).getByRole('button', { name: pauses(first.title) }))
+  await user.click(within(row()).getByRole('button', { name: plays(first.title) }))
+  expect(native.audio.localCopy).toBeNull()
+  expect(native.audio.loaded?.position).toBe(12)
+  await user.click(within(episodeRow(second.title)).getByRole('button', { name: plays(second.title) }))
+  await user.click(within(row()).getByRole('button', { name: plays(first.title) }))
+  expect(native.audio.publisherOnly).toBe(false)
+  expect(native.audio.localCopy).toBe(copy)
+})
+
+it('preserves the saved position if the publisher fails to open, even with automatic skipping off', async () => {
+  const { user, native, episode, one } = await phone(undefined, async () => true)
+  await user.click(within(episodeRow(first.title)).getByRole('button', { name: plays(first.title) }))
+  await act(async () => native.audio.pauseByItself(285))
+  await waitFor(() => expect(one.savedState(episode)?.positionSeconds).toBe(285))
+  await user.click(screen.getByRole('button', { name: 'Settings' }))
+  await user.click(await screen.findByRole('switch', skipping))
+  expect(native.audio.automaticAdSkipping).toBe(false)
+  await openExampleShow(user)
+  await chooseAction(user, episodeRow(first.title), 'Play Original')
+  expect(native.audio.publisherOnly).toBe(true)
+  expect(native.audio.loaded?.position).toBe(0)
+  await act(async () => native.audio.fail())
+  expect(one.savedState(episode)?.positionSeconds).toBe(285)
+})
+
+it('plays the selected original from its queue menu and leaves the next episode on normal playback', async () => {
+  const { user, native } = await phone(undefined, async () => true)
+  await chooseAction(user, episodeRow(second.title), 'Add to queue')
+  await chooseAction(user, episodeRow(first.title), 'Add to queue')
+  await user.click(screen.getByRole('button', { name: 'Queue' }))
+  const queue = within(await screen.findByRole('list', { name: 'Queued episodes' }))
+  await chooseAction(user, queue.getAllByRole('listitem')[0], 'Play Original')
+  expect(native.audio.publisherOnly).toBe(true)
+  expect(native.audio.loaded).toMatchObject({ episode: { enclosureUrl: second.enclosureUrl }, position: 0, status: 'waiting' })
+  expect(queue.getAllByRole('listitem')).toHaveLength(1)
+  expect(queue.getByRole('heading')).toHaveTextContent(first.title)
+  await act(async () => native.audio.playToEnd())
+  expect(native.audio.loaded?.episode?.title).toBe(first.title)
+  expect(native.audio.publisherOnly).toBe(false)
+})
+
+it('only offers Play Original to the eligible online listener, even when the episode is downloaded', async () => {
+  const app = await phone(undefined, async () => true)
+  const { user, device } = app
+  app.two.ingest(app.two.seedPodcast('https://example.com/feed', show), [first])
+  await download(app, first.title, episodeRow(first.title))
+  await openActions(user, episodeRow(first.title))
+  const original = () => screen.queryByRole('button', { name: 'Play Original' })
+  expect(original()).toBeVisible()
+  act(() => device.goOffline())
+  expect(original()).toBeNull()
+  act(() => device.goOnline())
+  expect(original()).toBeVisible()
+  await app.signOut()
+  await app.login(other)
+  await openExampleShow(user)
+  await openActions(user, episodeRow(first.title))
+  expect(original()).toBeNull()
+})
 
 it('offers Undo Skip only for the latest automatic skip and clears it on account change', async () => {
   const app = await phone(undefined, async () => true)
@@ -126,8 +219,6 @@ it('hides a stale native Undo report for an ineligible listener', async () => {
   act(() => native.audio.skippedAd('stale', 12, 20))
   expect(screen.queryByRole('button', { name: 'Undo Skip' })).toBeNull()
 })
-
-const skipping = { name: 'Automatically skip ads' }
 
 it('offers automatic ad skipping only to the pilot, on by default, even with identical subscriptions', async () => {
   const app = await phone(undefined, async () => true)

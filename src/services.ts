@@ -82,7 +82,7 @@ export interface Episode {
   title: string
   publishedAt: string | null
   durationSeconds: number | null
-  /** The audio file on the publisher's host. Streamed from there directly. */
+  /** The publisher's stream, also used for Play Original and as the fallback. */
   enclosureUrl: string
   /**
    * Whether its feed points to a transcript, learned from the transcript's
@@ -237,6 +237,8 @@ export interface Observer<T> {
 }
 
 export interface DataApi {
+  /** Listener-scoped expiry times (Unix seconds) for edited recordings. Never persist this index. */
+  preparedEpisodes?(stillSignedIn?: (subject: string) => boolean): Promise<ReadonlyMap<string, number>>
   /** The accepted place, or the newer place already saved for this book. */
   saveBookState(change: BookState, stillSignedIn?: (subject: string) => boolean): Promise<BookState>
   listBookStates(stillSignedIn?: (subject: string) => boolean): Promise<BookState[]>
@@ -416,9 +418,9 @@ export type LoadedState = (
   | { episode: null; book: Book }
 ) & {
   playing: boolean
-  /** Seconds from the start. */
+  /** Seconds on the original recording's clock, including any removed breaks. */
   position: number
-  /** Seconds: the file's own length once known, the feed's until then, null if neither says. */
+  /** Duration on that same clock. Falls back to the feed's estimate until known. */
   duration: number | null
   /**
    * Play was pressed (or the player is trying the file again) and the
@@ -515,8 +517,8 @@ export interface PlayerApp {
 }
 
 /**
- * Plays one episode at a time, through native code: its stored copy when it
- * has one, and its stream from the publisher otherwise. It saves the
+ * Plays one episode at a time through native code. A fresh selection prefers
+ * the local file, then eligible prepared audio, then the publisher. It saves the
  * listener's place as it goes, moves on through the queue by itself, and
  * answers to the OS media controls (lock screen, headphone and Bluetooth
  * buttons). The speed and skips last chosen on this device are kept for the
@@ -542,9 +544,10 @@ export interface Player {
   /**
    * Plays this episode from `startAt` seconds (the start by default),
    * replacing whatever was loaded. A 'seek' follows a timestamp even on the
-   * same episode. Otherwise a loaded episode carries on unless it failed.
+   * same episode. 'publisher' restarts the publisher's stream from the beginning,
+   * bypassing prepared audio and downloads. Otherwise a loaded episode carries on unless it failed.
    */
-  play(episode: PlayableEpisode, startAt?: number, intent?: 'seek'): void
+  play(episode: PlayableEpisode, startAt?: number, intent?: 'seek' | 'publisher'): void
   /** A native sequence checkpoint, independent of ordinary episode history. */
   sequencePlace(podcastId: string): { at: number; episodeId: string; position: number; sequenceState?: 'caughtUp' | 'cleared' } | undefined
   syncSequences(podcasts: Podcast[]): void
@@ -658,7 +661,7 @@ export type DownloadState =
   /** Stopped part way, with `bytes` stored, to resume from there. */
   | { status: 'interrupted'; bytes: number; total: number | null; unavailable?: true }
   /** The whole file, of `bytes`, is stored and its size checked. */
-  | { status: 'downloaded'; bytes: number }
+  | { status: 'downloaded'; bytes: number; adFree?: true }
   /** It was downloaded, but its file has gone since: the OS cleared it, most likely to free space. */
   | { status: 'lost' }
   | { status: 'failed'; reason: DownloadFailure }

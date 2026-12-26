@@ -3,6 +3,8 @@ import type { Device } from './services'
 
 export interface AdSkipping {
   eligible: boolean
+  /** A fresh server approval for this login, after session renewal or a manual refresh. */
+  approval: number
   refresh(): void
   enabled: boolean
   choose(enabled: boolean): void
@@ -15,7 +17,7 @@ export function useAdSkipping(
   apply: (enabled: boolean) => void,
   read?: () => Promise<boolean>,
 ): AdSkipping {
-  const [access, setAccess] = useState(() => ({ eligible: storage.get('adSkippingEligible') === 'yes' }))
+  const [access, setAccess] = useState(() => ({ eligible: storage.get('adSkippingEligible') === 'yes', approval: 0 }))
   // The keychain can reveal the library after mount. Don't lock in the
   // default before its saved choice is readable.
   const [choice, setChoice] = useState<boolean>()
@@ -29,11 +31,16 @@ export function useAdSkipping(
     if (!read || !isOnline()) return
     void read().then((allowed) => {
       if (request !== revision.current) return
-      setAccess({ eligible: allowed })
-      if (allowed) storage.set('adSkippingEligible', 'yes')
-      else storage.remove('adSkippingEligible')
+      setAccess({ eligible: allowed, approval: allowed ? request : 0 })
+      try {
+        if (allowed) storage.set('adSkippingEligible', 'yes')
+        else storage.remove('adSkippingEligible')
+      } catch {
+        // A full device can still use the current answer for this session.
+      }
     }).catch(() => {
-      // No new answer during session renewal or a network outage.
+      // Keep the offline controls, but an old approval can't authorize another online index.
+      if (request === revision.current) setAccess(previous => previous.approval ? { ...previous, approval: 0 } : previous)
     })
   }, [storage, isOnline, read])
   useEffect(() => {
@@ -50,5 +57,5 @@ export function useAdSkipping(
       // As for theme, keep the choice for this session when storage is full.
     }
   }
-  return { eligible: access.eligible, enabled, choose, refresh }
+  return { ...access, enabled, choose, refresh }
 }

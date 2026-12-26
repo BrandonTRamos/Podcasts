@@ -2,6 +2,8 @@
 
 The Pop!_OS user timer runs every quarter hour. A missed run catches up after sleep or at the next user session. The worker reads the Library's existing Episode date index. It never refreshes feeds, queues episodes or writes Listening state.
 
+For each new approved recording the worker removes qualifying ads **before publication**. It writes the playable audio and a timing map to the Listener's private S3 prefix. The ready row in DynamoDB identifies the recording and the map by checksum. A version 2 playback grant carries the verified map and an empty list of playback skips. The iPhone uses that map for resume positions, chapters, transcript cues and show-note links.
+
 ## Verify locally
 
 For the combined worker, delivery and native checks, see [Owner pilot verification](PILOT.md).
@@ -87,11 +89,27 @@ An unresolved fragment cannot create a skip. If any qualifying fragment remains 
 
 A lower score, partial detection or editorial label in another window cannot veto a complete qualifying ad. Join overlapping and touching qualifying ads. Also join consecutive qualifying ads across at most two source seconds, repeating until the group ends. Any first-pass editorial label intersecting the open gap protects the entire gap, even across analysis windows. It cannot shorten an ad. A label that only touches a gap edge leaves the join intact.
 
-Install the updated native player before processing new episodes. It uses the worker's v7 groups directly. For older Astra v1–v6 downloads and streams it groups at playback because those manifests contain only qualifying intervals. They carry no editorial gap labels, so a short unlabeled passage can be skipped. Undo Skip or manual entry plays the original recording. No manifest revision, new analysis or replacement download is needed.
+### Rendering and playback
+
+The [renderer](render.ts) verifies the source digest against the analyzed recording. Both analysis and editing use the same continuous sample clock. A separate decoder streams fixed-format PCM into the editor so changes in channel count or rate partway through a recording cannot reset the cut positions. A mono intro followed by a stereo show retains both channels. Unsupported layouts are rejected before a model turn.
+
+The worker rounds each boundary inward to a whole frame, joins the retained sections and rewrites embedded chapter times. Chapters entirely inside a removed break disappear. Edited WAV sources without chapters stay PCM WAV. Other edits use constant-rate MP3 with a gapless header at 32, 44.1 or 48 kHz. The target bitrate uses the source rate when available, with a floor of 96 kbps for mono and 160 kbps for stereo and a ceiling of 320 kbps. A verified zero-cut result retains the exact original bytes, including metadata.
+
+For a supported MP3 longer than 90 seconds, publication builds the packet index from the **delivered bytes**. The grant checks the index against the object's checksum, size and version. Native playback uses these offsets for deep seeks in the edited file. They contain no ad locations.
+
+The worker checks the output's channel count and sample rate, then decodes it fully on the same clock used by the detector. It checks FFmpeg’s error messages as well as its exit status. Some builds can stop at a corrupt packet and report success after decoding only the prefix. An empty edit, unsupported layout, failed decode, duration discrepancy over 1 ms or failed verification of either S3 object prevents publication. The normal retry budget applies. The renderer removes temporary media on exit and the queue reclaims abandoned work after a crash.
+
+Deploy the compatible playback resolver and native player before updating the timer checkout. The worker leaves ready records and existing downloads untouched. With **Automatically skip ads** enabled, a new stream or download can select a prepared recording. A missing grant falls back to the publisher. An existing usable download takes priority. The player keeps its selection even if the worker completes a new edit while the episode plays.
+
+Choose **Play Original** in the episode's **…** menu while online to restart at the publisher. This bypasses downloaded and prepared audio. Publisher ads can vary between requests, so the original may differ from the worker's source. A shortened file cannot restore deleted samples offline.
+
+## Legacy version 1 recordings
+
+The following procedures apply only to unedited recordings with playback-time skips. The updated worker publishes version 2 recordings and never applies a correction to an existing row. Version 1 pins and downloads keep their original behavior. On Astra v1–v6 recordings, the native player groups nearby qualifying intervals without editorial gap labels. Astra v7 recordings already carry the final groups.
 
 ### Exact stream seeks
 
-At publication the worker counts complete MPEG-1 Layer III frames in the original MP3 for recordings over 90 seconds. It stores an optional packet index outside the manifest and binds its checksum to the recording digest, object version and byte length. Unresolved frame boundaries, inconsistent packet counts or more than 16,384 offsets leave the normal playback path intact. Only authenticated grants with skip intervals include offsets. Estimated positions remain ineligible for automatic cuts.
+Version 1 publication counts complete MPEG-1 Layer III frames in the original MP3 for recordings over 90 seconds. It stores an optional packet index outside the manifest and binds its checksum to the recording digest, object version and byte length. Unresolved frame boundaries, inconsistent packet counts or more than 16,384 offsets leave the normal playback path intact. Only authenticated grants with skip intervals include offsets. Estimated positions remain ineligible for automatic cuts.
 
 For an existing recording, build the index from its pinned object version only. Check the digest, length and every offset against FFprobe. Add only the missing index under a conditional write checking the live gate, episode owner, ready row, original manifest, object version and expiry. Do not replace the recording, revise any analysis or reset the worker journal. Check fresh and renewed grants against the same pin.
 

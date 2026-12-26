@@ -135,8 +135,47 @@ final class DualEngineCoordinator {
         activeKind == .sampleBuffer ? (customEngine ?? standardEngine) : standardEngine
     }
 
-    var currentTime: Double { activeEngine.currentTime }
-    var duration: Double? { activeEngine.duration }
+    // The engines work in file seconds. Keep the episode's original clock for
+    // the queue, saved places, external chapters and transcript links.
+    var currentTime: Double { sourceTime(forEdited: activeEngine.currentTime) }
+    var duration: Double? { activeSource?.manifest?.timeline?.sourceDurationSeconds ?? activeEngine.duration }
+    var editedDuration: Double? {
+        if let manifest = activeSource?.manifest, manifest.timeline != nil { return manifest.durationSeconds }
+        return activeEngine.duration
+    }
+
+    func sourceTime(forEdited seconds: Double) -> Double {
+        activeSource?.manifest?.sourceTime(forEdited: seconds) ?? seconds
+    }
+
+    func editedTime(forSource seconds: Double) -> Double {
+        activeSource?.manifest?.editedTime(forSource: seconds) ?? seconds
+    }
+
+    /// Keep unaffected saved positions exact. In particular, preserve positions
+    /// from longer recordings so Place can recognize and recover those.
+    func normalizedPosition(_ seconds: Double) -> Double {
+        guard let timeline = activeSource?.manifest?.timeline else { return seconds }
+        var position = seconds
+        for gap in timeline.removed {
+            if position < gap.start { break }
+            if position < gap.end { position = gap.end }
+        }
+        return position
+    }
+
+    func skipping(_ seconds: Double, from position: Double) -> Double {
+        sourceTime(forEdited: editedTime(forSource: position) + seconds)
+    }
+
+    private func sourceReadyInfo(_ info: PlaybackEngineReadyInfo) -> PlaybackEngineReadyInfo {
+        guard let timeline = activeSource?.manifest?.timeline else { return info }
+        return PlaybackEngineReadyInfo(
+            duration: timeline.sourceDurationSeconds, canPlayFastForward: info.canPlayFastForward,
+            canPlaySlowForward: info.canPlaySlowForward, isPositionedAtStart: info.isPositionedAtStart
+        )
+    }
+
     var bufferedSeconds: Double? { activeEngine.bufferedSeconds }
     var transportStatus: PlaybackEngineTransportStatus { activeEngine.transportStatus }
     var isOutOfAudio: Bool { activeEngine.isOutOfAudio }
@@ -275,7 +314,7 @@ final class DualEngineCoordinator {
     }
 
     func seek(to seconds: Double, completion: @escaping @MainActor (Bool) -> Void) {
-        activeEngine.seek(to: seconds, completion: completion)
+        activeEngine.seek(to: editedTime(forSource: seconds), completion: completion)
     }
 
     func setBaseSpeed(_ speed: Float) {
@@ -285,6 +324,9 @@ final class DualEngineCoordinator {
 
     func prepareForReplacement() {
         isPlaybackIntended = false
+        // The next selection may be waiting for a grant. Seeks during that
+        // lookup must never be translated through the previous episode's cuts.
+        activeSource = nil
         activeEngine.prepareForReplacement()
     }
 
@@ -316,7 +358,8 @@ final class DualEngineCoordinator {
     }
 
     func prefetchNext(source: PlaybackEngineSource, at position: Double, token: Int) -> Bool {
-        activeEngine.prefetchNext(source: source, at: position, token: token)
+        let start = source.manifest?.editedTime(forSource: position) ?? position
+        return activeEngine.prefetchNext(source: source, at: start, token: token)
     }
 
     func clearPrefetchedNext() {
@@ -349,7 +392,9 @@ final class DualEngineCoordinator {
         lastLoadPosition = position.isFinite ? max(position, 0) : 0
         activeEngine.setBaseSpeed(baseSpeed)
         activeEngine.setAudioEffects(effects)
-        return (nextGeneration, promoted)
+        return (nextGeneration, PlaybackEnginePromotedPrefetch(
+            isReady: promoted.isReady, readyInfo: promoted.readyInfo.map(sourceReadyInfo)
+        ))
     }
 
     // MARK: - Internal helpers
@@ -380,7 +425,7 @@ final class DualEngineCoordinator {
         let engine = activeEngine
         engine.setBaseSpeed(baseSpeed)
         engine.setAudioEffects(effects)
-        engine.load(source: source, at: position, generation: currentGeneration)
+        engine.load(source: source, at: editedTime(forSource: position), generation: currentGeneration)
     }
 
     @discardableResult
@@ -417,7 +462,7 @@ final class DualEngineCoordinator {
         if let provided = positionProvider?(), provided.isFinite {
             return max(provided, 0)
         }
-        let engineTime = activeEngine.currentTime
+        let engineTime = currentTime
         if engineTime.isFinite {
             return max(engineTime, 0)
         }
@@ -428,11 +473,11 @@ final class DualEngineCoordinator {
         var engineCallbacks = PlaybackEngineCallbacks()
         engineCallbacks.onReady = { [weak self] generation, info, at in
             guard let self, kind == self.activeKind, generation == self.currentGeneration else { return }
-            self.callbacks.onReady?(generation, info, at)
+            self.callbacks.onReady?(generation, self.sourceReadyInfo(info), at)
         }
         engineCallbacks.onDurationChanged = { [weak self] generation, duration in
             guard let self, kind == self.activeKind, generation == self.currentGeneration else { return }
-            self.callbacks.onDurationChanged?(generation, duration)
+            self.callbacks.onDurationChanged?(generation, self.activeSource?.manifest?.timeline?.sourceDurationSeconds ?? duration)
         }
         engineCallbacks.onStatusChanged = { [weak self] generation, status, isOutOfAudio, pausedItself, at in
             guard let self, kind == self.activeKind, generation == self.currentGeneration else { return }
@@ -440,7 +485,7 @@ final class DualEngineCoordinator {
         }
         engineCallbacks.onPeriodicPosition = { [weak self] generation, seconds in
             guard let self, kind == self.activeKind, generation == self.currentGeneration else { return }
-            self.callbacks.onPeriodicPosition?(generation, seconds)
+            self.callbacks.onPeriodicPosition?(generation, self.sourceTime(forEdited: seconds))
         }
         engineCallbacks.onAdSkipped = { [weak self] generation, interval in
             guard let self, kind == self.activeKind, generation == self.currentGeneration else { return }

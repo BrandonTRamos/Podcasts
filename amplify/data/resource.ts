@@ -22,7 +22,7 @@ import { unsubscribeFunction } from '../functions/unsubscribe/resource'
 // ownership, forge requests or attach episodes to someone else's podcast.
 const schema = a
   .schema({
-    // One versioned envelope keeps the signed URL, object identity and intervals
+    // One versioned envelope keeps the signed URL, object identity and timing map
     // together. Native decodes its Codable manifest directly (including Int64 size,
     // beyond GraphQL Int). The three optional renewal fields form one all-or-none
     // pin in the resolver. Initial lookups may omit these fields or send nulls.
@@ -31,6 +31,14 @@ const schema = a
       .arguments({
         episodeId: a.string().required(), recordingId: a.string(), digest: a.string(), objectVersion: a.string(),
       })
+      .returns(a.string())
+      .authorization((allow) => [allow.authenticated()])
+      .handler(a.handler.function(preparedPlaybackFunction)),
+
+    // Navigation hints only. Playback and download still require a fresh, signed grant.
+    preparedEpisodes: a
+      .query()
+      .arguments({ after: a.string() })
       .returns(a.string())
       .authorization((allow) => [allow.authenticated()])
       .handler(a.handler.function(preparedPlaybackFunction)),

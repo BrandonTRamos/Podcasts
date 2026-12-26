@@ -21,8 +21,8 @@ const bitrates = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 3
 const rates = [44100, 48000, 32000]
 const maxEntries = 16384
 
-/** Count complete MPEG-1 Layer III frames in the verified original. A byte
- * estimate, a resync after junk, or a partial index must never authorize cuts. */
+/** Count complete MPEG-1 Layer III frames in the verified file being served.
+ * Edited recordings need their own offsets for precise seeks. */
 export async function indexMP3(bytes: Uint8Array, source: Source): Promise<StoredIndex | undefined> {
   if (source.format !== 'MP3' || source.durationSeconds <= 90 || bytes.length !== source.size) return
   const body = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
