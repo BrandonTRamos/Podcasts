@@ -83,10 +83,19 @@ A device's own record of what happened during playback, which the **Listener** c
 _Avoid_: Debug log, diagnostics
 
 **Prepared recording**:
-An unedited episode file approved for one Listener, identified by recording ID, digest and object version. Its skip manifest applies only to those bytes.
+An episode file prepared for one Listener, identified by recording ID, digest and object version. The worker removes confirmed ads before publication. A timing map relates the edited file to the recording the worker fetched. Older prepared recordings retain the original audio and their player-side skips.
+
+**Timing map** (`timeline`):
+The original duration and the source ranges removed from a prepared recording. It translates positions, chapter starts and timestamp links between the original and edited files.
+
+**Ad-free marker**:
+An episode label for a completed version 2 recording. It distinguishes a verified download from a recording available online. Episodes with no confirmed ads can also finish processing. The label describes processing status and cannot guarantee the detector found every ad.
 
 **Ad break**:
-One or more confirmed paid spots or standalone sponsor reads that can be skipped together without crossing editorial speech. The manifest stores the break as an interval in source seconds. A skip is the player's actual jump over all or part of that interval.
+One or more confirmed paid spots or standalone sponsor reads that can be removed together without crossing editorial speech. The timing map marks the removed interval in seconds from the start of the original recording.
+
+**Play Original**:
+An online episode menu action that starts the publisher’s stream from the beginning, bypassing any prepared recording or download for this play. The publisher may serve a different version on each request.
 
 **Undo Skip**:
 A temporary action that plays the skipped passage on the same recording and suppresses that break for this pass. After a closing break it can replay the finished episode and then return to the interrupted successor.

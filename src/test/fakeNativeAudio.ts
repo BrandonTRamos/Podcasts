@@ -25,7 +25,9 @@ export class FakeNativeAudio {
   voiceBoost = false
   smartSpeed = false
   automaticAdSkipping = false
+  publisherOnly = false
   manualPosition?: number
+  relativeSeconds?: number
   /** The name of each call made, in order, but those that only read. */
   readonly calls: string[] = []
   #command: string | undefined
@@ -71,6 +73,7 @@ export class FakeNativeAudio {
     this.#storePlace()
     this.#selection++
     this.loaded = null
+    this.publisherOnly = false
     this.#following = undefined
     Object.assign(this, this.#podcast)
   }
@@ -123,6 +126,7 @@ export class FakeNativeAudio {
           this.#storePlace()
           this.#selectSequence()
           this.localCopy = null
+          this.publisherOnly = false
           this.#following = undefined
           this.speed = speed
           this.voiceBoost = false
@@ -138,7 +142,7 @@ export class FakeNativeAudio {
             bookFinished: saved?.kind === 'book' && saved.finished,
           }
         }),
-      load: ({ command: id, episode, position, play, localCopy, following, caughtUp, expectedSelection, manualSeek }) =>
+      load: ({ command: id, episode, position, play, localCopy, following, caughtUp, expectedSelection, manualSeek, publisher }) =>
         command('load', id, () => {
           if (expectedSelection !== undefined && this.#selection !== expectedSelection) return
           this.#storePlace()
@@ -151,7 +155,7 @@ export class FakeNativeAudio {
             return
           }
           if (play) this.queue = this.queue.filter((queued) => queued.episode.id !== episode.id)
-          if (episode.id !== this.loaded?.episode?.id) this.#load({ episode, position, localCopy }, play)
+          if (publisher || episode.id !== this.loaded?.episode?.id) this.#load({ episode, position, localCopy }, play, publisher)
           else if (play) {
             if (manualSeek) this.#seek(position)
             delete this.loaded.sequenceNext
@@ -163,6 +167,7 @@ export class FakeNativeAudio {
       play: ({ command: id, localCopy, publisher, ...item }) => command('play', id, () => {
         if (publisher) {
           if (!this.loaded?.offerPublisher || this.loaded.status !== 'failed') return
+          this.publisherOnly = true
           this.#change({ position: 0, offerPublisher: undefined })
         }
         this.#play(localCopy)
@@ -176,11 +181,11 @@ export class FakeNativeAudio {
         if (!this.automaticAdSkipping || token !== this.#skip?.token || token !== this.loaded?.undoSkip) return
         this.#seek(this.#skip.start)
       }),
-      seek: ({ command: id, position, ...item }) =>
+      seek: ({ command: id, position, relativeSeconds, ...item }) =>
         command(
           'seek',
           id,
-          () => this.#seek(position),
+          () => this.#seek(position, relativeSeconds),
           ...target(item),
         ),
       adopt: ({ command: id, episodeId, position }) =>
@@ -327,8 +332,9 @@ export class FakeNativeAudio {
 
   #skip?: { token: string; start: number }
 
-  #seek(position: number) {
+  #seek(position: number, relativeSeconds?: number) {
     this.manualPosition = position
+    this.relativeSeconds = relativeSeconds
     if (!this.loaded?.book) {
       this.#change({ position, caughtUp: undefined, undoSkip: undefined })
       if (this.loaded?.sequenceNext !== undefined) {
@@ -441,8 +447,9 @@ export class FakeNativeAudio {
     await new Promise<void>((resolve) => (this.#held ? this.#held.push(resolve) : resolve()))
   }
 
-  #load({ episode, position, localCopy }: NativeUpcomingEpisode, play: boolean) {
+  #load({ episode, position, localCopy }: NativeUpcomingEpisode, play: boolean, publisher = false) {
     this.#storePlace()
+    this.publisherOnly = publisher
     this.localCopy = localCopy
     // Queued again, the one left starts from where it was left, or from the start if it has ended.
     const left = this.loaded
@@ -466,7 +473,7 @@ export class FakeNativeAudio {
   }
 
   #play(localCopy: string | null) {
-    this.localCopy = localCopy
+    this.localCopy = this.publisherOnly ? null : localCopy
     if (!this.loaded) return
     if (this.#refuseAudio) {
       this.#refuseAudio = false

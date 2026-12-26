@@ -520,8 +520,9 @@ final class PreparedMP3Start {
     static let chunkBytes = 16 * 1024
 
     static func supports(_ seconds: Double, manifest: PreparedManifest) -> Bool {
-        guard seconds > 0, seconds <= 120, seconds < manifest.durationSeconds,
-              let last = manifest.intervals.last else { return false }
+        guard seconds > 0, seconds <= 120, seconds < manifest.durationSeconds else { return false }
+        if manifest.timeline != nil { return seconds <= 90 }
+        guard let last = manifest.intervals.last else { return false }
         // Preserve the original exact window. Scan farther only if a cut is still possible.
         return seconds <= 90 || seconds < last.end
     }

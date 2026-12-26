@@ -64,6 +64,14 @@ extension QueuePlayer {
 }
 
 extension QueuePlayer.Loaded {
+    /// A replacement version of the same episode can have a different duration and chapters.
+    mutating func resetRecording(at position: Double) {
+        place = Place(at: position)
+        duration = nil
+        chaptersFrom = nil
+        chapters = []
+    }
+
     func leaving(generation: Int, position: Double, at: Date) -> QueuePlayer.Left? {
         guard let item = recording.episode, !isAtEnd, replay == nil else { return nil }
         return QueuePlayer.Left(generation: generation, item: item, position: position,

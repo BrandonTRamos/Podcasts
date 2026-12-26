@@ -24,7 +24,7 @@ import { subscribeFunction } from './functions/subscribe/resource'
 import { topPodcastsFunction } from './functions/top-podcasts/resource'
 import { transcriptFunction } from './functions/transcript/resource'
 import { unsubscribeFunction } from './functions/unsubscribe/resource'
-import { definePreparedAudio } from './preparedAudio/resources'
+import { definePreparedAudio, readEpisodeOwners } from './preparedAudio/resources'
 import { raiseNodeVersion } from './runtime/runtime'
 
 const backend = defineBackend({
@@ -79,6 +79,7 @@ if (playbackScope) {
   audio.grant(reader, playbackScope, 'reader')
   gate.grant(reader, 'dynamodb:GetItem')
   episodes.grant(reader, 'dynamodb:GetItem')
+  reader.grantPrincipal.addToPrincipalPolicy(readEpisodeOwners(episodes.tableArn))
   playback.addEnvironment('AD_SKIPPING_GATE_TABLE', gate.tableName)
   playback.addEnvironment('PLAYBACK_EPISODES_TABLE', episodes.tableName)
   playback.addEnvironment('PREPARED_AUDIO_TABLE', audio.table.tableName)

@@ -9,6 +9,12 @@ struct PreparedManifest: Codable, Equatable, Sendable {
         let start: Double
         let end: Double
     }
+    /// These ranges have already been cut from the recording. The player uses
+    /// them only to translate between the episode clock and the file clock.
+    struct Timeline: Codable, Equatable, Sendable {
+        let sourceDurationSeconds: Double
+        let removed: [Interval]
+    }
     let version: Int
     let recordingId: String
     let digest: String
@@ -18,6 +24,8 @@ struct PreparedManifest: Codable, Equatable, Sendable {
     let durationSeconds: Double
     let analysisVersion: String
     let intervals: [Interval]
+    // Absent on v1, preserving the encoded form used by existing download receipts.
+    private(set) var timeline: Timeline? = nil
 
     /// Legacy Astra pins carry individual qualified spots but no gap labels.
     /// From v7 on the worker already joined every unprotected short gap.
@@ -37,17 +45,56 @@ struct PreparedManifest: Codable, Equatable, Sendable {
     }
 
     var valid: Bool {
-        guard version == 1, size > 0, durationSeconds > 0,
+        guard size > 0, durationSeconds.isFinite, durationSeconds > 0,
               !recordingId.isEmpty, !objectVersion.isEmpty, digest.count == 64,
               let container = RangeAudioFormat(rawValue: format), container != .m4b else { return false }
+        switch version {
+        case 1: guard timeline == nil else { return false }
+        case 2: guard timeline != nil, intervals.isEmpty else { return false }
+        default: return false
+        }
+        let original = timeline?.sourceDurationSeconds ?? durationSeconds
+        guard original.isFinite, original > 0 else { return false }
         var end = 0.0
-        for interval in intervals {
-            guard end <= interval.start, interval.start < interval.end, interval.end <= durationSeconds else {
+        var remaining = original
+        for interval in timeline?.removed ?? intervals {
+            guard end <= interval.start, interval.start < interval.end, interval.end <= original else {
                 return false
             }
             end = interval.end
+            remaining -= interval.end - interval.start
         }
-        return true
+        return timeline == nil || (remaining > 0 && abs(remaining - durationSeconds) <= 0.001)
+    }
+
+    /// Each removed range collapses to the point where the next word begins.
+    /// Accumulate complete retained spans identically in both directions so
+    /// fractional cut boundaries map back to the far side of the cut.
+    func editedTime(forSource seconds: Double) -> Double {
+        guard let timeline, seconds.isFinite else { return seconds }
+        if seconds >= timeline.sourceDurationSeconds { return durationSeconds }
+        var source = 0.0, file = 0.0
+        for gap in timeline.removed {
+            if seconds < gap.start { break }
+            file += gap.start - source
+            source = gap.end
+            if source == timeline.sourceDurationSeconds { return durationSeconds }
+        }
+        return min(durationSeconds, file + max(0, seconds - source))
+    }
+
+    func sourceTime(forEdited seconds: Double) -> Double {
+        guard let timeline, seconds.isFinite else { return seconds }
+        if seconds >= durationSeconds { return timeline.sourceDurationSeconds }
+        let position = max(0, seconds)
+        var source = 0.0, file = 0.0
+        for gap in timeline.removed {
+            let next = file + (gap.start - source)
+            if position < next { break }
+            file = next
+            source = gap.end
+        }
+        return min(timeline.sourceDurationSeconds, source + (position - file))
     }
 }
 
@@ -60,7 +107,8 @@ struct PreparedMP3Index: Decodable, Sendable {
     let offsets: [Int64]
 
     func valid(for manifest: PreparedManifest) -> Bool {
-        guard manifest.format == "MP3", !manifest.intervals.isEmpty, [32000, 44100, 48000].contains(rate),
+        guard manifest.format == "MP3", manifest.timeline != nil || !manifest.intervals.isEmpty,
+              [32000, 44100, 48000].contains(rate),
               packets > 0, packets <= 64 * 16_384, offsets.count == Int((packets + 63) / 64),
               offsets.first.map({ $0 >= 0 }) == true, offsets.last.map({ $0 < manifest.size }) == true,
               zip(offsets, offsets.dropFirst()).allSatisfy({ $0 < $1 }) else { return false }
@@ -96,6 +144,9 @@ typealias PreparedRequest = @Sendable (URLRequest) async throws -> (Data, HTTPUR
 @MainActor
 final class PreparedAccess {
     typealias Lookup = @MainActor (String, PreparedManifest?) async throws -> PreparedGrant?
+    /// A preference change affects new selections, never renewals of pinned transfers.
+    var preferEdited = true
+    var canOpen: Bool { preferEdited && lookup != nil }
     private var revision = 0
     private var credentials: PreparedSession?
     var lookup: Lookup? {
@@ -159,8 +210,10 @@ final class PreparedAccess {
     }
 
     func grant(for id: String, pin: PreparedManifest?) async -> PreparedGrant? {
+        guard pin != nil || preferEdited else { return nil }
         let session = revision
         guard let grant = try? await lookup?(id, pin), session == revision, grant.usable,
+              pin != nil || preferEdited,
               pin == nil || pin == grant.manifest, !Task.isCancelled else { return nil }
         return grant
     }

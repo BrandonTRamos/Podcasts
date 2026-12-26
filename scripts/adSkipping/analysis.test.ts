@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
 import { analyzeEpisode } from './analysis.ts'
+import { decodeRecording } from './media.ts'
 import { account, catalog, isolated as thread, model } from './test/astra.ts'
 
 const isolated = thread('one')
@@ -87,6 +88,43 @@ mediaTest('rejects an MP3 truncated after its duration header even when its pref
   writeFileSync(source, audio.subarray(0, audio.length / 2))
   await expect(analyzeEpisode(source, () => replay(account, catalog, isolated))).rejects.toThrow(/truncated/i)
 })
+
+mediaTest('declines an unsupported surround recording before starting a model turn', async ({ onTestFinished }) => {
+  const dir = mkdtempSync(join(tmpdir(), 'surround-'))
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
+  const source = join(dir, 'episode.wav')
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'anullsrc=cl=5.1:r=48000:d=1', source])
+  const server = replay(account, catalog, isolated)
+  const methods: string[] = []
+  await expect(analyzeEpisode(source, () => ({
+    ...server, async request(method) { methods.push(method); return server.request() },
+  }))).rejects.toThrow(/invalid or truncated/i)
+  expect(methods).not.toContain('turn/start')
+})
+
+for (const damage of ['internal ID3 tag', 'corrupt MP3 packets', 'corrupt M4A packets']) {
+  mediaTest(`a decoder that stops at ${damage} cannot authorize partial audio`, { timeout: 30_000 }, async ({ onTestFinished }) => {
+    const dir = mkdtempSync(join(tmpdir(), 'partial-'))
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
+    const source = join(dir, damage.includes('M4A') ? 'source.m4a' : 'source.mp3')
+    execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=10:sample_rate=44100',
+      '-b:a', '128k', ...(source.endsWith('mp3') ? ['-write_xing', '0'] : []), source])
+    const bytes = readFileSync(source)
+    if (damage === 'internal ID3 tag') writeFileSync(source, Buffer.concat([bytes, bytes]))
+    else {
+      const at = Math.floor(bytes.length / 2)
+      writeFileSync(source, bytes.fill(0, at, at + 1000))
+    }
+    const server = replay(account, catalog, isolated)
+    const methods: string[] = []
+    // FFmpeg 6.1 can exit successfully with only the prefix decoded, even with -xerror.
+    await expect(analyzeEpisode(source, () => ({
+      ...server, async request(method) { methods.push(method); return server.request() },
+    }))).rejects.toThrow(/invalid or truncated/i)
+    expect(methods).not.toContain('turn/start')
+    await expect(decodeRecording(source, join(dir, 'verification.pcm'))).rejects.toThrow(/truncated/i)
+  })
+}
 
 mediaTest('rejects a missing MP3 tail even when FFmpeg tolerates the small size mismatch', async ({ onTestFinished }) => {
   const dir = mkdtempSync(join(tmpdir(), 'tail-'))

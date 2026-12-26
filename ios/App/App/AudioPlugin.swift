@@ -181,9 +181,10 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
         let caughtUp = call.getBool("caughtUp") ?? false
         let selection = call.getInt("expectedSelection")
         let manualSeek = call.getBool("manualSeek") == true
+        let publisher = call.getBool("publisher") == true
         perform("load", call) {
             $0.load(item, at: position, play: play, following: following, caughtUp: caughtUp,
-                    expectedSelection: selection, manualSeek: manualSeek)
+                    expectedSelection: selection, manualSeek: manualSeek, publisher: publisher)
         }
     }
 
@@ -257,7 +258,8 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("No position", "INVALID")
             return
         }
-        performForItem("seek", call) { $0.seek(to: position) }
+        let relativeSeconds = call.getDouble("relativeSeconds")
+        performForItem("seek", call) { $0.seek(to: position, relativeSeconds: relativeSeconds) }
     }
 
     @objc func adopt(_ call: CAPPluginCall) {

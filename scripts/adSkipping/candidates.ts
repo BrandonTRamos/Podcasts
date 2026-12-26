@@ -1,3 +1,5 @@
+import type { Interval } from '../../amplify/preparedAudio/timeline.ts'
+
 const minimumConfidence = 0.9
 
 export interface Window {
@@ -50,8 +52,6 @@ function parseDetections(text: string, duration: number): Detection[] {
   }
   return result.candidates
 }
-
-export type Interval = Pick<Candidate, 'start' | 'end'>
 
 // Exact repeats provide one edge. Distinct qualifying edges leave the stitch ambiguous.
 function uniqueFragment(items: Detection[]) {

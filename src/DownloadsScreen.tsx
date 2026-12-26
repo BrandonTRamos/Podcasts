@@ -5,7 +5,8 @@ import { useBookDownloadState } from './useBookDownloads'
 import type { Books } from './useBooks'
 import { DownloadControl } from './DownloadControl'
 import { useDownloadUpdates } from './downloads'
-import { type EpisodeActions, ShowNotesButton } from './EpisodeRow'
+import { AdFreeBadge, type EpisodeActions, ShowNotesButton } from './EpisodeRow'
+import { adFreeStatus, type AdFree } from './preparedEpisodes'
 import { Artwork } from './ScreenHeader'
 import { formatSize } from './format'
 import type { Episode, StoredDownload } from './services'
@@ -53,7 +54,8 @@ export function DownloadsScreen({ actions, onRemove, shelf, onOpenBook }: {
         <ul className="downloads-list" aria-label={label}>
           {files.map(({ episodeId, episode, state }) => (
             <li key={episodeId}>
-              <DownloadHeading episode={episode} actions={actions} playable={state.status === 'downloaded'} />
+              <DownloadHeading episode={episode} actions={actions} playable={state.status === 'downloaded'}
+                adFree={adFreeStatus(actions.prepared, episodeId, state)} />
               <DownloadControl
                 download={state}
                 onDownload={episode ? () => actions.downloads.download(episode) : undefined}
@@ -113,10 +115,11 @@ export function DownloadsScreen({ actions, onRemove, shelf, onOpenBook }: {
   )
 }
 
-function DownloadHeading({ episode, actions, playable }: {
+function DownloadHeading({ episode, actions, playable, adFree }: {
   episode: Episode | null
   actions: EpisodeActions
   playable: boolean
+  adFree?: AdFree
 }) {
   const podcast = episode && actions.podcastOf(episode.podcastId)
   return (
@@ -132,7 +135,13 @@ function DownloadHeading({ episode, actions, playable }: {
             (episode?.title ?? 'Unknown episode')
           )}
         </h3>
-        {podcast && <p className="episode-meta">{podcast.title}</p>}
+        {(podcast || adFree) && (
+          <p className="episode-meta">
+            {podcast?.title}
+            {podcast && adFree && ' · '}
+            {adFree && <AdFreeBadge status={adFree} />}
+          </p>
+        )}
       </div>
       {episode && <ShowNotesButton episode={episode} onOpen={actions.onOpen} />}
     </div>

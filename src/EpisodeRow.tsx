@@ -6,6 +6,7 @@ import { Artwork } from './ScreenHeader'
 import type { ListeningStore } from './listening'
 import { MoreActions } from './MoreActions'
 import { panelIsOpen } from './openPanels'
+import { adFreeStatus, type AdFree, type PreparedEpisodes } from './preparedEpisodes'
 import type { Downloads, DownloadState, Episode, EpisodeState, Player, Podcast } from './services'
 
 interface RowProps {
@@ -23,8 +24,10 @@ export interface EpisodeActions {
   downloads: Downloads
   playingId: string | null
   online: boolean
+  prepared?: PreparedEpisodes
   onPlayFromHere: (episode: Episode) => void
   onPlay: (episode: Episode) => void
+  onPlayOriginal?: (episode: Episode) => void
   player: Pick<Player, 'pause' | 'subscribe'>
   onOpen: (episode: Episode) => void
   setAdded: (episode: Episode, added: boolean) => void
@@ -32,11 +35,13 @@ export interface EpisodeActions {
 
 export function EpisodeRow({ episode, actions, isNew = false, showPodcast = false, canAdd = false }: RowProps) {
   const podcast = showPodcast ? actions.podcastOf(episode.podcastId) : undefined
+  const download = actions.downloads.get(episode.id)
   return (
     <Row
       episode={episode}
       state={actions.listening.get(episode.id)}
-      download={actions.downloads.get(episode.id)}
+      download={download}
+      adFree={adFreeStatus(actions.prepared, episode.id, download)}
       playing={actions.playingId === episode.id}
       online={actions.online}
       podcastTitle={podcast?.title}
@@ -48,6 +53,7 @@ export function EpisodeRow({ episode, actions, isNew = false, showPodcast = fals
       downloads={actions.downloads}
       player={actions.player}
       onPlay={actions.onPlay}
+      onPlayOriginal={actions.onPlayOriginal}
       onPlayFromHere={actions.onPlayFromHere}
       onOpen={actions.onOpen}
       setAdded={actions.setAdded}
@@ -66,6 +72,7 @@ const Row = memo(function Row({
   episode,
   state,
   download,
+  adFree,
   playing,
   online,
   podcastTitle,
@@ -77,6 +84,7 @@ const Row = memo(function Row({
   downloads,
   player,
   onPlay,
+  onPlayOriginal,
   onPlayFromHere,
   onOpen,
   setAdded,
@@ -84,6 +92,7 @@ const Row = memo(function Row({
   episode: Episode
   state: EpisodeState | undefined
   download: DownloadState
+  adFree?: AdFree
   playing: boolean
   online: boolean
   podcastTitle: string | undefined
@@ -95,6 +104,7 @@ const Row = memo(function Row({
   downloads: Downloads
   player: Pick<Player, 'pause' | 'subscribe'>
   onPlay: (episode: Episode) => void
+  onPlayOriginal?: (episode: Episode) => void
   onPlayFromHere: (episode: Episode) => void
   onOpen: (episode: Episode) => void
   setAdded: (episode: Episode, added: boolean) => void
@@ -121,6 +131,7 @@ const Row = memo(function Row({
           Play from here
         </button>
       )}
+      <PlayOriginalButton episode={episode} onPlayOriginal={onPlayOriginal} />
       <button type="button" onClick={open}>
         View show notes
       </button>
@@ -145,6 +156,7 @@ const Row = memo(function Row({
       {showPodcast && <Artwork url={artworkUrl} />}
       <EpisodeRowMain
         episode={episode}
+        adFree={adFree}
         podcastTitle={podcastTitle}
         state={state}
         playing={playing}
@@ -218,6 +230,7 @@ export function EpisodeCard({ onOpen, children, ...item }: { onOpen: () => void 
  */
 export function EpisodeRowMain({
   episode,
+  adFree,
   podcastTitle,
   state,
   playing,
@@ -230,6 +243,7 @@ export function EpisodeRowMain({
   footer,
 }: {
   episode: Episode
+  adFree?: AdFree
   podcastTitle?: string
   state?: EpisodeState
   playing: boolean
@@ -244,7 +258,7 @@ export function EpisodeRowMain({
 }) {
   return (
     <div className="episode-row-main">
-      <EpisodeMeta episode={episode} podcastTitle={podcastTitle} inList />
+      <EpisodeMeta episode={episode} podcastTitle={podcastTitle} adFree={adFree} inList />
       <h2>
         <button type="button" className="plain" onClick={onOpen}>
           {episode.title}
@@ -312,6 +326,14 @@ function PlayPill({
   )
 }
 
+export function PlayOriginalButton({ episode, onPlayOriginal }: { episode: Episode; onPlayOriginal?: (episode: Episode) => void }) {
+  return onPlayOriginal ? (
+    <button type="button" onClick={() => onPlayOriginal(episode)}>
+      Play Original
+    </button>
+  ) : null
+}
+
 /**
  * Opens an episode's show notes: the small "i" where tapping the episode itself plays it, as on Downloads.
  * Named for its episode, so those in a list are told apart.
@@ -341,10 +363,12 @@ export function UnavailableOffline() {
 export function EpisodeMeta({
   episode,
   podcastTitle,
+  adFree,
   inList = false,
 }: {
   episode: Episode
   podcastTitle?: string
+  adFree?: AdFree
   inList?: boolean
 }) {
   const parts = [
@@ -355,7 +379,23 @@ export function EpisodeMeta({
       </time>
     ),
     !inList && episode.durationSeconds !== null && <span key="duration">{formatDuration(episode.durationSeconds)}</span>,
+    adFree && <AdFreeBadge key="ad-free" status={adFree} />,
   ].filter(Boolean)
   if (parts.length === 0) return null
   return <p className="episode-meta">{parts.flatMap((part, i) => (i === 0 ? [part] : [' · ', part]))}</p>
+}
+
+const labels = {
+  downloaded: ['Ad-free', 'Saved on this device.'],
+  ready: ['Ad-free ready', 'Available online with automatic ad skipping enabled.'],
+  online: ['Ad-free online', 'The current download is unchanged.'],
+}
+
+export function AdFreeBadge({ status }: { status: AdFree }) {
+  const [label, hint] = labels[status]
+  return (
+    <span className="episode-ad-free">
+      {label}<span className="visually-hidden">. {hint}</span>
+    </span>
+  )
 }

@@ -2,7 +2,7 @@ import { Stack } from 'aws-cdk-lib'
 import { Match, Template } from 'aws-cdk-lib/assertions'
 import { Role, ServicePrincipal } from 'aws-cdk-lib/aws-iam'
 import { expect, test } from 'vitest'
-import { definePreparedAudio } from './resources'
+import { definePreparedAudio, readEpisodeOwners } from './resources'
 
 test('the private storage stack has no client grants, blocks overwrites and expires both audio and ready rows', () => {
   const stack = new Stack()
@@ -42,9 +42,20 @@ test.each(['publisher', 'reader'] as const)('the %s role can only access one Lib
         Resource: { 'Fn::Join': ['', [Match.anyValue(), '/' + owner + '/*']] },
       }),
       Match.objectLike({
-        Effect: 'Allow', Action: access === 'publisher' ? ['dynamodb:GetItem', 'dynamodb:PutItem'] : 'dynamodb:GetItem',
+        Effect: 'Allow', Action: access === 'publisher' ? ['dynamodb:GetItem', 'dynamodb:PutItem'] : ['dynamodb:GetItem', 'dynamodb:Query'],
         Condition: { 'ForAllValues:StringEquals': { 'dynamodb:LeadingKeys': [owner] } },
       }),
     ]) },
+  })
+})
+
+test('the playback resolver can batch read just Episode identities and ownership', () => {
+  const episodes = 'arn:aws:dynamodb:us-east-1:123456789012:table/Episode'
+  expect(readEpisodeOwners(episodes).toStatementJson()).toEqual({
+    Effect: 'Allow', Action: 'dynamodb:BatchGetItem', Resource: episodes,
+    Condition: {
+      'ForAllValues:StringEquals': { 'dynamodb:Attributes': ['id', 'listenerId'] },
+      Null: { 'dynamodb:Attributes': 'false' },
+    },
   })
 })

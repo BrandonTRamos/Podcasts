@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync, writeFileSync, unlinkSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { after, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { CreateTableCommand, DeleteItemCommand, DynamoDBClient, PutItemCommand } from '@aws-sdk/client-dynamodb'
 import { marshall } from '@aws-sdk/util-dynamodb'
 import { CreateBucketCommand, PutBucketVersioningCommand, S3Client } from '@aws-sdk/client-s3'
@@ -11,7 +12,6 @@ import { adSkippingEligible } from '../../../amplify/data/adSkipping.ts'
 import { createPreparedAudio } from '../../../amplify/preparedAudio/audio.ts'
 import { awsAudioStorage } from '../../../amplify/preparedAudio/aws.ts'
 import { runSchedule } from '../worker.ts'
-import { render } from './render.ts'
 import { request as sessionReply } from './astra.ts'
 
 assert.match(process.env.AWS_ENDPOINT_URL ?? '', /^http:\/\/127\.0\.0\.1:\d+$/)
@@ -27,7 +27,8 @@ const activatedAt = '2026-01-01T00:00:00.000Z'
 const config = { Bucket, TableName, episodes, podcasts, index, owner, activatedAt }
 const storage = awsAudioStorage({ s3, db, Bucket, TableName })
 const audio = createPreparedAudio(storage, async () => ({ listenerId: owner }), adSkippingEligible)
-const grant = (id: string) => audio.grant({ identity: { sub: owner, claims: { sub: owner } } }, id)
+const caller = { identity: { sub: owner, claims: { sub: owner } } }
+const grant = (id: string) => audio.grant(caller, id)
 
 await s3.send(new CreateBucketCommand({ Bucket }))
 await s3.send(new PutBucketVersioningCommand({ Bucket, VersioningConfiguration: { Status: 'Enabled' } }))
@@ -105,7 +106,11 @@ const run = async (approvedShows: Record<string, 'ordinary' | 'curl'>) => {
   return { published, failed }
 }
 
-void test('a scheduled run serves the exact approved recording with an opening break over continuous audio', async () => {
+const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
+const pcm = (path: string) => execFileSync('ffmpeg', ['-v', 'error', '-i', path, '-map', '0:a:0', '-f', 's16le', '-'],
+  { maxBuffer: 4_000_000 })
+
+void test('a scheduled run publishes the remaining WAV samples after an opening break over continuous audio', async () => {
   await release('first', 'news')
   const ad = { start: 0, end: 2, category: 'paid-spot', confidence: 0.99,
     evidence: 'Purchase instructions', continuesBefore: false, continuesAfter: false }
@@ -113,12 +118,23 @@ void test('a scheduled run serves the exact approved recording with an opening b
   assert.deepEqual(await run({ news: 'ordinary' }), { published: 1, failed: 0 })
   const result = await grant('first')
   assert(result)
-  assert.equal(result.durationSeconds, 8)
-  assert.equal(result.digest, createHash('sha256').update(original).digest('hex'))
-  assert.deepEqual(result.intervals, [{ start: 0, end: 2 }])
+  assert.equal(result.version, 2)
+  assert.equal(result.durationSeconds, 6)
+  assert.deepEqual(result.intervals, [])
+  assert.deepEqual(result.timeline, { sourceDurationSeconds: 8, removed: [{ start: 0, end: 2 }] })
+  const ready = await storage.read(owner, 'first')
+  assert(ready?.manifest.timelineDigest)
+  assert(!('timeline' in ready.manifest))
+  assert.deepEqual(ready.manifest.intervals, [])
   assert.equal(turns.length, 0)
   assert.equal(new URL(result.url).origin, process.env.AWS_ENDPOINT_URL)
-  assert.deepEqual(Buffer.from(await (await fetch(result.url)).arrayBuffer()), original)
+  const edited = Buffer.from(await (await fetch(result.url)).arrayBuffer())
+  assert.equal(result.digest, digest(edited))
+  assert.equal(result.recordingId, 'sha256-' + digest(edited))
+  assert.notEqual(result.digest, digest(original))
+  const file = process.env.TMPDIR + '/opening.wav'
+  writeFileSync(file, edited)
+  assert(pcm(file).equals(pcm(wav).subarray(2 * 44_100 * 2)))
 })
 
 void test('only subscribed owner releases since activation and explicitly approved for analysis are sent, once', async () => {
@@ -226,7 +242,18 @@ void test('checkpoint overlaps late index writes, skips older history and rememb
 })
 
 const media = () => readdirSync(process.env.HOME!, { recursive: true })
-  .filter(file => /\/(recording|decoded\.pcm|source|\d+\.mp3)$/.test(String(file)))
+  .filter(file => /\/(recording|decoded\.pcm|source|\d+\.mp3|edited\.[a-z0-9]+|chapters\.ffmeta)$/.test(String(file)))
+
+void test('an all-ad result cannot replace the episode with an empty recording', async () => {
+  now += day
+  await release('empty', 'all-ad')
+  turns.push([{ start: 0, end: 8, category: 'paid-spot', confidence: 0.99,
+    evidence: 'Purchase instructions', continuesBefore: false, continuesAfter: false }])
+  const report = await poll('all-ad')
+  assert.partialDeepStrictEqual(report, { published: 0, failed: 1, retryable: 1, bytes: 0 })
+  assert.equal(await grant('empty'), null)
+  assert.deepEqual(media(), [])
+})
 
 void test('process death leaves one claim. Only an expired lease allows cleanup and recovery', async () => {
   await release('interrupted', 'recover')
@@ -407,6 +434,44 @@ void test('lost acknowledgement on the last attempt reconciles ready without spe
   assert.deepEqual(downloads, ['/ack'])
 })
 
+void test('an interrupted timeline upload cannot expose audio until a retry verifies both objects', async () => {
+  now += day
+  const show = 'lost-timeline'
+  await release('edit', show)
+  const ad = { start: 1, end: 4, category: 'paid-spot', confidence: 0.99,
+    evidence: 'Purchase instructions', continuesBefore: false, continuesAfter: false }
+  turns.push([ad], [ad])
+  const interrupted = new S3Client({ forcePathStyle: true })
+  let recordingKey = ''
+  let lost = false
+  interrupted.middlewareStack.add((next, context) => async args => {
+    const response = await next(args)
+    if (context.commandName === 'PutObjectCommand') {
+      const { Key } = args.input as { Key: string }
+      if (Key.includes('.timeline-')) {
+        lost = true
+        throw new Error('Connection lost after writing timeline')
+      }
+      recordingKey = Key
+    }
+    return response
+  }, { step: 'initialize' })
+  const report = await runSchedule({ ...config, approvedShows: { [show]: 'ordinary' } },
+    { db, s3: interrupted, now: clock, connect, resolve: async () => '127.0.0.1' })
+  interrupted.destroy()
+  assert(lost && recordingKey)
+  assert.partialDeepStrictEqual(report, { published: 0, failed: 1, retryable: 1 })
+  const object = await storage.inspect(recordingKey)
+  assert(object)
+  assert.equal(await grant('edit'), null)
+  assert.deepEqual(media(), [])
+  now += day
+  assert.equal((await poll(show)).published, 1)
+  const recovered = await grant('edit')
+  assert.equal(recovered?.objectVersion, object.version)
+  assert.deepEqual(recovered?.timeline, { sourceDurationSeconds: 8, removed: [{ start: 1, end: 4 }] })
+})
+
 void test('a throttled publisher backs off without an immediate fallback request', async () => {
   now += day
   await release('slow-down', 'polite')
@@ -437,7 +502,9 @@ void test('a second turn cannot exceed the cap or restart the same partial analy
   assert.equal(downloads.length, 2)
   turns.push([ad], [])
   assert.equal((await poll('multi', { maxAttempts: 3, dailyTurns: 2 })).published, 1)
-  assert.equal((await grant('two-turns'))?.intervals.length, 1)
+  const prepared = await grant('two-turns')
+  assert.deepEqual(prepared?.timeline?.removed, [{ start: 0, end: 2 }])
+  assert.deepEqual(prepared?.intervals, [])
 })
 
 void test('a sleeping publisher cannot finish after its slot expires and another timer takes over', async () => {
@@ -518,7 +585,8 @@ void test('owner pilot delivers the two speech fixtures to native playback and r
     assert.equal(signed.searchParams.get('versionId'), objectVersion)
     assert(expiresAt > Date.now() / 1000)
     const chunks = []
-    for (const [start, end] of [[0, 65535], [65536, manifest.size - 1]]) {
+    const half = Math.floor(manifest.size / 2)
+    for (const [start, end] of [[0, half - 1], [half, manifest.size - 1]]) {
       const part = await fetch(url, { headers: { Range: `bytes=${start}-${end}` }, redirect: 'error' })
       assert.equal(part.status, 206)
       assert.equal(part.headers.get('content-range'), `bytes ${start}-${end}/${manifest.size}`)
@@ -526,35 +594,58 @@ void test('owner pilot delivers the two speech fixtures to native playback and r
       chunks.push(Buffer.from(await part.arrayBuffer()))
     }
     const bytes = Buffer.concat(chunks)
-    assert.deepEqual(bytes, readFileSync(new URL(`./pilot/${id}.mp3`, import.meta.url)))
-    assert.equal(manifest.digest, createHash('sha256').update(bytes).digest('hex'))
-    // Only the disposable bucket version and temporary link differ on each run.
-    const native = JSON.parse(readFileSync(new URL(`./pilot/${id}.json`, import.meta.url), 'utf8'))
-    assert.deepEqual({ ...manifest, objectVersion: id }, native)
-    // Decode the assembled ranges at native rate. The authoring script places
-    // Alpha, Bravo and Charlie in these three windows, independently of Astra.
-    const source = process.env.TMPDIR + '/' + id + '.mp3'
-    writeFileSync(source, bytes)
-    const full = render(source, 18, [])
+    assert.equal(manifest.version, 2)
+    assert.deepEqual(manifest.intervals, [])
+    assert.equal(manifest.digest, digest(bytes))
+    assert.equal(manifest.recordingId, 'sha256-' + digest(bytes))
+    const input = fileURLToPath(new URL(`./pilot/${id}.mp3`, import.meta.url))
+    const output = process.env.TMPDIR + '/' + id + '.mp3'
+    writeFileSync(output, bytes)
+    const full = pcm(input)
     const second = 44_100 * 2
     assert.equal(full.length, 18 * second)
-    const expected = id === 'review' ? full : Buffer.concat([
-      full.subarray(2 * second, 5 * second), full.subarray(8 * second, 11 * second), full.subarray(15 * second),
-    ])
-    assert(render(source, manifest.durationSeconds, manifest.intervals).equals(expected), 'Changed editorial samples')
+    if (id === 'review') {
+      assert(bytes.equals(readFileSync(input)))
+      assert.deepEqual(manifest.timeline, { sourceDurationSeconds: 18, removed: [] })
+    } else {
+      // MP3 encoders need not produce identical bytes. Verify both this run
+      // and the native fixture against the independently authored source windows.
+      const fixture = fileURLToPath(new URL('./pilot/spots-edited.mp3', import.meta.url))
+      const native = JSON.parse(readFileSync(new URL('./pilot/spots-edited.json', import.meta.url), 'utf8'))
+      const stored = readFileSync(fixture)
+      assert.deepEqual({ ...manifest, objectVersion: 'spots-edited', digest: digest(stored),
+        recordingId: 'sha256-' + digest(stored), size: stored.length }, native)
+      for (const samples of [pcm(output), pcm(fixture)]) {
+        assert.equal(samples.length, 9 * second)
+        for (const [section, start] of [2, 8, 15].entries()) {
+          let signal = 0
+          let error = 0
+          for (let i = 0; i < 3 * second; i += 2) {
+            const expected = full.readInt16LE(start * second + i)
+            signal += expected ** 2
+            error += (expected - samples.readInt16LE(section * 3 * second + i)) ** 2
+          }
+          // Each three-second sentence starts on its expected frame with
+          // less than 1% residual energy, including silence at the joins.
+          assert(error < signal * 0.01, 'Missing, shifted or distorted editorial audio')
+        }
+      }
+    }
     return { ...manifest, objectVersion }
   }
 
   const spots = await delivered('spots')
   const alternate = await delivered('review')
-  assert.deepEqual(spots.intervals, [{ start: 0, end: 2 }, { start: 5, end: 8 }, { start: 11, end: 15 }])
-  assert.deepEqual(alternate.intervals, [])
-  assert.equal(alternate.durationSeconds, spots.durationSeconds)
-  assert.equal(alternate.size, spots.size)
+  assert.deepEqual(spots.timeline.removed, [{ start: 0, end: 2 }, { start: 5, end: 8 }, { start: 11, end: 15 }])
+  assert.equal(spots.durationSeconds, 9)
+  assert.equal(alternate.durationSeconds, 18)
+  assert.equal(first.bytes, spots.size)
+  assert.equal(second.bytes, alternate.size)
   assert.notEqual(alternate.digest, spots.digest)
-  const { recordingId, digest, objectVersion } = spots
-  const pin = { recordingId, digest, objectVersion }
-  assert(await lookup(owner, 'spots', pin))
+  const pin = { recordingId: spots.recordingId, digest: spots.digest, objectVersion: spots.objectVersion }
+  const { url: renewedURL, expiresAt: renewedExpiry, ...renewed } = JSON.parse(await lookup(owner, 'spots', pin))
+  assert(renewedURL && renewedExpiry)
+  assert.deepEqual(renewed, spots)
   assert.equal(await lookup(other, 'spots', pin), null)
   assert.equal(await lookup(owner, 'review', pin), null)
   await gate(false)
@@ -632,7 +723,7 @@ void test('persistent publisher limits exhaust only that episode while another s
   assert.equal(await grant('always-limited'), null)
 })
 
-void test('a prepared MP3 grant points at exact deep packets in the immutable recording', async () => {
+void test('edited stereo MP3 ranges are pinned to rendered bytes without stale packet offsets', async () => {
   now += day
   const body = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=145:sample_rate=44100',
     '-ac', '2', '-b:a', '160k', '-f', 'mp3', '-'], { maxBuffer: 4_000_000 })
@@ -642,13 +733,42 @@ void test('a prepared MP3 grant points at exact deep packets in the immutable re
     evidence: 'Purchase instructions', continuesBefore: false, continuesAfter: false }])
   assert.equal((await poll('deep')).published, 1)
   const result = await grant('indexed')
-  assert(result?.mp3Index)
+  assert(result?.timeline)
+  assert(result.mp3Index?.tagged)
+  assert.deepEqual(result.timeline.removed, [{ start: 132, end: 140 }])
+  assert(Math.abs(result.durationSeconds - (result.timeline.sourceDurationSeconds - 8)) < 0.001)
+  const audioBytes = Buffer.from(await (await fetch(result.url)).arrayBuffer())
+  assert.equal(digest(audioBytes), result.digest)
+  assert.notEqual(result.digest, digest(body))
+  const edited = process.env.TMPDIR + '/indexed.mp3'
+  writeFileSync(edited, audioBytes)
+  const format = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'a:0', '-show_entries',
+    'stream=sample_rate,channels,bit_rate', '-of', 'json', edited], { encoding: 'utf8' })
+  assert.deepEqual(JSON.parse(format).streams[0], { sample_rate: '44100', channels: 2, bit_rate: '160000' })
+  const rendered = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'a:0',
+    '-show_entries', 'packet=pos', '-of', 'json', edited], { encoding: 'utf8' })) as { packets: { pos: string }[] }
+  assert.equal(result.mp3Index.packets, rendered.packets.length)
+  assert.deepEqual(result.mp3Index.offsets, rendered.packets.filter((_, i) => i % 64 === 0).map(p => Number(p.pos)))
+  assert.deepEqual((await audio.grant(caller, 'indexed', result))?.mp3Index, result.mp3Index)
+  const middle = Math.floor(audioBytes.length / 2)
+  const range = await fetch(result.url, { headers: { Range: 'bytes=' + middle + '-' + (middle + 8191) } })
+  assert.equal(range.status, 206)
+  assert.deepEqual(Buffer.from(await range.arrayBuffer()), audioBytes.subarray(middle, middle + 8192))
+
+  // A legacy pin to the unedited stereo file must still authorize exactly its
+  // original packet index, independent of the new grant for edited playback.
+  const recording = { recordingId: 'sha256-' + digest(body), digest: digest(body),
+    durationSeconds: result.timeline.sourceDurationSeconds }
+  await audio.publish(owner, 'legacy', body, { ...recording, format: 'MP3' },
+    { ...recording, version: 1, analysisVersion: 'astra-6.3-v7', intervals: result.timeline.removed })
+  const legacy = await grant('legacy')
+  assert(legacy?.mp3Index)
   const packets = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'a:0', '-show_entries',
     'packet=pos', '-of', 'csv=p=0', 'pipe:0'], { input: body }).toString().trim().split('\n').map(Number)
-  assert.equal(result.mp3Index.packets, packets.length)
-  assert.deepEqual(result.mp3Index.offsets, packets.filter((_, i) => i % 64 === 0))
-  const start = result.mp3Index.offsets[78]
-  const response = await fetch(result.url, { headers: { Range: 'bytes=' + start + '-' + (start + 8191) } })
+  assert.equal(legacy.mp3Index.packets, packets.length)
+  assert.deepEqual(legacy.mp3Index.offsets, packets.filter((_, i) => i % 64 === 0))
+  const start = legacy.mp3Index.offsets[78]
+  const response = await fetch(legacy.url, { headers: { Range: 'bytes=' + start + '-' + (start + 8191) } })
   assert.equal(response.status, 206)
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), body.subarray(start, start + 8192))
 })

@@ -1,6 +1,7 @@
 import { type CSSProperties, type ReactElement, type ReactNode, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { DownloadedBadge } from './DownloadControl'
-import { type EpisodeActions, EpisodeCard, UnavailableOffline } from './EpisodeRow'
+import { AdFreeBadge, type EpisodeActions, EpisodeCard, PlayOriginalButton, UnavailableOffline } from './EpisodeRow'
+import { adFreeStatus } from './preparedEpisodes'
 import { formatDuration, hasLength } from './format'
 import { HandleIcon, PlayIcon } from './Icons'
 import { useListDrag, type Zone } from './listDrag'
@@ -36,9 +37,12 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
   const { listening, downloads, onOpen } = actions
   useSyncExternalStore(listening.subscribe, listening.getVersion)
   const queue = listening.queue()
-  // Only re-render when a queued episode's downloaded status flips, not on every download byte tick.
+  // Byte ticks leave the badge unchanged. A new receipt can change it even at the same size.
   useSyncExternalStore(downloads.subscribe, () =>
-    queue.map((episode) => (downloads.get(episode.id).status === 'downloaded' ? '1' : '0')).join(''),
+    queue.map((episode) => {
+      const state = downloads.get(episode.id)
+      return state.status !== 'downloaded' ? '0' : state.adFree ? '2' : '1'
+    }).join(''),
   )
   const status = listening.queueStatus()
   const listRef = useRef<HTMLOListElement>(null)
@@ -200,6 +204,7 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
           else menuButtons.current.delete(episode.id)
         }}
       >
+        <PlayOriginalButton episode={episode} onPlayOriginal={actions.onPlayOriginal} />
         <button type="button" onClick={() => onOpen(episode)}>
           View show notes
         </button>
@@ -289,7 +294,9 @@ function UncoveredRemove({ title, phase, onRemove }: { title: string; phase: Swi
 function QueuedEpisode({ episode, actions, children }: { episode: Episode; actions: EpisodeActions; children: ReactNode }) {
   const { downloads, online, onOpen, onPlay, podcastOf } = actions
   const podcast = podcastOf(episode.podcastId)
-  const downloaded = downloads.get(episode.id).status === 'downloaded'
+  const download = downloads.get(episode.id)
+  const downloaded = download.status === 'downloaded'
+  const adFree = adFreeStatus(actions.prepared, episode.id, download)
   const unavailable = !online && !downloaded
   return (
     <div className="queued-card">
@@ -315,6 +322,7 @@ function QueuedEpisode({ episode, actions, children }: { episode: Episode; actio
           {podcast?.title}
           {podcast?.title && hasLength(episode) && ' · '}
           {hasLength(episode) && <span>{formatDuration(episode.durationSeconds)}</span>}
+          {adFree && <>{(podcast || hasLength(episode)) && ' · '}<AdFreeBadge status={adFree} /></>}
         </p>
         {downloaded && <DownloadedBadge />}
         {unavailable && <UnavailableOffline />}

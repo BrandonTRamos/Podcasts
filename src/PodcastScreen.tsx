@@ -20,6 +20,7 @@ import { OlderEpisodes } from './OlderEpisodes'
 import { ShowDescription } from './ShowDescription'
 import type { Category, DataApi, Episode, FeedError, Podcast } from './services'
 import { useList } from './lists'
+import { usePreparedReleases } from './preparedEpisodes'
 
 /** What a podcast's screen lists: all its episodes, or those recently added (see `recentlyAdded`). */
 export type PodcastView = 'episodes' | 'recentlyAdded'
@@ -76,6 +77,7 @@ export function PodcastScreen({
 }) {
   const observe = useMemo(() => data.observeEpisodes.bind(data, podcastId), [data, podcastId])
   const episodes = useList(data, observe)
+  usePreparedReleases(episodes.status === 'loaded' ? episodes.items : null, actions.prepared)
   const [clearing, setClearing] = useState(false)
   const [unplayedOnly, setUnplayedOnly] = useState(false)
   // Episodes added from the feed while this screen is open, listed at once rather than when the library next says so.

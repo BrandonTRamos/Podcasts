@@ -818,6 +818,46 @@ final class DownloadStoreTests: XCTestCase {
                              expiresAt: Date().timeIntervalSince1970 + 300)
     }
 
+    func testAdFreeMarkerRequiresAUsableEditedDownload() throws {
+        func report(_ episode: String, verifying: Bool = false) throws -> [String: Any] {
+            let item = try download(episode)
+            return store.episodeReport(for: item, episode: ["id": episode], verifying: verifying)
+        }
+        let old = offlineGrant
+        XCTAssertEqual(try finish(start("ordinary")), .stored(bytes: 1000))
+        XCTAssertNil(try report("ordinary")["adFree"])
+        let legacy = try XCTUnwrap(store.start(wanted("legacy"), prepared: old)).task
+        XCTAssertEqual(try finish(legacy, bytes: 8, total: 8), .stored(bytes: 8))
+        XCTAssertNil(try report("legacy")["adFree"])
+
+        for id in ["edited", "no-cuts"] {
+            let pin = PreparedManifest(version: 2, recordingId: id, digest: old.manifest.digest,
+                objectVersion: id, size: 8, format: "M4A", durationSeconds: 90,
+                analysisVersion: "fixture", intervals: [], timeline: id == "edited"
+                    ? .init(sourceDurationSeconds: 95, removed: [.init(start: 2, end: 7)])
+                    : .init(sourceDurationSeconds: 90, removed: []))
+            let grant = PreparedGrant(manifest: pin, url: old.url, expiresAt: old.expiresAt)
+            let task = try XCTUnwrap(store.start(wanted(id), prepared: grant)).task
+            XCTAssertNil(try report(id)["adFree"])
+            XCTAssertEqual(try finish(task, bytes: 8, total: 8), .stored(bytes: 8))
+            XCTAssertEqual(try report(id)["adFree"] as? Bool, true)
+            XCTAssertNil(try report(id, verifying: true)["adFree"])
+        }
+        launch()
+        XCTAssertEqual(try report("no-cuts")["adFree"] as? Bool, true)
+        let file = try XCTUnwrap(store.copy(of: "edited"))
+        try Data(count: 8).write(to: file, options: .atomic)
+        launch()
+        XCTAssertEqual(try report("edited", verifying: true)["status"] as? String, "downloading")
+        XCTAssertNil(try report("edited", verifying: true)["adFree"])
+        let check = try XCTUnwrap(store.receiptChecks().first)
+        XCTAssertTrue(store.accept(try XCTUnwrap(check.verify())))
+        XCTAssertEqual(try report("edited")["adFree"] as? Bool, true)
+        try FileManager.default.removeItem(at: file)
+        XCTAssertEqual(try report("edited")["status"] as? String, "lost")
+        XCTAssertNil(try report("edited")["adFree"])
+    }
+
     func testOfflinePreparedRelaunchRechecksIntactAudioAfterFileMetadataChanges() throws {
         let grant = offlineGrant
         let task = try XCTUnwrap(store.start(wanted(), prepared: grant)).task

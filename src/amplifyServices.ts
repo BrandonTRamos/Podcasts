@@ -202,6 +202,31 @@ export function amplifyServices(onLatestFailed?: LatestFailed, configurePrepared
     },
 
     data: {
+      async preparedEpisodes(stillSignedIn) {
+        const { authToken, subject } = await listenerCredentials(stillSignedIn)
+        const ready = new Map<string, number>()
+        const seen = new Set<string>()
+        let after: string | undefined
+        // One partial, malformed or unauthorized answer invalidates the entire snapshot.
+        for (let page = 0; page < 100; page++) {
+          const { data, errors } = await client.queries.preparedEpisodes(after ? { after } : {}, { authToken })
+          if (stillSignedIn && !stillSignedIn(subject)) throw new Error('Listening session ended')
+          if (errors?.length || typeof data !== 'string') throw new Error('Prepared episodes unavailable')
+          const result = JSON.parse(data)
+          if (!Array.isArray(result?.episodes)) throw new Error('Invalid prepared episodes')
+          for (const item of result.episodes) {
+            if (typeof item?.episodeId !== 'string' || !item.episodeId || !Number.isSafeInteger(item.expires) ||
+                item.expires <= 0 || ready.has(item.episodeId)) throw new Error('Invalid prepared episode')
+            ready.set(item.episodeId, item.expires)
+          }
+          if (result.next === undefined) return ready
+          if (typeof result.next !== 'string' || !result.next || seen.has(result.next)) throw new Error('Invalid prepared cursor')
+          seen.add(result.next)
+          after = result.next
+        }
+        throw new Error('Prepared episode listing too large')
+      },
+
       observePodcasts: (observer) =>
         observeList(client.models.Podcast.observeQuery({ selectionSet: [...podcastFields] }), observer, toPodcast, true),
 

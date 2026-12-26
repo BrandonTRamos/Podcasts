@@ -2,6 +2,7 @@ import { useEffect, useMemo, useReducer, useState } from 'react'
 import type { EpisodeActions } from './EpisodeRow'
 import { newEpisodeCandidates, newEpisodeIdsFromCandidates } from './episodes'
 import { useEpisodeStatesOfEach } from './listening'
+import { usePreparedReleases } from './preparedEpisodes'
 import type { DataApi, Episode } from './services'
 
 /** Redraw only when the clock crosses a three-day cutoff, even if the time was set back. */
@@ -34,9 +35,11 @@ export function useNewEpisodeCounts(
   actions: EpisodeActions,
 ): ReadonlyMap<string, number> {
   const { listening } = actions
-  const [episodes, setEpisodes] = useState<Episode[]>([])
+  const [latest, setEpisodes] = useState<Episode[] | null>(null)
   // On failure the counts stay as they were: they are a hint, not the list itself.
   useEffect(() => data.observeLatestEpisodes({ next: setEpisodes, error: () => {} }), [data])
+  usePreparedReleases(latest, actions.prepared)
+  const episodes = latest ?? []
   useEpisodeStatesOfEach(listening, episodes)
 
   const fresh = useNewEpisodeIds(episodes, actions)

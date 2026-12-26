@@ -123,8 +123,8 @@ export class FakeNativeDownloads {
   }
 
   /** The whole file has arrived, and is stored. */
-  finish(title: string, bytes = 1000) {
-    this.#report(title, { status: 'downloaded', bytes, total: bytes, url: storedAt(title) })
+  finish(title: string, bytes = 1000, adFree?: true) {
+    this.#report(title, { status: 'downloaded', bytes, total: bytes, url: storedAt(title), adFree })
   }
 
   /** iOS gives up on it, keeping this many bytes to go on from. */

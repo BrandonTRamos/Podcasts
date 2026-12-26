@@ -2,6 +2,8 @@
 
 Status: ready-for-agent
 
+**Owner decision, 2026-12-26.** The [edited recording design](../../docs/iphone/native-audio.md#edited-recordings-version-2) supersedes the original-file, playback-time skip and Undo requirements below for new recordings. The worker removes confirmed ads before S3 publication. A marker beside the episode indicates when processing is complete. Play Original in the episode menu starts the publisher stream at zero. Retain the existing behavior for earlier downloads and grants.
+
 **Owner decision, 2026-12-25.** Version `astra-6.3-v7` skips each complete ad, including its own disclaimers, in one continuous break when the first-pass score is at least 90%. Keep the original recording and Undo Skip. See [ticket 04](issues/04-precise-ad-boundaries.md) for the decision history.
 
 ## Problem Statement

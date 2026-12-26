@@ -45,8 +45,19 @@ export function storagePermissions(bucketArn: string, tableArn: string, listener
       resources: [bucketArn + '/' + listenerId + '/*'],
     }),
     new PolicyStatement({
-      actions: publish ? ['dynamodb:GetItem', 'dynamodb:PutItem'] : ['dynamodb:GetItem'], resources: [tableArn],
+      actions: publish ? ['dynamodb:GetItem', 'dynamodb:PutItem'] : ['dynamodb:GetItem', 'dynamodb:Query'], resources: [tableArn],
       conditions: { 'ForAllValues:StringEquals': { 'dynamodb:LeadingKeys': [listenerId] } },
     }),
   ]
+}
+
+/** Only the primary key and Listener are needed to exclude removed or transferred episodes. */
+export function readEpisodeOwners(tableArn: string) {
+  return new PolicyStatement({
+    actions: ['dynamodb:BatchGetItem'], resources: [tableArn],
+    conditions: {
+      'ForAllValues:StringEquals': { 'dynamodb:Attributes': ['id', 'listenerId'] },
+      Null: { 'dynamodb:Attributes': 'false' },
+    },
+  })
 }

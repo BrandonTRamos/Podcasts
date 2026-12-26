@@ -4,14 +4,19 @@ import { adSkippingOwner } from '../../data/adSkipping'
 import type { ListenerEvent } from '../../data/listener'
 import { createPreparedAudio, type PinnedRecording } from '../../preparedAudio/audio'
 import { awsAudioStorage } from '../../preparedAudio/aws'
+import { preparedEpisodes } from '../../preparedAudio/episodes'
 
 const db = new DynamoDBClient({})
 const s3 = new S3Client({})
 type PinArguments = { [K in keyof PinnedRecording]?: string | null }
-type Request = ListenerEvent & { arguments: { episodeId: string } & PinArguments }
+type Request = ListenerEvent & {
+  fieldName?: string
+  info?: { fieldName: string }
+  arguments: { episodeId?: string, after?: string | null } & PinArguments
+}
 type Failure = 'identity-error' | 'gate-error' | 'episode-error' | 'recording-error'
 type Denial = 'gate-off' | 'gate-denied' | 'unavailable'
-type Outcome = Failure | Denial | 'config-error' | 'invalid-pin' | 'granted-skips' | 'granted-no-skips'
+type Outcome = Failure | Denial | 'config-error' | 'invalid-pin' | 'granted-skips' | 'granted-no-skips' | 'granted-edited'
 
 function nonempty(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0
@@ -19,7 +24,13 @@ function nonempty(value: unknown): value is string {
 
 /** One authenticated lookup returns both metadata and access. No separate manifest endpoint. */
 export async function handler(event: Request) {
+  // Amplify's @function payload puts fieldName at the root. Direct AppSync
+  // resolver events put it under info. Neither comes from client arguments.
+  if ((event.fieldName ?? event.info?.fieldName) === 'preparedEpisodes') {
+    return preparedEpisodes(db, event, event.arguments.after)
+  }
   const { episodeId, recordingId, digest, objectVersion } = event.arguments
+  if (!nonempty(episodeId)) return null
   // An initial query may carry explicit nulls. Any supplied value requires a complete pin.
   const fields = [recordingId, digest, objectVersion]
   const mode = fields.some(value => value != null) ? 'renewal' : fields.includes(null) ? 'initial-null' : 'initial-omitted'
@@ -56,6 +67,7 @@ export async function handler(event: Request) {
   try {
     const grant = await audio.grant(event, episodeId, pin)
     if (!grant) return finish(denial)
+    if (grant.timeline?.removed.length) return finish('granted-edited', JSON.stringify(grant))
     return finish(grant.intervals.length ? 'granted-skips' : 'granted-no-skips', JSON.stringify(grant))
   } catch {
     return finish(failure)

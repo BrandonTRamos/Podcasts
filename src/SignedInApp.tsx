@@ -19,6 +19,7 @@ import { MiniPlayer, NowPlayingScreen } from './NowPlaying'
 import { useOnline } from './online'
 import { useOpmlImport } from './opmlImport'
 import { usePlayer } from './player'
+import { usePreparedEpisodes } from './preparedEpisodes'
 import { PodcastScreen, type PodcastView } from './PodcastScreen'
 import { usePodcastSearch } from './podcastSearch'
 import { PreviewScreen } from './PreviewScreen'
@@ -128,6 +129,9 @@ export function SignedInApp({
   const [libraryView, setLibraryView] = useState<LibraryView>(restored?.libraryView ?? 'podcasts')
   const [listening] = useState(() => createListeningStore(backend, device.storage))
   const online = useOnline(device)
+  const { eligible, approval } = account?.adSkipping ?? {}
+  const availability = usePreparedEpisodes(online && account?.username !== undefined ? data.preparedEpisodes : undefined, approval)
+  const prepared = eligible ? availability : undefined
   const shelf = useBooks(books, online, player)
   // Here rather than on the library, so an import carries on while the listener goes elsewhere.
   const opmlImport = useOpmlImport(backend)
@@ -330,12 +334,16 @@ export function SignedInApp({
     if (asked.some((result) => result.status === 'rejected')) throw new Error('Some podcasts could not be refreshed')
   }
 
-  const playEpisode = useCallback((episode: Episode) => {
+  const playEpisode = useCallback((episode: Episode, intent?: 'publisher') => {
     cancelStart()
     const preview = isPreviewPodcast(episode.podcastId)
-    player.play(toPlayable(episode), preview ? 0 : resumePosition(listening.get(episode.id)) ?? 0)
+    const start = preview || intent === 'publisher' ? 0 : resumePosition(listening.get(episode.id)) ?? 0
+    player.play(toPlayable(episode), start, intent)
     if (!preview) listening.dequeue(episode.id)
   }, [listening, player, toPlayable, cancelStart])
+
+  const playOriginal = useCallback((episode: Episode) => playEpisode(episode, 'publisher'), [playEpisode])
+  const onPlayOriginal = online && eligible ? playOriginal : undefined
 
   const rememberPreview = useCallback((episode: PreviewEpisode, context: PreviewEpisodeContext) => {
     previews.set(episode.id, { episode, ...context })
@@ -382,12 +390,14 @@ export function SignedInApp({
     downloads,
     playingId,
     online,
+    prepared,
     onPlay: playEpisode,
+    onPlayOriginal,
     onPlayFromHere: playFromHere,
     player,
     onOpen: openEpisode,
     setAdded,
-  }), [listening, podcastById, downloads, playingId, online, playEpisode, playFromHere, player, openEpisode, setAdded])
+  }), [listening, podcastById, downloads, playingId, online, prepared, playEpisode, onPlayOriginal, playFromHere, player, openEpisode, setAdded])
 
   /** Opens a preview episode's show notes over the preview screen or now playing. */
   function openPreviewEpisode(episode: PreviewEpisode, context: PreviewEpisodeContext, fromNowPlaying = false) {

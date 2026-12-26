@@ -125,18 +125,27 @@ describe('the controls', () => {
     fireEvent.change(screen.getByRole('slider', { name: 'Seek' }), { target: { value: '1800' } })
     expect(screen.getByText('30:00')).toBeInTheDocument()
     await waitFor(() => expect(app.audio.loaded?.position).toBe(1800))
+    expect(app.audio.relativeSeconds).toBeUndefined()
 
     await press(app.user, 'Skip back 15 seconds')
     expect(app.audio.loaded?.position).toBe(1785)
+    expect(app.audio.relativeSeconds).toBe(-15)
     await press(app.user, 'Skip forward 30 seconds')
     expect(app.audio.loaded?.position).toBe(1815)
+    expect(app.audio.relativeSeconds).toBe(30)
+
+    fireEvent.change(screen.getByRole('slider', { name: 'Seek' }), { target: { value: '1800' } })
+    await waitFor(() => expect(app.audio.loaded?.position).toBe(1800))
+    expect(app.audio.relativeSeconds).toBeUndefined()
 
     await act(async () => app.audio.playTo(5))
     await press(app.user, 'Skip back 15 seconds')
     expect(app.audio.loaded?.position).toBe(0)
+    expect(app.audio.relativeSeconds).toBe(-15)
     await act(async () => app.audio.playTo(2700))
     await press(app.user, 'Skip forward 30 seconds')
     expect(app.audio.loaded?.position).toBe(2712)
+    expect(app.audio.relativeSeconds).toBe(30)
   })
 
   it('change the speed at once, keep it for the next episode, and remember it and the skips at the next launch', async () => {

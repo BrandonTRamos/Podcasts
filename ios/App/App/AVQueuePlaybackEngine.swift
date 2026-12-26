@@ -174,7 +174,8 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
             pendingBookSeek = seek
             file.cancelPendingSeeks()
         }
-        file.seek(to: CMTime(seconds: seconds, preferredTimescale: 1000)) { [weak self] finished in
+        let target = CMTime(seconds: seconds, preferredTimescale: 1000)
+        let finishedSeek: @Sendable (Bool) -> Void = { [weak self] finished in
             DispatchQueue.main.async {
                 if let seek {
                     guard let self, self.pendingBookSeek == seek, !self.bookFailed else {
@@ -185,6 +186,11 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
                 }
                 completion(finished)
             }
+        }
+        if currentSource?.manifest?.timeline != nil {
+            file.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: finishedSeek)
+        } else {
+            file.seek(to: target, completionHandler: finishedSeek)
         }
     }
 

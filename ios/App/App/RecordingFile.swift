@@ -56,6 +56,11 @@ final class RecordingFile {
         var hasBeenReady = false
         var recovery = Recovery()
         var selection = Selection.unresolved
+        // A paused launch cue can reach the player before its account check.
+        var awaitingAccess = false
+        // A transport pause clears both engines' waiting signals. Remember the
+        // stall until sound resumes or a new source takes over.
+        var ranOutOfAudio = false
         // The original journal position can survive a switch to the publisher.
         var protectedPosition: Double?
     }
@@ -63,11 +68,11 @@ final class RecordingFile {
     private enum Selection {
         case unresolved, enclosure, publisherOnly
         case prepared(PinnedStream)
-        case replayCopy(PlaybackEngineSource)
+        case pinnedCopy(PlaybackEngineSource)
 
         var isPinned: Bool {
             switch self {
-            case .prepared, .replayCopy: return true
+            case .prepared, .pinnedCopy: return true
             default: return false
             }
         }
@@ -80,7 +85,7 @@ final class RecordingFile {
         var acceptsCopy: Bool {
             switch self {
             case .prepared, .publisherOnly: return false
-            case .unresolved, .enclosure, .replayCopy: return true
+            case .unresolved, .enclosure, .pinnedCopy: return true
             }
         }
     }
@@ -151,7 +156,7 @@ final class RecordingFile {
     /// is published. A failed replay must never fall through to the publisher at this time.
     func pinForReplay(_ source: PlaybackEngineSource) {
         if let stream = source.prepared { resume(stream) }
-        else { current?.selection = .replayCopy(source) }
+        else { current?.selection = .pinnedCopy(source) }
     }
 
     func resume(_ stream: PreparedStream?) {
@@ -172,21 +177,73 @@ final class RecordingFile {
 
     /// Only the active native store can supply a file, including the next
     /// episode while the page is asleep. A stale page may still know its URL.
-    private var local: DownloadCopy? { current?.recording.episode.flatMap { downloads.copy(of: $0.id) } }
+    private var local: DownloadCopy? {
+        guard let current, current.selection.acceptsCopy, let episode = current.recording.episode,
+              let copy = downloads.copy(of: episode.id) else { return nil }
+        // A new edited download can't take over an enclosure already in use.
+        if case .enclosure = current.selection, copy.manifest != nil { return nil }
+        return copy
+    }
     var storedCopy: URL? { local?.url }
+
+    /// Back up from the last audible sample, even if this file had a long closing ad.
+    func fitting(_ seconds: Double, afterEarlyEnd: Bool = false) -> Double {
+        let length = coordinator.editedDuration ?? .nan
+        let time = coordinator.editedTime(forSource: seconds)
+        let target = afterEarlyEnd ? Place.broughtBack(time, length: length) : Place.fitting(time, length: length)
+        if time == target { return seconds }
+        return coordinator.sourceTime(forEdited: target)
+    }
+
+    /// The worker retimes embedded chapter markers. The journal, published
+    /// chapters and the rest of the app all use the source clock.
+    func sourceChapters(_ found: [FoundChapter]) -> [EmbeddedChapter] {
+        EmbeddedChapters.reported(found).map {
+            EmbeddedChapter(start: coordinator.sourceTime(forEdited: $0.start), title: $0.title)
+        }
+    }
 
     /// There is now a stored copy to play in place of the stream.
     var shouldChangeToCopy: Bool {
-        hasMedia && current?.selection.acceptsCopy == true && current?.source.shouldChange(to: storedCopy) == true
+        hasMedia && current?.selection.isPinned == false && current?.source.shouldChange(to: storedCopy) == true
     }
 
     var protectedPosition: Double? { current?.protectedPosition }
-    var offersPublisher: Bool { current?.selection.pin.map { $0.phase != .opening } == true }
+    var offersPublisher: Bool {
+        if case .pinnedCopy(let source)? = current?.selection { return source.manifest?.version == 2 }
+        return current?.selection.pin.map { $0.phase != .opening } == true
+    }
 
     func selectPublisher() {
         current?.selection = .publisherOnly
         if protectedPosition == nil { current?.protectedPosition = 0 }
         current?.recovery = Recovery()
+    }
+
+    /// Only a Listener's Play can reconsider a silent stream. A late eligibility
+    /// check never interrupts sound, and a failed lookup is not repeated.
+    func reselectOnPlay() -> Bool {
+        guard var next = current, let item = next.recording.episode, resolving == nil, !isCopy else { return false }
+        // A real Play consumes the cue even if the first audio callback hasn't
+        // arrived yet. A later preference change must leave that play alone.
+        current?.awaitingAccess = false
+        if isOnline {
+            guard case .enclosure = next.selection, next.awaitingAccess, prepared.canOpen else { return false }
+        } else {
+            guard !hasMedia || next.ranOutOfAudio || coordinator.isOutOfAudio || coordinator.hasFailedLoad,
+                  let copy = downloads.copy(of: item.id) else { return false }
+            switch next.selection {
+            case .publisherOnly, .enclosure: break
+            case .prepared(let pin) where pin.stream.manifest == copy.manifest: break
+            default: return false
+            }
+        }
+        next.awaitingAccess = false
+        next.selection = .unresolved
+        next.recovery = Recovery()
+        next.source = EpisodeSource(stream: item.url)
+        current = next
+        return true
     }
 
     /// Retry the same bytes once per interruption. A failed first open has no audible position to lose.
@@ -256,22 +313,27 @@ final class RecordingFile {
             }
             return
         }
-        let stored = current?.selection.acceptsCopy == true ? local : nil
+        let stored = local
         let copy = stored?.url
-        if case .unresolved? = current?.selection, isOnline, prepared.lookup != nil,
+        if case .unresolved? = current?.selection, isOnline, prepared.canOpen,
            current?.source.shouldChange(to: copy) == false, let id = recording.episode?.id {
             resolving = Task { [weak self, prepared] in
                 let stream = await prepared.open(id)
                 guard !Task.isCancelled, let self else { return }
                 self.resolving = nil
-                self.current?.selection = .enclosure
-                if let stream, self.isOnline, self.current?.source.shouldChange(to: self.storedCopy) == false {
-                    let original = self.owner.position()
-                    self.current?.selection = .prepared(PinnedStream(stream, phase: .opening))
-                    self.current?.protectedPosition = original
+                // A verified copy may have completed during the lookup. Give it
+                // priority on this selection, then keep the chosen version.
+                if self.current?.source.shouldChange(to: self.storedCopy) == false {
+                    if let stream, self.isOnline, self.prepared.canOpen {
+                        let original = self.owner.position()
+                        self.current?.selection = .prepared(PinnedStream(stream, phase: .opening))
+                        self.current?.protectedPosition = original
+                    } else {
+                        self.current?.selection = .enclosure
+                    }
                 }
                 self.load(resetFallback: resetFallback)
-                self.owner.onOpen()
+                if self.resolving == nil { self.owner.onOpen() }
             }
             return
         }
@@ -279,7 +341,10 @@ final class RecordingFile {
             owner.onFail(URLError(.badURL))
             return
         }
-        if !isCopy, case .unresolved? = current?.selection { current?.selection = .enclosure }
+        if !isCopy, case .unresolved? = current?.selection {
+            current?.selection = .enclosure
+            current?.awaitingAccess = true
+        }
         if owner.isInOrder() && !isOnline && !isCopy {
             owner.onFail(URLError(.notConnectedToInternet))
             return
@@ -288,11 +353,12 @@ final class RecordingFile {
     }
 
     private func install(_ source: PlaybackEngineSource, resetFallback: Bool) {
-        if case .replayCopy(let pin)? = current?.selection, pin.manifest != source.manifest || (pin.isCopy && pin.url != source.url) {
+        if case .pinnedCopy(let pin)? = current?.selection, pin.manifest != source.manifest || pin.url != source.url {
             owner.onFail(URLError(.fileDoesNotExist))
             return
         }
         let start = owner.position()
+        current?.ranOutOfAudio = false
         let result = coordinator.load(
             source: source,
             at: start,
@@ -315,6 +381,7 @@ final class RecordingFile {
     /// The other engine has taken over the same file.
     func switchedEngine(to generation: Int) {
         ahead = nil
+        current?.ranOutOfAudio = false
         current?.hasMedia = true
         current?.generation = generation
         current?.hasBeenReady = false
@@ -339,7 +406,7 @@ final class RecordingFile {
         if let ahead, !isSame(ahead.item, as: next) { removeAhead() }
         guard ahead == nil, let due else { return nil }
         // A prefetched enclosure would bypass the authorized choice when the queue advances.
-        guard prepared.lookup == nil || downloads.copy(of: due.item.id) != nil else { return nil }
+        guard !prepared.canOpen || downloads.copy(of: due.item.id) != nil else { return nil }
         return fetch(due, from: EpisodeSource(stream: due.item.url))
     }
 
@@ -385,7 +452,8 @@ final class RecordingFile {
         // A stored copy can have come, or gone, since it was fetched.
         let stored = local
         let copy = stored?.url
-        guard let fetched = ahead, prepared.lookup == nil || fetched.source.isCopy, isSame(fetched.item, as: current?.recording.episode),
+        guard let fetched = ahead, !prepared.canOpen || fetched.source.isCopy,
+              isSame(fetched.item, as: current?.recording.episode),
               !owner.isInOrder() || isOnline || fetched.source.isCopy,
               let url = fetched.source.current, !fetched.source.shouldChange(to: copy),
               copy != nil || !fetched.source.isCopy else { return nil }
@@ -436,7 +504,7 @@ final class RecordingFile {
     /// can send something that can't be played as a file. Its stream may still play. Returns false if it is no
     /// such copy.
     func gaveUpOnCopy(after failure: Failure) -> Bool {
-        if case .replayCopy? = current?.selection { return false }
+        if case .pinnedCopy? = current?.selection { return false }
         return !failure.isRestart && !hasBeenReady && current?.source.neverBecameReady() == true
     }
 
@@ -481,10 +549,16 @@ final class RecordingFile {
         current?.recovery.isMovedOnTo = true
     }
 
+    func stalled() { current?.ranOutOfAudio = true }
+
     /// Sound can start just before a failure, before the first periodic position report.
     func started() {
+        current?.ranOutOfAudio = false
+        current?.awaitingAccess = false
         current?.protectedPosition = nil
         if let pin = current?.selection.pin, pin.phase == .opening { pin.phase = .playing }
+        if case .unresolved? = current?.selection, let source = coordinator.activeSource,
+           source.isCopy, source.manifest?.version == 2 { current?.selection = .pinnedCopy(source) }
     }
 
     /// It is playing, and has got to here.

@@ -94,6 +94,10 @@ export function SettingsScreen({
               onChange={(event) => account.adSkipping?.choose(event.target.checked)}
             />
           </label>
+          <p className="settings-hint">
+            When available, new streams and downloads use audio with detected ads removed. Existing downloads stay as they are.
+            While online, choose Play Original in an episode’s menu to restart it from the publisher.
+          </p>
         </section>
       )}
       <Account account={account} onSignOut={onSignOut} />

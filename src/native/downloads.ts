@@ -68,6 +68,8 @@ export interface NativeDownload {
   total?: number
   /** Where one that is downloaded is stored, for the player. It can change whenever the app is launched, so don't keep it. */
   url?: string
+  /** Present only when the current file has a verified edited-recording receipt. */
+  adFree?: true
   /** Failure reason, or unavailable when an interrupted recording could not be renewed. */
   reason?: DownloadFailure
 }
