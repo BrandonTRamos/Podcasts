@@ -64,17 +64,17 @@ function chapterMetadata(chapters: Chapter[], duration: number, removed: Interva
   return lines.join('\n') + '\n'
 }
 
-async function edit(path: string, analysis: Analysis, dir: string) {
+async function edit(path: string, analysis: Analysis, dir: string, signal?: AbortSignal) {
   // Render from exactly the bytes approved by the detector, never its low-rate
   // analysis clips or a second fetch from a dynamic publisher.
   const source = join(dir, 'source')
   await copyFile(path, source)
   if (await fileDigest(source) !== analysis.sha256) throw new Error('Recording changed after analysis')
-  const input = await probeRecording(source)
+  const input = await probeRecording(source, signal)
   const { codec, chapters } = input
   const format: AudioFormat = analysis.format === 'WAV' && !chapters.length ? 'WAV' : 'MP3'
   const rate = format === 'WAV' ? input.rate : mp3Rate(input.rate)
-  const channels = analysis.format === 'WAV' ? input.channels : await renderChannels(source, input.channels)
+  const channels = analysis.format === 'WAV' ? input.channels : await renderChannels(source, input.channels, signal)
   const { removed, filter } = plan(analysis, rate)
   const metadata = join(dir, 'chapters.ffmeta')
   await writeFile(metadata, chapterMetadata(chapters, analysis.duration, removed))
@@ -90,29 +90,29 @@ async function edit(path: string, analysis: Analysis, dir: string) {
   const args = ['-f', 'ffmetadata', '-i', metadata, '-filter_complex', filter, '-map', '[out]',
     '-map_metadata', '1', '-map_chapters', '1', ...encoder, edited]
   // PCM WAV already has a single format. Keep its original integer precision.
-  if (format === 'WAV') await ffmpeg(...safeInputFlags, '-err_detect', 'explode', '-i', source, ...args)
+  if (format === 'WAV') await ffmpeg([...safeInputFlags, '-err_detect', 'explode', '-i', source, ...args], signal)
   else {
     // When the last break runs to EOF, atrim finishes before the decoder.
     // Drain the remaining PCM to a null output so the pipe stays open through
     // the final packet and a real decode error still fails publication.
     if (removed.at(-1)?.end === analysis.duration) args.push('-map', '0:a:0', '-c:a', 'copy', '-f', 'null', '-')
-    await fromPCM(source, rate, channels, args)
+    await fromPCM(source, rate, channels, args, signal)
   }
 
-  const output = await probeRecording(edited)
+  const output = await probeRecording(edited, signal)
   if (output.rate !== rate || output.channels !== channels) throw new Error('Unexpected output format')
-  const durationSeconds = await decodeRecording(edited, join(dir, 'decoded.pcm'))
+  const durationSeconds = await decodeRecording(edited, join(dir, 'decoded.pcm'), signal)
   if (!cleanTimeline({ sourceDurationSeconds: analysis.duration, removed }, durationSeconds)) {
     throw new Error('Unexpected output duration')
   }
   return { body: await readFile(edited), format, durationSeconds, removed }
 }
 
-export async function renderEpisode(path: string, analysis: Analysis, workspace: string) {
+export async function renderEpisode(path: string, analysis: Analysis, workspace: string, signal?: AbortSignal) {
   const dir = await mkdtemp(join(workspace, 'tincan-render-'))
   try {
     const { body, format, durationSeconds, removed } = analysis.intervals.length
-      ? await edit(path, analysis, dir)
+      ? await edit(path, analysis, dir, signal)
       : { body: await readFile(path), format: analysis.format, durationSeconds: analysis.duration, removed: [] }
     const digest = createHash('sha256').update(body).digest('hex')
     if (!removed.length && digest !== analysis.sha256) throw new Error('Recording changed after analysis')

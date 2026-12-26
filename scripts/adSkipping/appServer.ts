@@ -1,14 +1,24 @@
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
+import { supervise } from './child.ts'
 import type { Server } from './astra.ts'
 
 export class Throttled extends Error {}
+export class Transient extends Error {}
 
-function checkLimit(error: unknown) {
+// RPC errors can wrap provider errors in data. Never log either. Prefer
+// structured HTTP status over broad transport names or numbers in prose.
+export function checkProvider(error: unknown, retrying = false) {
   if (!error) return
-  // RPC errors can wrap provider errors in data. Never log either.
-  if (/usageLimitExceeded|rateLimitExceeded|sessionBudgetExceeded|serverOverloaded|rate.limit|too many requests|\b429\b/i
-    .test(JSON.stringify(error))) throw new Throttled()
+  const detail = JSON.stringify(error)
+  const status = Number(/"(?:httpStatusCode|statusCode|code)":(\d{3})\b/.exec(detail)?.[1]
+    ?? /\b(?:HTTP(?:\/\d(?:\.\d)?)?|status(?: code)?)[: ]+(\d{3})\b/i.exec(detail)?.[1])
+  if (status === 429 || /usageLimitExceeded|rateLimitExceeded|sessionBudgetExceeded|serverOverloaded|rate.limit|too many requests|\b429\b/i
+    .test(detail)) throw new Throttled()
+  if (retrying) return
+  const transient = status ? status === 408 || (status >= 500 && status < 600)
+    : /httpConnectionFailed|responseStreamConnectionFailed|responseStreamDisconnected|responseTooManyFailedAttempts|internalServerError|temporarily unavailable|timed? ?out|ECONNRESET/i.test(detail)
+  if (transient) throw new Transient('Temporary provider failure')
 }
 
 interface Packet {
@@ -21,6 +31,7 @@ interface Packet {
     turnId?: string
     item?: { type: string, text?: string, phase?: string }
     error?: unknown
+    willRetry?: boolean
     tokenUsage?: { total?: { totalTokens?: number } }
     turn?: { id: string, status: string, error?: unknown }
   }
@@ -28,7 +39,8 @@ interface Packet {
 
 // A private stdio connection with at most one request or turn in flight.
 // Never forward the worker's environment, server logs, or raw RPC errors.
-export async function connectCodex(recordTokens?: (count: number) => void): Promise<Server> {
+export async function connectCodex(recordTokens?: (count: number) => void, signal?: AbortSignal): Promise<Server> {
+  signal?.throwIfAborted()
   const { PATH, HOME, CODEX_HOME } = process.env
   const child = spawn('codex', [
     'app-server', '--forced-login-method', 'chatgpt', '-c', 'model_provider="openai"',
@@ -37,20 +49,24 @@ export async function connectCodex(recordTokens?: (count: number) => void): Prom
   const packets = lines[Symbol.asyncIterator]()
   let id = 0
 
+  const { stop, closed } = supervise(child, signal)
+  // Forced pipe destruction need not emit an end event to readline.
+  child.once('close', () => lines.close())
   function close() {
     lines.close()
     child.stdin.destroy()
-    child.kill()
+    stop()
+    return closed
   }
-  child.once('error', close)
-  child.stdin.once('error', close)
+  child.once('error', stop)
+  child.stdin.once('error', stop)
 
   async function receive<T>(accept: (packet: Packet) => T | undefined, timeout: number) {
-    const timer = setTimeout(close, timeout)
+    const timer = setTimeout(stop, timeout)
     try {
       for (;;) {
         const line = await packets.next()
-        if (line.done) throw new Error('Codex app-server unavailable or timed out')
+        if (line.done) throw new Transient('Codex app-server unavailable or timed out')
         let packet: Packet
         try {
           packet = JSON.parse(line.value)
@@ -70,7 +86,7 @@ export async function connectCodex(recordTokens?: (count: number) => void): Prom
     child.stdin.write(JSON.stringify({ id: ++id, method, params }) + '\n')
     return receive(packet => {
       if (packet.id !== id) return
-      checkLimit(packet.error)
+      checkProvider(packet.error)
       if (packet.error || packet.result === undefined) throw new Error('Codex failed ' + method)
       return packet.result
     }, 60_000)
@@ -81,7 +97,7 @@ export async function connectCodex(recordTokens?: (count: number) => void): Prom
     let tokens: number | undefined
     return receive(({ method, params }) => {
       if (params?.threadId !== threadId) return
-      if (method === 'error' && params.turnId === turnId) checkLimit(params.error)
+      if (method === 'error' && params.turnId === turnId) checkProvider(params.error, params.willRetry)
       if (method === 'thread/tokenUsage/updated' && params.turnId === turnId) {
         const total = params.tokenUsage?.total?.totalTokens
         if (total !== undefined && Number.isSafeInteger(total) && total >= 0) tokens = total
@@ -91,7 +107,7 @@ export async function connectCodex(recordTokens?: (count: number) => void): Prom
         answer = params.item.text
       }
       if (method === 'turn/completed' && params.turn?.id === turnId) {
-        checkLimit(params.turn.error)
+        checkProvider(params.turn.error)
         if (params.turn.status !== 'completed' || !answer) throw new Error('Incomplete Astra audio turn')
         return answer
       }
@@ -109,7 +125,7 @@ export async function connectCodex(recordTokens?: (count: number) => void): Prom
     child.stdin.write('{"method":"initialized"}\n')
     return { request, readTurn, close }
   } catch (error) {
-    close()
+    await close()
     throw error
   }
 }

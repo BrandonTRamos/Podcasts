@@ -1,7 +1,7 @@
 export interface Server {
   request(method: string, params: object): Promise<unknown>
   readTurn(threadId: string, turnId: string): Promise<string>
-  close(): void
+  close(): void | Promise<void>
 }
 
 const model = 'gpt-6.3-astra'

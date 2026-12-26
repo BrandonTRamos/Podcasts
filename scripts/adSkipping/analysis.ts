@@ -3,8 +3,9 @@ import { connectCodex } from './appServer.ts'
 import { copyFile, mkdtemp, open, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { analyzeClip, preflight, startThread, type Server } from './astra.ts'
-import { analysisVersion, analyzeWindows, selectIntervals, type Window } from './candidates.ts'
+import type { Server } from './astra.ts'
+import { runClips, type ClipOptions } from './clipWorkers.ts'
+import { analysisVersion, analysisWindows, selectIntervals } from './candidates.ts'
 import { decodeForAnalysis, ffmpeg, fileDigest, pcm, recordingId } from './media.ts'
 
 export class InvalidSource extends Error {}
@@ -36,46 +37,43 @@ async function sourceFormat(path: string) {
 
 type Check = (seconds: number) => Promise<void>
 
-async function analyzeSource(path: string, dir: string, server: Server, firstThread: string, beforeClip?: Check) {
+async function decode(path: string, dir: string, signal: AbortSignal) {
+  signal.throwIfAborted()
   const source = join(dir, 'source')
   await copyFile(path, source)
   const format = await sourceFormat(source)
   const sha256 = await fileDigest(source)
 
   const decoded = join(dir, 'decoded.pcm')
-  const duration = await decodeForAnalysis(source, decoded, format).catch(() => {
+  const duration = await decodeForAnalysis(source, decoded, format, signal).catch(() => {
+    signal.throwIfAborted()
     throw new InvalidSource('Invalid or truncated recording')
   })
   if (!duration) throw new InvalidSource('Empty recording')
-  let clipIndex = 0
-  async function read(window: Window) {
-    const clip = join(dir, clipIndex++ + '.mp3')
-    await ffmpeg(...pcm, '-ss', String(window.start), '-i', decoded, '-t', String(window.duration),
-      '-map_metadata', '-1', '-c:a', 'libmp3lame', '-b:a', '48k', clip)
-    const thread = clipIndex === 1 ? firstThread : await startThread(server)
-    await beforeClip?.(window.duration)
-    return analyzeClip(server, thread, clip, window.duration)
-  }
-  const candidates = await analyzeWindows(duration, read)
-  const intervals = selectIntervals(duration, candidates)
-  return { recordingId: recordingId(sha256), sha256, duration, format, analysisVersion, candidates, intervals }
+  return { sha256, duration, format, decoded }
 }
 
 export async function analyzeEpisode(
-  path: string | (() => Promise<string>), connect: () => Server | Promise<Server> = connectCodex, beforeClip?: Check,
-  workspace = tmpdir(),
+  path: string | (() => Promise<string>),
+  connect: (signal: AbortSignal) => Server | Promise<Server> = signal => connectCodex(undefined, signal),
+  beforeClip?: Check, workspace = tmpdir(), options: ClipOptions = {},
 ) {
-  const server = await connect()
+  const dir = await mkdtemp(join(workspace, 'tincan-analysis-'))
   try {
-    const firstThread = await preflight(server)
-    const dir = await mkdtemp(join(workspace, 'tincan-analysis-'))
-    try {
-      const source = typeof path === 'string' ? path : await path()
-      return await analyzeSource(source, dir, server, firstThread, beforeClip)
-    } finally {
-      await rm(dir, { recursive: true, force: true })
-    }
+    let source: Awaited<ReturnType<typeof decode>>
+    const candidates = await runClips(async signal => {
+      source = await decode(typeof path === 'string' ? path : await path(), dir, signal)
+      return analysisWindows(source.duration)
+    }, async (window, index, signal) => {
+      const clip = join(dir, index + '.mp3')
+      await ffmpeg([...pcm, '-ss', String(window.start), '-i', source.decoded, '-t', String(window.duration),
+        '-map_metadata', '-1', '-c:a', 'libmp3lame', '-b:a', '48k', clip], signal)
+      return clip
+    }, connect, beforeClip, options)
+    const { sha256, duration, format } = source!
+    const intervals = selectIntervals(duration, candidates)
+    return { recordingId: recordingId(sha256), sha256, duration, format, analysisVersion, candidates, intervals }
   } finally {
-    server.close()
+    await rm(dir, { recursive: true, force: true })
   }
 }

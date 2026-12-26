@@ -32,7 +32,7 @@ function validPrediction(item: Prediction, duration: number) {
     && typeof item.evidence === 'string' && item.evidence.trim().length > 0
 }
 
-function parseDetections(text: string, duration: number): Detection[] {
+export function parseDetections(text: string, duration: number): Detection[] {
   let result
   try {
     result = JSON.parse(text)
@@ -64,15 +64,25 @@ function uniqueFragment(items: Detection[]) {
   return best
 }
 
-export async function analyzeWindows(duration: number, read: (window: Window) => Promise<string>) {
+export function analysisWindows(duration: number) {
   if (!Number.isFinite(duration) || duration <= 0) throw new Error('Invalid recording duration')
+  const windows: Window[] = []
+  for (let start = 0; start < duration; start += 440) {
+    const window = { start, duration: Math.min(480, duration - start) }
+    windows.push(window)
+    if (start + window.duration >= duration) break
+  }
+  return windows
+}
+
+export function reconcile(windows: Window[], results: Detection[][]) {
+  if (results.length !== windows.length) throw new Error('Incomplete analysis')
   const candidates: Prediction[] = []
   let pending: Detection | undefined
   let sawPartial = false
-  for (let start = 0; start < duration; start += 440) {
-    const window = { start, duration: Math.min(480, duration - start) }
+  for (const [index, { start }] of windows.entries()) {
     const ads: Detection[] = []
-    for (const item of parseDetections(await read(window), window.duration)) {
+    for (const item of results[index]) {
       const edges = { start: start + item.start, end: start + item.end }
       if (item.category === 'editorial') {
         // Even a clipped observation protects the audible part of a gap.
@@ -97,7 +107,6 @@ export async function analyzeWindows(duration: number, read: (window: Window) =>
       if (continuesBefore || continuesAfter) sawPartial = true
       else candidates.push({ start, end, category, confidence, evidence })
     }
-    if (start + window.duration >= duration) break
   }
   // Do not classify a recording with only partial evidence as ad-free.
   if (sawPartial && !candidates.some(ad => ad.category !== 'editorial' && ad.confidence >= minimumConfidence)) throw new Error('Unresolved ad')

@@ -1,5 +1,10 @@
 import { expect, test } from 'vitest'
-import { analyzeWindows, selectIntervals } from './candidates.ts'
+import { analysisWindows, parseDetections, reconcile, selectIntervals, type Window } from './candidates.ts'
+
+async function analyzeWindows(duration: number, read: (window: Window) => Promise<string>) {
+  const windows = analysisWindows(duration)
+  return reconcile(windows, await Promise.all(windows.map(async w => parseDetections(await read(w), w.duration))))
+}
 
 const spot = {
   start: 0, end: 16.2, category: 'paid-spot' as const, confidence: 0.98,
