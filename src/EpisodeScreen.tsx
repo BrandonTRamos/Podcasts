@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { DownloadControl } from './DownloadControl'
+import { EpisodeMenu } from './EpisodeMenu'
 import { type EpisodeActions, EpisodeMeta, UnavailableOffline } from './EpisodeRow'
 import { adFreeStatus } from './preparedEpisodes'
 import { Artwork, BackButton } from './ScreenHeader'
@@ -9,7 +10,7 @@ import { ShowNotes, type ShowNotesState } from './ShowNotes'
 import { TranscriptView } from './Transcript'
 import { useTranscript } from './useTranscript'
 
-/** One episode: its title, podcast, date and duration, buttons to play and download it, its show notes, and its transcript if it has one. */
+/** One episode: its menu, its title, podcast, date and duration, buttons to play and download it, its show notes, and its transcript if it has one. */
 export function EpisodeScreen({
   data,
   episode,
@@ -33,7 +34,7 @@ export function EpisodeScreen({
   /** Present for a preview episode: uses in-memory show notes with no backend lookup, listening-state wait, download, or transcript. */
   preview?: { showNotes: string | null }
 }) {
-  const { listening, downloads, online, onPlay } = actions
+  const { listening, downloads, online, onPlay, onPlayFromHere, onPlayOriginal } = actions
   const isPreview = preview !== undefined
   const download = useSyncExternalStore(downloads.subscribe, () => (isPreview ? undefined : downloads.get(episode.id)))
   const unavailable = !online && download?.status !== 'downloaded'
@@ -44,6 +45,7 @@ export function EpisodeScreen({
   const statesStatus = useSyncExternalStore(listening.subscribe, () =>
     watchedPodcastId === null ? 'loaded' : listening.status(watchedPodcastId),
   )
+  const played = useSyncExternalStore(listening.subscribe, () => listening.get(episode.id)?.played ?? false)
   const transcript = useTranscript(data, episode.id)
   // Kept here, not in the transcript's card, which goes when another pill is chosen.
   const [transcriptSearch, setTranscriptSearch] = useState('')
@@ -66,7 +68,20 @@ export function EpisodeScreen({
 
   return (
     <main className="episode">
-      <BackButton label={backLabel} onBack={onBack} />
+      <BackButton label={backLabel} onBack={onBack}>
+        {download && (
+          <EpisodeMenu
+            episode={episode}
+            played={played}
+            unavailable={unavailable}
+            download={download}
+            listening={listening}
+            downloads={downloads}
+            onPlayFromHere={onPlayFromHere}
+            onPlayOriginal={onPlayOriginal}
+          />
+        )}
+      </BackButton>
       <header className="tray">
         <div className="cover-heading">
           <Artwork url={artworkUrl} size="large" />

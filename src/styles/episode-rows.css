@@ -29,9 +29,22 @@
   background: var(--line);
 }
 
-/* Touched where that opens its show notes, and not on another control. */
-.episode-row:active:has(h2 > button):not(:has(button:not(h2 > button):active, .more-actions-panel:active)) {
+/* Touched where that opens its show notes, and not on another control, or with its menu open. */
+.episode-row:is(:active:has(h2 > button):not(:has(button:not(h2 > button):active, .more-actions-panel:active)), :has(.more-actions-panel[data-phase='open'])) {
   background: var(--card);
+}
+
+/* The lines above and below it go then. */
+.episode-row:is(:active:has(h2 > button):not(:has(button:not(h2 > button):active, .more-actions-panel:active)), :has(.more-actions-panel[data-phase='open']))::before,
+.episode-row:is(:active:has(h2 > button):not(:has(button:not(h2 > button):active, .more-actions-panel:active)), :has(.more-actions-panel[data-phase='open'])) + .episode-row::before {
+  display: none;
+}
+
+/* Held to open its menu, it selects no text and brings up no callout. */
+.episode-row:has(.more-actions) {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .episode-row-main {
@@ -108,7 +121,7 @@ button.add-button[aria-pressed='true'] {
   color: var(--ink);
 }
 
-/* The length and states, then the menu, until it opens by touch and hold. */
+/* The length and states, then the menu's button while it has the focus. */
 .episode-line {
   display: flex;
   align-items: center;
@@ -128,12 +141,24 @@ button.add-button[aria-pressed='true'] {
 /* The menu's target is much taller than the words it is level with. */
 .episode-line > .more-actions {
   position: static;
-  margin-block: -0.5rem -0.75rem;
+  margin-block: -0.8125rem;
   color: var(--muted);
 }
 
 .episode-line > .more-actions > .icon-button {
   color: inherit;
+}
+
+/* As `.visually-hidden`, until VoiceOver or the keyboard gives it the focus. */
+.episode-line > .more-actions > .icon-button:not(:focus-visible) {
+  position: absolute;
+  width: 1px;
+  min-width: 0;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 /* Its panel goes by the row, as its button can be too far from the side to fit it. */
@@ -233,7 +258,7 @@ button.show-notes-button::after {
 
 /* An absolute panel can extend past main's padding. Give its last action
    real scrollable space above the floating bars, even on the final row. */
-:is(.episode-row, .queued) .more-actions-panel::after {
+:is(.episode-row, .queued, .episode > nav) .more-actions-panel::after {
   content: '';
   position: absolute;
   top: 100%;
@@ -262,13 +287,13 @@ button.show-notes-button::after {
 }
 
 /* Let the episode menu wrap at large text sizes without extending past the screen. */
-:is(.episode-row, .queued) .more-actions-panel {
+:is(.episode-row, .queued, .episode > nav) .more-actions-panel {
   min-width: 0;
   width: min(13.125rem, calc(100vw - 3.5rem));
   box-sizing: border-box;
 }
 
-:is(.episode-row, .queued) .more-actions-panel button {
+:is(.episode-row, .queued, .episode > nav) .more-actions-panel button {
   white-space: normal;
   overflow-wrap: anywhere;
   text-align: left;

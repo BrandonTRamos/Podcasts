@@ -1,4 +1,4 @@
-import { type ButtonHTMLAttributes, type ReactNode, type Ref, useEffect, useRef, useState } from 'react'
+import { type ButtonHTMLAttributes, type ReactNode, type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { MoreIcon } from './Icons'
 import { usePresence } from './motion'
 import { countOpenPanel } from './openPanels'
@@ -8,15 +8,17 @@ import { countOpenPanel } from './openPanels'
  * closes the panel, as do Escape and a tap anywhere else. A click in the panel
  * goes no further, so what it sits in needn't tell it from its own.
  *
- * `buttonRef` is the button's, for a caller that moves the focus to it. The
+ * `buttonRef` is the button's, for a caller that moves the focus to it, and
+ * `openRef` is given what opens the panel, for one with another way to. The
  * button can also be the handle its row is dragged by: `handle` is what that
  * takes, and `closed` keeps the panel shut meanwhile.
  */
-export function MoreActions({ children, label = 'More actions', icon = <MoreIcon size={22} />, buttonRef, handle, closed = false }: {
+export function MoreActions({ children, label = 'More actions', icon = <MoreIcon size={22} />, buttonRef, openRef, handle, closed = false }: {
   children: ReactNode
   label?: string
   icon?: ReactNode
   buttonRef?: Ref<HTMLButtonElement>
+  openRef?: Ref<() => void>
   handle?: Pick<ButtonHTMLAttributes<HTMLButtonElement>, 'onTouchStart' | 'onContextMenu'>
   closed?: boolean
 }) {
@@ -25,6 +27,13 @@ export function MoreActions({ children, label = 'More actions', icon = <MoreIcon
   const { present, phase } = usePresence(open, 160)
   const container = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLDivElement>(null)
+  useImperativeHandle(openRef, () => () => setOpen(true), [])
+
+  /** Closes the panel. Focus in it, as from the keyboard, goes back to the button, unless an action has moved it on. */
+  function closeFromInside() {
+    if (panel.current?.contains(document.activeElement)) container.current?.querySelector('button')?.focus()
+    setOpen(false)
+  }
 
   useEffect(() => {
     if (!open) return
@@ -35,7 +44,7 @@ export function MoreActions({ children, label = 'More actions', icon = <MoreIcon
       if (!container.current?.contains(event.target as Node)) setOpen(false)
     }
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false)
+      if (event.key === 'Escape') closeFromInside()
     }
     document.addEventListener('pointerdown', closeOnOutsideTap)
     document.addEventListener('keydown', closeOnEscape)
@@ -70,7 +79,7 @@ export function MoreActions({ children, label = 'More actions', icon = <MoreIcon
           ref={panel}
           onClick={(event) => {
             event.stopPropagation()
-            if ((event.target as Element).closest('button')) setOpen(false)
+            if ((event.target as Element).closest('button')) closeFromInside()
           }}
         >
           {children}

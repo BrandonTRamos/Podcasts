@@ -1,10 +1,11 @@
 import { type ComponentProps, Fragment, memo, type MouseEvent, type ReactNode, useRef } from 'react'
 import { DownloadControl } from './DownloadControl'
+import { EpisodeMenu } from './EpisodeMenu'
 import { formatDate, formatDuration, formatListDate, hasLength } from './format'
-import { CheckIcon, InfoIcon, OrderIcon, PlusIcon } from './Icons'
+import { CheckIcon, InfoIcon, PlusIcon } from './Icons'
 import { Artwork } from './ScreenHeader'
 import type { ListeningStore } from './listening'
-import { MoreActions } from './MoreActions'
+import { useLongPress } from './longPress'
 import { panelIsOpen } from './openPanels'
 import { PlayRing } from './PlayRing'
 import { adFreeStatus, type AdFree, type PreparedEpisodes } from './preparedEpisodes'
@@ -64,7 +65,9 @@ export function EpisodeRow({ episode, actions, isNew = false, showPodcast = fals
 
 /**
  * One episode in a list. Tapping it opens its show notes, and only its ring
- * plays it. Its menu also offers playback, queue and download controls.
+ * plays it. Touching and holding it anywhere but on a control opens its menu,
+ * which has playback, queue and download actions. The menu's own button is out
+ * of sight until it has the focus, for VoiceOver and the keyboard.
  * Shows its podcast's title and artwork too when the list mixes podcasts.
  * On its podcast's own screen it has an Add button as well, a plus which puts
  * it in the podcast's Recently Added, or, once a check, takes it back out.
@@ -113,8 +116,6 @@ const Row = memo(function Row({
   const played = state?.played ?? false
   const unavailable = !online && download.status !== 'downloaded'
   const added = state?.addedAt != null
-  const togglePlayed = () =>
-    listening.update(episode.id, episode.podcastId, played ? { played: false, positionSeconds: 0 } : { played: true })
   const className = [
     'episode-row',
     showPodcast && 'episode-row-with-artwork',
@@ -124,36 +125,24 @@ const Row = memo(function Row({
     .filter(Boolean)
     .join(' ')
   const open = () => onOpen(episode)
+  const openMenu = useRef<() => void>(null)
+  const hold = useLongPress(() => openMenu.current?.(), isOffControls)
   const more = (
-    <MoreActions label={`More actions for ${episode.title}`}>
-      {!unavailable && (
-        <button type="button" className="play-from-here" onClick={() => onPlayFromHere(episode)}>
-          <OrderIcon />
-          Play from here
-        </button>
-      )}
-      <PlayOriginalButton episode={episode} onPlayOriginal={onPlayOriginal} />
-      <button type="button" onClick={open}>
-        View show notes
-      </button>
-      <button type="button" onClick={togglePlayed}>
-        {played ? 'Mark unplayed' : 'Mark played'}
-      </button>
-      <button type="button" onClick={() => listening.enqueue(episode, 'next')}>
-        Play next
-      </button>
-      <button type="button" onClick={() => listening.enqueue(episode, 'last')}>
-        Add to queue
-      </button>
-      {download.status === 'none' && (
-        <button type="button" onClick={() => downloads.download(episode)}>
-          Download
-        </button>
-      )}
-    </MoreActions>
+    <EpisodeMenu
+      episode={episode}
+      played={played}
+      unavailable={unavailable}
+      download={download}
+      listening={listening}
+      downloads={downloads}
+      onPlayFromHere={onPlayFromHere}
+      onPlayOriginal={onPlayOriginal}
+      onOpen={open}
+      openRef={openMenu}
+    />
   )
   return (
-    <EpisodeCard className={className} onOpen={open}>
+    <EpisodeCard className={className} onOpen={open} {...hold}>
       {showPodcast && <Artwork url={artworkUrl} />}
       <EpisodeRowMain
         episode={episode}
@@ -182,6 +171,10 @@ const Row = memo(function Row({
     </EpisodeCard>
   )
 })
+
+/** Whether a press here is on the row itself, or its title, which is as good as the row, and not on another control or the menu. */
+const isOffControls = (target: Element) =>
+  !target.closest('.more-actions-panel') && (target.closest('h2') !== null || !target.closest('button'))
 
 /**
  * An episode's entry in a list. A tap anywhere on it opens the episode, as its
@@ -334,14 +327,6 @@ function heardOf(episode: Episode, state: EpisodeState | undefined): { amount: s
   if (duration === null) return { amount: position === null ? null : `${formatDuration(position)} in`, share: 0 }
   if (position === null) return { amount: formatDuration(duration), share: 0 }
   return { amount: `${formatDuration(duration - position)} left`, share: position / duration }
-}
-
-export function PlayOriginalButton({ episode, onPlayOriginal }: { episode: Episode; onPlayOriginal?: (episode: Episode) => void }) {
-  return onPlayOriginal ? (
-    <button type="button" onClick={() => onPlayOriginal(episode)}>
-      Play Original
-    </button>
-  ) : null
 }
 
 /**

@@ -1,6 +1,7 @@
 import { type CSSProperties, type ReactElement, type ReactNode, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { DownloadedBadge } from './DownloadControl'
-import { AdFreeBadge, type EpisodeActions, EpisodeCard, PlayOriginalButton, UnavailableOffline } from './EpisodeRow'
+import { PlayOriginalButton } from './EpisodeMenu'
+import { AdFreeBadge, type EpisodeActions, EpisodeCard, UnavailableOffline } from './EpisodeRow'
 import { adFreeStatus } from './preparedEpisodes'
 import { formatDuration, hasLength } from './format'
 import { HandleIcon, PlayIcon } from './Icons'
