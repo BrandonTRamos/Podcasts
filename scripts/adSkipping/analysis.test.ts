@@ -71,7 +71,7 @@ mediaTest('each temporary clip requests whole ads including attached disclosures
       return replies.request()
     },
     async readTurn() { return '{"complete":true,"candidates":[]}' },
-  }))
+  }), undefined, dir, { concurrency: 1 })
   const digest = createHash('sha256').update(original).digest('hex')
   expect(result).toEqual({
     recordingId: expect.any(String), sha256: digest, duration: 481, format: 'WAV',

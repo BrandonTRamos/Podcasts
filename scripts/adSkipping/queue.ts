@@ -4,6 +4,7 @@ import { readdir, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { clipLimit } from './clipWorkers.ts'
 import type { Schedule } from './worker.ts'
 
 export class BudgetPaused extends Error {
@@ -27,6 +28,7 @@ export function openQueue(config: Schedule, now: () => number) {
   const dailyJobs = config.dailyJobs ?? 24
   const dailyTurns = config.dailyTurns ?? 160
   const concurrency = config.concurrency ?? 1
+  const clipConcurrency = clipLimit(config.clipConcurrency)
   if (![dailyJobs, dailyTurns, maxAttempts, concurrency].every(n => Number.isSafeInteger(n) && n >= 0)
     || !maxAttempts || !concurrency || concurrency > 4) throw new Error('Invalid worker limits')
   const root = join(homedir(), '.local/state/tincan', key([config.Bucket, config.TableName, config.owner]))
@@ -40,6 +42,8 @@ export function openQueue(config: Schedule, now: () => number) {
       token TEXT UNIQUE, until INTEGER, attempts INTEGER DEFAULT 0, due INTEGER DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS usage(day INTEGER PRIMARY KEY, jobs INTEGER DEFAULT 0, turns INTEGER DEFAULT 0, resume INTEGER DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS slots(token TEXT PRIMARY KEY, workers INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS provider(id INTEGER PRIMARY KEY, capacity INTEGER NOT NULL);
     CREATE TEMP TABLE approved(show TEXT PRIMARY KEY);
   `)
   const shows = Object.keys(config.approvedShows).sort()
@@ -69,11 +73,29 @@ export function openQueue(config: Schedule, now: () => number) {
     const throttled = Number(db.prepare('SELECT max(resume) AS resume FROM usage').get()!.resume) > now()
     return { date, jobsToday, turnsToday, throttled, paused: throttled || jobsToday >= dailyJobs || turnsToday >= dailyTurns }
   }
+  function capacity() {
+    const row = db.prepare('SELECT capacity FROM provider WHERE id=1').get()
+    return Math.min(clipConcurrency, Number(row?.capacity ?? clipConcurrency))
+  }
+  function full() {
+    const busy = db.prepare('SELECT sum(workers) AS n FROM slots JOIN jobs USING(token) WHERE until>?').get(now())
+    return Number(busy?.n) >= capacity()
+  }
+  function throttle() {
+    transaction(() => {
+      if (!usage().throttled) {
+        db.prepare('INSERT OR REPLACE INTO provider(id, capacity) VALUES (1, ?)').run(Math.max(1, Math.floor(capacity() / 2)))
+      }
+      db.prepare('UPDATE usage SET resume=max(resume, ?) WHERE day=(SELECT max(day) FROM usage)')
+        .run(now() + 60 * 60_000)
+    })
+  }
   return {
-    concurrency,
+    concurrency, clipConcurrency, throttle,
     async recover() {
       db.prepare('DELETE FROM usage WHERE day<?').run(Math.floor(now() / day) - 7)
       db.prepare("UPDATE jobs SET status='retryable', token=NULL, until=NULL WHERE status='processing' AND until<=?").run(now())
+      db.prepare('DELETE FROM slots WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.token=slots.token)').run()
       for (const name of await readdir(root)) {
         if (!/^media-[a-f0-9-]{36}$/.test(name)) continue
         if (!db.prepare('SELECT 1 FROM jobs WHERE token=?').get(name.slice(6))) {
@@ -95,6 +117,7 @@ export function openQueue(config: Schedule, now: () => number) {
       if (!row) return
       const attempt = Number(row.attempts)
       let submitted = false
+      let renewAt = now() + lease / 2
       return {
         retry: attempt > 1 || Number(row.due) > 0,
         dir: join(root, 'media-' + token),
@@ -103,6 +126,25 @@ export function openQueue(config: Schedule, now: () => number) {
           if (!db.prepare('UPDATE jobs SET until=? WHERE token=? AND until>?').run(time + lease, token, time).changes) {
             throw new Error('Lease lost')
           }
+          renewAt = time + lease / 2
+        },
+        // Count only live leases. A crashed poll cannot strand capacity, and
+        // an expired owner cannot release slots belonging to its replacement.
+        acquire() {
+          // Waiting for another episode must not commit a write on each poll.
+          if (full()) {
+            if (now() >= renewAt) this.renew()
+            if (usage().throttled) throw new BudgetPaused(true)
+            return
+          }
+          return transaction(() => {
+            this.renew()
+            const { throttled, turnsToday } = usage()
+            if (throttled || turnsToday >= dailyTurns) throw new BudgetPaused(throttled)
+            if (full()) return
+            db.prepare('INSERT INTO slots VALUES (?,1) ON CONFLICT(token) DO UPDATE SET workers=workers+1').run(token)
+            return () => { db.prepare('UPDATE slots SET workers=workers-1 WHERE token=?').run(token) }
+          })
         },
         reserveTurn() {
           transaction(() => {
@@ -121,11 +163,8 @@ export function openQueue(config: Schedule, now: () => number) {
             WHERE token=?`).run(charge ? 'retryable' : 'pending', charge ? 0 : 1, token)
         },
         fail(throttled = false) {
+          if (throttled) throttle()
           transaction(() => {
-            if (throttled) {
-              db.prepare('UPDATE usage SET resume=max(resume, ?) WHERE day=(SELECT max(day) FROM usage)')
-                .run(now() + 60 * 60_000)
-            }
             // Refund only the failure allowance. All job and turn reservations still count.
             const delay = Math.min(day, 15 * 60_000 * 2 ** (attempt - 1))
             db.prepare(`UPDATE jobs SET status='retryable', due=?, attempts=attempts-?, token=NULL, until=NULL
@@ -137,8 +176,14 @@ export function openQueue(config: Schedule, now: () => number) {
           db.prepare('UPDATE jobs SET expires=? WHERE token=?').run(expires, token)
         },
         ready(expires: number) {
-          db.prepare('UPDATE jobs SET status=?, expires=?, token=NULL, until=NULL WHERE token=?')
-            .run(expires <= now() / 1000 ? 'expired' : 'ready', expires, token)
+          transaction(() => {
+            const saved = db.prepare('UPDATE jobs SET status=?, expires=?, token=NULL, until=NULL WHERE token=?')
+              .run(expires <= now() / 1000 ? 'expired' : 'ready', expires, token)
+            if (submitted && saved.changes && !usage().throttled) {
+              db.prepare('UPDATE provider SET capacity=capacity+1 WHERE capacity<?').run(clipConcurrency)
+              db.prepare('DELETE FROM provider WHERE capacity>=?').run(clipConcurrency)
+            }
+          })
         },
       }
     },
@@ -175,7 +220,7 @@ export function openQueue(config: Schedule, now: () => number) {
         counts[row.state as keyof typeof counts] = Number(row.n)
       }
       const { jobsToday, turnsToday, paused, throttled } = usage()
-      return { ...counts, jobsToday, turnsToday, paused, throttled, backlog: counts.pending + counts.retryable }
+      return { ...counts, clipConcurrency, clipCapacity: capacity(), jobsToday, turnsToday, paused, throttled, backlog: counts.pending + counts.retryable }
     },
     close: () => db.close(),
   }

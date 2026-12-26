@@ -47,7 +47,7 @@ async function processFixture({ onTestFinished }: TestContext, audio: Buffer, ..
     },
     async readTurn() { return JSON.stringify({ complete: true, candidates: turns.shift() }) },
     close() {},
-  }))
+  }), undefined, dir, { concurrency: 1 })
   expect(readFileSync(source).equals(original)).toBe(true)
   expect(clips.some(path => existsSync(path))).toBe(false)
   return { ...result, lengths, source }

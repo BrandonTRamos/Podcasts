@@ -27,6 +27,7 @@ function settings(): Schedule {
   return {
     owner, activatedAt, approvedShows,
     maxAttempts: limit('MAX_ATTEMPTS'), concurrency: limit('CONCURRENCY'),
+    clipConcurrency: limit('CLIP_CONCURRENCY'),
     dailyJobs: limit('DAILY_JOBS'), dailyTurns: limit('DAILY_TURNS'),
     Bucket: required('PREPARED_AUDIO_BUCKET'), TableName: required('PREPARED_AUDIO_TABLE'),
     episodes: required('PLAYBACK_EPISODES_TABLE'), podcasts: required('PODCASTS_TABLE'),
@@ -36,10 +37,14 @@ function settings(): Schedule {
 
 async function main() {
   const config = settings()
+  const controller = new AbortController()
+  const stop = () => controller.abort()
+  process.once('SIGINT', stop)
+  process.once('SIGTERM', stop)
   try {
-    const result = await runSchedule(config, { db: new DynamoDBClient({}), s3: new S3Client({}) })
+    const result = await runSchedule(config, { db: new DynamoDBClient({}), s3: new S3Client({}), signal: controller.signal })
     console.log(JSON.stringify(result))
-    if (result.failed) process.exitCode = 1
+    if (result.failed || controller.signal.aborted) process.exitCode = 1
   } catch {
     console.error('TinCan worker run failed')
     process.exitCode = 1

@@ -11,6 +11,8 @@ import { CreateBucketCommand, PutBucketVersioningCommand, S3Client } from '@aws-
 import { adSkippingEligible } from '../../../amplify/data/adSkipping.ts'
 import { createPreparedAudio } from '../../../amplify/preparedAudio/audio.ts'
 import { awsAudioStorage } from '../../../amplify/preparedAudio/aws.ts'
+import { openQueue, BudgetPaused } from '../queue.ts'
+import { Transient } from '../appServer.ts'
 import { runSchedule } from '../worker.ts'
 import { request as sessionReply } from './astra.ts'
 
@@ -338,7 +340,7 @@ void test('app-server throttling stops new work across runs and records only agg
     { db, s3, now: clock, resolve: async () => '127.0.0.1' })
   try {
     const limited = await replay()
-    assert.partialDeepStrictEqual(limited, { failed: 1, paused: true, modelTokens: 33, backlog: 2 })
+    assert.partialDeepStrictEqual(limited, { failed: 1, paused: true, modelTokens: 33, backlog: 2, clipCapacity: 2 })
     assert.doesNotMatch(JSON.stringify(limited), /private-error|publisher|quota|11111111|limited/)
     now += 15 * 60_000
     assert.equal((await replay()).paused, true)
@@ -357,6 +359,7 @@ void test('app-server throttling stops new work across runs and records only agg
     assert.equal(resumed.audioMinutes, 16 / 60)
     assert(resumed.elapsedMs > 0)
     assert.equal(resumed.paused, false)
+    assert.equal(resumed.clipCapacity, 3)
   } finally {
     unlinkSync(home + '/codex')
     unlinkSync(home + '/astra.ts')
@@ -483,25 +486,142 @@ void test('a throttled publisher backs off without an immediate fallback request
   assert.deepEqual(requests, ['curl/slow-down'])
 })
 
+void test('separate polls share slots, cooldown and recovery, including after a lease expires', async () => {
+  const options = { ...config, Bucket: 'slots', concurrency: 2, approvedShows: { show: 'ordinary' as const } }
+  let time = now
+  const a = openQueue(options, () => time)
+  const b = openQueue(options, () => time)
+  try {
+    a.enqueue('one', 'show')
+    b.enqueue('two', 'show')
+    const first = a.claim('one')!
+    const second = b.claim('two')!
+    const release = first.acquire()!
+    assert(second.acquire() && first.acquire() && second.acquire())
+    assert.equal(first.acquire(), undefined)
+    assert.equal(second.acquire(), undefined)
+    release()
+    assert(second.acquire())
+    a.throttle()
+    assert.throws(() => second.reserveTurn(), BudgetPaused)
+    assert.throws(() => first.acquire(), BudgetPaused)
+    assert.equal(b.report().clipCapacity, 2)
+    time += 60 * 60_000
+    await b.recover()
+    assert.throws(() => first.acquire(), /Lease lost/)
+    const replacement = b.claim('one')!
+    assert(replacement.acquire() && replacement.acquire())
+    assert.equal(replacement.acquire(), undefined)
+    replacement.reserveTurn()
+    replacement.ready(time / 1000 + 3600)
+    assert.equal(a.report().clipCapacity, 3)
+  } finally {
+    a.close()
+    b.close()
+  }
+})
+
+// Choose a recording's reply by source window even when the short tail finishes first.
+function byClip(reply: (index: number) => Promise<unknown[]>) {
+  return () => {
+    let index = -1
+    return {
+      async request(method: string, params: object) {
+        if (method === 'turn/start') {
+          const path = (params as { input: { path: string }[] }).input[1].path
+          index = Number(path.split('/').pop()!.split('.')[0])
+        }
+        return sessionReply(method)
+      },
+      async readTurn() { return JSON.stringify({ complete: true, candidates: await reply(index) }) },
+      close() {},
+    }
+  }
+}
+
+void test('parallel retries spend only the failed turn again and publish once after every clip succeeds', async () => {
+  now += day
+  downloads.length = 0
+  formats.set('/retry-clip', twoWindows)
+  await release('retry-clip', 'retry-clip')
+  const counts = [0, 0]
+  const report = await runSchedule({ ...config, approvedShows: { 'retry-clip': 'ordinary' }, dailyTurns: 3 }, {
+    db, s3, now: clock, resolve: async () => '127.0.0.1',
+    connect: byClip(async index => {
+      counts[index]++
+      if (index === 1 && counts[1] === 1) throw new Transient()
+      assert.equal(await grant('retry-clip'), null)
+      return []
+    }),
+  })
+  assert.deepEqual(counts, [1, 2])
+  assert.partialDeepStrictEqual(report, { clipConcurrency: 4, published: 1, failed: 0, turnsToday: 3, clipRetries: 1 })
+  assert.deepEqual(downloads, ['/retry-clip'])
+  assert(await grant('retry-clip'))
+  assert.deepEqual(media(), [])
+})
+
+void test('overlapping polls share the clip ceiling and cancellation defers both without publishing', async () => {
+  now += day
+  const shows = ['cancel-one', 'cancel-two']
+  const controller = new AbortController()
+  let ready!: () => void
+  const bothClaimed = new Promise<void>(resolve => { ready = resolve })
+  let connections = 0, sent = 0, closed = 0
+  for (const show of shows) {
+    formats.set('/' + show, twoWindows)
+    await release(show, show)
+  }
+  const reports = await Promise.all(shows.map(show => runSchedule({
+    ...config, concurrency: 2, clipConcurrency: 2, approvedShows: { [show]: 'ordinary' },
+  }, {
+    db, s3, now: clock, signal: controller.signal, resolve: async () => '127.0.0.1',
+    async connect() {
+      if (++connections === 2) ready()
+      await bothClaimed
+      let release!: () => void
+      const stopped = new Promise<void>(resolve => { release = resolve })
+      return {
+        request: (method: string) => sessionReply(method),
+        async readTurn() {
+          if (++sent === 2) controller.abort()
+          await stopped
+          throw new Error('Cancelled turn')
+        },
+        close() { closed++; release() },
+      }
+    },
+  })))
+  assert.equal(connections, 2)
+  assert.equal(sent, 2)
+  assert.equal(closed, 2)
+  for (const report of reports) {
+    assert.partialDeepStrictEqual(report, { published: 0, failed: 0, retryable: 1, processing: 0, turnsToday: 2 })
+  }
+  for (const show of shows) assert.equal(await grant(show), null)
+  assert.deepEqual(media(), [])
+})
+
 void test('a second turn cannot exceed the cap or restart the same partial analysis forever', async () => {
   downloads.length = 0
   formats.set('/two-turns', twoWindows)
   await release('two-turns', 'multi')
   const ad = { start: 0, end: 2, category: 'paid-spot', confidence: 0.99,
     evidence: 'Purchase instructions', continuesBefore: false, continuesAfter: false }
-  turns.push([ad], [ad])
   const options = { maxAttempts: 2, dailyTurns: 1 }
+  const analyze = (limits: typeof options) => runSchedule({ ...config, approvedShows: { multi: 'ordinary' }, ...limits }, {
+    db, s3, now: clock, resolve: async () => '127.0.0.1', connect: byClip(async index => index === 0 ? [ad] : []),
+  })
   for (let i = 0; i < 2; i++) {
     now += day
-    assert.partialDeepStrictEqual(await poll('multi', options), { published: 0, turnsToday: 1, paused: true })
+    assert.partialDeepStrictEqual(await analyze(options), { published: 0, turnsToday: 1, paused: true })
     assert.equal(await grant('two-turns'), null)
     assert.deepEqual(media(), [])
   }
   now += day
-  assert.equal((await poll('multi', options)).exhausted, 1)
+  assert.equal((await analyze(options)).exhausted, 1)
   assert.equal(downloads.length, 2)
-  turns.push([ad], [])
-  assert.equal((await poll('multi', { maxAttempts: 3, dailyTurns: 2 })).published, 1)
+  assert.equal((await analyze({ maxAttempts: 3, dailyTurns: 2 })).published, 1)
   const prepared = await grant('two-turns')
   assert.deepEqual(prepared?.timeline?.removed, [{ start: 0, end: 2 }])
   assert.deepEqual(prepared?.intervals, [])

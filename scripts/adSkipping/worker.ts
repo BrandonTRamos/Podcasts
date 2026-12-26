@@ -21,6 +21,7 @@ export interface Schedule {
   activatedAt: string
   maxAttempts?: number
   concurrency?: number
+  clipConcurrency?: number
   dailyJobs?: number
   dailyTurns?: number
   approvedShows: Record<string, 'ordinary' | 'curl'>
@@ -30,6 +31,7 @@ interface Services {
   db: DynamoDBClient
   s3: S3Client
   connect?: () => Server | Promise<Server>
+  signal?: AbortSignal
   now?: () => number
   resolve?: (host: string) => Promise<string>
 }
@@ -59,14 +61,14 @@ async function* releases(db: DynamoDBClient, config: Schedule, start: string, un
   } while (cursor)
 }
 
-export async function runSchedule(config: Schedule, { db, s3, connect, resolve, now = Date.now }: Services) {
+export async function runSchedule(config: Schedule, { db, s3, connect, resolve, signal, now = Date.now }: Services) {
   const { owner, episodes, Bucket, TableName } = config
   const started = performance.now()
-  const counts = { published: 0, failed: 0, retries: 0, bytes: 0 }
+  const counts = { published: 0, failed: 0, retries: 0, clipRetries: 0, bytes: 0 }
   const boundaries = { candidates: 0, skips: 0 }
   let seconds = 0
   let modelTokens: number | null = null
-  const server = connect ?? (() => connectCodex(tokens => { modelTokens = (modelTokens ?? 0) + tokens }))
+  const server = connect ?? ((abort: AbortSignal) => connectCodex(tokens => { modelTokens = (modelTokens ?? 0) + tokens }, abort))
   const storage = awsAudioStorage({ db, s3, Bucket, TableName })
   async function episode(id: string) {
     const { Item } = await db.send(new GetItemCommand({
@@ -115,6 +117,7 @@ export async function runSchedule(config: Schedule, { db, s3, connect, resolve, 
         const audio = createPreparedAudio({
           ...storage,
           async save(row) {
+            signal?.throwIfAborted()
             claim.publishing(row.expires)
             await storage.save(row)
             claim.ready(row.expires)
@@ -123,20 +126,26 @@ export async function runSchedule(config: Schedule, { db, s3, connect, resolve, 
         await mkdir(dir, { mode: 0o700 })
         const path = join(dir, 'recording')
         const check = async () => {
+          signal?.throwIfAborted()
           claim.renew()
           if (!await adSkippingEligible(owner) || !await currentSource()) throw new Error('Approval lost')
+          signal?.throwIfAborted()
         }
         const analyze = (method: 'curl' | 'ordinary') => analyzeEpisode(async () => {
           await check()
-          return download(source.url, path, method, resolve).catch(error => {
+          return download(source.url, path, method, resolve, signal).catch(error => {
+            signal?.throwIfAborted()
             if (error instanceof PublisherThrottled) throw error
             throw new InvalidSource('Download failed')
           })
-        }, server, async duration => {
-          await check()
-          claim.reserveTurn()
-          seconds += duration
-        }, dir)
+        }, server, check, dir, {
+          reserve(duration) {
+            claim.reserveTurn()
+            seconds += duration
+          },
+          concurrency: queue.clipConcurrency, signal, acquire: () => claim.acquire(),
+          throttle: queue.throttle, retry: () => { counts.clipRetries++ },
+        })
         const method = config.approvedShows[source.podcastId]
         const result = await analyze(method).catch(error => {
           if (method !== 'curl' || !(error instanceof InvalidSource)) throw error
@@ -145,7 +154,7 @@ export async function runSchedule(config: Schedule, { db, s3, connect, resolve, 
         boundaries.candidates += result.candidates.filter(item => item.category !== 'editorial').length
         boundaries.skips += result.intervals.length
         await check()
-        const { body, recording, format, timeline } = await renderEpisode(path, result, dir)
+        const { body, recording, format, timeline } = await renderEpisode(path, result, dir, signal)
         await check()
         await audio.publish(owner, id, body, { ...recording, format }, {
           ...recording, version: 2, analysisVersion: result.analysisVersion, intervals: [], timeline,
@@ -153,6 +162,7 @@ export async function runSchedule(config: Schedule, { db, s3, connect, resolve, 
         counts.bytes += body.length
         counts.published++
       } catch (error) {
+        if (signal?.aborted) return claim.defer(false)
         if (error instanceof BudgetPaused) return claim.defer(error.throttled)
         counts.failed++
         claim.fail(error instanceof Throttled)
@@ -163,7 +173,7 @@ export async function runSchedule(config: Schedule, { db, s3, connect, resolve, 
     const jobs = queue.pending().values()
     async function drain() {
       for (const id of jobs) {
-        if (queue.paused() || !await adSkippingEligible(owner)) return
+        if (signal?.aborted || queue.paused() || !await adSkippingEligible(owner)) return
         await processRelease(id)
       }
     }
