@@ -49,7 +49,9 @@ it('skips the Macs for changes confined to PR checks, upload tests and docs', ()
   expect(needsRelease(repo, base, after)).toBe(false)
 })
 
-it.each(['.claude/settings.json', 'AGENTS.md', '.oxlintrc.json', '.graphifyignore', 'scripts/setup-graphify.sh', 'scripts/setup-graphify.test.ts',
+it.each(['ios/App/AppTests/BookPlaybackTests.swift',
+  'ios/App/App.xcodeproj/xcshareddata/xcschemes/AppTests.xcscheme',
+  '.claude/settings.json', 'AGENTS.md', '.oxlintrc.json', '.graphifyignore', 'scripts/setup-graphify.sh', 'scripts/setup-graphify.test.ts',
   'scripts/sourceSize.ts', 'scripts/sourceSize.test.ts', 'scripts/sourceCeilings.ts',
   'src/Queue.test.tsx', 'src/latestLog.test.ts', 'src/native/capacitorBridge.test.ts',
   'src/test/fakes.ts', 'src/test/fixtures/hostile-show-notes.html'])('skips the Macs for a change to %s alone', path => {
@@ -71,15 +73,15 @@ it('skips a worker-only push including the release filter change itself', () => 
   expect(needsRelease(repo, before, commit({ 'src/useAdSkipping.ts': 'app' }))).toBe(true)
 })
 
-it.each(['spots-edited.json', 'review.mp3'])('preserves the native pilot input %s even on a move into worker tests', name => {
+it.each(['spots-edited.json', 'review.mp3'])('runs native tests without releasing when pilot fixture %s moves into worker tests', name => {
   const base = commit({ 'README.md': 'base' })
   const path = 'scripts/adSkipping/test/pilot/' + name
   const added = commit({ [path]: 'shared fixture' })
   renameSync(join(repo, path), join(repo, 'scripts/adSkipping/test/' + name))
   const moved = commit({})
-  for (const nativeOnly of [false, true]) {
-    expect(needsRelease(repo, base, added, nativeOnly)).toBe(true)
-    expect(needsRelease(repo, added, moved, nativeOnly)).toBe(true)
+  for (const [before, after] of [[base, added], [added, moved]]) {
+    expect(needsRelease(repo, before, after)).toBe(false)
+    expect(needsRelease(repo, before, after, true)).toBe(true)
   }
 })
 
@@ -90,7 +92,7 @@ it('builds when an app file is renamed to a client test', () => {
 })
 
 it.each(['src/App.tsx', 'src/playback/log.ts', 'ios/App/App/Player.swift', 'amplify/backend.ts',
-  'ios/App/AppTests/BookPlaybackTests.swift', 'ios/App/App.xcodeproj/project.pbxproj',
+  'ios/App/App.xcodeproj/project.pbxproj',
   '.github/workflows/iphone-web.yml', 'scripts/iphone/check-app.sh',
   'src/latest.ts', 'src/testing.ts', 'src/Queue.test.css', 'amplify/test/fakes.ts', 'tsconfig.app.json',
   'package.json', 'package-lock.json', 'capacitor.config.json', 'unknown\nfile'])('builds a mixed change including %s', path => {
