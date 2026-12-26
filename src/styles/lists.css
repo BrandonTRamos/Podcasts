@@ -19,6 +19,7 @@
 
 .podcasts,
 .episodes,
+.latest-days,
 .queued,
 .downloads-list,
 .search-results,
@@ -77,34 +78,9 @@
   margin-bottom: 0;
 }
 
-.queued li,
-.downloads-list li,
-.search-results li,
 .show-notes-card,
 .now-playing-card,
 .speed-controls {
   border-radius: 1rem;
   background: var(--card);
-}
-
-.episode-row,
-.queued li,
-.downloads-list li,
-.search-results li {
-  box-sizing: border-box;
-}
-
-.queued > li + li,
-.downloads-list > li + li,
-.search-results > li + li {
-  margin-top: 0.5rem;
-}
-
-.search-results li {
-  display: grid;
-  grid-template-rows: auto auto;
-  overflow-wrap: anywhere;
-  column-gap: 0.75rem;
-  align-items: center;
-  padding: 0.625rem 0.75rem;
 }

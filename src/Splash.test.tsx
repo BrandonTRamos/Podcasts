@@ -73,7 +73,7 @@ describe('the loading screen', () => {
 
     startApp(auth)
 
-    expect(await screen.findByRole('heading', { name: 'Latest episodes' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Latest' })).toBeInTheDocument()
     wait(SPLASH_MIN_MS)
     await waitFor(() => expect(splash).not.toBeInTheDocument())
   })

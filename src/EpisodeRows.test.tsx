@@ -346,7 +346,7 @@ it('reads the words of each state in order, in a row', async () => {
 
 it('goes by the listener’s own time zone for which year it is', async () => {
   const lateOnNewYearsEve = new Date(2025, 11, 31, 23, 30)
-  vi.setSystemTime(new Date(2026, 0, 2, 9))
+  vi.setSystemTime(new Date(2026, 0, 5, 9))
   const data = fakeDataApi()
   data.ingest(data.seedPodcast('https://feeds.example.com/show.xml', show), [
     { title: 'New Year’s Eve', publishedAt: lateOnNewYearsEve.toISOString(), durationSeconds: 60 },

@@ -80,7 +80,7 @@ export type MainScreen =
 
 /** What an episode's back button calls the screen it returns to; a podcast or preview goes by its title. The library lists episodes in progress. */
 export const BACK_LABELS: Record<Exclude<MainScreen['name'], 'podcast' | 'preview'>, string> = {
-  latest: 'Latest episodes',
+  latest: 'Latest',
   library: 'In Progress',
   queue: 'Queue',
   search: 'Search',
