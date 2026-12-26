@@ -286,14 +286,14 @@ describe('played state', () => {
         .getAllByRole('heading')
         .map((heading) => heading.textContent)
 
-    await device.user.click(device.ui.getByRole('checkbox', { name: 'Unplayed only' }))
+    await device.user.click(device.ui.getByRole('button', { name: 'Unplayed' }))
 
     expect(titles()).toEqual([third.title, first.title])
 
     await chooseAction(device.user, device.row(third.title), 'Mark played')
     expect(titles()).toEqual([first.title])
 
-    await device.user.click(device.ui.getByRole('checkbox', { name: 'Unplayed only' }))
+    await device.user.click(device.ui.getByRole('button', { name: 'All' }))
     expect(titles()).toEqual([third.title, second.title, first.title])
   })
 
@@ -303,7 +303,7 @@ describe('played state', () => {
     data.seedEpisodeState({ episodeId: secondId, podcastId, positionSeconds: 3723, played: true })
     const device = await openShowOnIphone(data)
 
-    await device.user.click(device.ui.getByRole('checkbox', { name: 'Unplayed only' }))
+    await device.user.click(device.ui.getByRole('button', { name: 'Unplayed' }))
 
     expect(device.ui.getByText('No unplayed episodes.')).toBeInTheDocument()
   })

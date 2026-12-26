@@ -75,6 +75,7 @@ describe('a podcast’s Recently Added', () => {
     expect(tab('Recently Added')).toHaveAttribute('aria-selected', 'true')
     expect(titlesIn(recent())).toEqual([sequel.title])
     expect(screen.queryByRole('searchbox', { name: 'Search episodes' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Search episodes' })).not.toBeInTheDocument()
   })
 
   it('gains an episode when it is added, the latest added first, and loses it when it is taken out', async () => {
@@ -119,6 +120,7 @@ describe('a podcast’s Recently Added', () => {
 
   it('has an older episode added from the feed', async () => {
     const { user } = await renderShow()
+    await user.click(screen.getByRole('button', { name: 'Search episodes' }))
     await user.type(screen.getByRole('searchbox', { name: 'Search episodes' }), 'fall{Enter}')
     const found = await screen.findByRole('list', { name: 'More from the feed' })
 
@@ -136,7 +138,7 @@ describe('a podcast’s Recently Added', () => {
     await user.click(tab('Recently Added'))
     expect(titlesIn(recent())).toHaveLength(2)
 
-    await user.click(screen.getByRole('checkbox', { name: 'Unplayed only' }))
+    await user.click(screen.getByRole('button', { name: 'Unplayed' }))
 
     expect(titlesIn(recent())).toEqual([guest.title])
   })

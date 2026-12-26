@@ -50,7 +50,7 @@ The action in an episode’s menu that starts **Sequential playback**. Starting 
 The label in Now Playing that identifies active **Sequential playback**, shown with the next episode’s title when available. If the app closes during sequential playback, the mini player reopens paused at the saved timestamp with automatic advancement intact.
 
 **Continue listening**:
-The action near the top of a podcast’s page that resumes **Sequential playback** from the displayed episode and timestamp in one tap.
+The action near the top of a podcast’s page that resumes **Sequential playback** from the displayed episode’s saved timestamp in one tap. It shows how much of the episode is left, or the timestamp if its length isn’t known.
 
 **Sequential playback position**:
 The episode and timestamp saved for each podcast during **Sequential playback** and synced across devices through the **Listener**’s **TinCan account**. Neither regular Play nor a failed attempt to load an episode moves this position.
