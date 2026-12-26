@@ -204,15 +204,18 @@ void test('corrupt, truncated and partial sources never reach Astra or playback 
   assert.deepEqual(readdirSync(process.env.TMPDIR!).filter(name => name.startsWith('tincan-')), [])
 })
 
-void test('the timer command with no show list defaults to no work, even under an enabled gate', () => {
-  const stdout = execFileSync(process.execPath, ['--import', 'tsx', 'scripts/adSkipping/schedule.ts'], {
-    encoding: 'utf8', env: {
-      ...process.env, ACTIVATED_AT: activatedAt, PREPARED_AUDIO_LISTENER_ID: owner,
-      PREPARED_AUDIO_BUCKET: Bucket, PREPARED_AUDIO_TABLE: TableName,
-      PLAYBACK_EPISODES_TABLE: episodes, PODCASTS_TABLE: podcasts, EPISODES_DATE_INDEX: index,
-    },
-  })
-  assert.partialDeepStrictEqual(JSON.parse(stdout), { published: 0, failed: 0 })
+void test('the timer command defaults to no work and respects the clip concurrency override', () => {
+  for (const override of [undefined, '4']) {
+    const env = override ? { CLIP_CONCURRENCY: override } : {}
+    const stdout = execFileSync(process.execPath, ['--import', 'tsx', 'scripts/adSkipping/schedule.ts'], {
+      encoding: 'utf8', env: {
+        ...process.env, ...env, ACTIVATED_AT: activatedAt, PREPARED_AUDIO_LISTENER_ID: owner,
+        PREPARED_AUDIO_BUCKET: Bucket, PREPARED_AUDIO_TABLE: TableName,
+        PLAYBACK_EPISODES_TABLE: episodes, PODCASTS_TABLE: podcasts, EPISODES_DATE_INDEX: index,
+      },
+    })
+    assert.partialDeepStrictEqual(JSON.parse(stdout), { published: 0, failed: 0, clipConcurrency: override ? 4 : 6 })
+  }
 })
 
 const day = 86_400_000
@@ -340,7 +343,7 @@ void test('app-server throttling stops new work across runs and records only agg
     { db, s3, now: clock, resolve: async () => '127.0.0.1' })
   try {
     const limited = await replay()
-    assert.partialDeepStrictEqual(limited, { failed: 1, paused: true, modelTokens: 33, backlog: 2, clipCapacity: 2 })
+    assert.partialDeepStrictEqual(limited, { failed: 1, paused: true, modelTokens: 33, backlog: 2, clipCapacity: 3 })
     assert.doesNotMatch(JSON.stringify(limited), /private-error|publisher|quota|11111111|limited/)
     now += 15 * 60_000
     assert.equal((await replay()).paused, true)
@@ -497,7 +500,8 @@ void test('separate polls share slots, cooldown and recovery, including after a 
     const first = a.claim('one')!
     const second = b.claim('two')!
     const release = first.acquire()!
-    assert(second.acquire() && first.acquire() && second.acquire())
+    assert(second.acquire())
+    for (let i = 0; i < 2; i++) assert(first.acquire() && second.acquire())
     assert.equal(first.acquire(), undefined)
     assert.equal(second.acquire(), undefined)
     release()
@@ -505,16 +509,16 @@ void test('separate polls share slots, cooldown and recovery, including after a 
     a.throttle()
     assert.throws(() => second.reserveTurn(), BudgetPaused)
     assert.throws(() => first.acquire(), BudgetPaused)
-    assert.equal(b.report().clipCapacity, 2)
+    assert.equal(b.report().clipCapacity, 3)
     time += 60 * 60_000
     await b.recover()
     assert.throws(() => first.acquire(), /Lease lost/)
     const replacement = b.claim('one')!
-    assert(replacement.acquire() && replacement.acquire())
+    assert(replacement.acquire() && replacement.acquire() && replacement.acquire())
     assert.equal(replacement.acquire(), undefined)
     replacement.reserveTurn()
     replacement.ready(time / 1000 + 3600)
-    assert.equal(a.report().clipCapacity, 3)
+    assert.equal(a.report().clipCapacity, 4)
   } finally {
     a.close()
     b.close()
@@ -555,7 +559,7 @@ void test('parallel retries spend only the failed turn again and publish once af
     }),
   })
   assert.deepEqual(counts, [1, 2])
-  assert.partialDeepStrictEqual(report, { clipConcurrency: 4, published: 1, failed: 0, turnsToday: 3, clipRetries: 1 })
+  assert.partialDeepStrictEqual(report, { clipConcurrency: 6, published: 1, failed: 0, turnsToday: 3, clipRetries: 1 })
   assert.deepEqual(downloads, ['/retry-clip'])
   assert(await grant('retry-clip'))
   assert.deepEqual(media(), [])
@@ -715,6 +719,7 @@ void test('owner pilot delivers the two speech fixtures to native playback and r
     }
     const bytes = Buffer.concat(chunks)
     assert.equal(manifest.version, 2)
+    assert.equal(manifest.analysisVersion, 'astra-6.3-v8')
     assert.deepEqual(manifest.intervals, [])
     assert.equal(manifest.digest, digest(bytes))
     assert.equal(manifest.recordingId, 'sha256-' + digest(bytes))
@@ -733,7 +738,9 @@ void test('owner pilot delivers the two speech fixtures to native playback and r
       const fixture = fileURLToPath(new URL('./pilot/spots-edited.mp3', import.meta.url))
       const native = JSON.parse(readFileSync(new URL('./pilot/spots-edited.json', import.meta.url), 'utf8'))
       const stored = readFileSync(fixture)
-      assert.deepEqual({ ...manifest, objectVersion: 'spots-edited', digest: digest(stored),
+      // The native v7 reference predates the worker's end-of-recording rule.
+      assert.equal(native.analysisVersion, 'astra-6.3-v7')
+      assert.deepEqual({ ...manifest, analysisVersion: native.analysisVersion, objectVersion: 'spots-edited', digest: digest(stored),
         recordingId: 'sha256-' + digest(stored), size: stored.length }, native)
       for (const samples of [pcm(output), pcm(fixture)]) {
         assert.equal(samples.length, 9 * second)

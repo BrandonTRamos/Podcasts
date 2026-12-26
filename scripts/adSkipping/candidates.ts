@@ -5,6 +5,7 @@ const minimumConfidence = 0.9
 export interface Window {
   start: number
   duration: number
+  endsRecording: boolean
 }
 
 export interface Candidate {
@@ -68,9 +69,9 @@ export function analysisWindows(duration: number) {
   if (!Number.isFinite(duration) || duration <= 0) throw new Error('Invalid recording duration')
   const windows: Window[] = []
   for (let start = 0; start < duration; start += 440) {
-    const window = { start, duration: Math.min(480, duration - start) }
+    const window = { start, duration: Math.min(480, duration - start), endsRecording: start + 480 >= duration }
     windows.push(window)
-    if (start + window.duration >= duration) break
+    if (window.endsRecording) break
   }
   return windows
 }
@@ -80,7 +81,7 @@ export function reconcile(windows: Window[], results: Detection[][]) {
   const candidates: Prediction[] = []
   let pending: Detection | undefined
   let sawPartial = false
-  for (const [index, { start }] of windows.entries()) {
+  for (const [index, { start, duration, endsRecording }] of windows.entries()) {
     const ads: Detection[] = []
     for (const item of results[index]) {
       const edges = { start: start + item.start, end: start + item.end }
@@ -102,6 +103,13 @@ export function reconcile(windows: Window[], results: Detection[][]) {
       next.confidence = Math.min(pending.confidence, next.confidence)
       if (pending.evidence !== next.evidence) next.evidence = pending.evidence + ' / ' + next.evidence
     }
+    // The decoded end can supply a missing right edge, never a missing onset.
+    // Keep ambiguous, disputed and whole-recording fragments unresolved.
+    if (endsRecording && outgoing && !outgoing.continuesBefore && outgoing.start > 0
+      && outgoing.end === start + duration
+      && !candidates.some(item => item.category === 'editorial' && item.end > outgoing.start && item.start < outgoing.end)) {
+      outgoing.continuesAfter = false
+    }
     pending = outgoing?.continuesBefore ? undefined : outgoing
     for (const { start, end, category, confidence, evidence, continuesBefore, continuesAfter } of ads) {
       if (continuesBefore || continuesAfter) sawPartial = true
@@ -113,7 +121,7 @@ export function reconcile(windows: Window[], results: Detection[][]) {
   return candidates.sort((a, b) => a.start - b.start || a.end - b.end)
 }
 
-export const analysisVersion = 'astra-6.3-v7'
+export const analysisVersion = 'astra-6.3-v8'
 
 export function selectIntervals(duration: number, candidates: readonly Prediction[]): Interval[] {
   if (!Number.isFinite(duration) || duration <= 0) throw new Error('Invalid recording duration')

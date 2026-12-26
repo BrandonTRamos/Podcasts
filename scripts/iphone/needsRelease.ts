@@ -57,6 +57,8 @@ export function needsRelease(repo: string, before: string, after: string, native
     if (nativeOnly) return files.some(nativeInput)
     return files.some(file => {
       if (tooling.has(file) || file.startsWith('docs/') || file.startsWith('.scratch/') || clientTest.test(file)) return false
+      // Xcode bundles the pilot directory from the otherwise local Linux worker.
+      if (file.startsWith('scripts/adSkipping/')) return nativeInput(file)
       const read = (sha: string) => git('show', sha + ':' + file)
       if (file === 'scripts/iphone/release.sh') return withoutUpload(read(before)) !== withoutUpload(read(after))
       if (file === '.github/workflows/iphone-release.yml') {

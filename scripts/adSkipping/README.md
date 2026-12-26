@@ -44,7 +44,7 @@ EPISODES_DATE_INDEX=<listing and publishedAt index>
 ACTIVATED_AT=<UTC instant from date -u +%Y-%m-%dT%H:%M:%S.000Z>
 APPROVED_SHOWS='{}'
 CONCURRENCY=1
-CLIP_CONCURRENCY=4
+CLIP_CONCURRENCY=6
 MAX_ATTEMPTS=3
 DAILY_JOBS=24
 DAILY_TURNS=160
@@ -71,7 +71,7 @@ Each claim lasts 30 minutes and renews during analysis and before publication. A
 
 The example limits above are the defaults. Use integer values in the environment file and let any active run finish before changing them.
 
-- `CLIP_CONCURRENCY` sets the total number of clip workers (1–16, default 4). All episodes and overlapping polls sharing the journal use this one limit. Set it to 1 for sequential analysis. Each worker owns one Codex app-server connection and starts a fresh isolated GPT-6.3 Astra thread at Medium reasoning effort for every clip attempt. The worker verifies the session before downloading audio.
+- `CLIP_CONCURRENCY` sets the total number of clip workers (1–16, default 6). All episodes and overlapping polls sharing the journal use this one limit. Set it to 1 for sequential analysis. Each worker owns one Codex app-server connection and starts a fresh isolated GPT-6.3 Astra thread at Medium reasoning effort for every clip attempt. The worker verifies the session before downloading audio.
 - Each episode uses one download and one analysis decode. Workers take the next eight-minute window as they finish, advancing by 440 seconds for a 40-second overlap. They encode from the same PCM file and reconcile validated responses in source order. The renderer still reads the original full-quality recording and verifies the edit separately.
 - A transient transport or provider failure retries only that clip on a new connection, at most twice. The first delay is 0.5–1.5 seconds and the second is 1–3 seconds. Every attempt rechecks approval, lease and usage. Completed clips stay in memory for these retries. Incomplete or invalid responses, cancellation and exhausted retries stop analysis before publication. A later queue attempt starts fresh.
 - A provider limit immediately pauses new jobs and model turns for an hour across polls. After cooldown the worker uses half the prior clip capacity, rounded down with a minimum of one. Each successfully analyzed and published episode restores one slot up to the configured limit. Repeated errors during the same pause do not halve capacity again.
@@ -85,11 +85,13 @@ To stop, disable the server gate and run `systemctl --user disable --now tincan-
 
 ### Skip selection
 
-Version `astra-6.3-v7` asks Astra for one continuous interval and one confidence score per whole paid spot or standalone sponsor read. Include the ad's own disclaimers, fine print, required terms, safety and legal notices, intervening copy and closing call to action. Flag clipped edges even in the middle of a disclosure. Leave standalone legal disclosures, editorial clips, news, jokes, reviews, interviews, house mentions, ambiguous endorsements and promotions intertwined with commentary audible.
+Version `astra-6.3-v8` asks Astra for one continuous interval and one confidence score per whole paid spot or standalone sponsor read. Include the ad's own disclaimers, fine print, required terms, safety and legal notices, intervening copy and closing call to action. Flag clipped edges even in the middle of a disclosure. Leave standalone legal disclosures, editorial clips, news, jokes, reviews, interviews, house mentions, ambiguous endorsements and promotions intertwined with commentary audible.
 
 The worker uses every complete ad scoring at least 0.90 on the first pass, even over continuous speech or music. There is no second listen or silence check. Confidence is a model estimate. Incorrect classifications or timestamps can skip speech. Undo Skip and manual replay use the intact recording.
 
 The worker validates every window and converts clip times to source seconds. For an ad split across windows, the worker ignores fragments below 0.90 and editorial labels. It joins qualifying fragments when they unambiguously span the full overlap and supply both outer edges. The labels can differ between paid spot and sponsor read. The resulting confidence is the lowest score among the joined fragments.
+
+Only the final window ends at the verified recording duration. Astra should report a complete closing ad even when its own music fades at the last sample, and omit uncertain or genuinely truncated endings. If Astra still reports `continuesAfter` exactly at that boundary, the worker accepts the observed span only at 0.90 or higher with one unambiguous, resolved start after source time zero and no overlapping editorial label. It never rounds a short prediction up to the end. Position alone cannot qualify an ad. Preserve show outros, credits, music, previews and discussion.
 
 An unresolved fragment cannot create a skip. If any qualifying fragment remains unresolved and no qualifying ad is complete, analysis fails to avoid publishing a misleading empty result. Detections exclusively below 0.90 can yield an empty result. Missing coverage or malformed predictions always fail the analysis.
 
@@ -111,7 +113,7 @@ Choose **Play Original** in the episode's **…** menu while online to restart a
 
 ## Legacy version 1 recordings
 
-The following procedures apply only to unedited recordings with playback-time skips. The updated worker publishes version 2 recordings and never applies a correction to an existing row. Version 1 pins and downloads keep their original behavior. On Astra v1–v6 recordings, the native player groups nearby qualifying intervals without editorial gap labels. Astra v7 recordings already carry the final groups.
+The following procedures apply only to unedited recordings with playback-time skips. The updated worker publishes version 2 recordings and never applies a correction to an existing row. Version 1 pins and downloads keep their original behavior. On Astra v1–v6 recordings, the native player groups nearby qualifying intervals without editorial gap labels. Astra v7 and later recordings already carry the final groups.
 
 ### Exact stream seeks
 

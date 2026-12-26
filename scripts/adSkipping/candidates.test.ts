@@ -23,7 +23,8 @@ test('covers the entire recording and maps opening and closing spots onto source
     return responses.shift()!
   })
   expect(windows).toEqual([
-    { start: 0, duration: 480 }, { start: 440, duration: 480 }, { start: 880, duration: 40.25 },
+    { start: 0, duration: 480, endsRecording: false }, { start: 440, duration: 480, endsRecording: false },
+    { start: 880, duration: 40.25, endsRecording: true },
   ])
   expect(candidates).toEqual([
     { start: 0, end: 16.2, category: 'paid-spot', confidence: 0.98, evidence: spot.evidence },
@@ -91,6 +92,45 @@ test('a fully bounded spot can cover the recording, while a truncated one cannot
   const complete = await analyzeWindows(20, async () => recorded(full))
   expect(selectIntervals(20, complete)).toEqual([{ start: 0, end: 20 }])
   await expect(analyzeWindows(20, async () => recorded({ ...full, continuesAfter: true }))).rejects.toThrow(/unresolved/i)
+})
+
+test('only the real end resolves a trailing flag, including a full-length final window', async () => {
+  const tail = { ...spot, start: 450, end: 480, confidence: 0.9, continuesAfter: true }
+  const read = async ({ start }: Window) => start ? recorded() : recorded(spot, tail)
+  expect(selectIntervals(480, await analyzeWindows(480, read))).toEqual([{ start: 0, end: 16.2 }, { start: 450, end: 480 }])
+  expect(selectIntervals(481, await analyzeWindows(481, read))).toEqual([{ start: 0, end: 16.2 }])
+  for (const end of [479.999, 480.001]) {
+    await expect(analyzeWindows(480, async () => recorded({ ...tail, end }))).rejects.toThrow(/invalid/i)
+  }
+  const complete = await analyzeWindows(480, async () => recorded({ ...tail, end: 479.99, continuesAfter: false }))
+  expect(selectIntervals(480, complete)).toEqual([{ start: 450, end: 479.99 }])
+})
+
+test('the true end cannot supply a missing onset or bypass overlap reconciliation', async () => {
+  const left = { ...spot, start: 426, end: 480, continuesAfter: true }
+  const right = { ...spot, end: 60, continuesBefore: true, continuesAfter: true }
+  const join = (first: string) => analyzeWindows(500, async ({ start }) => start ? recorded(right) : first)
+  expect(await join(recorded(left))).toMatchObject([{ start: 426, end: 500 }])
+  for (const first of [recorded(), recorded({ ...left, confidence: 0.899 }), recorded(left, { ...left, start: 421 })]) {
+    await expect(join(first)).rejects.toThrow(/unresolved/i)
+  }
+  await expect(analyzeWindows(60, async () => recorded({ ...right, continuesAfter: false }))).rejects.toThrow(/unresolved/i)
+})
+
+test('protects editorial endings and short gaps beside a final ad', async () => {
+  const ending = { ...spot, start: 17, end: 47, continuesAfter: true }
+  const resolve = async (...items: unknown[]) => selectIntervals(47, await analyzeWindows(47, async () => recorded(spot, ...items)))
+  for (const evidence of ['outro', 'credits', 'music', 'preview', 'editorial discussion']) {
+    const editorial = { ...ending, category: 'editorial', evidence }
+    expect(await resolve(editorial)).toEqual([{ start: 0, end: 16.2 }])
+    expect(await resolve(ending, editorial)).toEqual([{ start: 0, end: 16.2 }])
+  }
+  expect(await resolve({ ...ending, confidence: 0.899 })).toEqual([{ start: 0, end: 16.2 }])
+  expect(await resolve(ending)).toEqual([{ start: 0, end: 47 }])
+  expect(await resolve(ending, ending)).toEqual([{ start: 0, end: 47 }])
+  expect(await resolve(ending, { ...ending, start: 25 })).toEqual([{ start: 0, end: 16.2 }])
+  expect(await resolve(ending, { ...spot, category: 'editorial', start: 16.2, end: 17 }))
+    .toEqual([{ start: 0, end: 16.2 }, { start: 17, end: 47 }])
 })
 
 // Recorded from the authenticated smoke test with a 17.85 s synthetic garden show.
@@ -162,7 +202,7 @@ test('qualifying fragments can disagree on the kind of ad but must span the full
 test('unresolved strong evidence cannot look ad-free because of an unrelated low score', async () => {
   const weak = { ...spot, confidence: 0.2 }
   const fragment = { ...spot, start: 420, end: 480, continuesAfter: true }
-  await expect(analyzeWindows(480, async () => recorded(weak, fragment))).rejects.toThrow(/unresolved/i)
+  await expect(analyzeWindows(481, async ({ start }) => start ? recorded() : recorded(weak, fragment))).rejects.toThrow(/unresolved/i)
   for (const response of [recorded(weak), recorded({ ...fragment, confidence: 0.89 })]) {
     expect(selectIntervals(480, await analyzeWindows(480, async () => response))).toEqual([])
   }

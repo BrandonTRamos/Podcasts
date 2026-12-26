@@ -12,7 +12,7 @@ export interface ClipOptions {
   reserve?: (duration: number) => void
 }
 
-export function clipLimit(value = 4) {
+export function clipLimit(value = 6) {
   if (!Number.isSafeInteger(value) || value < 1 || value > 16) throw new Error('Invalid clip concurrency')
   return value
 }
@@ -102,7 +102,7 @@ export async function runClips(
           // A sibling may have failed during the approval reads. No await
           // between the budget reservation and sending the turn.
           options.reserve?.(window.duration)
-          return analyzeClip(current.server, current.thread, path, window.duration)
+          return analyzeClip(current.server, current.thread, path, window.duration, window.endsRecording)
         })
         results[index] = parseDetections(response, window.duration)
       }

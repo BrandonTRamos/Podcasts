@@ -21,10 +21,10 @@ function fixture() {
   const encoded: number[] = []
   const threads = new Set<string>()
   let active = 0, peak = 0, opened = 0, closed = 0, reservations = 0, prepared = 0
-  function run(count: number, options: ClipOptions, respond: (index: number, closed: Promise<void>) => Promise<string>) {
+  function run(count: number, options: ClipOptions, respond: (index: number, closed: Promise<void>) => Promise<string>, duration = count * 440) {
     return runClips(async () => {
       prepared++
-      return analysisWindows(count * 440)
+      return analysisWindows(duration)
     }, async (_, index) => {
       encoded.push(index)
       return String(index)
@@ -94,18 +94,37 @@ test('dynamic dispatch preserves a cross-window spot, duplicate and short editor
   expect(selectIntervals(1760, result)).toEqual([{ start: 428, end: 490 }, { start: 895, end: 906 }, { start: 907, end: 921 }])
 })
 
-test('simultaneous episodes share four slots, even when both have more work', async () => {
-  expect(clipLimit()).toBe(4)
+test('the final Big Picture spot survives either continuation flag at every dispatch limit', async () => {
+  const duration = 4643.0040625
+  const expected = [{ start: 50.54, end: 167.18 }, { start: 2740.4, end: 2894.6 }, { start: 4580.88, end: duration }]
+  for (const continuesAfter of [true, false]) {
+    const responses = new Map([
+      [0, reply(ad(50.54, 167.18))],
+      [6, reply(ad(100.4, 254.6))],
+      [10, reply({ ...ad(180.88, 213.88), category: 'sponsor-read' },
+        { ...ad(214.4, duration - 4400), evidence: 'Coca-Cola spot, tagline and music fade', continuesAfter })],
+    ])
+    for (const concurrency of [1, 4, 6]) {
+      const group = fixture()
+      const result = await group.run(11, { concurrency }, async i => responses.get(i) ?? reply(), duration)
+      expect(selectIntervals(duration, result)).toEqual(expected)
+      expect(result.at(-1)).toMatchObject({ start: 4614.4, end: duration, confidence: 0.94 })
+    }
+  }
+})
+
+test('simultaneous episodes share six slots, even when both have more work', async () => {
+  expect(clipLimit()).toBe(6)
   for (const n of [0, -1, 1.25, NaN, 17]) expect(() => clipLimit(n)).toThrow()
   const both = fixture()
   const full = deferred()
-  const result = await Promise.all([1, 2].map(() => both.run(6, {}, async () => {
-    if (both.starts.length === 4) full.resolve()
+  const result = await Promise.all([1, 2].map(() => both.run(8, {}, async () => {
+    if (both.starts.length === 6) full.resolve()
     await full.promise
     return reply()
   })))
   expect(result).toEqual([[], []])
-  expect(both.stats()).toMatchObject({ peak: 4, prepared: 2, threads: 12, reservations: 12, active: 0 })
+  expect(both.stats()).toMatchObject({ peak: 6, prepared: 2, threads: 16, reservations: 16, active: 0 })
 })
 
 test('transient retry keeps sibling results and encoded clips, reserves another turn and replaces its connection', async () => {
