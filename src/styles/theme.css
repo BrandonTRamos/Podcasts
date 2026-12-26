@@ -33,6 +33,8 @@
   /* The icons and words in a screen's top row. */
   --header-ink: color-mix(in srgb, var(--ink) 82%, transparent);
   --row-cover: clamp(52px, 25vw - 24px, 68px);
+  /* The ring that plays a row, and what a finger needs to hit it. */
+  --ring: 2.75rem;
   /* The mini player has words to read, so its panel lets almost nothing through. */
   --mini-player-bg: light-dark(#fffffff0, #1d2d45f2);
   /* The tabs' glass: the Wellbeing app's, in this app's colors. */

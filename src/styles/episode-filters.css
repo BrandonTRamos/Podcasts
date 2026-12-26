@@ -21,11 +21,6 @@
   white-space: nowrap;
 }
 
-button.add-pill.added {
-  background: var(--accent);
-  color: var(--on-accent);
-}
-
 /* The list's first card keeps clear of the filter over it. */
 .episodes-heading + .episodes,
 .episodes-heading + .episodes-view > .episodes {
