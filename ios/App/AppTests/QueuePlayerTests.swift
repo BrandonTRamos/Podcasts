@@ -14,6 +14,8 @@ final class PlaybackLog {
 final class Downloader {
     @MainActor var onRemoval: ((String) -> Void)?
     var store: DownloadStore?
+    var checks: [String: Task<Bool, Never>] = [:]
+    func verification(of id: String) -> Task<Bool, Never>? { checks.removeValue(forKey: id) }
     var copies: [String: URL] = [:]
     func copy(of id: String) -> DownloadCopy? {
         store?.localCopy(of: id) ?? copies[id].map { DownloadCopy(url: $0, manifest: nil) }
@@ -150,6 +152,28 @@ final class QueuePlayerTests: XCTestCase {
         custom.callbacks.onEnded?(generation, Date())
         XCTAssertEqual(player.lockScreen.now?.title, "missing")
         XCTAssertEqual((player.state["loaded"] as? [String: Any])?["status"] as? String, "failed")
+    }
+
+    func testOfflineRestoreWaitsForTheSelectedCopyBeforeChoosingTheStream() async throws {
+        let libraries = try offlineLibrary()
+        let store = try XCTUnwrap(libraries.active)
+        let start = try XCTUnwrap(store.start(offlineEpisode, prepared: offlineGrant))
+        XCTAssertEqual(try deliver(start.task, in: store), .stored(bytes: 8))
+        let file = try XCTUnwrap(store.copy(of: "one"))
+        try Data("12345678".utf8).write(to: file, options: .atomic)
+        let job = try XCTUnwrap(store.receiptChecks().first)
+        downloads.store = store
+        downloads.checks["one"] = Task { @MainActor in
+            guard let verified = job.verify() else { return false }
+            return store.accept(verified)
+        }
+        changes.episodeOwner = "A"
+        player.networkChanged(isOnline: false)
+        player.load(episode("one"), at: 1, play: true)
+        XCTAssertTrue(standard.loadedSources.isEmpty)
+        _ = try await waitForLoad(standard, count: 1)
+        XCTAssertEqual(standard.loadedSources.last?.manifest, offlineGrant.manifest)
+        XCTAssertTrue(standard.loadedSources.last?.isCopy == true)
     }
 
     func testOfflinePreparedRejectsWrongBytesAndAnEqualLengthReplacement() async throws {
@@ -417,6 +441,7 @@ final class QueuePlayerTests: XCTestCase {
                 let grant: [String: Any] = [
                     "recordingId": "take", "objectVersion": "v1", "digest": digest, "version": 1,
                     "durationSeconds": 90, "size": 8, "format": "MP3", "analysisVersion": "test", "intervals": [],
+                    "mp3Index": ["offsets": "invalid"],
                     "url": "https://media.invalid/audio?renewed=\(renewal)",
                     "expiresAt": Date().timeIntervalSince1970 + (renewal ? 300 : 3)
                 ]
@@ -433,6 +458,7 @@ final class QueuePlayerTests: XCTestCase {
         player.load(episode("one"), at: 0, play: true)
         _ = try await waitForLoad(standard, count: 1)
         let stream = try XCTUnwrap(standard.loadedSources.last?.prepared)
+        XCTAssertNil(stream.mp3Index)
         let bytes = try await stream.read(2..<6)
         XCTAssertEqual(bytes, Data([2, 3, 4, 5]))
         // Smart Speed must use that same grant for a bounded cache fill.

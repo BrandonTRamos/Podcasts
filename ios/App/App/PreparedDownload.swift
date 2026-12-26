@@ -37,10 +37,8 @@ extension Download {
         return verified == PreparedFile(file, episode: wanted.episode, manifest: pin)
     }
 
-    /// A receipt binds the episode and manifest, even if iOS migrated the file.
-    /// Only launch reconciliation may refresh the filesystem portion, after a
-    /// full digest check with the same regular file on both sides of the read.
-    func refreshedReceipt(in folder: URL, protect: (URL) -> Void) -> PreparedFile? {
+    /// Capture the binding on the store queue. Only the digest read runs off queue.
+    func receiptCheck(in folder: URL, protect: (URL) -> Void) -> ReceiptCheck? {
         guard state == .downloaded, isRemoved != true, let pin = prepared, let old = verified,
               let file, UUID(uuidString: name) != nil, file == "\(name).\(pin.format.lowercased())",
               bytes == pin.size, old.episode == wanted.episode else { return nil }
@@ -48,8 +46,34 @@ extension Download {
         func receipt() -> PreparedFile? { PreparedFile(url, episode: wanted.episode, manifest: pin) }
         guard let current = receipt(), current != old, current.manifestDigest == old.manifestDigest else { return nil }
         protect(url)
-        guard let before = receipt(), pin.verifies(url, size: bytes), receipt() == before else { return nil }
-        return before
+        guard let before = receipt() else { return nil }
+        return ReceiptCheck(url: url, attempt: attempt, pin: pin, old: old, before: before)
+    }
+}
+
+struct ReceiptCheck: Sendable {
+    let url: URL
+    let attempt: String
+    let pin: PreparedManifest
+    let old: PreparedFile
+    let before: PreparedFile
+    var episode: String { old.episode }
+
+    struct Verified: Sendable {
+        let check: ReceiptCheck
+        fileprivate init(_ check: ReceiptCheck) { self.check = check }
+    }
+
+    func verify() -> Verified? {
+        pin.verifies(url, size: pin.size) ? Verified(self) : nil
+    }
+
+    func stillMatches(_ download: Download, in folder: URL) -> Bool {
+        guard download.state == .downloaded, download.isRemoved != true,
+              download.attempt == attempt, download.verified == old, download.prepared == pin,
+              download.file == url.lastPathComponent, folder.appending(path: url.lastPathComponent) == url,
+              url.lastPathComponent == "\(download.name).\(pin.format.lowercased())" else { return false }
+        return PreparedFile(url, episode: download.wanted.episode, manifest: pin) == before
     }
 }
 
@@ -60,9 +84,16 @@ extension PreparedManifest {
         defer { try? handle.close() }
         do {
             var hash = SHA256()
-            while let chunk = try handle.read(upToCount: 256 * 1024), !chunk.isEmpty {
+            func update() throws -> Bool {
+                guard let chunk = try handle.read(upToCount: 256 * 1024), !chunk.isEmpty else { return false }
                 hash.update(data: chunk)
+                return true
             }
+            #if canImport(ObjectiveC)
+            while try autoreleasepool(invoking: update) {}
+            #else
+            while try update() {}
+            #endif
             return hash.finalize().map { String(format: "%02x", $0) }.joined() == digest
         } catch {
             return false

@@ -148,7 +148,6 @@ final class DownloadStore {
         case removed(episode: String, Removal)
         /// Its whole file had been stored, but the app ended before that could be recorded.
         case stored(episode: String, bytes: Int64)
-        case reverified(episode: String)
         /// These had no record, and have been deleted.
         case deleted(files: Int, bytes: Int64)
         /// These have no record, but one may be missing, so they were left alone.
@@ -289,11 +288,6 @@ final class DownloadStore {
             findings.append(.stored(episode: download.wanted.episode, bytes: audio.size))
         }
 
-        for download in kept ?? [] {
-            guard let receipt = download.refreshedReceipt(in: folder, protect: protect) else { continue }
-            change(download) { $0.verified = receipt; $0.isKnownLost = nil }
-            findings.append(.reverified(episode: download.wanted.episode))
-        }
         let mayBeMissing = try records.mayBeMissing()
         let leftOver = files.filter { !names.contains($0.download) && !spared.contains($0.download) }
         let dealtWith = mayBeMissing ? leftOver : leftOver.filter { (try? delete($0.url)) != nil }
@@ -310,17 +304,26 @@ final class DownloadStore {
         return findings
     }
 
+    func receiptChecks() -> [ReceiptCheck] {
+        (kept ?? []).compactMap { $0.receiptCheck(in: folder, protect: protect) }
+    }
+
+    func accept(_ verified: ReceiptCheck.Verified) -> Bool {
+        let job = verified.check
+        guard let item = find(job.episode), job.stillMatches(item, in: folder) else { return false }
+        change(item) { $0.verified = job.before; $0.isKnownLost = nil }
+        return true
+    }
+
     /// The episodes whose stored files have gone, or aren't whole any more, each only once.
-    func newlyLost() -> [String] {
-        let lost = (kept ?? []).filter { isLost($0) && $0.isKnownLost != true }
+    func newlyLost(excluding pending: Set<String> = []) -> [String] {
+        let lost = (kept ?? []).filter { !pending.contains($0.wanted.episode) && isLost($0) && $0.isKnownLost != true }
         for download in lost { change(download) { $0.isKnownLost = true } }
         return lost.map(\.wanted.episode)
     }
 
     /// The download's verified audio file, if it is downloaded and whole on disk.
-    func verifiedFile(of download: Download) -> URL? {
-        storedFile(of: download)
-    }
+    func verifiedFile(of download: Download) -> URL? { storedFile(of: download) }
 
     /// It was downloaded, but its file has gone, or isn't whole any more.
     func isLost(_ download: Download) -> Bool {
@@ -550,9 +553,7 @@ final class DownloadStore {
 
     // MARK: - Helpers
 
-    private func find(_ episode: String) -> Download? {
-        kept?.first { $0.wanted.episode == episode }
-    }
+    private func find(_ episode: String) -> Download? { kept?.first { $0.wanted.episode == episode } }
 
     /// It can be gone on from where it was only with what iOS gave for that.
     private func interrupt(

@@ -828,16 +828,35 @@ final class DownloadStoreTests: XCTestCase {
         XCTAssertNil(store.localCopy(of: "one"))
         XCTAssertEqual(store.newlyLost(), ["one"])
         launch()
+        XCTAssertNil(store.localCopy(of: "one"), "Launch must return before reading the entire audio file")
+        let check = try XCTUnwrap(store.receiptChecks().first)
+        XCTAssertTrue(store.accept(try XCTUnwrap(check.verify())))
         XCTAssertEqual(store.localCopy(of: "one")?.manifest, grant.manifest)
-        XCTAssertEqual(findings, [.reverified(episode: "one")])
         XCTAssertNil(try download().isKnownLost)
         launch()
         XCTAssertEqual(store.localCopy(of: "one")?.url.lastPathComponent, file.lastPathComponent)
-        XCTAssertTrue(findings.isEmpty)
+        XCTAssertTrue(store.receiptChecks().isEmpty)
         try Data("87654321".utf8).write(to: file, options: .atomic)
         launch()
+        XCTAssertNil(try XCTUnwrap(store.receiptChecks().first).verify())
         XCTAssertNil(store.localCopy(of: "one"))
         XCTAssertEqual(store.newlyLost(), ["one"])
+    }
+
+    func testLateReceiptCheckCannotPromoteReplacedOrRemovedAudio() throws {
+        let task = try XCTUnwrap(store.start(wanted(), prepared: offlineGrant)).task
+        XCTAssertEqual(try finish(task, bytes: 8, total: 8), .stored(bytes: 8))
+        let file = try XCTUnwrap(store.copy(of: "one"))
+        try Data(count: 8).write(to: file, options: .atomic)
+        launch()
+        let pending = try XCTUnwrap(store.receiptChecks().first)
+        let verified = try XCTUnwrap(pending.verify())
+        try Data("87654321".utf8).write(to: file, options: .atomic)
+        XCTAssertFalse(store.accept(verified))
+        XCTAssertNil(store.localCopy(of: "one"))
+        _ = try store.remove("one")
+        XCTAssertFalse(store.accept(verified))
+        XCTAssertNil(store.localCopy(of: "one"))
     }
 
     func testOfflinePreparedReceiptRejectsAChangedRecordingIdentityEvenWithTheSameDigest() throws {
@@ -850,6 +869,7 @@ final class DownloadStoreTests: XCTestCase {
             records[0]["prepared"] = pin
         }
         launch()
+        XCTAssertTrue(store.receiptChecks().isEmpty)
         XCTAssertNil(store.localCopy(of: "one"))
     }
 

@@ -244,6 +244,18 @@ final class RecordingFile {
             }
             return
         }
+        if current?.selection.acceptsCopy == true, let id = recording.episode?.id,
+           let verification = downloads.verification(of: id) {
+            resolving = Task { [weak self] in
+                let stillBound = await verification.value
+                guard !Task.isCancelled, let self else { return }
+                self.resolving = nil
+                guard stillBound else { return }
+                self.load(resetFallback: resetFallback)
+                if self.resolving == nil { self.owner.onOpen() }
+            }
+            return
+        }
         let stored = current?.selection.acceptsCopy == true ? local : nil
         let copy = stored?.url
         if case .unresolved? = current?.selection, isOnline, prepared.lookup != nil,
