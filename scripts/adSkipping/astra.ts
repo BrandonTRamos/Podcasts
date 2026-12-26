@@ -65,7 +65,9 @@ Use 0 and continuesBefore for a clipped start, ${duration} and continuesAfter fo
 Set each flag only when cut off. Give brief supporting cues without quoting speech or including URLs.
 Mark precise edges. Exclude standalone legal disclosures, editorial clips, news, jokes,
 reviews, interviews, house mentions, ambiguous endorsements or promotions intertwined with commentary.
-Omit a read if these cannot be separated. A brand name alone is editorial. Return an empty array when there are no ads.`
+Omit a read if these cannot be separated. A brand name alone is editorial.
+Label any distinct non-ad material in a short gap between ads as editorial, even a brief word or
+standalone disclosure. Include it at a clip edge beside an ad. Return an empty array when there are no ads.`
   const response = await server.request('turn/start', {
     threadId, outputSchema,
     input: [{ type: 'text', text }, { type: 'localAudio', path }],

@@ -38,7 +38,7 @@ Both files are 18 s, mono, 44.1 kHz, 144,657 bytes. Listen once with skipping of
 
 The scripted Green and Gold offers share an edge at 13 seconds. They produce one skip. A [separate rendering test](boundaries.test.ts) checks that even a 100 ms silent gap between spots survives.
 
-The shared manifests now expect `astra-6.3-v6` with the same audio and intervals. Run `npm test -- scripts/adSkipping` with Flite for the additional scripted case. The ad starts at 430 s, spans the 440–480 s overlap during its terms and ends after the closing offer at 490 s. The next ten seconds contain a standalone disclosure and a below-threshold read. Both must play unchanged before the next ad at 500 s.
+The shared manifests now expect `astra-6.3-v7` with the same audio and intervals. Run `npm test -- scripts/adSkipping` with Flite for the additional scripted case. The ad starts at 430 s, spans the 440–480 s overlap during its terms and ends after the closing offer at 490 s. The next ten seconds contain a standalone disclosure and a below-threshold read. Both must play unchanged before the next ad at 500 s.
 
 ### Reference result on Linux, 2026-12-25 (`astra-6.3-v5`)
 

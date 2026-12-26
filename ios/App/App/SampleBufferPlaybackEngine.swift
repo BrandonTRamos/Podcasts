@@ -647,7 +647,7 @@ private final class DecodeWorker: @unchecked Sendable {
             streamFrames = BufferedStreamFrames()
         }
         adReader = AdBreakReader.prepare(engine: loadedEngineSource, source: source, at: seconds, format: currentFormat,
-            effects: effects, speed: baseSpeed, playing: isPlayingWanted, queue: queue, log: onLog
+            effects: effects, speed: baseSpeed, playing: isPlayingWanted, queue: queue, retention: streamFrames?.retention, log: onLog
         ) { [weak self, generation = activeGeneration] start in
             guard let self, self.activeGeneration == generation, self.activeEpoch == epoch,
                   self.adReader?.expireWait(for: start, playableSeconds: self.queuedPlaybackSeconds) == true else { return }
@@ -855,25 +855,23 @@ private final class DecodeWorker: @unchecked Sendable {
     }
 
     private func pumpBuffers(generation: Int, epoch: UInt64) {
-        guard generation == activeGeneration,
-              epoch == activeEpoch,
-              let source,
-              let format = currentFormat,
-              let trimmer,
-              !reachedSourceEOF else {
-            return
-        }
+        guard generation == activeGeneration, epoch == activeEpoch, !reachedSourceEOF,
+              let source, let format = currentFormat, let trimmer else { return }
 
         shared.setWantsDataAvailable(true)
-        if let streamFrames {
+        var depth = skipAds ? targetBufferDepthSeconds * max(1, Double(baseSpeed)) : targetBufferDepthSeconds
+        if streamFrames != nil || adReader != nil {
+            if isSynchronizerPlaying { reportSkips(through: sink.currentTime) }
             let now = shared.mediaTime(forRenderTime: sink.currentTime.seconds)
-            streamFrames.discard(before: Int64((now * format.sampleRate).rounded()))
+            streamFrames?.discard(before: Int64((now * format.sampleRate).rounded()))
+            if isSynchronizerPlaying, let adReader {
+                depth = max(depth, adReader.preparationDepth(at: now, speed: baseSpeed))
+            }
         }
         func pull() -> PCMSourceReadResult {
             let size = SampleBufferPlaybackEngine.readChunkFrames
             return streamFrames?.read(from: source, maxFrames: size) ?? source.read(maxFrames: size)
         }
-        let depth = skipAds ? targetBufferDepthSeconds * max(1, Double(baseSpeed)) : targetBufferDepthSeconds
         var iterations = 0
         while sink.isReadyForMoreMediaData,
               enqueuedAheadSeconds() < depth,
@@ -1131,6 +1129,7 @@ private final class DecodeWorker: @unchecked Sendable {
         while let first = pendingSkips.first, CMTimeCompare(first.time, time) <= 0 {
             pendingSkips.removeFirst()
             if let token = first.token { sink.removeTimeObserver(token) }
+            streamFrames?.preserveUndo(for: first.interval)
             shared.skipped(to: first.interval.end, epoch: activeEpoch)
             onAdSkipped?(activeGeneration, activeEpoch, first.interval)
         }

@@ -1,6 +1,6 @@
 # 04: Precise ad boundaries
 
-**Owner decision, 2026-12-25.** Version `astra-6.3-v6` supersedes the original requirements and versions below. Apply the 0.90 first-pass threshold to each whole commercial. Skip a paid spot or standalone sponsor read in one continuous break, including its own disclaimers, fine print, required terms, safety and legal notices, intervening copy and closing call to action. Keep unrelated disclosures and editorial material audible. Preserve positive gaps between separate detections, the original bytes and Undo Skip. See [skip selection](../../../scripts/adSkipping/README.md#skip-selection).
+**Owner decision, 2026-12-25.** Version `astra-6.3-v7` supersedes the original requirements and versions below. Apply the 0.90 first-pass threshold to each whole commercial. Skip a paid spot or standalone sponsor read in one continuous break, including its own disclaimers, fine print, required terms, safety and legal notices, intervening copy and closing call to action. Keep unrelated disclosures and editorial material audible. Group qualifying ads separated by at most two seconds unless the gap contains known editorial material. Preserve the original bytes and Undo Skip. See [skip selection](../../../scripts/adSkipping/README.md#skip-selection).
 
 **Original scope:** Turn candidate ads into conservative, replayable skip intervals, preserving words immediately before and after each break.
 

@@ -54,6 +54,7 @@ mediaTest('each temporary clip requests whole ads including attached disclosures
         expect(instructions).toMatch(/intervening copy.*closing call to action/i)
         expect(instructions).toMatch(/cut.*disclosure.*continuesBefore.*continuesAfter/i)
         expect(instructions).toMatch(/exclude standalone legal disclosures.*editorial/i)
+        expect(instructions).toMatch(/label .*non-ad material .*gap between ads as editorial/i)
         expect(instructions).not.toMatch(/never include legal disclosures/i)
         expect(input[1].type).toBe('localAudio')
         const clip = input[1].path

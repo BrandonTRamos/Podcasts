@@ -253,14 +253,20 @@ private final class FakeSampleBufferSink: SampleBufferSink, @unchecked Sendable 
 
 /// The fixture can deliver a missing range independently of the decode queue.
 private final class InterruptedRangeSource: PCMAudioSource, @unchecked Sendable {
-    private let pcm = PCMFormat(sampleRate: 48_000, channelCount: 1)
+    private let pcm: PCMFormat
+    private let allowSeek: Bool
     private var frame = 0
     private let lock = NSLock()
     private var available: Int
+    private var waited = false
+    var requestedMissingRange: Bool { lock.withLock { waited } }
     private var notify: (() -> Void)?
     private let samples: [Float]
 
-    init(samples: [Float] = Array(repeating: 0.25, count: 3 * 48_000), available: Int = 48_000) {
+    init(samples: [Float] = Array(repeating: 0.25, count: 3 * 48_000), available: Int = 48_000,
+         channels: UInt32 = 1, allowSeek: Bool = true) {
+        pcm = PCMFormat(sampleRate: 48_000, channelCount: channels)
+        self.allowSeek = allowSeek
         self.samples = samples
         self.available = available
     }
@@ -287,6 +293,7 @@ private final class InterruptedRangeSource: PCMAudioSource, @unchecked Sendable 
     }
 
     func seek(to seconds: Double) -> PCMSourceSeekResult {
+        guard allowSeek else { return .fallback(.unsupportedRangeSeek) }
         frame = Int((seconds * pcm.sampleRate).rounded())
         return .ready(actualSeconds: seconds)
     }
@@ -294,10 +301,13 @@ private final class InterruptedRangeSource: PCMAudioSource, @unchecked Sendable 
     func read(maxFrames: Int) -> PCMSourceReadResult {
         if frame >= samples.count { return .eof }
         let count = min(maxFrames, lock.withLock { available } - frame)
-        guard count > 0 else { return .waiting }
+        guard count > 0 else {
+            lock.withLock { waited = true }
+            return .waiting
+        }
         defer { frame += count }
         let audio = Array(samples[frame..<(frame + count)])
-        return .frames(PCMChunk(channels: [audio],
+        return .frames(PCMChunk(channels: Array(repeating: audio, count: Int(pcm.channelCount)),
                                 mediaStartFrame: Int64(frame), format: pcm))
     }
 
@@ -554,14 +564,98 @@ final class SampleBufferPlaybackEngineTests: XCTestCase {
         XCTAssertEqual(transport.requests.last?.byteRange, .init(start: 40_000, end: nil))
     }
 
-    private func preparedStream(duration: Double, intervals: [PreparedManifest.Interval]) throws -> PreparedStream {
+    private func preparedStream(duration: Double, intervals: [PreparedManifest.Interval], version: String = "astra-6.3-v7") throws -> PreparedStream {
         let manifest = PreparedManifest(version: 1, recordingId: "fixture", digest: String(repeating: "a", count: 64),
             objectVersion: "v1", size: Int64(duration * 20_000), format: "MP3", durationSeconds: duration,
-            analysisVersion: "fixture", intervals: intervals)
+            analysisVersion: version, intervals: intervals)
         let grant = PreparedGrant(manifest: manifest, url: try XCTUnwrap(URL(string: "https://example.invalid/")),
                                   expiresAt: Date().timeIntervalSince1970 + 60)
         return PreparedStream(grant: grant, send: { _ in throw URLError(.unsupportedURL) },
                               renew: { _ in throw URLError(.unsupportedURL) })
+    }
+
+    func testPlayingIntoLongGroupSurvivesTwoListeningSecondsOfRangeDelay() async throws {
+        let rate = 48_000
+        var samples = [Float](repeating: 0.25, count: 112 * rate)
+        samples.replaceSubrange(0..<(8 * rate), with: repeatElement(0.125, count: 8 * rate))
+        samples.replaceSubrange((108 * rate)..., with: repeatElement(-0.5, count: 4 * rate))
+        let source = InterruptedRangeSource(samples: samples, available: 90 * rate, allowSeek: false)
+        let stream = try preparedStream(duration: 112, intervals: [
+            .init(start: 8, end: 55), .init(start: 56, end: 108)
+        ], version: "astra-6.3-v6")
+        let sink = FakeSampleBufferSink()
+        let engine = SampleBufferPlaybackEngine(sink: sink, sourceFactory: { _ in source })
+        defer { engine.unload() }
+        var cuts = [PreparedManifest.Interval]()
+        engine.callbacks.onAdSkipped = { _, interval in cuts.append(interval) }
+        engine.callbacks.onStalled = { _, _ in XCTFail("Stalled during the range delay") }
+        engine.setAudioEffects(.init(automaticAdSkipping: true))
+        engine.load(source: .init(prepared: stream), at: 0, generation: 1)
+        try await waitUntil { engine.isReady }
+        engine.play(atRate: 1)
+        try await waitUntil { sink.rate == 1 }
+        for second in 1...5 {
+            sink.advanceClock(to: Double(second))
+            sink.drainRendererQueue()
+        }
+        try await waitUntil { source.requestedMissingRange }
+        XCTAssertEqual(sink.totalEnqueuedFrames, 8 * rate)
+        sink.advanceClock(to: 7)
+        sink.drainRendererQueue()
+        source.deliver()
+        try await waitUntil { sink.totalEnqueuedFrames > 8 * rate }
+        XCTAssertTrue(cuts.isEmpty)
+        sink.advanceClock(to: 8)
+        try await waitUntil { cuts.count == 1 }
+        XCTAssertEqual(cuts, [.init(start: 8, end: 108)])
+        let rendered = try XCTUnwrap(sink.snapshotEnqueuedChannels().first)
+        XCTAssertTrue(rendered.prefix(8 * rate).allSatisfy { $0 == 0.125 })
+        XCTAssertTrue(rendered.dropFirst(8 * rate).allSatisfy { $0 == -0.5 })
+    }
+
+    func testLongPreparedStreamRetainsExactUndoAcrossARefillAndRateChange() async throws {
+        let rate = 48_000
+        let start = rate, end = 7_430_400 // 153.8 seconds after the first marker.
+        var samples = [Float](repeating: 0.25, count: end + 10 * rate)
+        samples.replaceSubrange(0..<start, with: repeatElement(0.125, count: start))
+        samples.replaceSubrange(end..., with: repeatElement(-0.5, count: 10 * rate))
+        let source = InterruptedRangeSource(samples: samples, available: 141 * rate, channels: 2, allowSeek: false)
+        let stream = try preparedStream(duration: 164.8, intervals: [
+            .init(start: 1, end: 90.9), .init(start: 91.7, end: 122.6), .init(start: 123.7, end: 154.8)
+        ], version: "astra-6.3-v6")
+        let sink = FakeSampleBufferSink()
+        let engine = SampleBufferPlaybackEngine(sink: sink, sourceFactory: { _ in source })
+        defer { engine.unload() }
+        var cuts = [PreparedManifest.Interval]()
+        engine.callbacks.onAdSkipped = { _, interval in cuts.append(interval) }
+        engine.callbacks.onFallbackToStandard = { _, _, _ in XCTFail("Lost the exact stream position") }
+        engine.setAudioEffects(.init(automaticAdSkipping: true))
+        engine.load(source: .init(prepared: stream), at: 0, generation: 1)
+        try await waitUntil { engine.isReady && source.requestedMissingRange && sink.totalEnqueuedFrames == rate }
+        source.deliver()
+        try await waitUntil { sink.totalEnqueuedFrames > rate }
+        engine.setBaseSpeed(3)
+        try await waitUntil { sink.totalEnqueuedFrames >= 3 * rate }
+        engine.play(atRate: 3)
+        try await waitUntil { sink.rate == 3 }
+        let rendered = sink.snapshotEnqueuedChannels()
+        XCTAssertEqual(rendered.count, 2)
+        for channel in rendered {
+            XCTAssertTrue(channel.prefix(rate).allSatisfy { $0 == 0.125 })
+            XCTAssertTrue(channel.dropFirst(rate).allSatisfy { $0 == -0.5 })
+        }
+        sink.advanceClock(to: 1.1)
+        try await waitUntil { cuts.count == 1 }
+        XCTAssertEqual(cuts, [.init(start: 1, end: 154.8)])
+        sink.advanceClock(to: 1.2)
+        sink.drainRendererQueue()
+        engine.setAudioEffects(.init(automaticAdSkipping: true, manualPosition: 1))
+        var arrived = false
+        engine.seek(to: 1) { arrived = $0 }
+        try await waitUntil { arrived && sink.totalEnqueuedFrames > rate }
+        let replay = try XCTUnwrap(sink.snapshotEnqueuedChannels().first)
+        XCTAssertTrue(replay.allSatisfy { $0 == 0.25 })
+        XCTAssertEqual(cuts.count, 1)
     }
 
     func testResumeInOpeningBreakPreparesTheNextCutAcrossATrimmedPauseBeforeStarting() async throws {
@@ -687,6 +781,42 @@ final class SampleBufferPlaybackEngineTests: XCTestCase {
         XCTAssertEqual(logs.last, "ad retained start=0.8 end=2.0 why=deadline queued=0.70")
         XCTAssertEqual(sink.rate, 1.15)
         XCTAssertFalse(engine.isOutOfAudio)
+    }
+
+    func testLegacyDownloadRendersOneTransitionAtEveryRateAndEffectCombination() async throws {
+        let url = try SyntheticAudioFixtures.writeCAF(segments: [
+            (0.5, -24, 440), (0.5, -12, 1200), (0.8, -12, 1500), (0.5, -12, 1600),
+            (1.1, -12, 1700), (0.6, -12, 1800), (0.5, -24, 880)
+        ])
+        defer { try? FileManager.default.removeItem(at: url) }
+        let manifest = PreparedManifest(version: 1, recordingId: "copy", digest: String(repeating: "a", count: 64),
+            objectVersion: "one", size: 1, format: "WAV", durationSeconds: 4.5, analysisVersion: "astra-6.3-v6",
+            intervals: [.init(start: 0.5, end: 1), .init(start: 1.8, end: 2.3), .init(start: 3.4, end: 4)])
+        for speed: Float in [0.5, 1, 1.5, 3] {
+            for smart in [false, true] {
+                for boost in [false, true] {
+                    let sink = FakeSampleBufferSink()
+                    let engine = SampleBufferPlaybackEngine(sink: sink, targetBufferDepthSeconds: 5)
+                    defer { engine.unload() }
+                    var cuts = [PreparedManifest.Interval]()
+                    engine.callbacks.onAdSkipped = { _, interval in cuts.append(interval) }
+                    engine.setAudioEffects(.init(voiceBoost: boost, smartSpeed: smart, automaticAdSkipping: true))
+                    engine.setBaseSpeed(speed)
+                    engine.load(source: .init(url: url, isCopy: true, manifest: manifest), at: 0, generation: 1)
+                    try await waitUntil { sink.latestBoundaryTime?.seconds == 1 }
+                    let rendered = try XCTUnwrap(sink.snapshotEnqueuedChannels().first)
+                    guard rendered.count == 48_000 else { return XCTFail("Unexpected grouped duration") }
+                    assertTones(rendered, starts: [0, 24_000], frequencies: [440, 880])
+                    XCTAssertTrue(cuts.isEmpty)
+                    engine.play(atRate: speed)
+                    try await waitUntil { sink.rate == speed }
+                    sink.advanceClock(to: 0.5)
+                    try await waitUntil { cuts.count == 1 }
+                    XCTAssertEqual(cuts, [.init(start: 0.5, end: 4)])
+                    XCTAssertEqual(engine.currentTime, 4, accuracy: 0.0001)
+                }
+            }
+        }
     }
 
     func testPreparedCopyRendersOnlySpeechAndReportsCutsAtPlaybackNotDuringPreroll() async throws {
@@ -1506,6 +1636,201 @@ final class AdBreakOutputTests: XCTestCase {
                              baseSpeed: 1, smartSpeed: false, manualPosition: nil)
     }
 
+    func testStoredBreaksGroupBeforeFrameRoundingAndManualEntrySuppressesTheWholeGroup() throws {
+        let intervals: [PreparedManifest.Interval] = [
+            .init(start: 0, end: 1.0001), .init(start: 1.0001, end: 2),
+            .init(start: 2.8, end: 3), .init(start: 4.1, end: 5), .init(start: 7, end: 8),
+            .init(start: 10.001, end: 11)
+        ]
+        let manifest = PreparedManifest(version: 1, recordingId: "stored", digest: String(repeating: "a", count: 64),
+            objectVersion: "one", size: 512, format: "MP3", durationSeconds: 11, analysisVersion: "astra-6.3-v6",
+            intervals: intervals)
+        let pinned = try JSONDecoder().decode(PreparedManifest.self, from: JSONEncoder().encode(manifest))
+        let format = PCMFormat(sampleRate: 1000, channelCount: 1)
+        for (resume, manual) in [(0, false), (3600, false), (3600, true)] {
+            let position = Double(resume) / 1000
+            let reader = AdBreakReader(manifest: pinned, format: format, baseSpeed: 3, smartSpeed: true,
+                manualPosition: manual ? position : nil, startingAt: position)
+            var input = [PCMChunk(channels: [(resume..<11_000).map(Float.init)], mediaStartFrame: Int64(resume), format: format)]
+            var heard = [Float]()
+            var skips = [PreparedManifest.Interval]()
+            for _ in 0..<20 {
+                let step = reader.read(canPrepare: true) { input.isEmpty ? .eof : .frames(input.removeFirst()) }
+                if let cut = step.skipped { skips.append(cut) }
+                if case .frames(let chunk)? = step.output { heard += chunk.channels[0] }
+                if case .eof? = step.output { break }
+            }
+            let first: [PreparedManifest.Interval] = manual ? [] : [.init(start: position, end: 8)]
+            XCTAssertEqual(skips, first + [.init(start: 10.001, end: 11)])
+            XCTAssertTrue(heard == ((manual ? resume : 8000)..<10_001).map(Float.init))
+        }
+        XCTAssertEqual(pinned.intervals, intervals)
+    }
+
+    func testDecemberStereoBreakSkipsOnceOrReplaysEveryFrameOnDelayedRangeTimeout() {
+        let manifest = PreparedManifest(version: 1, recordingId: "stored", digest: String(repeating: "a", count: 64),
+            objectVersion: "one", size: 512, format: "MP3", durationSeconds: 3000, analysisVersion: "astra-6.3-v6",
+            intervals: [.init(start: 2740.4, end: 2830.3), .init(start: 2831.1, end: 2862), .init(start: 2863.1, end: 2894.2)])
+        let format = PCMFormat(sampleRate: 48_000, channelCount: 2)
+        let start: Int64 = 131_539_200, end: Int64 = 138_921_600
+        let gap = start + 140 * 48_000 // More than 48 MiB already decoded.
+        let stop = end + 48_000
+        for timeout in [false, true] {
+            let retention = PCMRetention()
+            let reader = AdBreakReader(manifest: manifest, format: format, baseSpeed: 3, smartSpeed: true,
+                                       manualPosition: nil, startingAt: 2739.4, retention: retention)
+            reader.playbackWanted = true
+            var cursor = start - 48_000
+            var expected = cursor
+            var waited = false
+            var skips = [PreparedManifest.Interval]()
+            func pull() -> PCMSourceReadResult {
+                if cursor == gap && !waited { return .waiting }
+                if cursor == stop { return .eof }
+                let edge = [start, gap, end, stop].first { $0 > cursor }!
+                let size = min(4096, Int(edge - cursor))
+                let value: Float = cursor < start ? 1 : cursor < end ? 2 : 3
+                defer { cursor += Int64(size) }
+                return .frames(PCMChunk(channels: [Array(repeating: value, count: size),
+                    Array(repeating: -value, count: size)], mediaStartFrame: cursor, format: format))
+            }
+            for _ in 0..<5000 {
+                let step = reader.read(canPrepare: true, playableSeconds: 1, pull: pull)
+                XCTAssertLessThanOrEqual(retention.memoryBytes, 48 * 1024 * 1024)
+                if let cut = step.skipped {
+                    skips.append(cut)
+                    XCTAssertEqual(expected, start)
+                    expected = end
+                }
+                switch step.output {
+                case .waiting?:
+                    waited = true
+                    if timeout { XCTAssertTrue(reader.expireWait(for: start)) }
+                case .frames(let chunk)?:
+                    let marker: Float = expected < start ? 1 : expected < end ? 2 : 3
+                    guard chunk.mediaStartFrame == expected, timeout || marker != 2,
+                          chunk.channels[0].allSatisfy({ $0 == marker }),
+                          chunk.channels[1].allSatisfy({ $0 == -marker }) else {
+                        return XCTFail("Lost or leaked stereo marker at frame \(expected)")
+                    }
+                    expected = chunk.mediaEndFrame
+                case .eof?: break
+                case nil: continue
+                default: return XCTFail("Unexpected playback failure")
+                }
+                if case .eof? = step.output { break }
+            }
+            XCTAssertTrue(waited)
+            XCTAssertEqual(retention.memoryBytes, 0)
+            XCTAssertEqual(expected, stop)
+            XCTAssertEqual(skips, timeout ? [] : [.init(start: 2740.4, end: 2894.2)])
+        }
+    }
+
+    func testResumeNearTheEndOfTheDecemberBreakKeepsTheFirst44100HzSpeechFrame() {
+        let decoder = reader(44_100, .init(start: 2740.4, end: 2894.2), duration: 3000)
+        let frame: Int64 = 127_634_220
+        let format = PCMFormat(sampleRate: 44_100, channelCount: 1)
+        let speech = [Float](repeating: 0.25, count: 10_000)
+        let input = PCMChunk(channels: [[Float](repeating: -0.5, count: 4410) + speech],
+                             mediaStartFrame: frame - 4410, format: format)
+        let cut = decoder.read(canPrepare: true) { .frames(input) }
+        XCTAssertEqual(cut.skipped, .init(start: 2894.1, end: 2894.2))
+        guard case .frames(let chunk)? = decoder.read(canPrepare: true, pull: { .eof }).output else {
+            return XCTFail("Missing editorial tail")
+        }
+        XCTAssertEqual(chunk.mediaStartFrame, frame)
+        XCTAssertTrue(chunk.channels[0] == speech)
+    }
+
+    func testDiscontinuousChunksWithRepeatedOffsetsKeepTheirOwnSamplesOnAbandon() {
+        let decoder = reader(1000, .init(start: 0, end: 2), duration: 3)
+        let format = PCMFormat(sampleRate: 1000, channelCount: 1)
+        let first = PCMChunk(channels: [[1, 2]], mediaStartFrame: 0, format: format)
+        let repeated = PCMChunk(channels: [[3, 4]], mediaStartFrame: 0, format: format)
+        for chunk in [first, repeated] {
+            XCTAssertNil(decoder.read(canPrepare: true) { .frames(chunk) }.skipped)
+        }
+        for expected in [first, repeated] {
+            guard case .frames(let heard)? = decoder.read(canPrepare: true, pull: { .eof }).output else {
+                return XCTFail("Missing original audio on discontinuity")
+            }
+            XCTAssertEqual(heard, expected)
+        }
+    }
+
+    func testLongBreakBuildsExtraPlaybackHeadroomOnlyOnApproach() {
+        let ad = reader(48_000, .init(start: 30, end: 183.8), duration: 200)
+        XCTAssertEqual(ad.preparationDepth(at: 0, speed: 1), 0)
+        XCTAssertEqual(ad.preparationDepth(at: 25, speed: 1), 4)
+        XCTAssertEqual(ad.preparationDepth(at: 15, speed: 3), 12)
+        XCTAssertEqual(ad.preparationDepth(at: 28, speed: 0.5), 2)
+        let short = reader(48_000, .init(start: 30, end: 40), duration: 200)
+        XCTAssertEqual(short.preparationDepth(at: 29, speed: 1), 0)
+    }
+
+    func testStreamCannotCommitWhenRewindStorageFailsOnTheLastPull() {
+        // Three seconds fit in RAM. The fourth pull would fit only by throwing
+        // away the active stream's rewind window and retrying the same block.
+        let rate = 48_000
+        let samples = (1...4).flatMap { Array(repeating: Float($0), count: rate) }
+        let source = InterruptedRangeSource(samples: samples, available: samples.count, allowSeek: false)
+        let retention = PCMRetention(memoryLimit: 3 * rate * 4, spillLimit: 0)
+        let stream = BufferedStreamFrames(retention: retention)
+        let manifest = PreparedManifest(version: 1, recordingId: "stream", digest: String(repeating: "a", count: 64),
+            objectVersion: "one", size: 1, format: "MP3", durationSeconds: 4, analysisVersion: "astra-6.3-v7",
+            intervals: [.init(start: 1, end: 3.5)])
+        let reader = AdBreakReader(manifest: manifest, format: .init(sampleRate: Double(rate), channelCount: 1),
+                                   baseSpeed: 1, smartSpeed: false, manualPosition: nil, retention: retention)
+        var heard = [Float]()
+        for _ in 0..<12 {
+            let step = reader.read(canPrepare: true) { stream.read(from: source, maxFrames: rate) }
+            XCTAssertNil(step.skipped)
+            if case .frames(let chunk)? = step.output { heard += chunk.channels[0] }
+            if case .eof? = step.output { break }
+        }
+        XCTAssertTrue(heard == samples)
+    }
+
+    func testStreamUndoCoversDeliveryToTheMainQueueThenReleasesTheWindow() {
+        let stream = BufferedStreamFrames()
+        let source = InterruptedRangeSource()
+        _ = stream.read(from: source, maxFrames: 48_000)
+        let rendered = ContinuousClock.now
+        stream.preserveUndo(for: .init(start: 0, end: 0.5), now: rendered)
+        // The UI received the skip a second after the renderer crossed it.
+        stream.discard(before: 48_000, now: rendered.advanced(by: .milliseconds(15_999)))
+        XCTAssertTrue(stream.rewind(to: 0))
+        _ = stream.read(from: source, maxFrames: 48_000)
+        stream.discard(before: 48_000, now: rendered.advanced(by: .seconds(21)))
+        XCTAssertFalse(stream.rewind(to: 0))
+        XCTAssertEqual(stream.retention.memoryBytes, 0)
+    }
+
+    func testExhaustedRollbackStorageReplaysTheFailedPullAndPrefixOnce() {
+        let format = PCMFormat(sampleRate: 1000, channelCount: 1)
+        let manifest = PreparedManifest(version: 1, recordingId: "limited", digest: String(repeating: "a", count: 64),
+            objectVersion: "one", size: 1, format: "MP3", durationSeconds: 5, analysisVersion: "astra-6.3-v7",
+            intervals: [.init(start: 0, end: 3)])
+        let retention = PCMRetention(memoryLimit: 4000, spillLimit: 4000)
+        let reader = AdBreakReader(manifest: manifest, format: format, baseSpeed: 1, smartSpeed: false,
+                                   manualPosition: nil, retention: retention)
+        var input = (0..<5).map { index in
+            PCMChunk(channels: [Array(repeating: Float(index), count: 1000)],
+                     mediaStartFrame: Int64(index * 1000), format: format)
+        }
+        let original = input
+        var heard = [PCMChunk]()
+        for _ in 0..<12 {
+            let step = reader.read(canPrepare: true) { input.isEmpty ? .eof : .frames(input.removeFirst()) }
+            XCTAssertNil(step.skipped)
+            if case .frames(let chunk)? = step.output { heard.append(chunk) }
+            if case .eof? = step.output { break }
+        }
+        XCTAssertTrue(heard == original)
+        XCTAssertEqual(retention.memoryBytes, 0)
+    }
+
     func testReaderDelayedOpeningRangesSkipOnArrivalAndResumeInsideTheBreak() {
         for start: Int64 in [0, 500] {
             let decoder = reader(1000, .init(start: 0, end: 2), duration: 3)
@@ -1532,7 +1857,7 @@ final class AdBreakOutputTests: XCTestCase {
         let intervals: [PreparedManifest.Interval] = [.init(start: 0, end: 1), .init(start: 1.1, end: 2),
                                                        .init(start: 2.2, end: 3)]
         let manifest = PreparedManifest(version: 1, recordingId: "fixture", digest: String(repeating: "a", count: 64),
-            objectVersion: "v1", size: 512, format: "MP3", durationSeconds: 4, analysisVersion: "fixture",
+            objectVersion: "v1", size: 512, format: "MP3", durationSeconds: 4, analysisVersion: "astra-6.3-v7",
             intervals: intervals)
         let reader = AdBreakReader(manifest: manifest, format: format, baseSpeed: 1, smartSpeed: true, manualPosition: nil, startingAt: 0)
         var timers = [TimeInterval]()

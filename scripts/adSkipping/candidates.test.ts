@@ -26,9 +26,11 @@ test('covers the entire recording and maps opening and closing spots onto source
   ])
 })
 
-test('a fully analyzed episode with only editorial brand mentions has no candidates', async () => {
+test('editorial brand mentions are preserved for grouping but never qualify', async () => {
   const mentions = recorded({ ...spot, category: 'editorial', evidence: 'Interview about a product.' })
-  expect(await analyzeWindows(480, async () => mentions)).toEqual([])
+  const result = await analyzeWindows(480, async () => mentions)
+  expect(result).toMatchObject([{ category: 'editorial' }])
+  expect(selectIntervals(480, result)).toEqual([])
 })
 
 test('zero ads requires complete coverage including a final partial window', async () => {
@@ -55,7 +57,7 @@ test('a lower score and clipped spillover cannot shorten or veto complete ads in
   const first = recorded({ ...spot, start: 445, end: 458 }, { ...spot, start: 460, end: 480, continuesAfter: true })
   const next = recorded({ ...spot, start: 6, end: 19, confidence: 0.8 }, { ...spot, start: 19, end: 42 })
   const result = await analyzeWindows(500, async ({ start }) => start ? next : first)
-  expect(selectIntervals(500, result)).toEqual([{ start: 445, end: 458 }, { start: 459, end: 482 }])
+  expect(selectIntervals(500, result)).toEqual([{ start: 445, end: 482 }])
 })
 
 test('a sponsor read spanning the overlap uses the two observed edges only once', async () => {
@@ -99,13 +101,13 @@ test('Astra native audio response retains its supporting cues', async () => {
   }])
 })
 
-test('qualifying overlaps and duplicates skip once, keeping even a 10ms gap and ignoring a conflicting label', async () => {
+test('qualifying overlaps and duplicates skip once, bridging a 10ms gap and ignoring a conflicting label', async () => {
   const first = recorded({ ...spot, start: 442, end: 455 }, { ...spot, start: 455, end: 468 },
     { ...spot, start: 470, end: 479 })
   const next = recorded({ ...spot, start: 2, end: 15 }, { ...spot, start: 14, end: 29.99 },
     { ...spot, start: 30, end: 39, category: 'editorial' })
   const result = await analyzeWindows(500, async ({ start }) => start ? next : first)
-  const expected = [{ start: 442, end: 469.99 }, { start: 470, end: 479 }]
+  const expected = [{ start: 442, end: 479 }]
   expect(selectIntervals(500, result)).toEqual(expected)
   expect(selectIntervals(500, result.toReversed())).toEqual(expected)
 })
@@ -113,7 +115,8 @@ test('qualifying overlaps and duplicates skip once, keeping even a 10ms gap and 
 test('a contradicted continuation cannot erase a resolved earlier break or authorize the partial one', async () => {
   const first = recorded(spot, { ...spot, start: 450, end: 480, continuesAfter: true })
   const next = recorded({ ...spot, start: 10, end: 60, category: 'editorial' })
-  expect(await analyzeWindows(500, async ({ start }) => start ? next : first)).toMatchObject([{ start: 0, end: 16.2 }])
+  expect(selectIntervals(500, await analyzeWindows(500, async ({ start }) => start ? next : first)))
+    .toEqual([{ start: 0, end: 16.2 }])
 })
 
 test('applying saved source candidates validates the whole set and never selects an editorial label', () => {
@@ -166,4 +169,25 @@ test('exact repeated fragments supply a single pair of outer edges', async () =>
   const result = await analyzeWindows(520, async ({ start }) =>
     start ? recorded(right, { ...right, confidence: 0.9 }) : recorded(left, left))
   expect(result).toMatchObject([{ start: 420, end: 500, confidence: 0.98 }])
+})
+
+test('groups the December break transitively, including exactly two seconds but no larger gap', () => {
+  const spots = [[2740.4, 2830.3], [2831.1, 2862], [2863.1, 2894.2], [2896.2, 2900], [2902.001, 2910]]
+    .map(([start, end]) => ({ ...spot, start, end, confidence: 0.9 }))
+  expect(selectIntervals(2894.2, spots.slice(0, 3))).toEqual([{ start: 2740.4, end: 2894.2 }])
+  expect(selectIntervals(2910, [...spots.toReversed(), { ...spot, start: 2900, end: 2902, confidence: 0.899 }]))
+    .toEqual([{ start: 2740.4, end: 2900 }, { start: 2902.001, end: 2910 }])
+})
+
+test('an exact two-second decimal gap survives binary addition rounding', () => {
+  expect(selectIntervals(4, [{ ...spot, end: 0.47 }, { ...spot, start: 2.47, end: 4 }]))
+    .toEqual([{ start: 0, end: 4 }])
+})
+
+test('a clipped editorial observation protects the gap across windows without vetoing either ad', async () => {
+  const left = recorded({ ...spot, start: 460, end: 479 }, { ...spot, category: 'editorial',
+    start: 478, end: 480, confidence: 0.75, continuesAfter: true })
+  const right = recorded({ ...spot, start: 40, end: 55 })
+  const result = await analyzeWindows(500, async ({ start }) => start ? right : left)
+  expect(selectIntervals(500, result)).toEqual([{ start: 460, end: 479 }, { start: 480, end: 495 }])
 })
