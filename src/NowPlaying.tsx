@@ -276,12 +276,13 @@ export function NowPlayingScreen({
         <div className="now-playing-foot-row">
           <button
             type="button"
+            className={hasActiveEffects ? 'speed-effects-active' : undefined}
             onClick={() => setSpeedOpen((open) => !open)}
             aria-expanded={speedOpen}
             aria-controls="speed-controls"
             aria-label={`Speed ${formatSpeed(state.speed)}${hasActiveEffects ? `, ${activeEffects.join(' and ')} on` : ''}. ${speedOpen ? 'Hide' : 'Change'} speed`}
           >
-            <span className={hasActiveEffects ? 'speed-value speed-effects-active' : 'speed-value'}>{formatSpeed(state.speed)}</span>
+            <span className="speed-value">{formatSpeed(state.speed)}</span>
             <span>Speed</span>
           </button>
           <button type="button" onClick={book ? () => showDetails(true) : onOpenShowNotes}>

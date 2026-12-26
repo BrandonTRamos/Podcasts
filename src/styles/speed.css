@@ -10,7 +10,7 @@
 }
 
 /* Beside the speed while Voice Boost or Smart Speed is on, without moving it. */
-.speed-effects-active::after {
+.speed-effects-active .speed-value::after {
   content: '';
   position: absolute;
   top: 0.125rem;
