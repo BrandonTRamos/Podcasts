@@ -17,28 +17,16 @@
   flex-shrink: 0;
 }
 
-/* Frosted pills at the top, matching the floating settings gear on the other tabs. */
+/* As the other screens' top rows: bare, with the words ending where the page's text does. */
 .now-playing > nav {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+  margin: 0 var(--inset) 0.625rem calc(var(--inset) - var(--icon-overhang));
+}
+
+button.now-playing-notes {
   min-height: var(--pill-h);
-  margin: 0 0 0.625rem;
-}
-
-.now-playing-close,
-.now-playing-notes {
-  color: var(--ink);
-}
-
-button.now-playing-close {
-  width: var(--pill-h);
-  height: var(--pill-h);
-  background: var(--frost-bg);
-}
-
-.now-playing-notes {
-  font-weight: 600;
+  padding: 0;
+  background: none;
+  color: var(--header-ink);
 }
 
 .now-playing > .now-playing-header {

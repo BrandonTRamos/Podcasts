@@ -1,4 +1,5 @@
 import { type EpisodeActions, EpisodeRow } from './EpisodeRow'
+import { FilterChips } from './FilterChips'
 import { Loading } from './Loading'
 import { useNewEpisodeIds } from './newEpisodes'
 import { StarIcon } from './Icons'
@@ -49,26 +50,23 @@ export function LatestScreen({
       if (filter === 'short') return durationSeconds !== null && durationSeconds < 30 * 60
       return true
     })
-    const labels = {
-      all: `All (${episodes.items.length})`,
-      unplayed: 'Unplayed',
-      favorites: (
-        <>
-          <StarIcon filled size={12} />
-          Favorites
-        </>
-      ),
-      short: '< 30 min',
-    }
+    const chips = [
+      { chip: 'all', label: `All (${episodes.items.length})` },
+      { chip: 'unplayed', label: 'Unplayed' },
+      {
+        chip: 'favorites',
+        label: (
+          <>
+            <StarIcon filled size={12} />
+            Favorites
+          </>
+        ),
+      },
+      { chip: 'short', label: '< 30 min' },
+    ] as const
     content = (
       <>
-        <div className="quick-filters" role="group" aria-label="Quick filters">
-          {LATEST_FILTER_ORDER.map((key) => (
-            <button key={key} type="button" aria-pressed={filter === key} onClick={() => onSelectFilter(key)}>
-              {labels[key]}
-            </button>
-          ))}
-        </div>
+        <FilterChips label="Quick filters" chips={chips} value={filter} onSelect={onSelectFilter} />
         <DirectionalView value={filter} order={LATEST_FILTER_ORDER}>
           {shown.length === 0 && filter !== 'all' ? (
             <p>{emptyMessages[filter]}</p>

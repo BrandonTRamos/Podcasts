@@ -5,12 +5,12 @@
 }
 
 .downloads .tray > h1 + p {
-  margin: 0 0.375rem 0.25rem;
+  margin: 0 var(--inset) 0.25rem;
   color: var(--muted);
 }
 
 .downloads section > h2 {
-  margin: 0.25rem 0.375rem 0.75rem;
+  margin: 0.25rem var(--inset) 0.75rem;
 }
 
 .downloads section > p {

@@ -196,8 +196,8 @@ button.show-notes-button::after {
   box-shadow:
     var(--shadow),
     0 0 0 1px var(--line);
-  /* It is scrolled to while still small and raised, so a little further than the bars need. */
-  scroll-margin-bottom: calc(var(--bar-clearance) + 1rem);
+  /* It is scrolled to while still small and raised, so further than the bars and the fade over them need. */
+  scroll-margin-bottom: calc(var(--bar-clearance) + 2.75rem);
   transform-origin: top right;
   opacity: 0;
   transform: translate3d(0, -6px, 0) scale(0.94);
@@ -212,7 +212,7 @@ button.show-notes-button::after {
   content: '';
   position: absolute;
   top: 100%;
-  height: calc(var(--bar-clearance) + 1rem);
+  height: calc(var(--bar-clearance) + 2.75rem);
   width: 1px;
   pointer-events: none;
 }

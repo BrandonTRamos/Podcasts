@@ -189,7 +189,8 @@ it('stays on the list when a ring plays after iOS ended the app with a book open
   await app.user.click(open('Windward'))
   fireEvent.change(await screen.findByRole('slider', { name: 'Seek' }), { target: { value: 600 } })
   const next = await app.relaunch()
-  await screen.findByRole('list', { name: 'Audiobooks' })
+  // The list can show before its books do.
+  await within(await screen.findByRole('list', { name: 'Audiobooks' })).findByText('Windward')
   await app.user.click(ring('Windward'))
   expect(next.audio.loaded).toMatchObject({ position: 600, status: 'waiting' })
   expect(booksTab()).toBeVisible()
