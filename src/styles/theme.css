@@ -26,26 +26,35 @@
   --card: light-dark(#f2f5f8, #152136);
   --field: light-dark(#ffffff, #1d2d45);
   --edge: light-dark(rgb(20 38 61 / 0.12), rgb(255 255 255 / 0.14));
+  /* The chosen tab, raised over its track, which is the card color, or this where it lies on a card. */
+  --raised: light-dark(#ffffff, #2b3f5a);
+  --raised-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
+  --track-on-card: light-dark(#e8edf3, #0f1826);
+  /* The icons and words in a screen's top row. */
+  --header-ink: color-mix(in srgb, var(--ink) 82%, transparent);
   --row-cover: clamp(52px, 25vw - 24px, 68px);
-  /* Settings keeps a denser frost than the floating bar. */
-  --frost-bg: light-dark(rgb(255 255 255 / 0.84), rgb(26 42 63 / 0.85));
-  --frost-border: light-dark(rgb(20 38 61 / 0.1), rgb(255 255 255 / 0.08));
-  --frost-selected: light-dark(rgb(20 38 61 / 0.07), rgb(255 255 255 / 0.09));
-  /* The mini player has words to read, so its glass is denser than the tabs' and blurs. */
-  --glass-tint: light-dark(#ffffff46, rgb(22 34 53 / 39%));
+  /* The ring that plays a row, and what a finger needs to hit it. */
+  --ring: 2.75rem;
+  /* The mini player has words to read, so its panel lets almost nothing through. */
+  --mini-player-bg: light-dark(#fffffff0, #1d2d45f2);
   /* The tabs' glass: the Wellbeing app's, in this app's colors. */
   --tab-glass:
     linear-gradient(165deg, light-dark(#ffffff65, #44536a5c), light-dark(#f4f6f985, #0f182685) 48%, light-dark(#eaf0f566, #2f405866)),
     linear-gradient(light-dark(#ffffff50, #0b121d50) 0 0);
   --tab-lens: linear-gradient(145deg, light-dark(#ffffffaa, #fff3d63d), light-dark(#4f86c73d, #f4e9cd12));
   --tabbar-h: 4.25rem;
-  --pill-h: 2.5rem;
-  --pill-top: calc(env(safe-area-inset-top) + 0.625rem);
-  /* What the floating settings gear takes of the page's right side, with a gap before it. */
-  --gear-room: calc(1rem + var(--pill-h) + 0.5rem);
+  /* A screen's top row: its title or way back, and its icons, each a target of 44 points. */
+  --pill-h: 2.75rem;
+  --pill-top: calc(env(safe-area-inset-top) + 0.5rem);
+  /* How far a 44 point target reaches past the 22px icon in its middle. */
+  --icon-overhang: 0.6875rem;
+  /* From the page's right side to the far side of the settings gear's target. */
+  --gear-room: calc(var(--gutter) + var(--inset) - var(--icon-overhang) + var(--pill-h));
   --tabbar-gap: max(0.75rem, calc(env(safe-area-inset-bottom) - 0.375rem));
   /* The page's side gutter, and how wide a screen gets on a big display. */
   --gutter: 0.75rem;
+  /* How far text and controls on the page stand in from its gutters, where cards start. */
+  --inset: 0.5rem;
   --page: 40rem;
   /* Motion tokens: snappy iOS-style deceleration for screens, sheets, and unfolding panels. */
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -87,8 +96,9 @@ main {
 h1 {
   margin: 0.25rem 0 0.75rem;
   font-size: 2rem;
-  line-height: 1.15;
-  letter-spacing: -0.03em;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.032em;
 }
 
 h2 {

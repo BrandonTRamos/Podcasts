@@ -27,11 +27,7 @@
 }
 
 .now-playing-close {
-  color: var(--ink);
-}
-
-.now-playing-close .icon {
-  opacity: 0.82;
+  color: var(--header-ink);
 }
 
 /* The cover and the titles stand in the page's own column, so the cover can give up height to all of it. */

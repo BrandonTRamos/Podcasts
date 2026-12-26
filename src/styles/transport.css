@@ -8,7 +8,14 @@
 .skip-choices button {
   min-height: 2.75rem;
   padding: 0;
+  background: none;
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
+}
+
+.skip-choices button[aria-pressed='true'] {
+  background: var(--card);
+  color: var(--ink);
 }
 
 .transport .play-pause {

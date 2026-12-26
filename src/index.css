@@ -13,6 +13,7 @@
 @import './styles/dialog.css';
 @import './styles/library.css';
 @import './styles/segmented.css';
+@import './styles/chips.css';
 @import './styles/lists.css';
 @import './styles/categories.css';
 @import './styles/dragging.css';
@@ -27,6 +28,7 @@
 @import './styles/feed-health.css';
 @import './styles/episode-filters.css';
 @import './styles/switch.css';
+@import './styles/play-ring.css';
 @import './styles/episode-rows.css';
 @import './styles/queue.css';
 @import './styles/downloads.css';

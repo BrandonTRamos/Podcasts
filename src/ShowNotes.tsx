@@ -1,5 +1,6 @@
 import { type ReactNode, useMemo, useState } from 'react'
 import { ExternalLink } from './ExternalLink'
+import { FilterChips } from './FilterChips'
 import { Loading } from './Loading'
 import { DirectionalView } from './MotionViews'
 import { type NoteLink, sanitiseMarkup } from './sanitiseMarkup'
@@ -12,10 +13,10 @@ const SECTION_ORDER: readonly Section[] = ['notes', 'links', 'transcript']
  * An episode's show notes, safe to display. Feeds write them as HTML or as
  * plain text, and either way they are untrusted (see `sanitiseMarkup.tsx`).
  *
- * They sit on a card. Notes with text have two pills above it: Notes, and
+ * They sit on a card. Notes with text have two chips above it: Notes, and
  * Links, which lists the links found in them by themselves. Notes with no
  * links have nothing behind Links, so it can't be chosen. An episode with a
- * transcript has a third, Transcript, and the pills show whatever the notes
+ * transcript has a third, Transcript, and the chips show whatever the notes
  * hold; choosing it shows `transcript` on the card, and tells `onChooseTranscript`.
  */
 export function ShowNotes({ notes, onSeek, seekDisabled = false, transcript = null, onChooseTranscript }: {
@@ -58,31 +59,19 @@ export function ShowNotes({ notes, onSeek, seekDisabled = false, transcript = nu
   return (
     <div className="show-notes-area tray">
       {(rendered?.hasText || hasTranscript) && (
-        <div className="show-notes-sections" role="group" aria-label="Episode sections">
-          <button type="button" aria-pressed={showing === 'notes'} onClick={() => setChosen('notes')}>
-            Notes
-          </button>
-          <button
-            type="button"
-            aria-pressed={showing === 'links'}
-            disabled={links.length === 0}
-            onClick={() => setChosen('links')}
-          >
-            Links
-          </button>
-          {hasTranscript && (
-            <button
-              type="button"
-              aria-pressed={showing === 'transcript'}
-              onClick={() => {
-                setChosen('transcript')
-                onChooseTranscript?.()
-              }}
-            >
-              Transcript
-            </button>
-          )}
-        </div>
+        <FilterChips
+          label="Episode sections"
+          chips={[
+            { chip: 'notes', label: 'Notes' },
+            { chip: 'links', label: 'Links', disabled: links.length === 0 },
+            ...(hasTranscript ? [{ chip: 'transcript', label: 'Transcript' } as const] : []),
+          ]}
+          value={showing}
+          onSelect={(section) => {
+            setChosen(section)
+            if (section === 'transcript') onChooseTranscript?.()
+          }}
+        />
       )}
       <div className="show-notes-card">
         <TimestampControlsContext.Provider value={timestampControls}>
@@ -95,7 +84,7 @@ export function ShowNotes({ notes, onSeek, seekDisabled = false, transcript = nu
   )
 }
 
-/** What the card can show, chosen by the pills above it. */
+/** What the card can show, chosen by the chips above it. */
 type Section = 'notes' | 'links' | 'transcript'
 
 /** The section chosen, or the notes when there is nothing behind it. */

@@ -11,7 +11,7 @@ import { type Theme, THEMES } from './theme'
 
 const themeLabels: Record<Theme, string> = { system: 'System', light: 'Light', dark: 'Dark' }
 
-/** Floating shortcut for screens without their own Settings button. */
+/** The shortcut at the top right of screens without their own Settings button. */
 export function SettingsGear({
   current,
   returning = false,
@@ -23,8 +23,8 @@ export function SettingsGear({
 }) {
   return (
     <div className="top-bars" data-returning={returning || undefined}>
-      <button type="button" className="settings-gear" aria-label="Settings" aria-current={current ? 'page' : undefined} onClick={onOpen}>
-        <SettingsIcon size={20} />
+      <button type="button" className="icon-button" aria-label="Settings" aria-current={current ? 'page' : undefined} onClick={onOpen}>
+        <SettingsIcon size={22} />
       </button>
     </div>
   )
