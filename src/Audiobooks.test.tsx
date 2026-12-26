@@ -14,7 +14,7 @@ afterEach(() => {
 
 it('opens on Latest and restores the separate audiobook shelf without podcast controls', async () => {
   const { user, relaunch } = await launch()
-  await screen.findByRole('heading', { name: 'Latest episodes' })
+  await screen.findByRole('heading', { name: 'Latest' })
   expect(within(screen.getByRole('navigation', { name: 'Sections' })).getAllByRole('button')).toHaveLength(5)
   await openLibrary(user)
   expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Podcasts', 'Audiobooks', 'In Progress'])

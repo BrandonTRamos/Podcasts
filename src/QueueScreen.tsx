@@ -1,6 +1,7 @@
 import { type CSSProperties, type ReactElement, type ReactNode, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { DownloadedBadge } from './DownloadControl'
-import { AdFreeBadge, type EpisodeActions, EpisodeCard, PlayOriginalButton, UnavailableOffline } from './EpisodeRow'
+import { PlayOriginalButton } from './EpisodeMenu'
+import { AdFreeBadge, type EpisodeActions, EpisodeCard, UnavailableOffline } from './EpisodeRow'
 import { adFreeStatus } from './preparedEpisodes'
 import { formatDuration, hasLength } from './format'
 import { CheckIcon, HandleIcon, PlayIcon } from './Icons'
@@ -123,7 +124,7 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
       const item = queue.find((episode) => episode.id === id)
       return item && { item, origin: {} }
     },
-    targetAt: (zones, y, { row }) => placeAt(zones, y, listening.queue(), row),
+    targetAt: (zones, { y }, { row }) => placeAt(zones, y, listening.queue(), row),
     same: (a, b) => a.above === b.above && a.below === b.below,
     onDrop({ id }, place) {
       const now = listening.queue()

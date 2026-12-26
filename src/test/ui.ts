@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, within } from '@testing-library/react'
 import type userEvent from '@testing-library/user-event'
-import { type MockInstance, vi } from 'vitest'
+import { vi } from 'vitest'
 import { HOLD_MS } from '../pressToDrag'
 import type { DataApi, EpisodeStateChange } from '../services'
 import type { FakeNativeBridge } from './fakeNativeBridge'
@@ -121,31 +121,6 @@ export const lifted = (y: number) => ({ touches: [], changedTouches: [{ clientX:
 
 /** Lets a press last long enough to pick up what the finger is on. */
 export const hold = () => act(() => new Promise((resolve) => setTimeout(resolve, HOLD_MS + 50)))
-
-/** Where the last drag's `to` was stood in for. */
-let standIn: MockInstance | null = null
-
-/**
- * Holds `row` with a finger, then drags it over `to` (in its top half, or its
- * bottom), and gives where the finger is. jsdom has no layout, so `to` is
- * stood in for, and everything else lies nowhere: an earlier drag's stand-in
- * is taken away. A touch's events all go to what it began on.
- */
-export async function holdAndMove(row: HTMLElement, to: HTMLElement, half: 'top' | 'bottom' = 'top') {
-  standIn?.mockRestore()
-  standIn = vi.spyOn(to, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 300, 60))
-  fireEvent.touchStart(row, finger(10))
-  await hold()
-  const y = half === 'top' ? 110 : 150
-  fireEvent.touchMove(row, finger(y))
-  return y
-}
-
-/** As `holdAndMove`, then lets go. */
-export async function holdAndDrag(row: HTMLElement, to: HTMLElement, half: 'top' | 'bottom' = 'top') {
-  const y = await holdAndMove(row, to, half)
-  fireEvent.touchEnd(row, lifted(y))
-}
 
 /** Opens Search, taps the listed podcast titled `title`, and waits for its preview episodes to load. */
 export async function openPreview(user: User, title: string) {

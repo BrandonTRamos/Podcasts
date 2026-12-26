@@ -309,7 +309,7 @@ describe('the mini player and now playing', () => {
     expect(within(miniPlayer()).getByRole('button', { name: 'Play' })).toBeEnabled()
 
     await user.click(screen.getByRole('button', { name: 'Latest' }))
-    expect(await screen.findByRole('heading', { name: 'Latest episodes' })).toBeVisible()
+    expect(await screen.findByRole('heading', { name: 'Latest' })).toBeVisible()
     expect(miniPlayer()).toHaveTextContent(first.title)
     await user.click(within(miniPlayer()).getByRole('button', { name: 'Play' }))
     expect(within(miniPlayer()).getByRole('button', { name: 'Pause' })).toBeEnabled()

@@ -15,6 +15,9 @@
   --accent: light-dark(#1f3a5f, #f4e9cd);
   --on-accent: light-dark(#f4e9cd, #1f3a5f);
   --track: light-dark(#c5cfd8, #56636f);
+  /* How many new episodes, on a cover: cream in both themes, to show on any picture. */
+  --count: #f4e9cd;
+  --on-count: #14263d;
   /* A favorite's star. */
   --star: light-dark(#d4900f, #f2c14e);
   /* Behind what takes something away, in white. */

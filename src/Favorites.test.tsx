@@ -1,10 +1,11 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { categoryNameProblem } from './categories'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices } from './test/fakes'
-import { holdAndDrag, holdAndMove, lifted, openLibrary } from './test/ui'
+import { holdAndDrag, holdAndMove, letGo, on, stubLibraryGrid } from './test/libraryGrid'
+import { openLibrary } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 
@@ -135,6 +136,9 @@ describe('starring a podcast', () => {
 })
 
 describe('reordering favorites', () => {
+  beforeEach(stubLibraryGrid)
+  afterEach(() => void vi.restoreAllMocks())
+
   it('moves one to another place among them by dragging, leaving the categories as they were', async () => {
     const { data, daily, garden, reel } = backendWithShows()
     await data.placeFavorite(daily, 1)
@@ -144,10 +148,8 @@ describe('reordering favorites', () => {
     await screen.findByRole('region', { name: 'Favorites' })
     await user.click(toggle('News'))
 
-    await holdAndDrag(rowIn('Favorites', 'Reel Talk'), rowIn('Favorites', 'The Daily Brief'), 'top')
+    await holdAndDrag(rowIn('Favorites', 'Reel Talk'), on(rowIn('Favorites', 'The Daily Brief')))
 
-    expect(titlesIn('Favorites')).toEqual(['Reel Talk', 'The Daily Brief', 'Garden Hour'])
-    await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
     expect(titlesIn('Favorites')).toEqual(['Reel Talk', 'The Daily Brief', 'Garden Hour'])
     expect(titlesIn('News')).toEqual(['Garden Hour', 'The Daily Brief'])
     expect(toggle('Other')).toHaveAccessibleName('Other, 1 podcast')
@@ -162,14 +164,13 @@ describe('reordering favorites', () => {
 
     // Each is picked up and held over where it may not go, then let go there.
     const favorite = rowIn('Favorites', 'Garden Hour')
-    let y = await holdAndMove(favorite, toggle('Other').closest('.category-heading')!)
+    await holdAndMove(favorite, on(toggle('Other').closest('h2')!.parentElement!))
     expect(held()).toBe('Garden Hour')
-    fireEvent.touchEnd(favorite, lifted(y))
+    await letGo(favorite)
     const inCategory = rowIn('News', 'The Daily Brief')
-    y = await holdAndMove(inCategory, rowIn('Favorites', 'Garden Hour'))
+    await holdAndMove(inCategory, on(rowIn('Favorites', 'Garden Hour')))
     expect(held()).toBe('The Daily Brief')
-    fireEvent.touchEnd(inCategory, lifted(y))
-    await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+    await letGo(inCategory)
 
     expect(titlesIn('Favorites')).toEqual(['Garden Hour'])
     expect(titlesIn('News')).toEqual(['Garden Hour', 'The Daily Brief'])

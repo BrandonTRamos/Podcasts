@@ -1,10 +1,11 @@
 import { type ComponentProps, Fragment, memo, type MouseEvent, type ReactNode, useRef } from 'react'
 import { DownloadControl } from './DownloadControl'
+import { EpisodeMenu } from './EpisodeMenu'
 import { formatDate, formatDuration, formatListDate, hasLength } from './format'
-import { CheckIcon, InfoIcon, OrderIcon, PlusIcon } from './Icons'
+import { CheckIcon, InfoIcon, PlusIcon } from './Icons'
 import { Artwork } from './ScreenHeader'
 import type { ListeningStore } from './listening'
-import { MoreActions } from './MoreActions'
+import { useLongPress } from './longPress'
 import { panelIsOpen } from './openPanels'
 import { PlayRing } from './PlayRing'
 import { adFreeStatus, type AdFree, type PreparedEpisodes } from './preparedEpisodes'
@@ -16,6 +17,10 @@ interface RowProps {
   isNew?: boolean
   showPodcast?: boolean
   canAdd?: boolean
+  /** The list is under a heading of its own, which its titles then come below. */
+  underHeading?: boolean
+  /** That heading gives the day. */
+  hideDate?: boolean
 }
 
 /** Shared by episode lists. Rows read their own listening and download snapshots. */
@@ -34,7 +39,7 @@ export interface EpisodeActions {
   setAdded: (episode: Episode, added: boolean) => void
 }
 
-export function EpisodeRow({ episode, actions, isNew = false, showPodcast = false, canAdd = false }: RowProps) {
+export function EpisodeRow({ episode, actions, isNew = false, showPodcast = false, canAdd = false, underHeading = false, hideDate = false }: RowProps) {
   const podcast = showPodcast ? actions.podcastOf(episode.podcastId) : undefined
   const download = actions.downloads.get(episode.id)
   return (
@@ -50,6 +55,8 @@ export function EpisodeRow({ episode, actions, isNew = false, showPodcast = fals
       showPodcast={showPodcast}
       isNew={isNew}
       canAdd={canAdd}
+      underHeading={underHeading}
+      hideDate={hideDate}
       listening={actions.listening}
       downloads={actions.downloads}
       player={actions.player}
@@ -64,7 +71,9 @@ export function EpisodeRow({ episode, actions, isNew = false, showPodcast = fals
 
 /**
  * One episode in a list. Tapping it opens its show notes, and only its ring
- * plays it. Its menu also offers playback, queue and download controls.
+ * plays it. Touching and holding it anywhere but on a control opens its menu,
+ * which has playback, queue and download actions. The menu's own button is out
+ * of sight until it has the focus, for VoiceOver and the keyboard.
  * Shows its podcast's title and artwork too when the list mixes podcasts.
  * On its podcast's own screen it has an Add button as well, a plus which puts
  * it in the podcast's Recently Added, or, once a check, takes it back out.
@@ -81,6 +90,8 @@ const Row = memo(function Row({
   showPodcast,
   isNew,
   canAdd,
+  underHeading,
+  hideDate,
   listening,
   downloads,
   player,
@@ -101,6 +112,8 @@ const Row = memo(function Row({
   showPodcast: boolean
   isNew: boolean
   canAdd: boolean
+  underHeading: boolean
+  hideDate: boolean
   listening: ListeningStore
   downloads: Downloads
   player: Pick<Player, 'pause' | 'subscribe'>
@@ -113,8 +126,6 @@ const Row = memo(function Row({
   const played = state?.played ?? false
   const unavailable = !online && download.status !== 'downloaded'
   const added = state?.addedAt != null
-  const togglePlayed = () =>
-    listening.update(episode.id, episode.podcastId, played ? { played: false, positionSeconds: 0 } : { played: true })
   const className = [
     'episode-row',
     showPodcast && 'episode-row-with-artwork',
@@ -124,36 +135,24 @@ const Row = memo(function Row({
     .filter(Boolean)
     .join(' ')
   const open = () => onOpen(episode)
+  const openMenu = useRef<() => void>(null)
+  const hold = useLongPress(() => openMenu.current?.(), isOffControls)
   const more = (
-    <MoreActions label={`More actions for ${episode.title}`}>
-      {!unavailable && (
-        <button type="button" className="play-from-here" onClick={() => onPlayFromHere(episode)}>
-          <OrderIcon />
-          Play from here
-        </button>
-      )}
-      <PlayOriginalButton episode={episode} onPlayOriginal={onPlayOriginal} />
-      <button type="button" onClick={open}>
-        View show notes
-      </button>
-      <button type="button" onClick={togglePlayed}>
-        {played ? 'Mark unplayed' : 'Mark played'}
-      </button>
-      <button type="button" onClick={() => listening.enqueue(episode, 'next')}>
-        Play next
-      </button>
-      <button type="button" onClick={() => listening.enqueue(episode, 'last')}>
-        Add to queue
-      </button>
-      {download.status === 'none' && (
-        <button type="button" onClick={() => downloads.download(episode)}>
-          Download
-        </button>
-      )}
-    </MoreActions>
+    <EpisodeMenu
+      episode={episode}
+      played={played}
+      unavailable={unavailable}
+      download={download}
+      listening={listening}
+      downloads={downloads}
+      onPlayFromHere={onPlayFromHere}
+      onPlayOriginal={onPlayOriginal}
+      onOpen={open}
+      openRef={openMenu}
+    />
   )
   return (
-    <EpisodeCard className={className} onOpen={open}>
+    <EpisodeCard className={className} onOpen={open} {...hold}>
       {showPodcast && <Artwork url={artworkUrl} />}
       <EpisodeRowMain
         episode={episode}
@@ -166,6 +165,8 @@ const Row = memo(function Row({
         onPause={player.pause}
         onOpen={open}
         isNew={isNew && !played && !hasStarted(state)}
+        underHeading={underHeading}
+        hideDate={hideDate}
         downloaded={download.status === 'downloaded'}
         more={more}
         footer={
@@ -182,6 +183,10 @@ const Row = memo(function Row({
     </EpisodeCard>
   )
 })
+
+/** Whether a press here is on the row itself, or its title, which is as good as the row, and not on another control or the menu. */
+const isOffControls = (target: Element) =>
+  !target.closest('.more-actions-panel') && (target.closest('h2, h3') !== null || !target.closest('button'))
 
 /**
  * An episode's entry in a list. A tap anywhere on it opens the episode, as its
@@ -244,6 +249,8 @@ export function EpisodeRowMain({
   unavailable,
   isNew = false,
   downloaded = false,
+  underHeading = false,
+  hideDate = false,
   onPlay,
   onPause,
   onOpen,
@@ -260,6 +267,9 @@ export function EpisodeRowMain({
   unavailable: boolean
   isNew?: boolean
   downloaded?: boolean
+  /** The list is under a heading of its own, which the title then comes below. */
+  underHeading?: boolean
+  hideDate?: boolean
   onPlay: () => void
   onPause: () => void
   onOpen: () => void
@@ -268,6 +278,7 @@ export function EpisodeRowMain({
   beside?: ReactNode
 }) {
   const { amount, share } = heardOf(episode, state)
+  const Heading = underHeading ? 'h3' : 'h2'
   const words = [
     state?.played && <span key="played">Played</span>,
     // The ring's name has it.
@@ -277,12 +288,12 @@ export function EpisodeRowMain({
   return (
     <>
       <div className="episode-row-main">
-        <EpisodeMeta episode={episode} podcastTitle={podcastTitle} adFree={adFree} isNew={isNew} inList />
-        <h2>
+        <EpisodeMeta episode={episode} podcastTitle={podcastTitle} adFree={adFree} isNew={isNew} hideDate={hideDate} inList />
+        <Heading>
           <button type="button" className="plain" onClick={onOpen}>
             {episode.title}
           </button>
-        </h2>
+        </Heading>
         {(downloaded || words.length > 0 || more) && (
           <div className="episode-line">
             <p>
@@ -336,14 +347,6 @@ function heardOf(episode: Episode, state: EpisodeState | undefined): { amount: s
   return { amount: `${formatDuration(duration - position)} left`, share: position / duration }
 }
 
-export function PlayOriginalButton({ episode, onPlayOriginal }: { episode: Episode; onPlayOriginal?: (episode: Episode) => void }) {
-  return onPlayOriginal ? (
-    <button type="button" onClick={() => onPlayOriginal(episode)}>
-      Play Original
-    </button>
-  ) : null
-}
-
 /**
  * Opens an episode's show notes: the small "i" where tapping the episode itself plays it, as on Downloads.
  * Named for its episode, so those in a list are told apart.
@@ -368,7 +371,8 @@ export function UnavailableOffline() {
 
 /**
  * An episode's podcast (when given), date and duration, those it has, run
- * together, then its Ad-free marker. In a list the date is a short one, a dot
+ * together, then its Ad-free marker. In a list the date is a short one, which a
+ * heading over it can give instead, a dot
  * marks a new episode, and the duration goes under the title instead.
  */
 export function EpisodeMeta({
@@ -377,16 +381,18 @@ export function EpisodeMeta({
   adFree,
   isNew = false,
   inList = false,
+  hideDate = false,
 }: {
   episode: Episode
   podcastTitle?: string
   adFree?: AdFree
   isNew?: boolean
   inList?: boolean
+  hideDate?: boolean
 }) {
   const parts = [
     podcastTitle && <span key="podcast">{podcastTitle}</span>,
-    episode.publishedAt && (
+    episode.publishedAt && !hideDate && (
       <time key="date" dateTime={episode.publishedAt}>
         {inList ? formatListDate(episode.publishedAt) : formatDate(episode.publishedAt)}
       </time>

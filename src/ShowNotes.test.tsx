@@ -407,11 +407,11 @@ describe('the episode screen’s place in the app', () => {
     await user.click(await screen.findByRole('button', { name: 'Latest' }))
     const list = await screen.findByRole('list', { name: 'Latest episodes' })
 
-    await openShowNotes(user, list)
+    await openShowNotes(user, within(list).getByRole('heading', { name: episode.title }).closest('li')!)
 
     expect(await showNotes()).toHaveTextContent('Plain notes.')
-    await user.click(screen.getByRole('button', { name: 'Back to Latest episodes' }))
-    expect(await screen.findByRole('heading', { level: 1, name: 'Latest episodes' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Back to Latest' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Latest' })).toBeInTheDocument()
   })
 
   it('opens from the queue, and goes back there', async () => {
