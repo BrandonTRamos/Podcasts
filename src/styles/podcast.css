@@ -110,7 +110,7 @@ button.show-description-toggle {
 
 .subscribed-show header .podcast-author {
   overflow-wrap: anywhere;
-  color: color-mix(in srgb, var(--ink) 88%, transparent);
+  color: var(--over-backdrop);
   -webkit-line-clamp: 5;
   line-clamp: 5;
 }

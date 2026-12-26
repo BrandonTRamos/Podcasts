@@ -1,4 +1,4 @@
-/* The bars at the foot of every screen but now playing: the mini player, when something is loaded, over the floating tabs. They float over the screen, so only the bars themselves take taps. */
+/* The bars at the foot of every screen but now playing: the mini player, when something is loaded, over the floating tabs. They float over the screen. Of these and the row at the top, only the controls take taps. */
 .bottom-bars,
 .top-bars {
   inset-inline: 0;

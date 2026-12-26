@@ -47,7 +47,7 @@ export function EpisodeScreen({
   )
   const played = useSyncExternalStore(listening.subscribe, () => listening.get(episode.id)?.played ?? false)
   const transcript = useTranscript(data, episode.id)
-  // Kept here, not in the transcript's card, which goes when another pill is chosen.
+  // Kept here, not in the transcript's card, which goes when another section is chosen.
   const [transcriptSearch, setTranscriptSearch] = useState('')
   const seekDisabled = statesStatus === 'loading' || unavailable
   const seek = useCallback((seconds: number) => onSeek(episode, seconds), [episode, onSeek])

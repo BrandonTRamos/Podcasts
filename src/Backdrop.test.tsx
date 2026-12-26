@@ -38,7 +38,7 @@ async function openNowPlaying(options?: Parameters<typeof openShow>[0]) {
   return app
 }
 
-/** The picture behind the screen. */
+/** The picture behind the screen. It is decoration, with no role or name to find it by. */
 const backdrop = () => document.querySelector<HTMLImageElement>('.backdrop img')
 
 /** The picture in front of it, on Now Playing. */
@@ -58,14 +58,14 @@ it('leaves a podcast’s page plain when its cover fails to load', async () => {
 
   // Nor is a broken picture left where the cover was.
   expect(main.querySelector('img')).toBeNull()
-  expect(document.querySelector('.backdrop')).toBeNull()
+  expect(backdrop()).toBeNull()
   expect(screen.getByRole('heading', { level: 1, name: show.title })).toBeVisible()
 })
 
 it('leaves a podcast’s page plain when it has no cover', async () => {
   await openShow({ artworkUrl: null })
 
-  expect(document.querySelector('.backdrop')).toBeNull()
+  expect(backdrop()).toBeNull()
 })
 
 it('follows the picture Now Playing shows, from a chapter’s to the podcast’s', async () => {
@@ -93,7 +93,7 @@ it('goes back to the podcast’s cover when a chapter’s picture fails to load,
   fireEvent.error(backdrop()!)
   fireEvent.error(cover()!)
   expect(document.querySelector('.now-playing img')).toBeNull()
-  expect(document.querySelector('.backdrop')).toBeNull()
+  expect(backdrop()).toBeNull()
   expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled()
 })
 
@@ -105,5 +105,5 @@ it('has an audiobook’s cover behind it, and nothing once that fails to load', 
   expect(backdrop()).toHaveAttribute('src', book.cover)
 
   fireEvent.error(backdrop()!)
-  expect(document.querySelector('.backdrop')).toBeNull()
+  expect(backdrop()).toBeNull()
 })

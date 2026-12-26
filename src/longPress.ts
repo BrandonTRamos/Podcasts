@@ -23,6 +23,8 @@ export function useLongPress(onHold: () => void, canHold: (target: Element) => b
   const timer = useRef<number | undefined>(undefined)
   /** The press under way has already been held. */
   const held = useRef(false)
+  /** A finger or button is down, so letting go may still send a click. */
+  const down = useRef(false)
   const from = useRef<Point>({ x: 0, y: 0 })
 
   useEffect(() => {
@@ -31,11 +33,16 @@ export function useLongPress(onHold: () => void, canHold: (target: Element) => b
   useEffect(() => () => window.clearTimeout(timer.current), [])
 
   const cancel = () => window.clearTimeout(timer.current)
+  const end = () => {
+    cancel()
+    down.current = false
+    held.current = false
+  }
 
   return {
     onPointerDown(event: ReactPointerEvent<HTMLElement>) {
-      held.current = false
-      cancel()
+      end()
+      down.current = true
       if (event.button > 0 || !canHold(event.target as Element)) return
       from.current = { x: event.clientX, y: event.clientY }
       timer.current = window.setTimeout(() => {
@@ -48,19 +55,19 @@ export function useLongPress(onHold: () => void, canHold: (target: Element) => b
     onPointerMove({ clientX, clientY }: ReactPointerEvent<HTMLElement>) {
       if (Math.hypot(clientX - from.current.x, clientY - from.current.y) > SLOP_PX) cancel()
     },
-    onPointerUp() {
-      cancel()
-      held.current = false
-    },
-    onPointerLeave: cancel,
-    onPointerCancel: cancel,
+    onPointerUp: end,
+    onPointerLeave: end,
+    onPointerCancel: end,
     onContextMenu(event: ReactMouseEvent<HTMLElement>) {
       if (!canHold(event.target as Element)) return
       event.preventDefault()
       cancel()
       // A browser that opens its menu on a long touch may do so after the timer has held it.
       if (held.current) return
-      held.current = true
+      if (down.current) {
+        held.current = true
+        swallowReleaseClick()
+      }
       latest.current()
     },
   }

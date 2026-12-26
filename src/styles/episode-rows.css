@@ -6,7 +6,6 @@
  */
 .episode-row,
 .list-row {
-  --row-cover: clamp(3.25rem, 16.4vw, 4rem);
   --row-inset: 0.5rem;
   --text-start: var(--row-inset);
   position: relative;
@@ -53,12 +52,14 @@
 .episode-row:has(.more-actions-panel[data-phase='open']) {
   --row-bg: var(--card);
   background: var(--row-bg);
-}
 
-/* The lines above and below it go then. */
-.episode-row:is(:active:has(h2 > button):not(:has(button:not(h2 > button):active, .more-actions-panel:active)), :has(.more-actions-panel[data-phase='open']))::before,
-.episode-row:is(:active:has(h2 > button):not(:has(button:not(h2 > button):active, .more-actions-panel:active)), :has(.more-actions-panel[data-phase='open'])) + .episode-row::before {
-  display: none;
+  /* The lines above and below it go then. */
+  &::before,
+  & > .queued-card::before,
+  & + li::before,
+  & + li > .queued-card::before {
+    display: none;
+  }
 }
 
 /* Held to open its menu, it selects no text and brings up no callout. */

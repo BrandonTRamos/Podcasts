@@ -123,6 +123,32 @@ describe('touching and holding a row', () => {
     await waitFor(() => expect(data.savedState(startedId)).toMatchObject({ played: true }))
   })
 
+  it('does nothing else on letting go when the browser called the hold first', async () => {
+    const { native } = await launch()
+    press(latest.row())
+    wait(LONG_PRESS_MS / 2)
+    fireEvent.contextMenu(latest.row(), at(100, 100))
+    expect(menu()).toBeInTheDocument()
+    letGo(within(latest.row()).getByRole('button', { name: started.title }))
+
+    expect(menu()).toBeInTheDocument()
+    expect(notesShown()).not.toBeInTheDocument()
+    expect(playback(native).loads).toBe(0)
+  })
+
+  it('opens from the menu key after a hold the browser cut short', async () => {
+    const { user } = await launch()
+    press(latest.row())
+    wait(LONG_PRESS_MS)
+    fireEvent.pointerCancel(latest.row())
+    vi.useRealTimers()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(menu()).not.toBeInTheDocument())
+
+    fireEvent.contextMenu(latest.row())
+    expect(menu()).toBeInTheDocument()
+  })
+
   it('opens no menu once the press has moved, or become a scroll', async () => {
     await launch()
 

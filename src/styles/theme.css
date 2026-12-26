@@ -35,7 +35,10 @@
   --track-on-card: light-dark(#e8edf3, #0f1826);
   /* The icons and words in a screen's top row. */
   --header-ink: color-mix(in srgb, var(--ink) 82%, transparent);
-  --row-cover: clamp(52px, 25vw - 24px, 68px);
+  /* Text over a cover's backdrop: muted wouldn't stand out enough there. */
+  --over-backdrop: color-mix(in srgb, var(--ink) 88%, transparent);
+  /* The cover in a row. */
+  --row-cover: clamp(3.25rem, 16.4vw, 4rem);
   /* The ring that plays a row, and what a finger needs to hit it. */
   --ring: 2.75rem;
   /* The mini player has words to read, so its panel lets almost nothing through. */

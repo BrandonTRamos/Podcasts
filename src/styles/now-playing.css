@@ -6,8 +6,6 @@
  */
 .now-playing {
   --gutter: min(1.625rem, 6.67vw);
-  /* Text over the backdrop: muted wouldn't stand out enough there. */
-  --over-backdrop: color-mix(in srgb, var(--ink) 88%, transparent);
   display: flex;
   flex-direction: column;
   height: 100dvh;
@@ -24,10 +22,6 @@
 .now-playing > nav {
   /* Lines the arrow up with the cover, as its target is wider than it is. */
   margin: 0 0 clamp(0rem, 3.4dvh - 1rem, 0.75rem) -0.8125rem;
-}
-
-.now-playing-close {
-  color: var(--header-ink);
 }
 
 /* The cover and the titles stand in the page's own column, so the cover can give up height to all of it. */
@@ -293,7 +287,7 @@ button.chapter-title {
 
 .sequence-error p {
   margin: 0.5rem 0 0.875rem;
-  color: var(--over-backdrop, var(--muted));
+  color: var(--over-backdrop);
   font-size: 0.9375rem;
 }
 
