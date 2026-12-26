@@ -1,36 +1,33 @@
-/* A pill holding the value; tapping it unfolds or folds the speed & effects card below. */
+/* The speed itself, where the buttons beside it have a picture. */
 .speed-value {
   position: relative;
-  min-width: 4.25rem;
-  font-weight: 700;
+  color: var(--ink);
+  font-size: 1.125rem;
+  font-weight: 650;
+  line-height: 1.5rem;
+  letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
 }
 
-.speed-value[aria-expanded='true'] {
-  background: var(--accent);
-  color: var(--on-accent);
-  box-shadow: none;
-}
-
-/* Compact corner indicator when Voice Boost (or Smart Speed) is active, without changing the button's numeric width. */
+/* Beside the speed while Voice Boost or Smart Speed is on, without moving it. */
 .speed-effects-active::after {
   content: '';
   position: absolute;
-  top: 0.375rem;
-  right: 0.4375rem;
+  top: 0.125rem;
+  left: calc(100% + 0.1875rem);
   width: 0.4375rem;
   height: 0.4375rem;
   border-radius: 50%;
   background: var(--accent);
-  transition: background-color var(--dur-fast) ease;
 }
 
-.speed-value[aria-expanded='true'].speed-effects-active::after {
-  background: var(--on-accent);
+/* It opens upwards, from the row below it. */
+.speed-drawer:not([data-phase='open']) > .collapsible-inner {
+  transform: translate3d(0, 8px, 0);
 }
 
-.speed-drawer > .collapsible-inner {
-  padding-top: 0.5rem;
+.speed-drawer .speed-controls {
+  margin-bottom: 0.5rem;
 }
 
 .speed-controls {

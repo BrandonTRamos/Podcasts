@@ -170,3 +170,13 @@ export function episodeRow(title: string) {
   if (!item) throw new Error(`No episode row titled ${title}`)
   return item
 }
+
+/** The seek bar as drawn, which the slider lies over. */
+const seekSegments = () => screen.getByRole('slider', { name: 'Seek' }).previousElementSibling as HTMLElement
+
+/** How much of the seek bar is filled, as a share of it. */
+export const seekFill = () => Number(seekSegments().style.getPropertyValue('--at'))
+
+/** Where the seek bar has a gap for a chapter's start, as shares of it. */
+export const seekGaps = () =>
+  Array.from(seekSegments().children).slice(1).map((segment) => Number((segment as HTMLElement).style.getPropertyValue('--from')))
