@@ -631,3 +631,24 @@ void test('persistent publisher limits exhaust only that episode while another s
   assert.deepEqual(downloads, ['/always-limited', '/recovers', '/always-limited'])
   assert.equal(await grant('always-limited'), null)
 })
+
+void test('a prepared MP3 grant points at exact deep packets in the immutable recording', async () => {
+  now += day
+  const body = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=145:sample_rate=44100',
+    '-ac', '2', '-b:a', '160k', '-f', 'mp3', '-'], { maxBuffer: 4_000_000 })
+  formats.set('/indexed', body)
+  await release('indexed', 'deep', { publishedAt: new Date(now).toISOString() })
+  turns.push([{ start: 132, end: 140, category: 'paid-spot', confidence: 0.95,
+    evidence: 'Purchase instructions', continuesBefore: false, continuesAfter: false }])
+  assert.equal((await poll('deep')).published, 1)
+  const result = await grant('indexed')
+  assert(result?.mp3Index)
+  const packets = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'a:0', '-show_entries',
+    'packet=pos', '-of', 'csv=p=0', 'pipe:0'], { input: body }).toString().trim().split('\n').map(Number)
+  assert.equal(result.mp3Index.packets, packets.length)
+  assert.deepEqual(result.mp3Index.offsets, packets.filter((_, i) => i % 64 === 0))
+  const start = result.mp3Index.offsets[78]
+  const response = await fetch(result.url, { headers: { Range: 'bytes=' + start + '-' + (start + 8191) } })
+  assert.equal(response.status, 206)
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), body.subarray(start, start + 8192))
+})

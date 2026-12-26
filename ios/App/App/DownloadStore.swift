@@ -148,6 +148,7 @@ final class DownloadStore {
         case removed(episode: String, Removal)
         /// Its whole file had been stored, but the app ended before that could be recorded.
         case stored(episode: String, bytes: Int64)
+        case reverified(episode: String)
         /// These had no record, and have been deleted.
         case deleted(files: Int, bytes: Int64)
         /// These have no record, but one may be missing, so they were left alone.
@@ -273,10 +274,8 @@ final class DownloadStore {
             guard let removal = try? discard(download) else { continue }
             findings.append(.removed(episode: download.wanted.episode, removal))
         }
-        let audioFiles = Dictionary(
-            files.lazy.filter { $0.isAudio && $0.size > 0 }.map { ($0.download, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
+        let audio = files.lazy.filter { $0.isAudio && $0.size > 0 }
+        let audioFiles = Dictionary(audio.map { ($0.download, $0) }, uniquingKeysWith: { first, _ in first })
         for download in kept ?? [] where isWaiting(download) {
             guard let audio = audioFiles[download.name] else { continue }
             if let pin = download.prepared,
@@ -290,6 +289,11 @@ final class DownloadStore {
             findings.append(.stored(episode: download.wanted.episode, bytes: audio.size))
         }
 
+        for download in kept ?? [] {
+            guard let receipt = download.refreshedReceipt(in: folder, protect: protect) else { continue }
+            change(download) { $0.verified = receipt; $0.isKnownLost = nil }
+            findings.append(.reverified(episode: download.wanted.episode))
+        }
         let mayBeMissing = try records.mayBeMissing()
         let leftOver = files.filter { !names.contains($0.download) && !spared.contains($0.download) }
         let dealtWith = mayBeMissing ? leftOver : leftOver.filter { (try? delete($0.url)) != nil }
@@ -637,11 +641,7 @@ final class DownloadStore {
     private func storedFile(of download: Download) -> URL? {
         guard download.state == .downloaded, let name = download.file else { return nil }
         let file = folder.appending(path: name)
-        if let pin = download.prepared {
-            guard let receipt = download.verified, name == "\(download.name).\(pin.format.lowercased())",
-                  receipt == PreparedFile(file, episode: download.wanted.episode, manifest: pin) else { return nil }
-            return file
-        }
+        if download.prepared != nil { return download.matchesReceipt(file) ? file : nil }
         do {
             // Single stat syscall for existence and size; if size is absent, nothing says it isn't whole.
             let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize

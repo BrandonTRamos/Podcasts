@@ -166,3 +166,29 @@ test('storage reporting a partial upload cannot publish a ready result', async (
   await expect(damaged.publish(owner, episode, bytes, recording, manifest)).rejects.toThrow('Incomplete recording')
   expect(await audio.grant(caller(owner), episode)).toBeNull()
 })
+
+test('a deep MP3 stream gets packet offsets for only the verified recording, independent of its pin', async () => {
+  // MPEG-1 Layer III, 44.1 kHz. Alternate 128 and 160 kbps with different padding.
+  const slow = Buffer.alloc(417)
+  slow.set([0xff, 0xfb, 0x90, 0])
+  const fast = Buffer.alloc(523)
+  fast.set([0xff, 0xfb, 0xa2, 0])
+  const body = Buffer.concat(Array.from({ length: 6000 }, (_, i) => i % 2 ? fast : slow))
+  const source = { ...recording, durationSeconds: 6000 * 1152 / 44100,
+    digest: createHash('sha256').update(body).digest('hex'), format: 'MP3' as const }
+  const { storage, rows } = fixture()
+  const audio = createPreparedAudio({ ...storage, async inspect(key) {
+    const object = await storage.inspect(key)
+    return object && { ...object, format: 'MP3' }
+  } }, async () => ({ listenerId: owner }), async () => true)
+  await audio.publish(owner, episode, body, source, { ...manifest, ...source, intervals: [{ start: 140, end: 148 }] })
+  const initial = (await audio.grant(caller(owner), episode))!
+  expect(initial.mp3Index?.offsets[80]).toBe(2_406_400)
+  expect(initial.mp3Index?.rate).toBe(44100)
+  expect(rows.get(episode)?.manifest).not.toHaveProperty('mp3Index')
+  expect((await audio.grant(caller(owner), episode, initial))?.mp3Index).toEqual(initial.mp3Index)
+  expect(await audio.grant(caller(owner), episode, { ...initial, digest: '0'.repeat(64) })).toBeNull()
+  const index = rows.get(episode)!.mp3Index!
+  index.offsets[80]++
+  expect((await audio.grant(caller(owner), episode))?.mp3Index).toBeUndefined()
+})

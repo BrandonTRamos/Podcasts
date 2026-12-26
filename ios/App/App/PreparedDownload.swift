@@ -31,6 +31,28 @@ struct PreparedFile: Codable, Equatable {
     }
 }
 
+extension Download {
+    func matchesReceipt(_ file: URL) -> Bool {
+        guard let pin = prepared, let verified, self.file == "\(name).\(pin.format.lowercased())" else { return false }
+        return verified == PreparedFile(file, episode: wanted.episode, manifest: pin)
+    }
+
+    /// A receipt binds the episode and manifest, even if iOS migrated the file.
+    /// Only launch reconciliation may refresh the filesystem portion, after a
+    /// full digest check with the same regular file on both sides of the read.
+    func refreshedReceipt(in folder: URL, protect: (URL) -> Void) -> PreparedFile? {
+        guard state == .downloaded, isRemoved != true, let pin = prepared, let old = verified,
+              let file, UUID(uuidString: name) != nil, file == "\(name).\(pin.format.lowercased())",
+              bytes == pin.size, old.episode == wanted.episode else { return nil }
+        let url = folder.appending(path: file)
+        func receipt() -> PreparedFile? { PreparedFile(url, episode: wanted.episode, manifest: pin) }
+        guard let current = receipt(), current != old, current.manifestDigest == old.manifestDigest else { return nil }
+        protect(url)
+        guard let before = receipt(), pin.verifies(url, size: bytes), receipt() == before else { return nil }
+        return before
+    }
+}
+
 extension PreparedManifest {
     /// URLSession supplies the assembled file, including the prefix on a resumed response.
     func verifies(_ file: URL, size: Int64) -> Bool {

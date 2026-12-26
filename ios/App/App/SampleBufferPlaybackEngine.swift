@@ -89,7 +89,7 @@ final class SampleBufferPlaybackEngine: PlaybackEngine {
     /// use `StreamingPCMSource` backed by `ProgressiveHTTPByteSource`.
     nonisolated static let defaultSourceFactory: PCMAudioSourceFactory = { source in
         if let stream = source.prepared {
-            return StreamingPCMSource(url: stream.cacheURL, transport: stream, manifest: stream.manifest)
+            return StreamingPCMSource(url: stream.cacheURL, transport: stream, manifest: stream.manifest, mp3Index: stream.mp3Index)
         }
         if source.isCopy || source.url.isFileURL { return LocalFilePCMSource(url: source.url, manifest: source.manifest) }
         return StreamingPCMSource(url: source.url)

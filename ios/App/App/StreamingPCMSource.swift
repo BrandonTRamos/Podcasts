@@ -29,6 +29,7 @@ final class StreamingPCMSource: PCMAudioSource {
     let url: URL
     let byteSource: ProgressiveHTTPByteSource
     private let manifest: PreparedManifest?
+    private let mp3Index: PreparedMP3Index?
     private let startBudget = PreparedMP3Start()
     private var packetQueue = StreamPacketQueue()
     private var gapless: PreparedMP3Frames?
@@ -108,18 +109,15 @@ final class StreamingPCMSource: PCMAudioSource {
     init(
         url: URL,
         transport: any HTTPByteTransport = URLSessionHTTPByteTransport.shared,
-        manifest: PreparedManifest? = nil,
+        manifest: PreparedManifest? = nil, mp3Index: PreparedMP3Index? = nil,
         cacheDirectory: URL = StreamCacheStorage.defaultDirectory,
         startupBytesThreshold: Int = StreamingPCMSource.defaultStartupBytesThreshold,
         callbackReadTimeout: TimeInterval = 15.0
     ) {
         self.url = url
         self.manifest = manifest
-        self.byteSource = ProgressiveHTTPByteSource(
-            url: url,
-            transport: transport,
-            cacheDirectory: cacheDirectory
-        )
+        self.mp3Index = manifest.flatMap { mp3Index?.valid(for: $0) == true ? mp3Index : nil }
+        self.byteSource = ProgressiveHTTPByteSource(url: url, transport: transport, cacheDirectory: cacheDirectory)
         self.startupBytesThreshold = max(startupBytesThreshold, 1)
         self.callbackReadTimeout = max(callbackReadTimeout, 0.2)
     }
@@ -544,6 +542,11 @@ final class StreamingPCMSource: PCMAudioSource {
             default: return .fallback(.decoderFailure)
             }
         }
+        if framesPerPacket == 1152, inputASBD.mFormatID == kAudioFormatMPEGLayer3,
+           let anchor = mp3Index?.anchor(target: targetFrame, rate: format.sampleRate, tagFrames: gapless?.tagFrames) {
+            return resetPackets(converter, offset: anchor.offset, frame: anchor.frame, exact: true,
+                                actual: Double(targetFrame - leading) / format.sampleRate, trim: targetFrame - leading)
+        }
         let targetPacket = targetFrame / framesPerPacket
         var outByteOffset: Int64 = 0
         var seekFlags = AudioFileStreamSeekFlags(rawValue: 0)
@@ -567,26 +570,30 @@ final class StreamingPCMSource: PCMAudioSource {
             return .ready(actualSeconds: endSec)
         }
 
+        return resetPackets(converter, offset: max(seek.offset, dataOffset), frame: seek.exact ? packetStart : mediaStart,
+                            exact: manifest == nil || seek.exact, actual: actualStartSeconds, trim: 0)
+    }
+
+    private func resetPackets(_ converter: AudioConverterRef, offset: Int64, frame: Int64, exact: Bool,
+                              actual: Double, trim: Int64) -> PCMSourceSeekResult {
         // Reset packet queue & AudioConverter, and flag next parse as discontinuity.
         packetQueue.clear()
         _ = AudioConverterReset(converter)
-        exactPosition = manifest == nil || seek.exact
-        decodeFrom = 0
-        parseByteOffset = max(seek.offset, dataOffset)
+        exactPosition = exact
+        decodeFrom = trim
+        parseByteOffset = offset
         nextParseNeedsDiscontinuity = true
         isStreamAtEOF = false
         isAtEOF = false
-        currentMediaFrame = exactPosition ? packetStart : mediaStart
+        currentMediaFrame = frame
 
         switch byteSource.prepareForRead(at: parseByteOffset) {
-        case .cached:
-            return .ready(actualSeconds: actualStartSeconds)
-        case .rangeRequested, .waitingForSequential:
-            return .pending(targetSeconds: actualStartSeconds)
+        case .cached: return .ready(actualSeconds: actual)
+        case .rangeRequested, .waitingForSequential: return .pending(targetSeconds: actual)
         case .eof:
             isAtEOF = true
             isStreamAtEOF = true
-            return .ready(actualSeconds: actualStartSeconds)
+            return .ready(actualSeconds: actual)
         case .fallback(let reason):
             return .fallback(reason)
         case .failure(let error):
@@ -1121,12 +1128,7 @@ final class StreamingPCMSource: PCMAudioSource {
         if streamReadyToProducePackets { didProbeMagicCookie = true }
         var size: UInt32 = 0
         var writable: DarwinBoolean = false
-        let infoStatus = AudioFileStreamGetPropertyInfo(
-            streamID,
-            kAudioFileStreamProperty_MagicCookieData,
-            &size,
-            &writable
-        )
+        let infoStatus = AudioFileStreamGetPropertyInfo(streamID, kAudioFileStreamProperty_MagicCookieData, &size, &writable)
         guard infoStatus == noErr, size > 0 else { return }
         var data = Data(count: Int(size))
         let getStatus = data.withUnsafeMutableBytes { raw -> OSStatus in

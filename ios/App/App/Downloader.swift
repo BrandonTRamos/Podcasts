@@ -273,6 +273,8 @@ final class Downloader: NSObject, @unchecked Sendable {
                 record("download records were damaged, so recovered", about: nil, ["downloads": .whole(count)])
             case .removed(let episode, let removal):
                 tell(of: removal, for: episode, ["at": "launch"])
+            case .reverified(let episode):
+                record("download reverified", about: episode)
             case .stored(let episode, let bytes):
                 let found: LogDetails = ["bytes": .whole(Int(clamping: bytes)), "at": "launch"]
                 record("download finished", about: episode, found)

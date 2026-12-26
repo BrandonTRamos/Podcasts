@@ -51,10 +51,38 @@ struct PreparedManifest: Codable, Equatable, Sendable {
     }
 }
 
+/// Absolute offsets of every 64th audio packet, counted from the same object
+/// as the grant. Keep this optional transport hint out of the immutable receipt.
+struct PreparedMP3Index: Decodable, Sendable {
+    let rate: Double
+    let tagged: Bool
+    let packets: Int64
+    let offsets: [Int64]
+
+    func valid(for manifest: PreparedManifest) -> Bool {
+        guard manifest.format == "MP3", !manifest.intervals.isEmpty, [32000, 44100, 48000].contains(rate),
+              packets > 0, packets <= 64 * 16_384, offsets.count == Int((packets + 63) / 64),
+              offsets.first.map({ $0 >= 0 }) == true, offsets.last.map({ $0 < manifest.size }) == true,
+              zip(offsets, offsets.dropFirst()).allSatisfy({ $0 < $1 }) else { return false }
+        return tagged || abs(Double(packets * 1152) / rate - manifest.durationSeconds) <= 1 / 16_000 + 1 / rate
+    }
+
+    /// Start at least one second early for the MP3 bit reservoir and decoder
+    /// warmup. The ordinary PCM trim then lands exactly on the requested frame.
+    func anchor(target: Int64, rate: Double, tagFrames: Int64?) -> (frame: Int64, offset: Int64)? {
+        guard rate == self.rate, tagged == (tagFrames != nil) else { return nil }
+        let tag = tagFrames ?? 0
+        guard target >= Int64(rate) + tag, target - tag < packets * 1152 else { return nil }
+        let slot = Int((target - tag - Int64(rate)) / (64 * 1152))
+        return (Int64(slot) * 64 * 1152 + tag, offsets[slot])
+    }
+}
+
 struct PreparedGrant: Sendable {
     let manifest: PreparedManifest
     let url: URL
     let expiresAt: TimeInterval
+    var mp3Index: PreparedMP3Index?
 
     var usable: Bool {
         url.scheme == "https" && url.host != nil && expiresAt > Date().timeIntervalSince1970 && manifest.valid
@@ -123,8 +151,10 @@ final class PreparedAccess {
             struct Link: Decodable { let url: URL; let expiresAt: TimeInterval }
             let bytes = Data(value.utf8)
             let link = try JSONDecoder().decode(Link.self, from: bytes)
+            struct Hints: Decodable { let mp3Index: PreparedMP3Index }
+            let index = try? JSONDecoder().decode(Hints.self, from: bytes).mp3Index
             return PreparedGrant(manifest: try JSONDecoder().decode(PreparedManifest.self, from: bytes),
-                                 url: link.url, expiresAt: link.expiresAt)
+                                 url: link.url, expiresAt: link.expiresAt, mp3Index: index)
         }
     }
 
@@ -156,6 +186,7 @@ final class PreparedAccess {
 
 actor PreparedStream {
     nonisolated let manifest: PreparedManifest
+    nonisolated let mp3Index: PreparedMP3Index?
     private var grant: PreparedGrant
     private let renew: @MainActor @Sendable (PreparedManifest) async throws -> PreparedGrant
 
@@ -164,6 +195,7 @@ actor PreparedStream {
         self.send = send
         self.grant = grant
         self.manifest = grant.manifest
+        self.mp3Index = grant.mp3Index
         self.renew = renew
     }
 }

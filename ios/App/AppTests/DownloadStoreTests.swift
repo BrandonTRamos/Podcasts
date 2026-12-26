@@ -818,6 +818,28 @@ final class DownloadStoreTests: XCTestCase {
                              expiresAt: Date().timeIntervalSince1970 + 300)
     }
 
+    func testOfflinePreparedRelaunchRechecksIntactAudioAfterFileMetadataChanges() throws {
+        let grant = offlineGrant
+        let task = try XCTUnwrap(store.start(wanted(), prepared: grant)).task
+        XCTAssertEqual(try finish(task, bytes: 8, total: 8), .stored(bytes: 8))
+        let file = try XCTUnwrap(store.copy(of: "one"))
+        // Simulate an OS migration that preserves the bytes but changes the file identity.
+        try Data(count: 8).write(to: file, options: .atomic)
+        XCTAssertNil(store.localCopy(of: "one"))
+        XCTAssertEqual(store.newlyLost(), ["one"])
+        launch()
+        XCTAssertEqual(store.localCopy(of: "one")?.manifest, grant.manifest)
+        XCTAssertEqual(findings, [.reverified(episode: "one")])
+        XCTAssertNil(try download().isKnownLost)
+        launch()
+        XCTAssertEqual(store.localCopy(of: "one")?.url.lastPathComponent, file.lastPathComponent)
+        XCTAssertTrue(findings.isEmpty)
+        try Data("87654321".utf8).write(to: file, options: .atomic)
+        launch()
+        XCTAssertNil(store.localCopy(of: "one"))
+        XCTAssertEqual(store.newlyLost(), ["one"])
+    }
+
     func testOfflinePreparedReceiptRejectsAChangedRecordingIdentityEvenWithTheSameDigest() throws {
         let task = try XCTUnwrap(store.start(wanted(), prepared: offlineGrant)).task
         XCTAssertEqual(try finish(task, bytes: 8, total: 8), .stored(bytes: 8))
