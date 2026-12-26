@@ -27,6 +27,17 @@ describe('rimTargets', () => {
     expect([...rimTargets(screen, BAR)]).toEqual([rows[1]])
   })
 
+  it.each([1, 9])('keeps a %i-row podcast list and its ancestors out of the displacement filter', (count) => {
+    const rows = Array.from({ length: count }, (_, i) => box('li', 720 + i * 96, 96))
+    const list = box('ul', 720, count * 96, ...rows)
+    list.className = 'podcasts'
+    const heading = box('div', 672, 48)
+    const section = box('section', 672, 48 + count * 96, heading, list)
+    const screen = box('main', 0, 2000, section)
+
+    expect([...rimTargets(screen, BAR)]).toEqual([heading])
+  })
+
   it('leaves an open menu and a dialog alone, with the row each is in', () => {
     const words = box('p', 690, 30)
     const menu = box('div', 700, 100)
