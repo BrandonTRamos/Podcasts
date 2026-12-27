@@ -233,7 +233,7 @@ describe('ephemeral guarantees (no persistence, no listening state, no relaunch 
     })
     const device = new FakeDevice()
     // From the start, so that the player's sending every so often runs on this clock.
-    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
     const { native, user, unmount } = await renderSignedInOnIphone(data, { device })
     await openPreview(user, rome.title)
 

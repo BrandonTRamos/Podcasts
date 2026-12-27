@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { modelFields } from '../../src/modelFields.ts'
 
 /**
  * What a deploy publishes once its backend is live (amplify.yml): its commit,
@@ -64,7 +65,11 @@ export async function outputsOfThisCommit({ repo, get }: { repo: string; get: Ge
 
 /** Throws unless this is a backend configuration: which user pool and which data API, with its models. */
 function requireOutputs(text: string) {
-  let outputs: { auth?: { user_pool_id?: unknown }; data?: { url?: unknown; model_introspection?: unknown } }
+  type Model = { fields?: Record<string, { name?: unknown }> }
+  let outputs: {
+    auth?: { user_pool_id?: unknown }
+    data?: { url?: unknown; model_introspection?: { models?: Record<string, Model> } }
+  }
   try {
     outputs = JSON.parse(text) ?? {}
   } catch {
@@ -72,6 +77,16 @@ function requireOutputs(text: string) {
   }
   if (!outputs.auth?.user_pool_id || !outputs.data?.url || !outputs.data.model_introspection) {
     throw new Error(`The live ${OUTPUTS} is not a backend configuration`)
+  }
+  // A ticket build can be ahead of the published model. Amplify constructs
+  // subscriptions synchronously, so even one unknown field can blank the app.
+  const { models } = outputs.data.model_introspection
+  for (const [model, fields] of Object.entries(modelFields)) {
+    for (const field of fields) {
+      if (models?.[model]?.fields?.[field]?.name !== field) {
+        throw new Error(`Production lacks ${model}.${field} required by this iPhone build`)
+      }
+    }
   }
 }
 

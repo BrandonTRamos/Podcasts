@@ -204,7 +204,7 @@ describe('choosing how far the skips move', () => {
 
   /** Presses and holds the button long enough to count, then lets go, which sends its click. */
   function hold(button: HTMLElement) {
-    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout'] })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     fireEvent.pointerDown(button, { button: 0 })
     act(() => void vi.advanceTimersByTime(LONG_PRESS_MS))
     fireEvent.pointerUp(button)
@@ -451,16 +451,16 @@ describe('an episode not playing yet', () => {
     await user.click(screen.getByRole('button', { name: plays(first.title) }))
     await playTo(native, 600, 2712)
     await user.click(within(miniPlayer()).getByRole('button', { name: 'Pause' }))
-    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     try {
-      await user.click(within(miniPlayer()).getByRole('button', { name: 'Play' }))
+      await act(async () => { fireEvent.click(within(miniPlayer()).getByRole('button', { name: 'Play' })) })
       expect(showsLoading(miniPlayer())).toBe(false)
       await playTo(native, 600.25)
       act(() => void vi.advanceTimersByTime(PLAY_ON_GRACE_MS))
       expect(showsLoading(miniPlayer())).toBe(false)
 
-      await user.click(within(miniPlayer()).getByRole('button', { name: 'Pause' }))
-      await user.click(within(miniPlayer()).getByRole('button', { name: 'Play' }))
+      await act(async () => { fireEvent.click(within(miniPlayer()).getByRole('button', { name: 'Pause' })) })
+      await act(async () => { fireEvent.click(within(miniPlayer()).getByRole('button', { name: 'Play' })) })
       act(() => void vi.advanceTimersByTime(PLAY_ON_GRACE_MS))
       expect(showsLoading(miniPlayer())).toBe(true)
     } finally {

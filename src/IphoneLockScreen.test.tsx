@@ -62,7 +62,7 @@ describe('the skip intervals', () => {
     const app = await renderShow()
     await playTo(app, 750)
 
-    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout'] })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const button = screen.getByRole('button', { name: 'Skip forward 30 seconds' })
     fireEvent.pointerDown(button, { button: 0 })
     act(() => void vi.advanceTimersByTime(LONG_PRESS_MS))
