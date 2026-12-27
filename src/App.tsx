@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
+import { LocalDates, useLocalDates } from './localDates'
 import { openLibrary } from './deviceAccount'
 import type { Services, StoredSession } from './services'
 import { SignedInApp } from './SignedInApp'
@@ -18,6 +19,7 @@ type Session =
 
 export function App({ services }: { services: Services }) {
   const { auth, device, player, books } = services
+  const dates = useLocalDates()
   const [session, setSession] = useState<Session>({ status: 'loading' })
   useEffect(() => {
     if (session.status !== 'loading') return
@@ -136,7 +138,11 @@ export function App({ services }: { services: Services }) {
     )
   }
 
-  return <Library services={services} session={session} setSession={setSession} />
+  return (
+    <LocalDates value={dates}>
+      <Library services={services} session={session} setSession={setSession} />
+    </LocalDates>
+  )
 }
 
 function Library({ services, session, setSession }: {

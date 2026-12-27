@@ -22,28 +22,6 @@ export function formatClock(totalSeconds: number): string {
   return hours > 0 ? `${hours}:${String(minutes).padStart(2, '0')}:${secs}` : `${minutes}:${secs}`
 }
 
-const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
-
-/** A publish date in the listener's locale and time zone. */
-export function formatDate(iso: string): string {
-  return dateFormat.format(new Date(iso))
-}
-
-const dayFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
-
-/** As `formatDate`, but without the year if it is the current one. */
-export function formatListDate(iso: string): string {
-  const date = new Date(iso)
-  return date.getFullYear() === new Date().getFullYear() ? dayFormat.format(date) : formatDate(iso)
-}
-
-const dateTimeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
-
-/** A moment in the listener's locale and time zone, to the minute. */
-export function formatDateTime(iso: string): string {
-  return dateTimeFormat.format(new Date(iso))
-}
-
 /** A file size to one decimal place of a megabyte: "12.3 MB". */
 export function formatMegabytes(bytes: number): string {
   return `${(bytes / 1_000_000).toFixed(1)} MB`

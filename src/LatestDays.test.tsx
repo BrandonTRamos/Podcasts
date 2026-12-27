@@ -143,8 +143,7 @@ describe('the days of Latest', () => {
   it('are right after midnight, once the app is back in the foreground', async () => {
     const app = await launch('2026-12-21T23:50:00-05:00', backend([
       out('Evening', '2026-12-21T20:00:00-05:00'),
-      // In the morning, as the dates in rows are written in the zone the tests started in.
-      out('The day before', '2026-12-20T08:00:00-05:00'),
+      out('The day before', '2026-12-20T20:00:00-05:00'),
       out('Six days ago', '2026-12-15T20:00:00-05:00'),
     ]))
     expect(await days()).toEqual([['Today', 'Evening'], ['Yesterday', 'The day before'], ['This week', 'Six days ago']])
@@ -155,6 +154,34 @@ describe('the days of Latest', () => {
 
     expect(await days()).toEqual([['Yesterday', 'Evening'], ['This week', 'The day before'], ['Earlier', 'Six days ago']])
     expect(rowOf('The day before')).toHaveTextContent('Dec 20')
+  })
+
+  it('refreshes historical dates even if both time zones have the same offset today', async () => {
+    // London and Reykjavík agree in December but differ during British Summer Time.
+    process.env.TZ = 'Europe/London'
+    const app = await launch('2026-12-21T12:00:00Z', backend([out('Summer', '2026-07-14T23:30:00Z')]))
+    expect(rowOf('Summer')).toHaveTextContent('Jul 15')
+
+    await setIphoneVisibility(app, 'hidden')
+    process.env.TZ = 'Atlantic/Reykjavik'
+    await setIphoneVisibility(app, 'visible')
+    expect(rowOf('Summer')).toHaveTextContent('Jul 14')
+  })
+
+  it('uses the same local calendar for headings and row dates after changing time zones', async () => {
+    const app = await launch('2026-12-21T17:00:00Z', backend([
+      out('Recent', '2026-12-20T01:00:00Z'),
+      out('Older', '2026-12-18T01:00:00Z'),
+    ]))
+    expect(await days()).toEqual([['This week', 'Recent', 'Older']])
+    expect(rowOf('Older')).toHaveTextContent('Dec 17')
+
+    await setIphoneVisibility(app, 'hidden')
+    process.env.TZ = 'Europe/London'
+    await setIphoneVisibility(app, 'visible')
+
+    expect(await days()).toEqual([['Yesterday', 'Recent'], ['This week', 'Older']])
+    expect(rowOf('Older')).toHaveTextContent('Dec 18')
   })
 })
 
