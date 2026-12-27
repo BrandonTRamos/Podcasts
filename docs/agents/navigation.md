@@ -39,4 +39,4 @@ For a broad query try `node scripts/nav.ts --more "same words"` for the next loc
 
 Use `rg -il 'term' src amplify ios scripts` for paths, then `rg -n -F 'literal' FILE` for lines. Include hidden workflows by naming `.github/workflows`. `graphify tests NAME` can miss tests driven through fakes or native callbacks. Search the observable behavior too. A missing graph edge cannot rule out a caller.
 
-Name `.scratch/` (including the [original spec](../../.scratch/tincan-podcast-app/spec.md)), `package-lock.json` or either `docs/iphone/*-history.md` explicitly to search them. [Search exclusions](../../.ignore) do not change Git tracking. `git grep` includes tracked history and lockfiles unless scoped.
+Name `.scratch/` (including the [original spec](../../.scratch/tincan-podcast-app/spec.md)), `package-lock.json` or the history files (`docs/regression-history.md` and `docs/iphone/*-history.md`) explicitly to search them. [Search exclusions](../../.ignore) do not change Git tracking. `git grep` includes tracked history and lockfiles unless scoped.

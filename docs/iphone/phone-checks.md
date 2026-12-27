@@ -12,7 +12,7 @@ For any ticket with a step on the iPhone. Also follow "Guiding the owner" in `do
 
 Never ask the owner to delete TinCan: that deletes what the app has stored. In TestFlight the app is called "TinCan Podcasts BR", as "TinCan" was taken. On the home screen it is TinCan.
 
-**A ticket branch whose backend changes the data model can't be checked on the phone.** Its build talks to the production backend, which doesn't have the new fields yet. If the client asks for a field production lacks, Amplify throws while it builds the query, and the app shows a white screen. That happened on 2026-12-02 with build 17.1 (chapters and transcripts, `Episode.transcriptKind`). For such a ticket, check on the build from `main` after its pull request has merged: that build waits for production. If a test build goes white, have the owner install the last `main` build from Previous Builds.
+**A ticket build uses production’s backend.** The [configuration check](builds-and-signing.md#productions-configuration) stops signing if production lacks a field selected by the client. If the client asks for a field production lacks, Amplify throws while it builds the query, and the app shows a white screen. That happened on 2026-12-02 with build 17.1 (chapters and transcripts, `Episode.transcriptKind`). For such a ticket, check on the build from `main` after its pull request has merged: that build waits for production. If a test build goes white, have the owner install the last `main` build from Previous Builds.
 
 ## Run the check
 
