@@ -1,10 +1,11 @@
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, vi } from 'vitest'
 import { analyzeEpisode } from './analysis.ts'
 import { checkProvider, connectCodex, Throttled, Transient } from './appServer.ts'
+import { mediaTest } from './test/media.ts'
 
 test('provider errors distinguish quota, transient transport and permanent failures', () => {
   const http = (httpStatusCode: number) => ({ code: -32603, data: { httpConnectionFailed: { httpStatusCode } } })
@@ -19,7 +20,7 @@ test('provider errors distinguish quota, transient transport and permanent failu
 
 // A real stdio child, with no credentials or upstream provider. Keep both turns
 // open until the caller aborts, including one that has already begun reading.
-test.skipIf(spawnSync('ffmpeg', ['-version']).status !== 0)(
+mediaTest(
   'cancellation waits for both app-servers to exit before removing temporary audio',
   { timeout: 30_000 }, async ({ onTestFinished }) => {
     const home = mkdtempSync(join(tmpdir(), 'abort-worker-'))

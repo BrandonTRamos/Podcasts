@@ -1,14 +1,14 @@
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, test, vi, type TestContext } from 'vitest'
+import { expect, vi, type TestContext } from 'vitest'
 import { decodeForAnalysis } from './media.ts'
 import { renderEpisode } from './render.ts'
+import { mediaTest } from './test/media.ts'
 
 vi.setConfig({ testTimeout: 30_000 })
-const mediaTest = test.skipIf(['ffmpeg', 'ffprobe'].some(name => spawnSync(name, ['-version']).status !== 0))
 const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 
 function workspace({ onTestFinished }: TestContext) {

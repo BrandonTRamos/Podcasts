@@ -18,10 +18,12 @@
 
     /* Linting */
     "strict": true,
+    "noImplicitOverride": true,
+    "noUncheckedSideEffectImports": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src"]
+  "include": ["src", "tests/phone"]
 }

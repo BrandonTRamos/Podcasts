@@ -241,6 +241,12 @@ certificate_ok() {
     { warn "that certificate expires within 30 days"; return 1; }
 }
 
+verify_distribution_issuer() {
+  # Apple marks extensions of its own as critical. OpenSSL doesn't know them, and would refuse the
+  # certificate for that alone. It still checks the signature, the issuer and the dates.
+  openssl verify -ignore_critical -partial_chain -trusted "$KEEP/apple.pem" "$KEEP/distribution.pem" >/dev/null 2>&1
+}
+
 # profile_ok FILE: an App Store Connect profile for TinCan and our certificate, good for 30 more days.
 profile_ok() {
   openssl cms -verify -noverify -inform DER -in "$1" -out "$KEEP/profile.plist" 2>/dev/null ||
@@ -473,9 +479,7 @@ issuer=$(openssl x509 -inform DER -in "$KEEP/distribution.cer" -noout -issuer -n
 curl -fsS "https://www.apple.com/certificateauthority/AppleWWDRCA$issuer.cer" -o "$KEEP/apple.cer" || stop "Can't download Apple's $issuer certificate."
 openssl x509 -inform DER -in "$KEEP/apple.cer" -out "$KEEP/apple.pem"
 openssl x509 -inform DER -in "$KEEP/distribution.cer" -out "$KEEP/distribution.pem"
-# Apple marks extensions of its own as critical. OpenSSL doesn't know them, and would refuse the
-# certificate for that alone. It still checks the signature, the issuer and the dates.
-openssl verify -ignore_critical -partial_chain -trusted "$KEEP/apple.pem" "$KEEP/distribution.pem" >/dev/null 2>&1 ||
+verify_distribution_issuer ||
   stop "Apple's $issuer certificate did not sign yours."
 password=$(openssl rand -hex 24)
 # The older encryption is the one every macOS can read, and is what was tested on
@@ -515,4 +519,4 @@ step "Back up $KEEP somewhere private."
 printf '\n'
 }
 
-run_wizard "$@"; exit
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then run_wizard "$@"; fi

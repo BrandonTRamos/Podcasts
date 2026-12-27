@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -7,6 +7,7 @@ import { expect, test } from 'vitest'
 import { analyzeEpisode } from './analysis.ts'
 import { decodeRecording } from './media.ts'
 import { account, catalog, isolated as thread, model } from './test/astra.ts'
+import { mediaTest } from './test/media.ts'
 
 const isolated = thread('one')
 
@@ -32,8 +33,6 @@ test('checks native audio and tool isolation before touching the recording', asy
       .rejects.toThrow(/isolated/)
   }
 })
-
-const mediaTest = test.skipIf(spawnSync('ffmpeg', ['-version']).status !== 0)
 
 mediaTest('each temporary clip requests whole ads including attached disclosures across clipped edges', { timeout: 30_000 }, async ({ onTestFinished }) => {
   const dir = mkdtempSync(join(tmpdir(), 'synthetic-'))
@@ -141,7 +140,9 @@ mediaTest('rejects a missing MP3 tail even when FFmpeg tolerates the small size 
   const dir = mkdtempSync(join(tmpdir(), 'tail-'))
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
   const source = join(dir, 'episode.mp3')
-  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=10', source])
+  // Xing counts from the first MPEG frame. Use a tag larger than the
+  // missing tail so a check against the whole file would approve it.
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=10', '-metadata', 'comment=' + 'a'.repeat(4096), source])
   const audio = readFileSync(source)
   const connect = () => ({
     ...replay(account, catalog, isolated, { turn: { id: 'response' } }),
