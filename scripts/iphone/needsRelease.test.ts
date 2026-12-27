@@ -53,11 +53,22 @@ it.each(['ios/App/AppTests/BookPlaybackTests.swift',
   'ios/App/App.xcodeproj/xcshareddata/xcschemes/AppTests.xcscheme',
   '.claude/settings.json', 'AGENTS.md', '.oxlintrc.json', '.graphifyignore', 'scripts/setup-graphify.sh', 'scripts/setup-graphify.test.ts',
   'scripts/sourceSize.ts', 'scripts/sourceSize.test.ts', 'scripts/sourceCeilings.ts',
+  'scripts/nav.ts', 'scripts/nav.test.ts', 'scripts/read.ts', 'scripts/read.test.ts', 'scripts/docs.test.ts',
   'src/Queue.test.tsx', 'src/latestLog.test.ts', 'src/native/capacitorBridge.test.ts',
   'src/test/fakes.ts', 'src/test/fixtures/hostile-show-notes.html'])('skips the Macs for a change to %s alone', path => {
   const before = commit({ [path]: 'before' })
   const after = commit({ [path]: 'after' })
   expect(needsRelease(repo, before, after)).toBe(false)
+})
+
+it('keeps the navigation exceptions narrow across a mixed push', () => {
+  const base = commit({ 'README.md': 'base' })
+  const tools = commit({ 'scripts/nav.ts': 'lookup', 'scripts/read.ts': 'reader' })
+  expect(needsRelease(repo, base, tools, true)).toBe(false)
+  const unknown = commit({ 'scripts/other.ts': 'unknown' })
+  expect(needsRelease(repo, base, unknown)).toBe(true)
+  const native = commit({ 'ios/App/App/Example.swift': 'app' })
+  expect(needsRelease(repo, base, native, true)).toBe(true)
 })
 
 it('skips a worker-only push including the release filter change itself', () => {

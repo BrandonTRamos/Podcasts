@@ -1,10 +1,37 @@
 # Tests
 
-Two seams, one per deployable, and the builds themselves, run as three Vitest projects (`vitest.config.ts`). The iPhone app's Swift has unit tests of its own, which run only on GitHub (below):
+## Select a test
 
-- **client** (`src/**/*.test.{ts,tsx}`, jsdom): renders `<App>` and drives it as a user would with Testing Library. The UI reaches the backend, the player, downloads and the device only through the `Services` interface in `src/services.ts`. In production `src/iphoneServices.ts` assembles the services, through `assembleIphoneServices`: `amplifyServices()` for the backend, and the iPhone app's player, downloads, sign-in and log over the native bridge. Tests assemble them with `fakeIphoneServices` (`src/test/fakes.ts`), which calls the same `assembleIphoneServices` over a `FakeNativeBridge`, which stands in for native code and outlasts the page, with in-memory fakes of the backend and the device. Build the services again for each relaunch a test makes. `src/IphoneSession.test.tsx` gives `iphoneServices` itself a fake bridge, to run Amplify's own sign-in over a fake Cognito.
-- **backend** (`amplify/**/*.test.ts`, node): invokes function handlers with an event. Real network access is refused by `amplify/test/setup.ts`. Tests fake outbound HTTP with `fakeHttp` and the data store with `fakeFeedStore` (both in `amplify/test/fakes.ts`; the fake store also plays the request table's stream), and use fixture feeds from `amplify/test/fixtures/`. The fake HTTP answers conditional requests with 304 as a real server would. Handlers are built by factories in `amplify/feeds/`, `amplify/directory/` and `amplify/episodeFiles/` that take the store; `amplify/functions/*/handler.ts` wires in the real one (`amplifyFeedStore.ts`, the AppSync data API).
-- **builds** (`scripts/**/*.test.ts`, node): runs the client's one real Vite build and checks what it leaves on disk, built with a made-up configuration when there is none. One checks what the deploy publishes, and the retirement page. Others make a git history and run `amplify.yml`'s marker command in it, to check what counts as production being this commit. Another runs the file size check on a made-up tree. One installs the git hooks in a repository of its own and pushes from it, with stand-ins for `graphify` and `npm`. No test deploys anything or uses the network.
-- **Swift** (`ios/App/AppTests/`): tests what can be told apart from Apple's audio and app classes. `npm run check` doesn't run them. `iphone.yml` does, on macOS, when a pull request can affect the app or native tests. More is in [iphone/overview.md](iphone/overview.md#native-code), and [`docs/iphone/capacitor-and-swift.md`](iphone/capacitor-and-swift.md) has how to add one.
+Use Node 24 and `npm ci` from the root. The [Vitest projects](../vitest.config.ts) are `client`, `backend` and `builds`. Pass a file, a project, or a file and test name. For example,
 
-`amplify/alerts/alerts.test.ts` (backend project) synthesizes the alerts into a CloudFormation template with the CDK's `Template` assertions and checks the budget, the alarms and the email subscription; it deploys nothing. `amplify/runtime/runtime.test.ts` does the same for the backend's Node version rule, and checks it against `.nvmrc`.
+```sh
+npm --silent test -- src/LatestDays.test.tsx -t midnight
+npm --silent test -- --project backend
+npm --silent exec -- vitest related --run amplify/feeds/unsubscribe.ts --project backend
+```
+
+`related` follows imports. It can miss a bridge callback, a file read from disk or a UI reached through a fake. Check the test count and search names with `rg -n '^\s*(describe|it|test)[.(]' FILE`. Use `--reporter=verbose` on a narrow rerun for full case names.
+
+## Full checks
+
+`npm --silent run check` keeps diagnostics and the summary, including skipped tests. It runs lint, types and all Vitest projects. Run `npm run build` separately. Remove `--silent` for npm’s own messages. Keep [CI](../.github/workflows/ci.yml) as the authority for the full sequence, including lockfile verification, the [artifact handoff](../scripts/iphone/receive_test.py) and both [local audio suites](../scripts/adSkipping/README.md#verify-locally). None of these checks deploy the app.
+
+## Client
+
+`src/**/*.test.{ts,tsx}` runs in jsdom. Drive the rendered `App` through Testing Library. The UI uses [Services](../src/services.ts) for data, playback, downloads and the device.
+
+[Production](../src/iphoneServices.ts) and [fakeIphoneServices](../src/test/fakes.ts) use the same [assembly](../src/iphoneAssembly.ts). The former uses Amplify and the native bridge for playback, downloads, sign-in and logging. Tests use an in-memory backend and device. Keep the [fake bridge](../src/test/fakeNativeBridge.ts) across page relaunches but rebuild services each time. [Session tests](../src/IphoneSession.test.tsx) also exercise real Amplify sign-in with a fake bridge and Cognito.
+
+## Backend
+
+`amplify/**/*.test.ts` invokes handlers with events in Node. [Setup](../amplify/test/setup.ts) refuses real network access. [Fakes](../amplify/test/fakes.ts) model conditional HTTP 304s and the request table stream. Use [fixture feeds](../amplify/test/fixtures).
+
+Factories in `amplify/feeds/`, `amplify/directory/` and `amplify/episodeFiles/` take a store. `amplify/functions/*/handler.ts` supplies the [AppSync store](../amplify/feeds/amplifyFeedStore.ts). CDK template assertions cover [budget, alarms and email](../amplify/alerts/alerts.test.ts) and [Lambda runtime consistency with the Node pin](../amplify/runtime/runtime.test.ts).
+
+## Builds
+
+`scripts/**/*.test.ts` runs in Node. The [real Vite build](../scripts/iphone/clientBuilds.test.ts) uses synthetic configuration if none exists. Suites cover the published site, retirement page, deployment marker, release inputs, source sizes and navigation. Hook tests use a temporary repository with stand-ins for Graphify and npm.
+
+## Swift
+
+[AppTests](../ios/App/AppTests) isolates logic from Apple’s device and audio APIs. Run on macOS, separately from npm. For relevant PRs [the native workflow](../.github/workflows/iphone.yml) routes to [Xcode Cloud](iphone/xcode-cloud.md#validation) with [GitHub fallback for confirmed quota exhaustion](iphone/xcode-cloud.md#shared-quota). See [target membership and fixtures](iphone/capacitor-and-swift.md#swift-unit-tests-ticket-05).

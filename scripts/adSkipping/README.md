@@ -8,15 +8,18 @@ For each new approved recording the worker removes qualifying ads **before publi
 
 For the combined worker, delivery and native checks, see [Owner pilot verification](PILOT.md).
 
-From the repo root with Node 22.18+, npm dependencies, FFmpeg with libmp3lame and FFprobe, curl 7.84+ and uv installed, run these commands.
+Use the [repo Node version](../../.nvmrc), npm dependencies, FFmpeg with libmp3lame, FFprobe, curl 7.84+ and uv. Run from the repo root.
 
 ```sh
-npm test -- scripts/adSkipping amplify/preparedAudio
+npm --silent test -- scripts/adSkipping amplify/preparedAudio
 uv run scripts/adSkipping/test/local.py
+uv run amplify/preparedAudio/test/local.py
 systemd-analyze verify scripts/adSkipping/tincan-worker.{service,timer}
 ```
 
-The second command runs the scheduled job against a loopback publisher, disposable Moto tables and versioned bucket, synthetic audio and recorded responses. It uses an isolated home and fixture credentials. The unit test installs into a temporary home. Neither command activates a timer or sends audio to OpenAI.
+The worker suite uses a loopback publisher, disposable Moto tables and versioned bucket, synthetic audio, recorded responses, an isolated home and fixture credentials. The storage suite checks delivery against local S3 and DynamoDB stand-ins. The install test uses a temporary home. These commands never activate a timer or send audio to OpenAI.
+
+For per-request HTTP logs, prefix either `uv run` command with `TINCAN_TEST_HTTP=1`. Warnings, test failures and counts always print.
 
 ## Prepare a pilot installation
 

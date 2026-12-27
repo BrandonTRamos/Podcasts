@@ -1,23 +1,25 @@
 # TinCan
 
-[Architecture guide](docs/architecture.html) · Download and open the HTML file in a browser for system diagrams, data flows and the table inventory.
+[Find code and callers](docs/agents/navigation.md) · [Targeted tests](docs/tests.md) · [Architecture diagrams, data flows and tables](docs/architecture.html) (download and open locally)
 
-A podcast player with a private library per account: an iPhone app around web code ([docs/iphone/overview.md](docs/iphone/overview.md)). The web app is retired, and the iPhone app is the only client (`docs/adr/0003-the-iphone-app-is-the-only-client.md`). React + TypeScript client (Vite), AWS Amplify Gen 2 backend (Cognito, AppSync + DynamoDB). See `.scratch/tincan-podcast-app/spec.md`.
+TinCan gives each listener a private library. The [iPhone app](docs/iphone/overview.md) wraps React and TypeScript (Vite) in a native shell. The [web app is retired](docs/adr/0003-the-iphone-app-is-the-only-client.md). AWS Amplify Gen 2 provides Cognito, AppSync and DynamoDB.
 
 **Production:** AWS Amplify Hosting app `TinCan`, id `d1s9jkcv1hp6j9`, us-east-1. Its address, https://main.d1s9jkcv1hp6j9.amplifyapp.com, shows the retirement page ([docs/pipeline.md](docs/pipeline.md)).
 
 ## Prerequisites
 
-- Node 24 (`.nvmrc`) and the npm it ships (npm 11). Run `nvm install` once in the repo to get it
-- AWS credentials for your account configured on this machine (`aws sts get-caller-identity` should succeed)
+Use Node 24 ([.nvmrc](.nvmrc)) with npm 11. No AWS account is needed to search, test or build locally.
 
 ```sh
-npm install
+nvm install  # once, then nvm use in a new shell
+npm ci
 ```
 
-`npm install` runs `scripts/repair-lockfile.cjs` afterwards. Some Amplify packages publish inconsistent bundles, which leave npm's lockfile out of sync with what `npm ci` expects. npm 11 still does this (as npm 10 did), so the script stays; it writes npm's own resolved tree back to `package-lock.json`. Commit the lockfile it leaves.
+When changing dependencies, follow the [lockfile repair steps](docs/iphone/capacitor-and-swift.md#npm-a-trap). Some Amplify bundles leave the lockfile inconsistent even on npm 11. The [postinstall repair](scripts/repair-lockfile.cjs) writes npm’s resolved tree, but a named install can finish rewriting it afterwards. Commit the verified lockfile.
 
 ## Start the sandbox (backend)
+
+Configure AWS credentials for your own account and check `aws sts get-caller-identity` first.
 
 Each developer gets a personal cloud sandbox: a private copy of the backend in your AWS account.
 
@@ -54,17 +56,18 @@ None of it is in a build: `scripts/iphone/clientBuilds.test.ts` fails if the dev
 
 ## Checks
 
+Run [focused tests](docs/tests.md#select-a-test) while editing. The full checks are
+
 ```sh
 npm run lint        # oxlint: its correctness and suspicious rules, no `any`, and every promise and switch case handled (.oxlintrc.json). Then file sizes (scripts/sourceSize.ts)
 npm run typecheck   # client, scripts/, Vite and Vitest config, and amplify/ backend
-npm test            # all tests, once
-npm run check       # all three
+npm test            # all Vitest projects, once
+npm --silent run check  # lint, types and Vitest
+npm run build       # iPhone web bundle
 npm run test:watch  # tests in watch mode
 ```
 
 ## More
-
-Each of these was a section here.
 
 - [docs/accounts.md](docs/accounts.md): **creating a listener's account**, in a sandbox and in production. Sign-up is disabled, so this is the only way in.
 - [docs/tests.md](docs/tests.md): the three Vitest projects and the Swift tests, and what each fakes.

@@ -1,6 +1,13 @@
 # Offline
 
-- **Local copy** (`src/localCopy.ts`): the data API as the UI sees it keeps the last podcasts, latest episodes, and each opened podcast's episodes and listening state, plus the queue, in device storage (`localStorage`, under `tincan.device.`). Each list shows the copy at once, then the backend's answer. With no network the copy stands, and the list starts observing again once the browser says it is online. Signing out clears it.
-- **Unsynced changes** (`src/listening.ts`): a position, played state or queue change that can't be saved waits on the device, through relaunches, and is sent again when the network comes back. An episode's changes go one at a time, oldest first, so a later one can't make an earlier one lose. Each save carries when the change was made (`changedAt` on `EpisodeState`); the update is conditional, so the backend keeps it only if it holds no change made later. The most recent change wins, by the devices' clocks, even when an older one made offline arrives after it (see `docs/adr/0001-most-recent-listening-change-wins.md`).
-- **Sign-in**: a session that has expired with no network to renew it opens the app on the local copy, with no sign-in prompt; downloaded episodes play. Once online it is renewed, or, if it can't be, the app asks to sign in again and syncs once signed in.
-- While offline the app says so, and episodes that aren't downloaded show as not available.
+## Local copy
+
+[Local copy](../src/localCopy.ts) keeps podcasts, categories, Latest, the queue and each opened podcast’s episodes and listening state. [Device storage](../src/device.ts) uses `localStorage` under `tincan.device.` with a [listener-specific prefix](../src/deviceAccount.ts). Lists normally show the copy immediately, then the live answer. Episode requests with `waitForLive` bypass the copy. Offline, observation resumes when the device reconnects.
+
+## Unsynced changes
+
+[The listening store](../src/listening.ts) retries unsaved position, played and queue changes across relaunches. Each episode’s writes run serially, oldest first. The backend conditionally saves `EpisodeState.changedAt` so a late offline write cannot replace a newer change. [Device clocks decide](adr/0001-most-recent-listening-change-wins.md). See [native persistence](iphone/listening-changes.md#how-an-episode-change-gets-to-the-backend) for what must survive a stopped page.
+
+## Sign-in
+
+An expired session without network access opens the local copy. The offline indicator appears, downloads can play and other episodes are unavailable. Reconnection renews the session or prompts for sign-in before sync. [Signing out](iphone/sign-in.md#signing-out) clears the outgoing account’s records. Check [deletion rules](iphone/downloads.md#what-deletes-a-file) before testing.

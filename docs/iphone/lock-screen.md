@@ -3,6 +3,8 @@ From Apple's pages and other apps' published code, read that day. **On build 8.1
 
 **`MPNowPlayingInfoCenter` and `MPRemoteCommandCenter`, not iOS 27's NowPlaying framework.** The older pair already worked on the owner's iPhone, does all that is needed, and isn't deprecated on Apple's pages. The new one offers nothing this app needs, is reported to go wrong in the simulator ([native-audio-history.md](native-audio-history.md#reported-by-others-not-verified-read-only-as-search-summaries-apples-forum-blocks-automated-reading)), and each mistake with it would cost a phone check. Look again if Apple deprecates the old one, or the phone shows a fault that only the new one fixes. Then replace all of it at once: **Apple says that mixing them for local playback is undefined**. https://developer.apple.com/documentation/nowplaying
 
+## Next and skip buttons
+
 **The next button beside the skip buttons (ticket 10): both may not be possible.**
 - Apple doesn't say which buttons iOS draws, only that [the app doesn't control it](https://developer.apple.com/documentation/mediaplayer/mpnowplayinginfocenter).
 - Reported, not checked on a device: iOS draws **one pair** beside play. With both kinds on, it draws the skips, and next can't be reached from the lock screen or Control Center. https://github.com/yuroyami/KitePlayer/issues/836
@@ -12,13 +14,17 @@ From Apple's pages and other apps' published code, read that day. **On build 8.1
 - **Ticket 10 turned on both skips and next** while there is an episode to move on to. It hasn't been tried on a phone. **Note what the lock screen, Control Center and the headphones each do.** The log's `remote control control=next` shows which presses reached the app. If next isn't drawn, try skip back and next, with skip forward off. That takes skip forward off the lock screen while something is queued, so the owner must agree. If neither works, it is the owner's choice: skips on the screen and next from headphones only, or next in their place. A registered handler doesn't prove that there is a button. `LockScreen.swift` has all three.
 - [Two presses on AirPods are next, and three are previous](https://support.apple.com/guide/airpods/devb2c431317/web). Apple doesn't say which command an app gets. Next is on only with something to move on to, and previous is off, so those presses should otherwise do nothing. An app probably can't tell a headphone's next from the lock screen's (inferred).
 
-**What to keep in mind**
+## Commands, intervals and playback position
+
 - **Every command starts [on](https://developer.apple.com/documentation/mediaplayer/mpremotecommand/isenabled)**, even with no handler. So previous, press-and-hold seeking, stop and change of speed are turned off. Next is on only with an episode to move on to, and the rest only while one is loaded.
 - **The skips move by the listener's own intervals**, not the one in the event. Apple says to use [the event's](https://developer.apple.com/documentation/mediaplayer/mpremotecommandcenter/skipforwardcommand), which matters for a spoken "skip 2 minutes", but Siri is out of scope. An event from before a change could hold the old interval. The `remote control` record holds what iOS offered, so a phone check can show whether they ever differ.
 - Pocket Casts shows no interval above 99, and Apple gives no limit. The app offers 5 to 90, so TinCan has no cap. What iOS draws for 5, or for a value it has no symbol for, isn't known.
 - **A press is acted on before its handler returns**, when iOS calls it on the main thread. A paused, locked app may be suspended again after that. Apple doesn't say which thread it uses, so a call on another is passed to the main one without waiting, as waiting could stop both. `play` then asks for background time before it activates the session.
 - **Play only plays, and pause only pauses.** iOS can send play twice (Pocket Casts works round that). Only the toggle changes direction, and it goes by what was asked for: pressed while the episode loads, it pauses.
 - iOS moves the position on by itself, so it is told again only on a change, or when it is more than 1 s out (`NowPlaying.isOff`). A seek can land elsewhere than asked, and this corrects that once it plays on.
+
+## Artwork and offline behavior
+
 - **Artwork never delays the rest.** An address can come from any feed, so the file is limited to 10 MB and 25 million pixels, must be `https`, and is made into a picture of at most 1024 pixels a side. A late answer is dropped if the episode has changed (`Artwork`). A failed fetch is tried again at the next play, when the network returns, and when the app is opened. Once paused and suspended, an app can't fetch. While it plays, it can [use ordinary sessions](https://developer.apple.com/documentation/foundation/downloading-files-in-the-background).
 - **A book's cover** comes from `Audiobookshelf.cover`, as it does for the app's screens. `CoverBars.swift` trims black bars from it once, before it is cached as `<id>.trimmed`. Builds before that kept the server's file as `<id>`, which is trimmed when next asked for. The margin of a black cover isn't a bar: a bar ends at a straight edge.
 - **The queue**: the next episode's artwork isn't fetched ahead. It is fetched once that episode is loaded, as audio plays.

@@ -1,7 +1,8 @@
 # The queue in native code (ticket 10)
 **This hasn't been tried on a phone, including with it locked.** `UpcomingQueue.swift` decides the order, and `Place.End` whether anything plays after an end. `QueuePlayerTests.swift` exercises the player with stand-ins for the audio session, engines and lock screen.
 
-**Moving on**
+## Advancing and settling the previous episode
+
 - **Apple's player never moves on by itself**: `actionAtItemEnd` stays `.pause`. At the end, native code asks for background time, then stores what happened, then changes the player's file. `startIfAble` starts it once it is ready and in place. Background time is held all through that (`isMovingOn`, then `changed`).
 - **Only an end notification makes an episode finished**, and only once. A skip, a failure, a change of `currentItem` or a start past the end doesn't (see [finished-episodes.md](finished-episodes.md)). The end and a skip can come in either order (`Left`).
 - **The place of the one left is settled before the player's file changes.** `playerSeconds` isn't a number unless the player's current file is the loaded episode's, and `Place` then keeps what it had. So another episode's position is never taken for it, even if the player does something unexpected.
@@ -9,13 +10,16 @@
 - **A queued episode that can't be played shows as failed, and nothing takes its place**. It left the queue when its turn came, so next or play is up to the listener. If it fails while being fetched ahead, it stays next, and is loaded again when its turn comes. If the network is at fault, an episode that followed an end is tried again (`isMovedOnTo`), as nobody may be looking.
 - **What stopped the last one leaves the next one paused** (`Place.End.isToPlayOn`), but for the player's own pause at the end. `interruptions.md` has the rest. A skip is the listener's own play, so it plays even from a pause.
 
+## Prefetch, prepared audio and Undo Skip
+
 **The next file is normally fetched ahead**, once 2 minutes of listening or less are left, or the length isn't known. Earlier, a redirected address could stop working before its turn. It is moved to its place before the player has it, with no completion handler. Once it is ready, it plays only if it says that it is within 0.5 s of its place. If not, it is moved first. A stored copy that has come or gone since means loading it afresh. Artwork isn't fetched ahead. While native code moves on (`isMovingOn`), nothing is fetched or dropped: the next one has already left the queue, so its file would look like one no longer wanted. Until the review, each skip while playing threw that file away.
 
 With prepared access, a streamed successor waits for selection at advancement. Prefetching its enclosure could bypass the authorized recording. A stored successor can still be fetched ahead. A slow lookup or network can leave a gap, especially while locked.
 
 **Undo Skip after a closing break** keeps the completed recording for 15 seconds. Replaying it suspends the successor. When replay ends, the player returns to the successor at its interrupted position without taking another queue entry or writing another completion. With no successor it stops.
 
-**A new queue from JavaScript**
+## Accepting a queue from JavaScript
+
 - `giveQueue` (`iphoneQueueSync.ts`) is called only at the end of `takeChanges`, once all that is stored has been read and taken. If that can't be read, native code keeps the queue it has, and gets the new one at the next reading that works. The same goes if the command fails. Signing out empties it without waiting.
 - **A page that doesn't know what is queued leaves native code's queue alone.** iOS can load the page again, or make a new window, beside native code that has a queue. With no saved copy (`copy:queue`) and no answer from the backend yet, the app's queue has only what was added since, or nothing. So if native code had a queue as the page joined it (`queued` in its state, or no state at all), `giveQueue` waits for `whenQueueKnown`. A queue known to be empty is given. So is one that isn't known once native code has none, or none left, as it can only add to it: offline, with web storage cleared, a downloaded episode can still be queued and plays. **What can't be helped**: an old saved copy counts as knowing, and replaces native code's queue. To do better, a page would have to read native code's queue.
 - **The current file is never touched.** The one fetched ahead is replaced only if another episode is next, or its address has changed. A new place or copy is seen to when its turn comes.

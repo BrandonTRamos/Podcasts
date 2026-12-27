@@ -1,3 +1,4 @@
-# Left out of the code graph: most of it is finished specs and tickets.
-# To search it, name it: rg <text> .scratch
+# Keep old decisions' evidence out of current answers. Name the path in rg to search it.
 .scratch/
+docs/iphone/*-history.md
+package-lock.json

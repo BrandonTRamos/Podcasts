@@ -1,6 +1,8 @@
 # Finished, and taken from the queue (ticket 11)
 **What is stored.** There is no `started` kind. Native code stores `taken` before the episode starts, and that is all that is recorded as one starts (`takenFromQueue`). Its places follow. Each change is a line of its own, as it is safe for the app to end between any two: an episode that has not been taken has not started either. For a skip, the old one's place goes first, then `taken` for each one taken or passed over. `events` and `eventsHandled` are gone.
 
+## Ordering played state and position changes
+
 **"Played" can't be undone by a place.** A place never says "unplayed". But a change sent after a newer one to the same episode loses on the backend, even if they set different things. A test showed a place stored first, and dated after the end, losing "played" that way. So:
 - native code never stores a change as earlier than one that it has already stored for that episode. An end can be heard of late, and the phone's clock can be put back. **This is what protects an end that is read after the place has been sent**
 - `takeChanges` gives the app each reading in order of time
@@ -14,6 +16,8 @@
 
 **The queue.** `setQueue` reads what is stored (`StoredChanges.taken`) and leaves out whatever a `taken` change that isn't in `known` names. So what an earlier run took is there before the first queue. JavaScript's `known` is every `taken` change that this page has given the app. It is never cut down while the page is open: an answer to an earlier read could otherwise make a queue look as if it didn't know of one. IDs that are no longer stored do no harm.
 
+## Classifying the end of an episode
+
 **Which ends count** (`Place.end`, with unit tests). Native code hears of an end a moment after it happens, so it compares when the end was posted with when the listener moved the episode:
 
 | `End` | When | What happens |
@@ -25,6 +29,8 @@
 
 A trailing Undo replay never records a second completion, including for `since`. It does not take another item from either queue. Without an interrupted successor the replay stops at its end.
 
+## Moving or starting near the end
+
 **Playing on after a move** (`playOnWhereMoved`): the player pauses at each end, and a move doesn't start it again. So native code marks that pause as its own, keeps the episode wanted and starts it through `startIfAble`, once any move has been made. It doesn't if something known had stopped the episode (`Place.End.isToPlayOn`). Until the review, that pause was taken for one that nobody asked for, and left the episode paused. This is only compiled.
 
 An episode that had been replaced by then (`Left`) is finished in the same cases. `stop` clears `Left`, so nothing is stored for it after signing out has forgotten everything.
@@ -34,6 +40,8 @@ An episode that had been replaced by then (`Left`) is finished in the same cases
 - **That is only for a place that the file isn't known to have** (`Place.Fit`). The file has it if it played at least 0.25 s of audio there, or if the listener moved to it once the file was ready and its length known. Apple's player can guess a length too short, and without this, every pause and play past it could move the place back. Loading the file again starts this afresh.
 - **If the length wasn't known, or was guessed too long**, the file can still end at once with nothing played. It goes back 5 s from the place, or from the length if that is less, and plays on (`endedUnplayed`). **If that ends at once too, it counts as an end.** Otherwise it could repeat for ever, and block the queue.
 - **The costs**: an episode started less than 0.25 s before its end plays its last 5 s. If a length is guessed too short, a newly loaded file goes back to 5 s before that false end, and that place is saved once it plays. Without the first check, it would probably have ended there at once. Not tried: whether Apple's player can play past a guess that is too short.
+
+## Persistence failures and races
 
 **How a finished episode could still not be marked played**
 - The app ends between the end and the store, or storing fails and the app ends before a later try works. The place is then at most about 5 s from the end, if it could be stored.
