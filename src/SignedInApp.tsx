@@ -60,6 +60,7 @@ export function SignedInApp({
   books,
   data: dataApi,
   player,
+  placeAudioOutput,
   device,
   downloads: downloadsService,
   account,
@@ -72,6 +73,7 @@ export function SignedInApp({
   books?: Services['books']
   data: DataApi
   player: Player
+  placeAudioOutput: Services['placeAudioOutput']
   device: Device
   downloads: DownloadsService
   account?: AccountSettings
@@ -433,6 +435,8 @@ export function SignedInApp({
     content = (
       <NowPlayingScreen
         shelf={shelf}
+        placeAudioOutput={placeAudioOutput}
+        theme={theme}
         data={episodeData}
         state={playerState}
         position={position}

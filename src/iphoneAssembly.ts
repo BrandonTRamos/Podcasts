@@ -5,6 +5,7 @@ import { createIphoneLog } from './iphoneLog'
 import { createIphonePlayer } from './iphonePlayer'
 import { createIphoneSession } from './iphoneSession'
 import type { NativeBridge } from './native/bridge'
+import { refusal } from './native/calls'
 import type { TextStore } from './playbackLog'
 import type { Device, DeviceStorage, PlaybackLog, Services } from './services'
 
@@ -98,6 +99,9 @@ export function assembleIphoneServices({
     auth: session.withTokens(auth, () => player.bindAccount(undefined), device.isOnline),
     data,
     player,
+    placeAudioOutput(placement) {
+      bridge.audioOutput.place(placement).catch((error: unknown) => playbackLog.record(`output picker unavailable: ${refusal(error)}`))
+    },
     device,
     downloads,
   }

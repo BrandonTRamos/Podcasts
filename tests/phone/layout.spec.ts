@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { resolve } from 'node:path'
 import { build } from 'vite'
+import type { OutputPlacement } from '../../src/native/audioOutput'
 
 // Bundle the real index, CSS and App. Only the entry that supplies services
 // changes. Fulfil requests from memory so a test can never contact a live API.
@@ -46,6 +47,23 @@ test.afterEach(async ({ page }) => {
 
 const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name, exact: typeof name === 'string' })
 
+const outputPlacement = (page: Page) => page.evaluate(() => Reflect.get(window, 'outputPlacement') as OutputPlacement)
+
+/** The native picker occupies the trailing square. Check the actual placement sent across the bridge. */
+async function expectOutputBesideClose(page: Page) {
+  const close = button(page, 'Close now playing')
+  await expect.poll(async () => {
+    const placement = await outputPlacement(page)
+    const bounds = await close.boundingBox()
+    if (!placement.visible || !bounds) return false
+    const { x, y, width, height } = placement
+    const screenWidth = page.viewportSize()!.width
+    const nameCenter = x + (width - height) / 2
+    return x >= bounds.x + bounds.width && x + width <= screenWidth && Math.abs(nameCenter - screenWidth / 2) < 2 &&
+      height >= 44 && width > height && Math.abs(y - bounds.y) < 1 && y >= 47
+  }).toBe(true)
+}
+
 // A Playwright click can scroll the target into view. Check its bounds and
 // hit-test its center before interacting, including fixed bars and overlays.
 async function reachable(controls: Locator) {
@@ -90,6 +108,7 @@ for (const [width, height] of [[320, 700], [390, 844]]) {
       await page.getByRole('region', { name: 'Mini player' }).getByRole('button', { name: /^Episode 18/ }).tap()
       await expect(button(page, 'Close now playing')).toBeVisible()
       if (width === 390) await page.setViewportSize({ width: 375, height: 667 })
+      await expectOutputBesideClose(page)
       await reachable(page.getByRole('main').getByRole('button'))
       await reachable(page.getByRole('slider', { name: 'Seek' }))
       const foot = button(page, /Change speed/)
@@ -120,14 +139,18 @@ for (const [width, height] of [[320, 700], [390, 844]]) {
       await button(page, 'Connect Audiobookshelf').tap()
       await button(page, /^Windward/).tap()
       await expect(button(page, 'Close now playing')).toBeVisible()
+      await expectOutputBesideClose(page)
       await page.evaluate(() => window.dispatchEvent(new Event('chapters')))
       await button(page, /Show all chapters/).tap()
       const dialog = page.getByRole('dialog', { name: 'Chapters' })
       await expect(dialog.getByRole('listitem')).toHaveCount(2)
+      await expect.poll(() => outputPlacement(page)).toEqual({ visible: false })
       await reachable(dialog.getByRole('button'))
       await expect(dialog.getByText('Across the bay to the other side of the island')).toBeInViewport()
       await expect(dialog.getByText('0:00', { exact: true })).toBeInViewport()
       expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
+      await dialog.getByRole('button', { name: 'Close', exact: true }).tap()
+      await expectOutputBesideClose(page)
     })
 
     test('the offline notice clears the status bar and Settings', async ({ page }) => {
@@ -155,6 +178,28 @@ for (const [width, height] of [[320, 700], [390, 844]]) {
     })
   })
 }
+
+test('the output picker clears book details and follows scrolling in landscape with large text', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await open(page)
+  await button(page, 'Library').tap()
+  await page.getByRole('tab', { name: 'Audiobooks' }).tap()
+  await button(page, 'Connect Audiobookshelf').tap()
+  await button(page, /^Windward/).tap()
+  await expectOutputBesideClose(page)
+  await button(page, 'Book details').tap()
+  await expect.poll(() => outputPlacement(page)).toEqual({ visible: false })
+  await button(page, 'Close').tap()
+  await page.setViewportSize({ width: 844, height: 390 })
+  await page.addStyleTag({ content: 'html { font-size: 20px }' })
+  await expectOutputBesideClose(page)
+  await button(page, /Change speed/).tap()
+  const player = page.getByRole('main')
+  await player.evaluate(el => { el.scrollTop = el.scrollHeight })
+  await expect.poll(() => outputPlacement(page)).toEqual({ visible: false })
+  await player.evaluate(el => { el.scrollTop = 0 })
+  await expectOutputBesideClose(page)
+})
 
 // The WebKit regression left layout and hit testing intact but painted a blank
 // cover. Sample inside the solid fixture just above the moving glass edge.
@@ -198,6 +243,37 @@ test('a cover crossing the tab bar still paints', async ({ page }) => {
 
 test.describe('returning with animations enabled', () => {
   test.use({ viewport: { width: 390, height: 844 }, reducedMotion: 'no-preference' })
+
+  test('the output picker follows the player through a notice and leaves with it', async ({ page }) => {
+    await open(page)
+    await button(page, /^Play Episode 18\b/).tap()
+    const mini = page.getByRole('region', { name: 'Mini player' })
+    await expect(mini).toBeVisible()
+    expect(await outputPlacement(page)).toEqual({ visible: false })
+    await mini.getByRole('button', { name: /^Episode 18/ }).tap()
+    await expectOutputBesideClose(page)
+    await page.evaluate(() => window.dispatchEvent(new Event('offline')))
+    await expect(page.getByText(/You’re offline/)).toBeVisible()
+    await expectOutputBesideClose(page)
+    await page.evaluate(() => window.dispatchEvent(new Event('skippedAd')))
+    const undo = button(page, 'Undo Skip')
+    await reachable(undo)
+    const offer = (await undo.boundingBox())!
+    await expect.poll(async () => {
+      const placement = await outputPlacement(page)
+      if (!placement.visible) return 'missing'
+      const { x, y, height } = placement
+      return x >= offer.x + offer.width || y >= offer.y + offer.height || y + height <= offer.y
+        ? 'clear' : { placement, offer }
+    }).toBe('clear')
+    await undo.tap()
+    await expect(undo).toHaveCount(0)
+    await button(page, 'Pause').tap()
+    await expectOutputBesideClose(page)
+    await button(page, 'Close now playing').tap()
+    await expect(mini).toBeVisible()
+    await expect.poll(() => outputPlacement(page)).toEqual({ visible: false })
+  })
 
   test('closing Now Playing leaves Latest at its previous scroll position', async ({ page }) => {
     await open(page)

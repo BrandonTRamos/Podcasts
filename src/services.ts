@@ -10,6 +10,7 @@
  */
 
 import type { Book, BookPlaybackProblem, BookService, BookState } from './books'
+import type { OutputPlacement } from './native/audioOutput'
 import type { Sequence } from '../amplify/feeds/saveSequence'
 import type { DirectoryPodcast } from '../amplify/directory/directory'
 import type { DirectoryGenre } from '../amplify/directory/genres'
@@ -747,6 +748,8 @@ export interface Services {
   auth: AuthService
   data: DataApi
   player: Player
+  /** Reserve space for the system output picker in Now Playing, or remove it. */
+  placeAudioOutput(placement: OutputPlacement): void
   device: Device
   downloads: DownloadsService
 }

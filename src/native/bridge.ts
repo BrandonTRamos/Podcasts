@@ -1,5 +1,6 @@
 import type { BookService } from '../books'
 import type { NativeAudio } from './audio'
+import type { NativeAudioOutput } from './audioOutput'
 import type { NativeChanges } from './changes'
 import type { NativeDownloads } from './downloads'
 import type { NativeLog } from './log'
@@ -16,6 +17,7 @@ export interface NativeBridge {
     bindAccount(options: { owner?: string; clearing?: string; adoptLegacy?: boolean }): Promise<void>
   }
   audio: NativeAudio
+  audioOutput: NativeAudioOutput
   changes: NativeChanges
   downloads: NativeDownloads
   log: NativeLog

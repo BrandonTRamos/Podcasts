@@ -7,6 +7,8 @@ import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge
 import { owner } from './shows'
 
 const native = new FakeNativeBridge()
+// Let WebKit checks read exactly where the page asked iOS to put the native control.
+Object.defineProperty(window, 'outputPlacement', { get: () => native.audioOutput.placement })
 native.books.pages = [[{
   id: 'book', title: 'Windward', author: 'Alex Lake', duration: 3600, format: 'M4B', supported: true, edition: '2026',
 }]]
@@ -30,7 +32,9 @@ for (let n = 1; n <= 18; n++) {
 }
 
 const device = new FakeDevice()
+device.library(owner).set('adSkippingEligible', 'yes')
 window.addEventListener('offline', () => device.goOffline())
+window.addEventListener('skippedAd', () => native.audio.skippedAd('break', 30, 60))
 const auth = fakeAuth(owner, { device })
 await auth.signIn(owner.email, owner.password)
 const services = fakeIphoneServices({ auth, data, native, device })

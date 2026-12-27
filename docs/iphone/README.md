@@ -7,7 +7,7 @@ Read the matching topic and its rules first. Use `rg -n '^##' FILE` to locate a 
 | First native task, code locations, [shell decision](../adr/0002-iphone-app-is-a-shell-with-our-own-native-audio.md) | [Overview](overview.md) |
 | Bridge, plugins, Swift files, tests, warnings, npm lockfile, sync, page behavior | [Capacitor and Swift](capacitor-and-swift.md) |
 | Loading, seeking, speed, recovery, locked phone | [Native audio](native-audio.md) |
-| Calls, alarms, headphones, episode transitions | [Interruptions](interruptions.md) |
+| Output picker, calls, alarms, headphones, episode transitions | [Interruptions](interruptions.md) |
 | Control Center, headphone buttons, artwork | [Lock screen](lock-screen.md) |
 | Streaming engine and effects | [Voice Boost and Smart Speed](voice-boost-and-smart-speed.md) |
 | Handoff and advancement | [Native queue](native-queue.md) |
