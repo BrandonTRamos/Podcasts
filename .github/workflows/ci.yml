@@ -17,8 +17,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
-    name: Lint, typecheck, test
+  app:
+    name: App checks
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -72,3 +72,19 @@ jobs:
       - run: pipx install --force uv
       - run: uv run amplify/preparedAudio/test/local.py
       - run: uv run scripts/adSkipping/test/local.py
+
+  # Keep the existing required status. Run even if a dependency failed or
+  # was skipped, since GitHub can accept a skipped job as a passing check.
+  check:
+    name: Lint, typecheck, test
+    needs: [app, phone, prepared-audio]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require every Linux suite
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq 'map_values(.result)' <<< "$RESULTS"
+          jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$RESULTS"

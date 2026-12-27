@@ -1,8 +1,19 @@
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { expect, it } from 'vitest'
+import { parse } from 'yaml'
+
+it('keeps every CI job behind the status required for merging', () => {
+  type Job = { name: string; needs?: string[]; if?: string }
+  const { jobs }: { jobs: Record<string, Job> } = parse(readFileSync('.github/workflows/ci.yml', 'utf8'))
+  const required = Object.values(jobs).find(job => job.name === 'Lint, typecheck, test')
+  expect(required?.if).toBe('always()')
+  const suites = Object.keys(jobs).filter(id => jobs[id] !== required)
+  expect(suites.length).toBeGreaterThan(0)
+  expect(required?.needs?.toSorted()).toEqual(suites.sort())
+})
 
 // Exercise the installed lint engine. A rule renamed, disabled by an override
 // or no longer visited after an upgrade must not silently reopen these gaps.
