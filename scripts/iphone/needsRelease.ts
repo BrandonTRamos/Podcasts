@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process'
 // separate: changing an AppTests fixture must run the tests, not ship an app.
 const tooling = new Set([
   '.claude/settings.json',
+  '.agents/hooks.json',
   '.github/workflows/ci.yml',
   '.github/workflows/iphone.yml',
   '.graphifyignore',
@@ -40,6 +41,10 @@ const tooling = new Set([
   'scripts/ciPolicy.test.ts',
   'scripts/iphone/setup.test.sh',
   'vitest.config.ts',
+  'scripts/discovery/discovery.test.ts',
+  'scripts/discovery/hook.ts',
+  'scripts/discovery/install.ts',
+  'scripts/discovery/lookup.ts',
   'scripts/sourceCeilings.ts',
   'scripts/sourceSize.test.ts',
   'scripts/sourceSize.ts',

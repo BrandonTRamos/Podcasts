@@ -1,6 +1,6 @@
 Terse replies. PRs only. Never commit to main.
 
-From root before unfamiliar work (delegates too), run `node scripts/nav.ts "topic"` (`graphify query … --budget 600`). For shared changes check `graphify callers NAME` or `graphify affected NAME`. Verify in source. Fall back to `rg`.
+Before unfamiliar work (delegates too), use the automatic TinCan discovery results for your task. If absent or off-topic, run `node scripts/nav.ts "topic"` from root (`graphify query … --budget 600`). For shared changes check `graphify callers NAME` or `graphify affected NAME`. Verify in source. Fall back to `rg`.
 
 Search first. Read matching ranges once (`node scripts/read.ts FILE:LINE`). `git diff --stat` before focused diffs.
 

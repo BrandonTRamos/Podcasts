@@ -3,12 +3,18 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { expect, it } from 'vitest'
-import { locate } from './nav.ts'
+import { kind, locate } from './nav.ts'
 import { git } from './testGit.ts'
 
 function search(query: string, files: Record<string, string>, graph = '') {
   return locate(query, Object.keys(files), graph, { read: path => files[path] })
 }
+
+it('lists phone specs and shell checks alongside tests', () => {
+  expect(kind('tests/phone/layout.spec.ts')).toBe('test')
+  expect(kind('scripts/iphone/setup.test.sh')).toBe('test')
+  expect(kind('scripts/iphone/setup.sh')).toBe('code')
+})
 
 it('finds a UI label, its style, a behavior test and the matching section', () => {
   const matches = search('Hide details', {
