@@ -1,4 +1,5 @@
 import { type CSSProperties, type RefObject, useRef, useState, useSyncExternalStore } from 'react'
+import { AudioOutput } from './AudioOutput'
 import { BookDetails } from './Audiobooks'
 import { Backdrop, BookBackdrop } from './Backdrop'
 import { BookCover } from './BookCover'
@@ -18,7 +19,8 @@ import { useLongPress } from './longPress'
 import { AnimatedOverlay, Collapsible } from './MotionViews'
 import { useRetainedPresence } from './motion'
 import { MAX_SPEED, MIN_SPEED, SKIP_CHOICES, SPEED_STEP } from './playerSettings'
-import type { Chapter, DataApi, LoadedState, Player, SkipDirection } from './services'
+import type { Chapter, DataApi, LoadedState, Player, Services, SkipDirection } from './services'
+import type { Theme } from './theme'
 
 /** Stays at the foot of every screen but now playing while a recording is loaded. */
 export function MiniPlayer({
@@ -78,6 +80,8 @@ export function MiniPlayer({
 /** The focused view of what is playing, with the full set of controls. */
 export function NowPlayingScreen({
   shelf,
+  placeAudioOutput,
+  theme,
   data,
   state,
   position,
@@ -89,6 +93,8 @@ export function NowPlayingScreen({
   preview,
 }: {
   shelf: Books
+  placeAudioOutput: Services['placeAudioOutput']
+  theme: Theme
   /** Where the episode's chapters come from: its published chapters and its show notes. */
   data: Pick<DataApi, 'getShowNotes' | 'getPublishedChapters'>
   state: LoadedState
@@ -158,6 +164,7 @@ export function NowPlayingScreen({
         >
           <ChevronDownIcon size={26} />
         </button>
+        <AudioOutput place={placeAudioOutput} theme={theme} />
       </nav>
       {book && details && <BookDetails shelf={shelf} recording={book} close={() => showDetails(false)} />}
       <header className="now-playing-header">

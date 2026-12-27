@@ -1,6 +1,7 @@
 import type { NativeBridge } from './bridge'
 import { capacitorBooks } from './capacitorBooks'
 import { capacitorAudio } from './capacitorAudio'
+import { capacitorAudioOutput } from './capacitorAudioOutput'
 import { capacitorChanges } from './capacitorChanges'
 import { capacitorDownloads } from './capacitorDownloads'
 import { capacitorLog } from './capacitorLog'
@@ -14,6 +15,7 @@ export function capacitorBridge(): NativeBridge {
   return {
     books: capacitorBooks(),
     audio: capacitorAudio(),
+    audioOutput: capacitorAudioOutput(),
     changes: capacitorChanges(),
     downloads: capacitorDownloads(),
     log: capacitorLog(),

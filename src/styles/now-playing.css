@@ -24,6 +24,24 @@
   margin: 0 0 clamp(0rem, 3.4dvh - 1rem, 0.75rem) -0.8125rem;
 }
 
+/* The iPhone's output name and picker share the Close row, clear of the cover and transport. */
+.audio-output {
+  flex: 1;
+  height: max(44px, var(--pill-h));
+  margin-right: calc(-1 * var(--icon-overhang));
+}
+
+/* A notice pushes this row under Undo Skip. Keep the picker and give the offer the center. */
+.app-shell:has(> .undo-skip) .notices:not(:empty) + .screen-stage .audio-output {
+  flex: none;
+  aspect-ratio: 1;
+}
+
+/* Native views sit above the whole page. Removing the slot tells the picker to step aside too. */
+body:has(#splash, [aria-modal='true'], dialog[open]) .audio-output {
+  display: none;
+}
+
 /* The cover and the titles stand in the page's own column, so the cover can give up height to all of it. */
 .now-playing > .now-playing-header {
   display: contents;

@@ -14,10 +14,11 @@ const showNotes = '<ul><li>00:00 Intro</li><li>05:30 Why RSS still wins</li><li>
 const buttons = () => within(screen.getByRole('main')).getAllByRole('button')
 const foot = (count: number) => buttons().slice(-count)
 
-/** What the top holds: only Close, whatever is playing. */
-function expectOnlyCloseAtTheTop() {
-  expect(within(within(screen.getByRole('main')).getByRole('navigation')).getAllByRole('button')).toHaveLength(1)
-  expect(buttons()[0]).toHaveAccessibleName('Close now playing')
+/** The page owns Close. iOS supplies the other button, including its accessibility label. */
+function expectOutputBesideClose() {
+  const nav = within(screen.getByRole('main')).getByRole('navigation')
+  expect(within(nav).getByRole('button')).toHaveAccessibleName('Close now playing')
+  expect(nav.querySelector('.audio-output')).toHaveAttribute('aria-hidden', 'true')
 }
 
 async function signedIn(data = fakeDataApi()) {
@@ -56,7 +57,7 @@ describe('the foot of now playing', () => {
   it('has speed, show notes and the queue for an episode', async () => {
     const { user } = await playEpisode()
 
-    expectOnlyCloseAtTheTop()
+    expectOutputBesideClose()
     const [speed, notes, queue] = foot(3)
     expect(speed).toHaveAccessibleName('Speed 1.00×. Change speed')
     expect(within(speed).getByText('Speed')).toBeVisible()
@@ -71,7 +72,7 @@ describe('the foot of now playing', () => {
   it('has speed and the book’s details for an audiobook', async () => {
     const { user } = await openBook()
 
-    expectOnlyCloseAtTheTop()
+    expectOutputBesideClose()
     const [speed, details] = foot(2)
     expect(within(speed).getByText('Speed')).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Queue' })).not.toBeInTheDocument()
@@ -91,7 +92,7 @@ describe('the foot of now playing', () => {
     await openPreview(user, rome.title)
     await openNowPlaying(user, episode.title)
 
-    expectOnlyCloseAtTheTop()
+    expectOutputBesideClose()
     const [speed, notes, queue] = foot(3)
     expect(within(speed).getByText('Speed')).toBeVisible()
     expect(notes).toHaveTextContent('Show notes')

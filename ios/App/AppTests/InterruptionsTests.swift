@@ -343,6 +343,18 @@ final class InterruptionsTests: XCTestCase {
         XCTAssertEqual(interruptions.recommended(true), .carryOn)
     }
 
+    func testSwitchingBetweenConnectedHeadphonesAndCarKeepsPlayingButLosingTheCarStillPauses() {
+        var interruptions = playing()
+        XCTAssertFalse(interruptions.outputChanged(
+            isOldGone: false, wasOnPhone: false, isOnPhone: false, isPlaying: true
+        ))
+        XCTAssertTrue(interruptions.mayStart(isOnPhone: false))
+
+        XCTAssertTrue(loseOutput(&interruptions, isPlaying: true))
+        XCTAssertFalse(interruptions.mayStart(isOnPhone: true))
+        XCTAssertFalse(interruptions.mayStart(isOnPhone: false))
+    }
+
     func testAnOutputThatHasGoneIsLostThoughThereIsAnotherOrItIsNotKnownWhatItWas() {
         var toAnother = playing()
         XCTAssertTrue(toAnother.outputChanged(

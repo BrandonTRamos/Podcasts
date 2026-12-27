@@ -32,6 +32,7 @@
 		7A4C1E0B52D94F3680A1C782 /* PlaybackInterruptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A4C1E0B52D94F3680A1C781 /* PlaybackInterruptions.swift */; };
 		7A4C1E0B52D94F3680A1C792 /* StoredPlace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A4C1E0B52D94F3680A1C791 /* StoredPlace.swift */; };
 		0DC82E168AA041B4B8110086 /* AudioPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5042292547924297ABB9D288 /* AudioPlugin.swift */; };
+		74891EFDEDE8438DB3A5860F /* AudioOutputPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05AE92C7FCB0482F8F4B7C14 /* AudioOutputPlugin.swift */; };
 		9ED8E0009FF24D5EB849801B /* TinCanViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8325A8CA4088476A8F571638 /* TinCanViewController.swift */; };
 		02AA0FC86E0A72303F9F9194 /* AudioSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6911DC3F67D4A54D6FF21276 /* AudioSession.swift */; };
 		B4F7E6B415B29D9520F9E54C /* LockScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3034C01DA3D67A22456E60E6 /* LockScreen.swift */; };
@@ -214,6 +215,7 @@
 		7A4C1E0B52D94F3680A1C781 /* PlaybackInterruptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackInterruptions.swift; sourceTree = "<group>"; };
 		7A4C1E0B52D94F3680A1C791 /* StoredPlace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoredPlace.swift; sourceTree = "<group>"; };
 		5042292547924297ABB9D288 /* AudioPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioPlugin.swift; sourceTree = "<group>"; };
+		05AE92C7FCB0482F8F4B7C14 /* AudioOutputPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioOutputPlugin.swift; sourceTree = "<group>"; };
 		8325A8CA4088476A8F571638 /* TinCanViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TinCanViewController.swift; sourceTree = "<group>"; };
 		6911DC3F67D4A54D6FF21276 /* AudioSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioSession.swift; sourceTree = "<group>"; };
 		3034C01DA3D67A22456E60E6 /* LockScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockScreen.swift; sourceTree = "<group>"; };
@@ -364,6 +366,7 @@
 				7A4C1E0B52D94F3680A1C781 /* PlaybackInterruptions.swift */,
 				7A4C1E0B52D94F3680A1C791 /* StoredPlace.swift */,
 				5042292547924297ABB9D288 /* AudioPlugin.swift */,
+				05AE92C7FCB0482F8F4B7C14 /* AudioOutputPlugin.swift */,
 				8325A8CA4088476A8F571638 /* TinCanViewController.swift */,
 				6911DC3F67D4A54D6FF21276 /* AudioSession.swift */,
 				3034C01DA3D67A22456E60E6 /* LockScreen.swift */,
@@ -594,6 +597,7 @@
 				7A4C1E0B52D94F3680A1C782 /* PlaybackInterruptions.swift in Sources */,
 				7A4C1E0B52D94F3680A1C792 /* StoredPlace.swift in Sources */,
 				0DC82E168AA041B4B8110086 /* AudioPlugin.swift in Sources */,
+				74891EFDEDE8438DB3A5860F /* AudioOutputPlugin.swift in Sources */,
 				9ED8E0009FF24D5EB849801B /* TinCanViewController.swift in Sources */,
 				02AA0FC86E0A72303F9F9194 /* AudioSession.swift in Sources */,
 				B4F7E6B415B29D9520F9E54C /* LockScreen.swift in Sources */,

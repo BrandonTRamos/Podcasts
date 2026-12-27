@@ -10,6 +10,14 @@
 - Playback carries on without a seek, so nothing rewinds. If the file failed meanwhile, it is loaded again at the place kept.
 - The session is never made inactive, as the lock screen's controls could go with it (inferred). It is made active again before each play.
 
+## Choosing an output in Now Playing
+
+Tap the output icon beside the current device name at the top right. The [system picker](https://developer.apple.com/documentation/avkit/avroutepickerview) offers the destinations iOS makes available, including [connected Bluetooth accessories](https://support.apple.com/guide/iphone/iph01b6ea9a3/ios). Pair accessories in Settings. TinCan never reconnects or pins a device.
+
+[AudioOutput.tsx](../../src/AudioOutput.tsx) reserves the space and removes it when a dialog covers the player. [AudioOutputPlugin.swift](../../ios/App/App/AudioOutputPlugin.swift) puts the real picker there, reads the current route on changes and keeps device names out of JavaScript and the log. Opening the picker leaves playback alone. Switching between two available external outputs can keep playing. If iOS reports a lost output or playback moves from an accessory to the phone speaker, the existing pause rule still applies.
+
+The WebKit checks verify placement and the Swift interruption tests cover the pause decision. Hearing a switch in both directions and checking which accessories iOS offers require a real phone with both devices connected.
+
 ## What Apple says (read)
 [Handling audio interruptions](https://developer.apple.com/documentation/avfaudio/handling-audio-interruptions) has most of this.
 - **Inactive**: `source` is `.app` (us) or `.system`. The guide says that `interruptionContext` describes any interruption by the system. [Its own page](https://developer.apple.com/documentation/avfaudio/avaudiosession/deactivationcontext/interruptioncontext) says that it is there only when another app interrupted. So it can be missing, and `source` decides.

@@ -161,6 +161,7 @@ function Library({ services, session, setSession }: {
       books={!services.listenerId() || session.status === 'expired' || session.status === 'clearingBooks' ? undefined : books}
       data={data}
       player={player}
+      placeAudioOutput={services.placeAudioOutput}
       device={device}
       downloads={services.downloads}
       account={session.status === 'expired' || session.status === 'clearingBooks' ? undefined : {
