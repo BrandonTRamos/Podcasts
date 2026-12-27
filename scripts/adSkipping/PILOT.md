@@ -12,7 +12,7 @@ uv run scripts/adSkipping/test/local.py
 uv run amplify/preparedAudio/test/local.py
 ```
 
-On a Mac with Xcode 27 run the unsigned [AppTests scheme](../../docs/iphone/capacitor-and-swift.md#swift-unit-tests) from the **same commit**. Check that both `testPilot` cases actually ran and that the full suite passed.
+On a Mac with Xcode 27 run the unsigned [AppTests scheme](../../docs/iphone/capacitor-and-swift.md#swift-unit-tests-ticket-05) from the **same commit**. Check that both `testPilot` cases actually ran and that the full suite passed.
 
 ```sh
 xcodebuild test -project ios/App/App.xcodeproj -scheme AppTests -destination 'platform=macOS'

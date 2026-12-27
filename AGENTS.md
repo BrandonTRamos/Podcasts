@@ -1,14 +1,13 @@
-# Agent instructions
+Terse replies. PRs only. Never commit to main.
 
-## Reading
+From root before unfamiliar work (delegates too), run `node scripts/nav.ts "topic"` (`graphify query … --budget 600`). For shared changes check `graphify callers NAME` or `graphify affected NAME`. Verify in source. Fall back to `rg`.
 
-- Search first, then read only what matches.
-- Read a range of a large file, not all of it.
-- Run `git diff --stat` before a diff, then diff only the files you need.
-- Don't read again what is already in context.
+Search first. Read matching ranges once (`node scripts/read.ts FILE:LINE`). `git diff --stat` before focused diffs.
 
-## Graphify
+[Setup](docs/agents/navigation.md) once per clone. [Tests](docs/tests.md). Keep graphs local. Run `graphify update .` if missing/stale and before uncommitted handoff.
 
-Work from this worktree's root. Before exploring unfamiliar code, run `graphify query "feature or symbol" --budget 600`. Apply this to delegated investigations too. For shared changes, check `graphify callers NAME` or `graphify affected "NAME"`. Verify against source and use direct search if results are incomplete or unavailable.
+Read first when relevant.
 
-Run `graphify update .` if the graph is missing or stale and before handing off uncommitted code. Keep graphs local. Once per clone, run `uv tool install graphifyy==0.9.132` and `bash scripts/setup-graphify.sh` to index this checkout and refresh on checkout, commit, merge and rewrite across linked worktrees, and to install the pre-push hook, which runs lint and the typecheck.
+- [Tickets (including next), triage, owner help](docs/agents/issue-tracker.md). One step then wait. Never request secrets in chat.
+- [iPhone](docs/iphone/README.md) for iPhone tickets, workflows, `ios/` and `scripts/iphone/`.
+- [Domain decisions](docs/agents/domain.md).

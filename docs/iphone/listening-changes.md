@@ -35,6 +35,8 @@ These once were sections here, and each now has a file of its own:
 
 **Why it waits for the backend.** The listening store's save to web storage can fail without a word (proven by a test). Even a save that works may not be on the disk yet: no guarantee was found that WebKit writes it before `setItem` returns. So offline, a change is kept in both places, and the next launch takes it again. Taken twice, it goes in by its own time, so it does no harm. JavaScript never takes the same change twice while its page stays open and connected.
 
+### Positions, clocks and concurrent reads
+
 **Native code is the only source of positions on the iPhone.** Don't save one from JavaScript: as it starts again, what it knows can be an hour old, and with the time now, it would win. For the same reason, JavaScript keeps no record of the place of its own.
 
 **A place saved elsewhere** is compared only after what is stored has been taken, using what the app has then (`resumeFrom`). `knownPlace` is the app's place, and not where the episode was loaded: a chapter opened and paused at once must stay there. `adopt` stores nothing, as a new time on that place could win over a later change. The same goes for a newly loaded episode.
@@ -44,6 +46,8 @@ These once were sections here, and each now has a file of its own:
 **`ListeningStore.update`** orders a change that is given a time among those still waiting. It drops one only if a later one sets all its fields. A change already being sent can't be reordered. So if JavaScript sends a change to another field first, an earlier native one loses to it, as ADR 1 says. This can happen while the app is open and playing, when up to 60 s of places may not have been taken. The next place, at most 5 s later, wins. If the app ends before then, up to about 65 s can be lost. What has finished or been taken is taken at once instead (see [finished-episodes.md](finished-episodes.md)).
 
 **A change's time** is when the player was last seen to get to the place (`Place.takeChange`), and not when the app hears that it stopped. iOS could stop the audio and suspend the app before the app hears of it, so it might hear only hours later. If the player still said that it was playing then, and at a slightly different place, the time would be wrong. Only a phone could show whether it does. JavaScript is given whole milliseconds and writes the time with `toISOString()`, the one form used. If the backend compares them as text, `…:00Z` would come after `…:00.500Z`.
+
+### Signing out and binding accounts
 
 **Signing out** stops native audio and empties its queue before removing that listener’s stored changes. A failure blocks sign-in until the removal succeeds, even on relaunch. **Unsubscribing** forgets the podcast’s changes for the active account only. Call `forgetPodcast` after stopping playback, since stopping stores the place. Session expiry keeps pending changes and withdraws Audiobookshelf access. See [sign-in](sign-in.md) for the handover sequence.
 
@@ -72,6 +76,8 @@ On each journal read, the app groups pending reaches by episode and asks the bac
 
 Keys come in any order. Blank lines are normal: each write starts a new line, which ends one that was cut short.
 
+### File compatibility and ordering
+
 **Lines already on a phone must stay readable. Add to the format, and don't change it.**
 - **A new kind has the first five fields**, then `owner` and its own fields. Earlier records without `owner` must stay readable. `podcastId` is needed because `update` needs it, and the library may not have loaded. Store no titles or addresses.
 - A line without those five fields is taken as cut short. It is left out the next time that the file is written afresh.
@@ -81,6 +87,8 @@ Keys come in any order. Blank lines are normal: each write starts a new line, wh
 - IDs are random, and not a count, so a removal can't take out a change made after the file was written afresh.
 
 **To add a kind**: in Swift, add its fields to `Change` as optionals, and a method like `addTaken`. In TypeScript, add it to `StoredChange`, and pass it on in `give`, where unknown kinds are left. Each change goes in by its own time, so they stay in order. Add it to the fake. To keep two or more together or not at all, put them in **one line**, as one kind. Separate lines can be cut between.
+
+### Journal recovery and possible loss
 
 **What happens when it goes wrong** (each has a unit test, but for a failure to write the file afresh):
 - A file that can't be read is not an empty one. New changes wait in memory, and go after the old ones once it can be read. Until then, `read` fails, and JavaScript takes up no place from elsewhere.

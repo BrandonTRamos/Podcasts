@@ -7,18 +7,29 @@
 | `iphone-release.yml` | request from the push check, the 1st and 15th of each month, or by hand from `main` or a `ticket/*` branch | Signs and uploads to TestFlight. Manual and scheduled releases always build when enabled. |
 | `iphone-web.yml` | called by `iphone.yml` and `iphone-release.yml` | Builds and syncs the web code on Linux and hands the result to Xcode. |
 
+## Providers and release controls
+
 - [Xcode Cloud](xcode-cloud.md) handles native PR checks and internal archives. GitHub Linux builds and validates the web client and manages dispatch, processing and listener distribution. Keep the GitHub `xcode-27` jobs and signing material for confirmed exhaustion.
 - The protected `iphone-release` environment admits only `main` and `ticket/*`. Its jobs install no dependencies. The Apple dispatcher receives only the App Store Connect key and its identifiers. GitHub signing material is reserved for the fallback job. Keep release secrets and environments out of PRs and the web build.
 - **The switch**: signed builds are skipped, not failed, unless the repository variable `IPHONE_RELEASE_READY` is `true`. GitHub creates an environment that a job names but that doesn't exist, unprotected, so the variable is set only once the environment is complete. To turn signed builds off: `gh variable set IPHONE_RELEASE_READY --body false`. Turn them off before deleting or renaming the environment.
 - **By hand**: Actions → iPhone release → Run workflow, then choose the branch. GitHub shows that button only once the workflow file is on `main`. A ticket branch must contain the file too.
+
+## When a push needs an archive
+
 - [Build inputs](../../scripts/iphone/needsRelease.ts) distinguish native checks from releases. Linux compares the entire proposed merge with the PR base. Ordinary web and documentation PRs skip both Mac providers. Native tests, fixtures, project files, dependencies and build tooling request checks.
 - On `main`, [the push check](../../scripts/iphone/releaseInputs.ts) compares with the last successful main release and verifies that a provider actually uploaded it. A failed release leaves its app changes pending. Renames count at both paths. The offline ad worker, native and client tests, docs and known tooling alone can skip immediately. Native app, project, dependency or archive changes under `ios/` go straight to release.
 - For other changes Linux waits for compatible production settings, runs `npm run sync:iphone` and compares the names and contents of `public/`, `config.xml` and `capacitor.config.json` against the released `iphone-web` artifact. This catches shared modules under `amplify/` and changes to generated configuration. A backend-only change with identical app files needs no TestFlight build. Main releases keep these public files for 90 days. If the artifact has expired, the check accepts only an exact copy cached on main for that release run and attempt. The check requests a release if it lacks the history or cannot find either copy. A failed poll during the production wait is retried. Other API or production validation errors fail the check.
 - The check looks for a newer eligible push run before the production wait, between retries and before requesting a release. A notes merge that skips Actions owns no check, so it cannot displace a pending app change. If a newer release reached signing and then failed, even a revert to the last green build requests a release because the failed run may already have uploaded.
 - The push check and releases share a queue. Only the final job can dispatch `iphone-release.yml` on `main`. It has Actions write access, no checkout and no Apple credentials. The release builds its own fresh artifact. Use the **Check iPhone release** summary to see why a push skipped.
+
+## Upload recovery and listener access
+
 - After an uncertain result, check Apple before retrying. The backup uploader reports elapsed time and warns at ten minutes. See [upload recovery](builds-and-signing.md#reading-the-upload-log).
 - The Owner group receives internal uploads. [Listener distribution](builds-and-signing.md#internal-listener-distribution-private-libraries-ticket-07) is enabled for eligible processed main builds. If only that step fails, retry the listener job alone.
 - Apple assigns an integer from TinCan’s own sequence. The [fallback](xcode-cloud.md#shared-quota) uses that sequence as a prefix. The listener cutoff always refers to the GitHub release run, independent of the Apple number.
+
+## Production configuration and deployment wait
+
 - **Production's configuration** (`amplify_outputs.json`) is made by the Amplify deploy and not committed. It holds no secrets, and the deploy publishes it as it was written. So `scripts/iphone/fetchProductionOutputs.ts` fetches it from the live site and needs no AWS access. A release build without the configuration fails, and so does one where the file is already there. The standard pull request workflow (`iphone.yml`) compiles the app unsigned without that configuration and skips installation. A ticket branch is never deployed, so its release build uses production's current published configuration, without the wait below.
 - **The wait, on `main`**: a build first waits, up to 40 minutes, until all of this is true (`scripts/iphone/deployed.ts`):
   1. The live `deployed-commit.txt` names a commit, and everything the backend is made from is the same at that commit, at this one and at every commit between. That is `amplify/`, and the files listed in `BACKEND_INPUTS`, such as `package-lock.json` and `amplify.yml`. Comparing only the two ends would miss a deploy between them that changed the backend but hasn't published yet, or failed before it could. This is why the job checks out the whole history.

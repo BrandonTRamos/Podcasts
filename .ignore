@@ -1,3 +1,4 @@
-# Left out of a search of the whole repo: most of it is finished tickets.
-# Naming the folder still searches it (docs/agents/issue-tracker.md).
-.scratch/
+# Name these paths explicitly to search tickets, old measurements or npm's resolved tree.
+/.scratch/
+/docs/iphone/*-history.md
+/package-lock.json

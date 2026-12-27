@@ -1,67 +1,44 @@
 # Issue tracker: Local Markdown
 
-Issues and specs for this repo live as markdown files in `.scratch/`.
-
 ## Conventions
 
-- One feature per directory: `.scratch/<feature-slug>/`
-- The spec is `.scratch/<feature-slug>/spec.md`
-- Implementation issues are one file per ticket at `.scratch/<feature-slug>/issues/<NN>-<slug>.md`, numbered from `01`, never a single combined tickets file
-- Triage state is recorded as a `Status:` line near the top of each issue file (see `triage-labels.md` for the role strings)
-- Comments and conversation history append to the bottom of the file under a `## Comments` heading
-- A search of the whole repo leaves `.scratch/` out (`.ignore`), as most of it is finished tickets. To search it, name it: `rg <text> .scratch`
+Each `.scratch/<feature-slug>/` has a `spec.md` and one file per implementation ticket in `issues/<NN>-<slug>.md`, numbered from `01`. Never combine tickets. Put `**Status:**` ([triage labels](triage-labels.md)) and `**Blocked by:**` near the top. Append conversation under `## Comments`. Name `.scratch/` in `rg` to include it.
 
 ## When a skill says "publish to the issue tracker"
 
-Create a new file under `.scratch/<feature-slug>/` (creating the directory if needed).
+Create the directory if needed and add the file there.
 
 ## When a skill says "fetch the relevant ticket"
 
-Read the file at the referenced path. The user will normally pass the path or the issue number directly.
+Read the referenced file. Resolve numbers within the named feature.
 
 ## When the user says "next ticket"
 
-Each ticket carries a `**Status:**` line and a `**Blocked by:**` line.
-
-- **Next ticket**: scan `.scratch/<feature-slug>/issues/` and take the lowest-numbered file whose status is `ready-for-agent` and whose blockers all have status `done`. If several features have such tickets and the user named none, ask which.
-- **Read state from `origin/main`**: a ticket counts as done only when `done` is on `origin/main`, which means its pull request has merged.
-- **Already started?** Run `git fetch` first. A ticket waiting for its pull request to merge is still `ready-for-agent` on `origin/main`. So look for an open pull request, or a local or remote branch, named **exactly** `ticket/<NN>-<slug>`, with the slug from the ticket's file name. A number alone proves nothing: earlier features left branches such as `ticket/05-resume-position-and-played-state`. If there is one, read its ticket file and pull request, and carry on from there. If it is only waiting for the owner, say what for. Don't start the ticket again, and don't start the next one unless the owner asks.
-- **One ticket per session**: implement that ticket only, then stop. Do not start the following one.
-- **Skip `ready-for-human` tickets**: they need the owner. Say when one has become unblocked.
-- **If none qualifies**: say so and list what is blocking the remaining tickets. Do not pick a blocked one.
-- `done` is a completion state, not a triage label, so it is not listed in `triage-labels.md`.
+1. Run `git fetch`. Read status from `origin/main`. Find candidates with `git grep -lE '^([*][*])?Status:([*][*])? ready-for-(agent|human)' origin/main -- '.scratch/*/issues/*.md'`. Inspect their blockers on the same ref. Only merged `done` tickets count as complete.
+2. Pick the lowest `ready-for-agent` number with every blocker done. Ask which feature if several qualify and none was named. Skip `ready-for-human` and report newly unblocked human work. If none qualifies, list remaining blockers and stop.
+3. Check open PRs and local and remote branches for the exact `ticket/<NN>-<slug>` from the filename. A number alone is ambiguous. Also check open integration PRs listing the ticket, since GitHub deletes merged branches. If started, read the ticket and PR there and continue that work. If waiting on the owner, say what for.
+4. Work one ticket per session. Stop after it unless the owner asks for another.
 
 ## Working a ticket
 
-- **Branch**: work on a new branch off `origin/main` named `ticket/<NN>-<slug>`. Never commit to `main`.
-- **On completion**: tick the ticket's acceptance criteria, set its status to `done`, and commit the ticket file together with the code.
-- **Pull request**: push the branch and open a pull request titled `<NN>: <ticket title>`. Merge it yourself once its checks pass and any required review is complete. Merging is what makes the ticket done.
-- **Human steps**: when a step needs the owner (credentials, console access, a physical device), stop and say exactly what is needed. Do not work around it. If it is needed to finish the ticket, push what is done and open the pull request as a draft. Once the owner has done it, record the result, finish the ticket as above and mark the pull request ready. Follow "Guiding the owner".
-- **iPhone tickets**: read `docs/iphone/README.md` before starting, and `docs/iphone/phone-checks.md` before asking for anything on the iPhone.
+Branch from `origin/main` as `ticket/<NN>-<slug>`. Never commit to `main`. For iPhone tickets read the [iPhone index](../iphone/README.md) first and [phone checks](../iphone/phone-checks.md) before asking the owner for anything on the phone.
+
+Tick completed acceptance criteria, set `done` and commit the ticket with the code. Push, open `<NN>: <ticket title>` and merge once checks pass and required reviews are complete.
+
+If credentials, console access or a physical device require the owner, stop at that step. Never work around it. If needed to finish, push progress and open a draft PR. Follow [Guiding the owner](#guiding-the-owner), record the result, finish as above and mark the PR ready.
 
 ## Exception: an `/implement-spec` run
 
-Only when the owner runs `/implement-spec`. Every other rule stands.
-
-- **One integration branch**, also named `ticket/*` (such as `ticket/05-15-iphone-app`). Each ticket's pull request merges into it, and not into `main`. It has one pull request to `main`, which lists its tickets. You merge that one too, once every ticket is in, the review's findings are dealt with and its checks pass.
-- **A blocker merged into it counts as met, for that run only.** `done` still means on `origin/main`.
-- **Already started?** GitHub deletes a ticket's branch once it has merged there. So before starting any ticket, also look for an open pull request from an integration branch that lists it. If there is one, read the ticket there, and don't start it again.
+Only when the owner invokes `/implement-spec`, merge ticket PRs into one `ticket/*` integration branch. List the tickets in its single PR to `main`. For this run alone, a blocker merged there is met. Completion still requires `origin/main`. Merge the integration PR yourself once all tickets are in, review findings resolved and checks passing. Other rules still apply.
 
 ## Guiding the owner
 
-- **One step per message, then wait for the reply.** A step is one action or one screen: a click, a command, or one form to fill in. Don't list later steps or cover every "if". A whole stage of a script is not one step.
-- **The exception**: steps that are timed, or done with the phone offline, go in one short list that says to read all of it first.
-- Give the exact text to paste, with full paths. Check for yourself what you can (files, runs, pull requests) instead of asking.
-- Never ask for a key, password or signing file in the chat.
-- When something goes wrong, find the cause before asking the owner to try again. If it is our bug, say so.
+- Check files, runs and PRs yourself. Give one action or screen per message and wait. Include exact pasteable text and full paths. A script stage with several steps needs several messages.
+- For timed steps or an offline phone only, give one short list and say to read all of it first.
+- Never request passwords, keys or signing files in chat. Diagnose failures before asking for a retry and acknowledge our bugs.
 
 ## Wayfinding operations
 
-Used by `/wayfinder`. The **map** is a file with one **child** file per ticket.
+For `/wayfinder`, use `.scratch/<effort>/map.md` with Notes, Decisions-so-far and Fog. Each `issues/NN-<slug>.md` (from `01`) holds a question, `Type:` (`research`, `prototype`, `grilling`, `task`), `Status:` and any `Blocked by: NN, NN`.
 
-- **Map**: `.scratch/<effort>/map.md` (the Notes / Decisions-so-far / Fog body).
-- **Child ticket**: `.scratch/<effort>/issues/NN-<slug>.md`, numbered from `01`, with the question in the body. A `Type:` line records the ticket type (`research`/`prototype`/`grilling`/`task`); a `Status:` line records `claimed`/`resolved`.
-- **Blocking**: a `Blocked by: NN, NN` line near the top. A ticket is unblocked when every file it lists is `resolved`.
-- **Frontier**: scan `.scratch/<effort>/issues/` for files that are open, unblocked, and unclaimed; first by number wins.
-- **Claim**: set `Status: claimed` and save before any work.
-- **Resolve**: append the answer under an `## Answer` heading, set `Status: resolved`, then append a context pointer (gist + link) to the map's Decisions-so-far in `map.md`.
+Take the first open, unclaimed number whose blockers are all `resolved`. Save `Status: claimed` before work. Append `## Answer`, set `Status: resolved` and add the gist and link to Decisions-so-far.
