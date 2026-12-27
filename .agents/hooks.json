@@ -1,0 +1,23 @@
+{
+  "tincan-discovery": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "if [ -x \"$HOME/.local/share/tincan-discovery/run\" ]; then exec \"$HOME/.local/share/tincan-discovery/run\" antigravity; else echo '{}'; fi",
+        "timeout": 12
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x \"$HOME/.local/share/tincan-discovery/run\" ]; then exec \"$HOME/.local/share/tincan-discovery/run\" antigravity; else echo '{}'; fi",
+            "timeout": 12
+          }
+        ]
+      }
+    ]
+  }
+}

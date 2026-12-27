@@ -56,6 +56,8 @@ it.each(['ios/App/AppTests/BookPlaybackTests.swift',
   'scripts/nav.ts', 'scripts/nav.test.ts', 'scripts/read.ts', 'scripts/read.test.ts', 'scripts/docs.test.ts',
   'tests/phone/layout.spec.ts', 'tests/phone/playwright.config.ts', 'scripts/iphone/setup.test.sh',
   'scripts/nativeProject.test.ts', 'scripts/testRules.mjs', 'scripts/ciPolicy.test.ts', 'vitest.config.ts', 'src/test/phone.tsx',
+  '.agents/hooks.json', 'scripts/discovery/discovery.test.ts', 'scripts/discovery/hook.ts',
+  'scripts/discovery/install.ts', 'scripts/discovery/lookup.ts',
   'src/Queue.test.tsx', 'src/latestLog.test.ts', 'src/native/capacitorBridge.test.ts',
   'src/test/fakes.ts', 'src/test/fixtures/hostile-show-notes.html'])('skips the Macs for a change to %s alone', path => {
   const before = commit({ [path]: 'before' })
@@ -65,7 +67,7 @@ it.each(['ios/App/AppTests/BookPlaybackTests.swift',
 
 it('keeps the navigation exceptions narrow across a mixed push', () => {
   const base = commit({ 'README.md': 'base' })
-  const tools = commit({ 'scripts/nav.ts': 'lookup', 'scripts/read.ts': 'reader' })
+  const tools = commit({ 'scripts/nav.ts': 'lookup', 'scripts/read.ts': 'reader', 'scripts/discovery/hook.ts': 'hook' })
   expect(needsRelease(repo, base, tools, true)).toBe(false)
   const unknown = commit({ 'scripts/other.ts': 'unknown' })
   expect(needsRelease(repo, base, unknown)).toBe(true)

@@ -11,6 +11,8 @@ bash scripts/setup-graphify.sh
 
 The [installer](../../scripts/setup-graphify.sh) indexes this checkout and shares hooks across linked worktrees. Checkout, commit, merge and rewrite refresh that worktree’s local graph. Pre-push checks lint and types when packages are installed. CI checks the pushed commits and runs tests. Preserve existing custom hooks if setup reports a conflict.
 
+For automatic lookups and edit checks, see [provider setup and troubleshooting](discovery.md).
+
 ## Find a change
 
 `node scripts/nav.ts "feature or UI text"` needs no npm install. The [lookup](../../scripts/nav.ts) combines the required Graphify query with current file names, source, test cases and headings. Expect up to five implementation, three test and two documentation hits in that order. Confirm the match, its callers and the [tests](../tests.md). If Graphify is unavailable, text search still works.

@@ -6,10 +6,10 @@ import { lstatSync, readFileSync } from 'node:fs'
 type Kind = 'code' | 'test' | 'docs'
 const limits = { code: 5, test: 3, docs: 2 }
 
-function kind(path: string): Kind | undefined {
+export function kind(path: string): Kind | undefined {
   if (path.startsWith('.scratch/') || path.endsWith('-history.md') || path === 'docs/architecture.html') return
   if (path.endsWith('.md')) return 'docs'
-  if (/\.test\.tsx?$|_test\.py$|\/AppTests\/.*\.swift$|\/test\/local\.py$/.test(path)) return 'test'
+  if (/\.(?:spec|test)\.(?:[cm]?[jt]sx?|sh)$|_test\.py$|\/AppTests\/.*\.swift$|\/test\/local\.py$/.test(path)) return 'test'
   if (/\.(?:[cm]?[jt]sx?|swift|css|sh|py|yml|html|service|timer)$/.test(path)) return 'code'
   if (/(?:^|\/)(?:package|tsconfig[^/]*|capacitor\.config|\.oxlintrc)\.json$/.test(path)) return 'code'
 }
@@ -31,7 +31,7 @@ function graphFiles(graph: string) {
 }
 
 function scan(path: string, group: Kind, text: string, terms: Set<string>) {
-  const name = words(path.replace(/(\.test)?\.[^.]+$/, '')).filter(w => terms.has(w))
+  const name = words(path.replace(/(\.(?:spec|test))?\.[^.]+$/, '')).filter(w => terms.has(w))
   const counts = new Map<string, number>()
   const lines = []
   let heading = ''
@@ -82,10 +82,10 @@ function rank(match: Match, literal: string, weight: (word: string) => number) {
 }
 
 function stem(path: string) {
-  return path.replace(/(\.test)?\.tsx?$/, '').replace('/AppTests/', '/App/').replace(/(Tests)?\.swift$/, '')
+  return path.replace(/(\.(?:spec|test))?\.(?:tsx?|sh)$/, '').replace('/AppTests/', '/App/').replace(/(Tests)?\.swift$/, '')
 }
 
-type Options = { more?: boolean; read?: (path: string) => string }
+type Options = { more?: boolean; locationsOnly?: boolean; graphQuery?: string; read?: (path: string) => string }
 
 export function locate(query: string, files: string[], graph: string, options: Options = {}) {
   const terms = new Set(words(query).filter(w => !/^(a|an|and|the|on|of|with|to|for|when|that|this|is|it|s)$/.test(w)))
@@ -119,9 +119,22 @@ export function locate(query: string, files: string[], graph: string, options: O
   // Keep the first answer small. A second pass offers only new locations.
   function show(hits: typeof ranked, limit: number) {
     if (options.more) return hits.slice(limit, 3 * limit).map(hit => hit.location)
+    if (options.locationsOnly) return hits.slice(0, limit).map(hit => hit.location)
     return hits.slice(0, limit).map(hit => (hit.location + ' ' + hit.snippet).trimEnd())
   }
   return [...show(code, limits.code), ...show(ordered('test'), limits.test), ...show(ordered('docs'), limits.docs)]
+}
+
+export function workspaceFiles() {
+  const paths = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { encoding: 'utf8' })
+  return paths.split('\0').filter(path => kind(path) && lstatSync(path, { throwIfNoEntry: false })?.isFile())
+}
+
+export function searchWorkspace(query: string, files: string[], options: Options = {}) {
+  const graph = spawnSync('graphify', ['query', options.graphQuery ?? query, '--budget', '600'], { encoding: 'utf8', timeout: 5000 })
+  // Graphify returns 3 with ambiguous definitions, 4 for no hits.
+  const textOnly = ![0, 3, 4].includes(graph.status ?? -1)
+  return { textOnly, results: locate(query, files, graph.stdout || '', options) }
 }
 
 if (import.meta.main) {
@@ -131,12 +144,8 @@ if (import.meta.main) {
     console.error('Usage: node scripts/nav.ts [--more] "feature, UI text or symbol"')
     process.exitCode = 2
   } else {
-    const graph = spawnSync('graphify', ['query', query, '--budget', '600'], { encoding: 'utf8' })
-    // Graphify returns 3 with ambiguous definitions, 4 for no hits.
-    if (![0, 3, 4].includes(graph.status ?? -1)) console.error('Graphify unavailable. Searching files only. See docs/agents/navigation.md.')
-    const paths = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { encoding: 'utf8' })
-    const files = paths.split('\0').filter(path => kind(path) && lstatSync(path, { throwIfNoEntry: false })?.isFile())
-    const results = locate(query, files, graph.stdout || '', { more })
+    const { results, textOnly } = searchWorkspace(query, workspaceFiles(), { more })
+    if (textOnly) console.error('Graphify unavailable. Searching files only. See docs/agents/navigation.md.')
     console.log(results.join('\n') || 'No match. Try fewer words or rg with a named path.')
   }
 }
