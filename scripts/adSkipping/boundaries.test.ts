@@ -7,10 +7,10 @@ import { analyzeEpisode } from './analysis.ts'
 import { selectIntervals } from './candidates.ts'
 import { render } from './test/render.ts'
 import { request as sessionReply } from './test/astra.ts'
+import { mediaTest } from './test/media.ts'
 
 // Each fixture starts several FFmpeg processes, including a decoding pass per model clip.
 vi.setConfig({ testTimeout: 30_000 })
-const mediaTest = test.skipIf(spawnSync('ffmpeg', ['-version']).status !== 0)
 const raw = ['-f', 's16le', '-ar', '16000', '-ac', '1']
 const bytes = (seconds: number) => Math.round(seconds * 16000) * 2
 

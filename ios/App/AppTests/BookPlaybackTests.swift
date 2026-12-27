@@ -204,13 +204,7 @@ extension BookPlaybackTests {
                 switch problem {
                 case .reconnect: call.reply(401, [:], Data())
                 case .range:
-                    // Give URLSession enough to identify the response, then withhold the rest.
-                    // A reader that waits for the whole file cannot report this failure.
-                    call.onStop = { rejected?.fulfill() }
-                    let whole = HTTPURLResponse(url: call.request.url!, statusCode: 200, httpVersion: nil,
-                                                headerFields: ["Content-Type": "audio/mp4", "Content-Length": "32768"])!
-                    call.client?.urlProtocol(call, didReceive: whole, cacheStoragePolicy: .notAllowed)
-                    call.client?.urlProtocol(call, didLoad: Data(repeating: 0, count: 4096))
+                    call.beginWholeFile { rejected?.fulfill() }
                 case .network: call.reply(503, [:], Data("PRIVATE".utf8))
                 default:
                     let bounds = (call.request.value(forHTTPHeaderField: "Range") ?? "").dropFirst(6)

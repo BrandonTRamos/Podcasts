@@ -1,4 +1,5 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { Profiler } from 'react'
+import { act, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import indexHtml from '../index.html?raw'
 import iconSvg from './icon.svg?raw'
@@ -15,16 +16,27 @@ const page = new DOMParser().parseFromString(indexHtml, 'text/html')
  * the app starts, with the clock at nought, as it is when a page opens.
  */
 function openPage(): HTMLElement {
-  vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
   const splash = document.importNode(page.getElementById('splash')!, true)
   document.body.append(splash)
   return splash
 }
 
-function startApp(auth = fakeAuth(owner)) {
-  render(
-    <App services={fakeIphoneServices({ auth, data: fakeDataApi() })} />,
-  )
+async function startApp(auth = fakeAuth(owner)) {
+  // A parent Profiler observes the commit after layout effects, before
+  // passive effects. Waiting for a later paint would miss a one-frame race.
+  const commits: boolean[] = []
+  const onRender = () => {
+    if (document.querySelector('h1')) commits.push(document.getElementById('splash')?.dataset.dismissed === 'true')
+  }
+  await act(async () => {
+    render(
+      <Profiler id="app" onRender={onRender}>
+        <App services={fakeIphoneServices({ auth, data: fakeDataApi() })} />
+      </Profiler>,
+    )
+  })
+  expect(commits[0]).toBe(true)
 }
 
 /** Lets that much time pass since the page opened. */
@@ -58,12 +70,13 @@ describe('the loading screen', () => {
   it('stays up while the app finds out who is signed in, then gives way to the sign-in screen', async () => {
     const splash = openPage()
 
-    startApp()
+    await startApp()
     expect(splash).toBeInTheDocument()
 
-    expect(await screen.findByRole('heading', { name: 'Sign in to TinCan' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Sign in to TinCan' })).toBeInTheDocument()
     wait(SPLASH_MIN_MS)
-    await waitFor(() => expect(splash).not.toBeInTheDocument())
+    act(() => void vi.runOnlyPendingTimers())
+    expect(splash).not.toBeInTheDocument()
   })
 
   it('gives way to Latest when the owner is already signed in', async () => {
@@ -71,18 +84,19 @@ describe('the loading screen', () => {
     await auth.signIn(owner.email, owner.password)
     const splash = openPage()
 
-    startApp(auth)
+    await startApp(auth)
 
-    expect(await screen.findByRole('heading', { name: 'Latest' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Latest' })).toBeInTheDocument()
     wait(SPLASH_MIN_MS)
-    await waitFor(() => expect(splash).not.toBeInTheDocument())
+    act(() => void vi.runOnlyPendingTimers())
+    expect(splash).not.toBeInTheDocument()
   })
 
   it('plays for at least a second, however soon the app is ready', async () => {
     const splash = openPage()
 
-    startApp()
-    await screen.findByRole('heading', { name: 'Sign in to TinCan' })
+    await startApp()
+    screen.getByRole('heading', { name: 'Sign in to TinCan' })
     wait(SPLASH_MIN_MS / 2)
 
     expect(splash).toBeInTheDocument()
@@ -91,17 +105,20 @@ describe('the loading screen', () => {
     wait(SPLASH_MIN_MS / 2)
 
     expect(splash).toHaveClass('leaving')
-    await waitFor(() => expect(splash).not.toBeInTheDocument())
+    act(() => void vi.runOnlyPendingTimers())
+    expect(splash).not.toBeInTheDocument()
   })
 
   it('goes as soon as the app is ready, when that took longer than a second', async () => {
     const splash = openPage()
     wait(SPLASH_MIN_MS)
 
-    startApp()
-    await screen.findByRole('heading', { name: 'Sign in to TinCan' })
+    await startApp()
+    screen.getByRole('heading', { name: 'Sign in to TinCan' })
 
-    await waitFor(() => expect(splash).toHaveClass('leaving'))
-    await waitFor(() => expect(splash).not.toBeInTheDocument())
+    wait(0)
+    expect(splash).toHaveClass('leaving')
+    act(() => void vi.runOnlyPendingTimers())
+    expect(splash).not.toBeInTheDocument()
   })
 })

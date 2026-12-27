@@ -63,9 +63,9 @@ describe('cost alert', () => {
     const config = readAlertsConfig({ TINCAN_ALERT_EMAIL: OWNER, TINCAN_MONTHLY_BUDGET_USD: '12.5' }, 'branch')
     const { template } = synthesize([], config)
 
-    template.hasResourceProperties('AWS::Budgets::Budget', {
-      Budget: { BudgetLimit: { Amount: 12.5, Unit: 'USD' } },
-    })
+    expect(Object.values(template.findResources('AWS::Budgets::Budget'))).toMatchObject([
+      { Properties: { Budget: { BudgetLimit: { Amount: 12.5, Unit: 'USD' } } } },
+    ])
   })
 
   it('lets AWS Budgets and CloudWatch publish to the alert topic', () => {
@@ -112,9 +112,9 @@ describe('failure alerts', () => {
   it('names the function in the alert', () => {
     const { template } = synthesize(['refreshFeeds'])
 
-    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
-      AlarmDescription: Match.stringLikeRegexp('refreshFeeds'),
-    })
+    expect(Object.values(template.findResources('AWS::CloudWatch::Alarm'))).toMatchObject([
+      { Properties: { AlarmDescription: expect.stringContaining('refreshFeeds') } },
+    ])
   })
 })
 

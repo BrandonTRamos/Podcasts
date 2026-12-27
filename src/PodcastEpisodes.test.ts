@@ -103,6 +103,21 @@ it('keeps the complete copy through Back, a late reply and a failed reopen until
   fresh.stop()
 })
 
+it('stops pagination when a page arrives after the listener has left the podcast', async () => {
+  const { open, saved } = library()
+  let finish!: (result: ReturnType<typeof page>) => void
+  const pending = new Promise<ReturnType<typeof page>>(resolve => { finish = resolve })
+  api.graphql.mockReturnValueOnce(pending).mockResolvedValueOnce(page([two]))
+  const visit = open()
+  expect(api.graphql).toHaveBeenCalledTimes(1)
+  visit.stop()
+  finish(page([one], 'more'))
+  await pending
+  expect(api.graphql).toHaveBeenCalledTimes(1)
+  expect(visit.seen).toEqual([])
+  expect(saved()).toBeNull()
+})
+
 it('merges live changes over stale pages and continues observing just this show until Back', async () => {
   const { open, create, update, remove, saved } = library()
   api.graphql.mockResolvedValueOnce(page([one], 'more')).mockImplementationOnce(async () => {

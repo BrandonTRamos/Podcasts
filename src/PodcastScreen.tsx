@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { type FormEvent, type ReactNode, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { newestFirst } from '../amplify/data/latestEpisodes'
 import { wordMatcher } from '../amplify/feeds/matchWords'
@@ -12,7 +12,7 @@ import { isStored, useDownloadUpdates } from './downloads'
 import { recentlyAdded } from './episodes'
 import { Loading } from './Loading'
 import { useNewEpisodeIds } from './newEpisodes'
-import { formatDateTime } from './format'
+import { LocalDates } from './localDates'
 import { ChevronRightIcon, CloseIcon, RefreshIcon, SettingsIcon, StarIcon } from './Icons'
 import { Artwork, BackButton, PodcastHeading } from './ScreenHeader'
 import { useEpisodeStates } from './listening'
@@ -410,6 +410,7 @@ const feedErrorMessages: Record<FeedError, string> = {
  * current as refreshes record results, and a button to refresh it now.
  */
 function FeedHealth({ podcast, refresh }: { podcast: Podcast; refresh: (podcastId: string) => Promise<void> }) {
+  const { formatDateTime } = useContext(LocalDates)
   const { id, lastFetchedAt, lastFetchError } = podcast
   const [request, setRequest] = useState<
     | { status: 'idle' | 'sending' | 'failed' }

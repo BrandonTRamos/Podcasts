@@ -35,14 +35,19 @@ const tooling = new Set([
   'scripts/read.ts',
   'scripts/read.test.ts',
   'scripts/docs.test.ts',
+  'scripts/nativeProject.test.ts',
+  'scripts/testRules.mjs',
+  'scripts/ciPolicy.test.ts',
+  'scripts/iphone/setup.test.sh',
+  'vitest.config.ts',
   'scripts/sourceCeilings.ts',
   'scripts/sourceSize.test.ts',
   'scripts/sourceSize.ts',
 ])
 
 // Client tests, their fakes and fixtures. The Mac jobs run none of them, and
-// clientBuilds.test.ts checks that nothing in src/test/ is in the app.
-const clientTest = /^src\/(?:test\/|.*\.test\.tsx?$)/s
+// clientBuilds.test.ts verifies the fixtures stay out of the signed app.
+const clientTest = /^(?:src\/(?:test\/|.*\.test\.tsx?$)|tests\/phone\/)/s
 
 // release.sh also builds the archive. Ignore only its upload functions.
 function withoutUpload(source: string) {

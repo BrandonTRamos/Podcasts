@@ -1,4 +1,5 @@
 # Keep old decisions' evidence out of current answers. Name the path in rg to search it.
 .scratch/
 docs/iphone/*-history.md
+docs/regression-history.md
 package-lock.json

@@ -1,4 +1,5 @@
 # Name these paths explicitly to search tickets, old measurements or npm's resolved tree.
 /.scratch/
 /docs/iphone/*-history.md
+/docs/regression-history.md
 /package-lock.json

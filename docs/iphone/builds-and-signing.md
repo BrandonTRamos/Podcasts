@@ -73,6 +73,9 @@ These checks use Apple's [OpenAPI specification](https://developer.apple.com/sam
 - A pull-request run checks out the branch **merged with its base**, not the branch itself.
 
 ## Production's configuration
+
+Before a signed build uses the published configuration, [deployed.ts](../../scripts/iphone/deployed.ts) checks production’s model metadata against [the fields the client selects](../../src/modelFields.ts). A missing field can fail while Amplify constructs a subscription, before any screen appears. Keep new model selections in the shared lists. This guard checks field availability on ticket builds as well as main. It cannot verify the behavior of a resolver or every change to a field’s type.
+
 **Since ticket 07 of "the iPhone app only" (2026-12-07)**, the web app is retired (ADR 3), and the deploy publishes the configuration itself. A signed build fetches `amplify_outputs.json` from the live site, and on `main` takes it only once `deployed-commit.txt` shows that production's backend is its commit's and the file's SHA-256 is the marker's (`scripts/iphone/deployed.ts`). Tested against temporary git repositories and a stand-in for the site, with the files made by `amplify.yml`'s own commands. Seen in production by ticket 08 of that work: the signed build that ticket 07's merge started took its configuration from the published file and reached the phone.
 
 - Publishing the file from `amplify.yml` was rejected at first only because it changed what the web app deployed. With no web app, that reason is gone, and it needs no AWS access in the workflow.

@@ -60,6 +60,7 @@ const deployedOutputs = {
 let refreshed: string[]
 /** The calls made to the identity pool. */
 let identityCalls: string[]
+let cognito: FakeCognito
 let eligibility: () => Promise<boolean | null>
 
 const json = (body: object, status = 200) => new Response(JSON.stringify(body), { status })
@@ -68,7 +69,7 @@ beforeEach(() => {
   eligibility = async () => false
   refreshed = []
   identityCalls = []
-  new FakeCognito()
+  cognito = new FakeCognito()
   const userPool = globalThis.fetch
   vi.stubGlobal('fetch', async (url: string | URL, init?: RequestInit) => {
     const headers = new Headers(init?.headers)
@@ -148,4 +149,16 @@ it('shares a current pilot credential only after server approval and revokes it 
   expect(configure).toHaveBeenCalledTimes(2)
   expect(configure).toHaveBeenLastCalledWith({ owner: 'example-user' })
   await auth.signOut()
+})
+
+it('clears an already authenticated Amplify session before retrying the requested sign-in', async () => {
+  configureAmplify(deployedOutputs)
+  const { auth } = amplifyServices()
+  expect(await auth.signIn('first@example.com', 'first password')).toMatchObject({ ok: true })
+  // Amplify still holds valid credentials while a replacement login is submitted.
+  cognito.subject = 'next-listener'
+  const result = await auth.signIn('next@example.com', 'second password')
+  expect(result).toMatchObject({ ok: true, user: { id: 'next-listener' } })
+  expect(cognito.ended).toHaveLength(1)
+  expect(await auth.storedSession()).toMatchObject({ status: 'signedIn', user: { id: 'next-listener' } })
 })

@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { App } from './App'
@@ -114,18 +114,16 @@ describe('importing an OPML file', () => {
   })
 
   it('still finishes when a feed’s outcome never arrives, counting that feed as failed', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const data = fakeDataApi()
+    data.publishFeed(feed(1).feedUrl, { title: 'Show 1' })
+    await renderSignedIn(data)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
-      const data = fakeDataApi()
-      data.publishFeed(feed(1).feedUrl, { title: 'Show 1' })
-      const auth = fakeAuth(owner)
-      await auth.signIn(owner.email, owner.password)
-      render(<App services={fakeIphoneServices({ auth, data })} />)
-      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
-      await openLibrary(user)
-
-      await importFile(user, opml([feed(1)]))
-      await screen.findByRole('status', { name: 'OPML import' })
+      const file = new File([opml([feed(1)])], 'subscriptions.opml', { type: 'text/x-opml' })
+      await act(async () => {
+        fireEvent.change(screen.getByLabelText('Import OPML file'), { target: { files: [file] } })
+      })
+      expect(screen.getByRole('status', { name: 'OPML import' })).toBeInTheDocument()
       // The live update saying how the check ended is missed, as when iOS suspends the app.
       data.sleep()
       act(() => data.finishSubscribing())

@@ -112,6 +112,16 @@ final class RecordingProtocol: URLProtocol {
     var onStop: (() -> Void)?
     override func stopLoading() { onStop?() }
 
+    // Send enough body bytes for URLSession to deliver the response, then
+    // keep the connection open. Rejecting a range must stop the transfer.
+    func beginWholeFile(onStop: @escaping () -> Void) {
+        self.onStop = onStop
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil,
+                                       headerFields: ["Content-Type": "audio/mp4", "Content-Length": "32768"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(count: 4096))
+    }
+
     func reply(_ status: Int, _ fields: [String: String], _ bytes: Data, interrupted: Bool = false) {
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: fields)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
@@ -140,6 +150,25 @@ extension BookStreamTests {
 }
 
 extension BookStreamTests {
+    func testRejectingAWholeFileCancelsTheUnfinishedTransferWhileTheShelfStaysConnected() async throws {
+        let server = RecordingServer()
+        server.length = 32768
+        let stopped = expectation(description: "Rejected HTTP transfer stopped")
+        server.respond = { call in call.beginWholeFile { stopped.fulfill() } }
+        let (app, id) = try await server.connect()
+        let stream = try await app.stream(id: id, owner: "first")
+        do {
+            _ = try await stream.read(5..<8)
+            XCTFail("Accepted the whole recording instead of the requested range")
+        } catch {
+            XCTAssertEqual(error as? BookStreamError, .range)
+        }
+        await fulfillment(of: [stopped], timeout: 2)
+        // A disconnect or deinit could otherwise cancel the transfer for us.
+        let current = await app.current()
+        XCTAssertEqual(current.books.first?.id, id)
+    }
+
     func testRejectsWrongStatusOffsetsSizeEncodingAndBodyCount() async throws {
         let correct = "bytes 5-7/1000000"
         for (status, header, size, encoding, count) in [

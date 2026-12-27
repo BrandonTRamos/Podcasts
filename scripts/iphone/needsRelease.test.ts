@@ -54,6 +54,8 @@ it.each(['ios/App/AppTests/BookPlaybackTests.swift',
   '.claude/settings.json', 'AGENTS.md', '.oxlintrc.json', '.graphifyignore', 'scripts/setup-graphify.sh', 'scripts/setup-graphify.test.ts',
   'scripts/sourceSize.ts', 'scripts/sourceSize.test.ts', 'scripts/sourceCeilings.ts',
   'scripts/nav.ts', 'scripts/nav.test.ts', 'scripts/read.ts', 'scripts/read.test.ts', 'scripts/docs.test.ts',
+  'tests/phone/layout.spec.ts', 'tests/phone/playwright.config.ts', 'scripts/iphone/setup.test.sh',
+  'scripts/nativeProject.test.ts', 'scripts/testRules.mjs', 'scripts/ciPolicy.test.ts', 'vitest.config.ts', 'src/test/phone.tsx',
   'src/Queue.test.tsx', 'src/latestLog.test.ts', 'src/native/capacitorBridge.test.ts',
   'src/test/fakes.ts', 'src/test/fixtures/hostile-show-notes.html'])('skips the Macs for a change to %s alone', path => {
   const before = commit({ [path]: 'before' })
@@ -105,7 +107,7 @@ it('builds when an app file is renamed to a client test', () => {
 it.each(['src/App.tsx', 'src/playback/log.ts', 'ios/App/App/Player.swift', 'amplify/backend.ts',
   'ios/App/App.xcodeproj/project.pbxproj',
   '.github/workflows/iphone-web.yml', 'scripts/iphone/check-app.sh',
-  'src/latest.ts', 'src/testing.ts', 'src/Queue.test.css', 'amplify/test/fakes.ts', 'tsconfig.app.json',
+  'src/modelFields.ts', 'tests/phone.ts', 'src/latest.ts', 'src/testing.ts', 'src/Queue.test.css', 'amplify/test/fakes.ts', 'tsconfig.app.json',
   'package.json', 'package-lock.json', 'capacitor.config.json', 'unknown\nfile'])('builds a mixed change including %s', path => {
   const before = commit({ 'README.md': 'base' })
   commit({ [path]: 'app' })

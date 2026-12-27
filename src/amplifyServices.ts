@@ -7,6 +7,7 @@ import { listAll, type GraphQLErrors, type Page } from '../amplify/data/pages'
 import { Amplify } from 'aws-amplify'
 import type { NativeAudio } from './native/audio'
 import { beginSignIn, finishSignInStep, newPasswordChallenge, signInClearingStaleSession } from './amplifyFirstLogin'
+import { episodeFields, modelFields, noteFields } from './modelFields'
 import { isInProgress } from './episodes'
 import type { Schema } from '../amplify/data/resource'
 import {
@@ -27,9 +28,6 @@ import {
   type SubscribeStart,
 } from './services'
 
-// Never the chapters or transcript address: they are secrets. The transcript's kind says whether there is one.
-const episodeFields = ['id', 'podcastId', 'title', 'publishedAt', 'durationSeconds', 'enclosureUrl', 'transcriptKind'] as const
-
 // Both observeQuery and the lazy podcast.episodes() relationship scan the
 // episode table. Only the nested field queries the podcastId index.
 const podcastEpisodes = `query PodcastEpisodes($id: ID!, $nextToken: String) {
@@ -43,10 +41,7 @@ const podcastEpisodes = `query PodcastEpisodes($id: ID!, $nextToken: String) {
 
 type PodcastPage = { items: EpisodeFields[]; nextToken: string | null }
 
-const stateFields = ['id', 'podcastId', 'positionSeconds', 'played', 'queueOrder', 'addedAt', 'updatedAt'] as const
-const podcastFields = ['id', 'title', 'author', 'artworkUrl', 'description', 'lastFetchedAt', 'lastFetchError', 'categoryId', 'libraryOrder', 'favoriteOrder',
-  'sourceRequestId', 'sequenceEpisodeId', 'sequencePosition', 'sequenceState', 'sequenceChangedAt'] as const
-const categoryFields = ['id', 'name'] as const
+const { EpisodeState: stateFields, Podcast: podcastFields, Category: categoryFields } = modelFields
 
 /** Told which of the four calls behind the latest episodes failed, and why. */
 export type LatestFailed = (call: 'query' | 'new' | 'changed' | 'deleted', reason: unknown) => void
@@ -98,7 +93,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed, configurePrepared
         return eligible
       },
       async originalListener() {
-        const { data, errors } = await client.models.LibraryUpgrade.get({ id: 'legacy-v1' })
+        const { data, errors } = await client.models.LibraryUpgrade.get({ id: 'legacy-v1' }, { selectionSet: [...modelFields.LibraryUpgrade] })
         if (!errors?.length && data?.ready) return data.listenerId
       },
       async storedSession(): Promise<StoredSession> {
@@ -410,7 +405,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed, configurePrepared
       // Fetched apart from the episode lists, which would otherwise carry every
       // episode's notes, often several kilobytes each, to show none of them.
       async getShowNotes(episodeId) {
-        const { data, errors } = await client.models.Episode.get({ id: episodeId }, { selectionSet: ['id', 'showNotes'] })
+        const { data, errors } = await client.models.Episode.get({ id: episodeId }, { selectionSet: [...noteFields] })
         throwIfErrors(errors)
         return data?.showNotes ?? null
       },
@@ -501,7 +496,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed, configurePrepared
       observeSubscribeRequest(requestId, observer) {
         const subscription = client.models.SubscribeRequest.observeQuery({
           filter: { id: { eq: requestId } },
-          selectionSet: ['id', 'status', 'podcastId'],
+          selectionSet: [...modelFields.SubscribeRequest],
         }).subscribe({
           next: ({ items }) => {
             const request = items[0]
@@ -531,7 +526,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed, configurePrepared
       async listBookStates(stillSignedIn) {
         const { authToken } = await listenerCredentials(stillSignedIn)
         return listAll(
-          (nextToken) => client.models.BookState.list({ limit: 1000, nextToken, authToken }),
+          (nextToken) => client.models.BookState.list({ limit: 1000, nextToken, authToken, selectionSet: [...modelFields.BookState] }),
           toBookState,
           throwIfErrors,
         )

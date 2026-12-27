@@ -1,6 +1,7 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc", "import"],
+  "plugins": ["react", "typescript", "oxc", "import", "vitest"],
+  "jsPlugins": ["./scripts/testRules.mjs"],
   "categories": {
     "correctness": "error",
     "suspicious": "error"
@@ -29,17 +30,20 @@
       }
     ] }],
 
-    // Of the rules that need types, only the three above are wanted. The categories would turn these on too.
-    "typescript/await-thenable": "off",
+    // Vitest accepts a diagnostic message as expect's second argument. The
+    // runner checks assertions at runtime, including ones in shared helpers.
+    "vitest/valid-expect": ["error", { "maxArgs": 2 }],
+    "vitest/expect-expect": "off",
+    "vitest/no-standalone-expect": "off",
+    "vitest/no-conditional-expect": "off",
+    "vitest/require-to-throw-message": "off",
+    "vitest/require-mock-type-parameters": "off",
+
+    // Other type-aware rules enabled by the categories above.
     "typescript/consistent-return": "off",
-    "typescript/no-array-delete": "off",
     "typescript/no-base-to-string": "off",
-    "typescript/no-duplicate-type-constituents": "off",
-    "typescript/no-for-in-array": "off",
     "typescript/no-generated-empty-object-type": "off",
-    "typescript/no-implied-eval": "off",
     "typescript/no-meaningless-void-operator": "off",
-    "typescript/no-misused-spread": "off",
     "typescript/no-redundant-type-constituents": "off",
     "typescript/no-unnecessary-boolean-literal-compare": "off",
     "typescript/no-unnecessary-template-expression": "off",
@@ -48,9 +52,7 @@
     "typescript/no-unnecessary-type-conversion": "off",
     "typescript/no-unnecessary-type-parameters": "off",
     "typescript/no-unsafe-enum-assignment": "off",
-    "typescript/no-unsafe-enum-comparison": "off",
     "typescript/no-unsafe-type-assertion": "off",
-    "typescript/no-unsafe-unary-minus": "off",
     "typescript/no-useless-default-assignment": "off",
     "typescript/require-array-sort-compare": "off",
     "typescript/restrict-template-expressions": "off",
@@ -104,7 +106,7 @@
     },
     {
       "files": ["**/*.test.{ts,tsx}", "src/test/**", "amplify/test/**"],
-      "rules": { "no-restricted-imports": "off" }
+      "rules": { "no-restricted-imports": "off", "tincan/manual-test-clock": "error" }
     }
   ]
 }

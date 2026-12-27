@@ -10,6 +10,13 @@ final class PlaybackEventsTests: XCTestCase {
         events.changed(to: status, isOutOfAudio: outOfAudio, at: start + seconds)
     }
 
+    func testAPauseFromBeforeTheLatestPlayIsNotAnInterruption() {
+        XCTAssertFalse(PlaybackEvents.pausedItself(isPaused: true, rate: 1.15, toldToPlay: true))
+        XCTAssertFalse(PlaybackEvents.pausedItself(isPaused: true, rate: 0, toldToPlay: false))
+        XCTAssertFalse(PlaybackEvents.pausedItself(isPaused: false, rate: 0, toldToPlay: true))
+        XCTAssertTrue(PlaybackEvents.pausedItself(isPaused: true, rate: 0, toldToPlay: true))
+    }
+
     func testStartsOnceItPlaysAndNotWhileItWaits() {
         XCTAssertNil(changed(to: .waiting, outOfAudio: true))
         XCTAssertEqual(changed(to: .playing), .started)

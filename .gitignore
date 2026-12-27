@@ -51,3 +51,7 @@ amplifyconfiguration*
 ExportOptions.plist
 published
 /graphify-out/
+
+# Playwright phone checks
+/test-results/
+/playwright-report/

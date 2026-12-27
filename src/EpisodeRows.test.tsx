@@ -225,7 +225,7 @@ describe.each(everyList)('a row in $name', ({ name, open }) => {
   })
 })
 
-describe.each(libraryLists)('a library row in $name', ({ name, open }) => {
+describe.each(libraryLists)('a library row in $name', ({ open }) => {
   it('names its menu for its episode', async () => {
     const { user } = await launch()
     await open(user)
@@ -309,19 +309,19 @@ describe.each(libraryLists)('a library row in $name', ({ name, open }) => {
 
     expect(playback(app.native)).toMatchObject({ playing: true, position: placeIn.started })
   })
+})
 
-  it.skipIf(name === inProgress.name)('shows Played, and New until it is started', async () => {
-    const { user, data } = await launch()
-    await open(user)
+it.each([latest, page])('shows Played, and New until it is started in $name', async ({ open }) => {
+  const { user, data } = await launch()
+  await open(user)
 
-    expect(within(row(heard.title)).getByText('Played')).toBeInTheDocument()
-    await act(async () => void data.ingest(data.podcastIdFor('https://feeds.example.com/show.xml')!, [
-      { title: 'Just Out', publishedAt: day(12, 20), durationSeconds: 900 },
-    ]))
-    expect(await waitFor(() => within(row('Just Out')).getByText('New'))).toBeInTheDocument()
-    await chooseAction(user, row('Just Out'), 'Mark played')
-    expect(within(row('Just Out')).queryByText('New')).not.toBeInTheDocument()
-  })
+  expect(within(row(heard.title)).getByText('Played')).toBeInTheDocument()
+  await act(async () => void data.ingest(data.podcastIdFor('https://feeds.example.com/show.xml')!, [
+    { title: 'Just Out', publishedAt: day(12, 20), durationSeconds: 900 },
+  ]))
+  expect(await waitFor(() => within(row('Just Out')).getByText('New'))).toBeInTheDocument()
+  await chooseAction(user, row('Just Out'), 'Mark played')
+  expect(within(row('Just Out')).queryByText('New')).not.toBeInTheDocument()
 })
 
 it.each([latest, page])('plays a played episode again from its ring in $name', async ({ open }) => {

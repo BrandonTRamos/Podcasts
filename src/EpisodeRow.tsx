@@ -1,7 +1,8 @@
-import { type ComponentProps, Fragment, memo, type MouseEvent, type ReactNode, useRef } from 'react'
+import { type ComponentProps, Fragment, memo, type MouseEvent, type ReactNode, useContext, useRef } from 'react'
 import { DownloadControl } from './DownloadControl'
 import { EpisodeMenu } from './EpisodeMenu'
-import { formatDate, formatDuration, formatListDate, hasLength } from './format'
+import { formatDuration, hasLength } from './format'
+import { LocalDates } from './localDates'
 import { CheckIcon, InfoIcon, PlusIcon } from './Icons'
 import { Artwork } from './ScreenHeader'
 import type { ListeningStore } from './listening'
@@ -390,11 +391,12 @@ export function EpisodeMeta({
   inList?: boolean
   hideDate?: boolean
 }) {
+  const { formatDate } = useContext(LocalDates)
   const parts = [
     podcastTitle && <span key="podcast">{podcastTitle}</span>,
     episode.publishedAt && !hideDate && (
       <time key="date" dateTime={episode.publishedAt}>
-        {inList ? formatListDate(episode.publishedAt) : formatDate(episode.publishedAt)}
+        {formatDate(episode.publishedAt, inList)}
       </time>
     ),
     !inList && episode.durationSeconds !== null && <span key="duration">{formatDuration(episode.durationSeconds)}</span>,

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { build } from 'esbuild'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { modelFields } from '../../src/modelFields.ts'
 import { runFrontendPhase } from '../amplifyFrontend.ts'
 import { git } from '../testGit.ts'
 import { BACKEND_INPUTS, outputsOfThisCommit, productionOutputs } from './deployed.ts'
@@ -36,8 +37,13 @@ function commit(files: Record<string, string>): string {
 }
 
 /** amplify_outputs.json for a backend at this address, as a backend deploy writes it. */
-const outputsFor = (url: string) =>
-  JSON.stringify({ auth: { user_pool_id: 'pool' }, data: { url, model_introspection: {} }, version: '1.5' }, null, 2)
+function outputsFor(url: string, missing?: string) {
+  const models = Object.fromEntries(Object.entries(modelFields).map(([model, names]) => {
+    const fields = Object.fromEntries(names.filter(name => `${model}.${name}` !== missing).map(name => [name, { name }]))
+    return [model, { fields }]
+  }))
+  return JSON.stringify({ auth: { user_pool_id: 'pool' }, data: { url, model_introspection: { models } }, version: '1.5' }, null, 2)
+}
 
 /** Deploys what is checked out, as Amplify Hosting does: its backend, then what it publishes. */
 function deploy(url: string): Record<string, string> {
@@ -214,6 +220,13 @@ describe("production's configuration, for a build that does not wait for its own
 
     expect(await productionOutputs(site(live))).toBe(outputsFor(before))
   })
+
+  it.each(['Episode.transcriptKind', 'Podcast.sourceRequestId', 'EpisodeState.updatedAt'])(
+    'stops a ticket build before signing if production lacks %s', async missing => {
+      const stale = outputsFor(before, missing)
+      await expect(productionOutputs(site({ '/amplify_outputs.json': stale }))).rejects.toThrow(missing)
+    },
+  )
 
   it('is not there when nothing is published in its place, or a page is', async () => {
     commit({ 'amplify/backend.ts': '1' })

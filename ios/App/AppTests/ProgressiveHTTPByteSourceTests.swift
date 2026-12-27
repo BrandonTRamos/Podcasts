@@ -735,7 +735,7 @@ final class ProgressiveHTTPByteSourceTests: XCTestCase {
         defer { source.close() }
 
         source.start()
-        let seqTask = transport.tasks[0]
+        let seqTask = try XCTUnwrap(transport.tasks.first)
         seqTask.sendResponse(HTTPByteResponse(
             statusCode: 200,
             finalURL: url,
@@ -749,7 +749,7 @@ final class ProgressiveHTTPByteSourceTests: XCTestCase {
         // 1. Forward Range seek to 12,000 -> 206 cancels sequential, leaving 4096..<12000 uncached!
         XCTAssertEqual(source.prepareForRead(at: 12_000), .rangeRequested)
         XCTAssertEqual(transport.tasks.count, 2)
-        let firstRange = transport.tasks[1]
+        let firstRange = try XCTUnwrap(transport.tasks.dropFirst().first)
         firstRange.sendResponse(HTTPByteResponse(
             statusCode: 206,
             finalURL: url,
@@ -787,7 +787,7 @@ final class ProgressiveHTTPByteSourceTests: XCTestCase {
             XCTFail("Expected .waiting when crossing uncached middle gap at 4096")
         }
         XCTAssertEqual(transport.tasks.count, 3)
-        let gapRange = transport.tasks[2]
+        let gapRange = try XCTUnwrap(transport.tasks.dropFirst(2).first, "Missing request for the uncached gap")
         XCTAssertEqual(gapRange.request.byteRange, HTTPByteRange(start: 4096, end: nil))
         XCTAssertEqual(gapRange.request.ifRange, "\"gap-v1\"")
 

@@ -145,15 +145,33 @@ test('the playback resolver checks the live gate and Episode ownership for looku
   assert.equal(format, 'WAV')
   assert.equal(new URL(url).origin, config.endpoint)
   assert.deepEqual(Buffer.from(await (await fetch(url)).arrayBuffer()), bytes)
-  // Both omitted and explicitly null GraphQL arguments describe the same initial request.
-  const first = await resolve(initial, 'initial-null granted-no-skips')
-  assert(first)
-  assert.partialDeepStrictEqual(JSON.parse(first), { recordingId, digest, objectVersion, durationSeconds: 4 })
+  // A resolver can see each unset variable omitted or explicitly null.
+  // Test every combination with a real value too. Even one supplied value
+  // turns a partial request into an invalid renewal, never a fresh grant.
   const renew = { ...caller, arguments: { episodeId: 'episode', recordingId, digest, objectVersion } }
-  assert(await resolve(renew, 'renewal granted-no-skips'))
-  assert.equal(await resolve({ ...caller, arguments: { episodeId: 'episode', recordingId } }, 'renewal invalid-pin'), null)
+  const options = (value: string) => [undefined, null, value]
+  for (const id of options(recordingId)) {
+    for (const hash of options(digest)) {
+      for (const version of options(objectVersion)) {
+        const fields = {
+          ...(id !== undefined && { recordingId: id }),
+          ...(hash !== undefined && { digest: hash }),
+          ...(version !== undefined && { objectVersion: version }),
+        }
+        const event = { ...caller, arguments: { ...request.arguments, ...fields } }
+        const present = Object.values(fields).filter(v => typeof v === 'string').length
+        if (present === 1 || present === 2) {
+          assert.equal(await resolve(event, 'renewal invalid-pin'), null)
+        } else {
+          const mode = present === 3 ? 'renewal' : Object.values(fields).includes(null) ? 'initial-null' : 'initial-omitted'
+          const grant = await resolve(event, mode + ' granted-no-skips')
+          assert(grant)
+          assert.partialDeepStrictEqual(JSON.parse(grant), { recordingId, digest, objectVersion, durationSeconds: 4 })
+        }
+      }
+    }
+  }
   const malformed: Request['arguments'][] = [
-    { ...initial.arguments, objectVersion }, { ...renew.arguments, digest: null },
     { ...initial.arguments, recordingId: '' }, { ...renew.arguments, objectVersion: '' },
     // @ts-expect-error Exercise runtime validation outside the GraphQL string contract.
     { ...renew.arguments, recordingId: 42 },

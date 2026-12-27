@@ -16,6 +16,29 @@ npm --silent exec -- vitest related --run amplify/feeds/unsubscribe.ts --project
 
 `npm --silent run check` keeps diagnostics and the summary, including skipped tests. It runs lint, types and all Vitest projects. Run `npm run build` separately. Remove `--silent` for npm’s own messages. Keep [CI](../.github/workflows/ci.yml) as the authority for the full sequence, including lockfile verification, the [artifact handoff](../scripts/iphone/receive_test.py) and both [local audio suites](../scripts/adSkipping/README.md#verify-locally). None of these checks deploy the app.
 
+The [regression audit](regression-history.md) maps past failures to their guards and records the misses. Keep the examples small. For asynchronous failures, hold a reply or a write, trigger the second action, then release the first one. Advance fake time explicitly after the action settles. [Lint](../.oxlintrc.json) checks for floating work, missing awaits on assertions, disabled tests and [clocks that tick with wall time](../scripts/testRules.mjs). Vitest also checks that each test actually makes an assertion, including in shared helpers.
+
+On Linux, install FFmpeg with FFprobe, libmp3lame and Flite, then run the same complete Vitest check as CI.
+
+```sh
+TINCAN_FULL_TESTS=1 npm --silent run check
+python3 -B scripts/iphone/receive_test.py
+bash scripts/iphone/setup.test.sh
+```
+
+The full run compares the discovered suites with files under `src`, `amplify` and `scripts`, and fails on any skipped or pending case. Leave the flag unset for filtered runs and for machines without the media tools. The certificate check uses disposable issuers in a temporary home. It cannot issue or upload a build.
+
+## WebKit
+
+Run [the phone layout checks](../tests/phone/layout.spec.ts) with Node 24. The first command installs the browser. The [CI workflow](../.github/workflows/ci.yml) installs its Linux system dependencies too.
+
+```sh
+npx playwright install webkit
+npm run test:phone
+```
+
+The test build uses the app’s real HTML, React components and styles with a [synthetic entry point](../src/test/phone.tsx). All requests are served from memory or blocked. Tests supply top and bottom safe-area insets, check hit targets before Playwright can scroll them into view and sample actual pixels for the WebKit blank-cover failure. This does not exercise iOS system controls, native decoding or physical audio output.
+
 ## Client
 
 `src/**/*.test.{ts,tsx}` runs in jsdom. Drive the rendered `App` through Testing Library. The UI uses [Services](../src/services.ts) for data, playback, downloads and the device.
@@ -33,5 +56,7 @@ Factories in `amplify/feeds/`, `amplify/directory/` and `amplify/episodeFiles/` 
 `scripts/**/*.test.ts` runs in Node. The [real Vite build](../scripts/iphone/clientBuilds.test.ts) uses synthetic configuration if none exists. Suites cover the published site, retirement page, deployment marker, release inputs, source sizes and navigation. Hook tests use a temporary repository with stand-ins for Graphify and npm.
 
 ## Swift
+
+[The Linux check](../scripts/nativeProject.test.ts) parses the Xcode project, verifies that Swift files are compiled by the correct targets and checks AppTests scheme selection and audio fixture membership.
 
 [AppTests](../ios/App/AppTests) isolates logic from Apple’s device and audio APIs. Run on macOS, separately from npm. For relevant PRs [the native workflow](../.github/workflows/iphone.yml) routes to [Xcode Cloud](iphone/xcode-cloud.md#validation) with [GitHub fallback for confirmed quota exhaustion](iphone/xcode-cloud.md#shared-quota). See [target membership and fixtures](iphone/capacitor-and-swift.md#swift-unit-tests-ticket-05).

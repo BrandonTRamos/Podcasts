@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { openLibrary, signOutFromSettings } from './test/ui'
@@ -203,11 +203,18 @@ it('keeps both offline edits and newer preferences when verification succeeds on
   device.storage.set('theme', 'dark')
   device.library(owner).set('unsynced', pending('two', false))
   device.storage.set('unsynced', pending('one', true))
+  data.holdSaves()
+  const save = vi.spyOn(data, 'saveEpisodeState')
   render(<App services={fakeIphoneServices({ auth, data, device, native })} />)
   await screen.findByRole('navigation')
   expect(document.documentElement.dataset.theme).toBe('light')
-  // Unsent changes are saved in the background once the app has opened.
-  await waitFor(() => expect(data.stateWrites()).toEqual(expect.arrayContaining([{ played: true }, { played: false }])))
+  // Navigation can be ready while both background saves are still pending.
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(2))
+  expect(data.stateWrites()).toEqual([])
+  await act(async () => data.releaseSaves({ newestFirst: true }))
+  expect(data.stateWrites()).toEqual(expect.arrayContaining([{ played: true }, { played: false }]))
+  expect(data.savedState('one')?.played).toBe(true)
+  expect(data.savedState('two')?.played).toBe(false)
 })
 
 it.each(['valid', 'expired'])('adopts on reconnect after an offline upgrade with %s tokens', async (tokens) => {

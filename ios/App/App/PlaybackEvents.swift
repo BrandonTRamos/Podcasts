@@ -39,6 +39,12 @@ struct PlayedOn {
 /// isn't at the start, nor after a move until it has played on from there. A
 /// stall is told of twice, in either order, and is one line.
 struct PlaybackEvents {
+    /// A pause notification can lag a later Play. A nonzero rate already
+    /// reflects that request even if the transport status still says paused.
+    static func pausedItself(isPaused: Bool, rate: Float, toldToPlay: Bool) -> Bool {
+        isPaused && rate == 0 && toldToPlay
+    }
+
     enum Event: Equatable {
         case started
         case paused

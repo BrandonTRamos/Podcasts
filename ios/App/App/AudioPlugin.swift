@@ -106,10 +106,10 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
     private func configure(_ call: CAPPluginCall, apply: @escaping @MainActor (String) -> Void) {
         let owner = call.getString("owner")
         DispatchQueue.main.async {
-            guard AudioPlugin.commands.plugin === self else { return call.reject("Page replaced", "REPLACED") }
-            guard let owner, !owner.isEmpty else { return call.reject("Missing owner", "INVALID") }
-            guard owner == StoredChanges.shared.episodeOwner else { return call.reject("Account changed", "OWNER_MISMATCH") }
-            apply(owner)
+            switch AudioPlugin.commands.configuration(from: self, owner: owner, active: StoredChanges.shared.episodeOwner) {
+            case .apply(let listener): apply(listener)
+            case .reject(let message, let code): call.reject(message, code)
+            }
         }
     }
 

@@ -1,15 +1,5 @@
-import { useSyncExternalStore } from 'react'
 import { timestamp } from '../amplify/data/latestEpisodes'
 import type { Episode } from './services'
-
-const subscribeToForeground = (onChange: () => void) => {
-  document.addEventListener('visibilitychange', onChange)
-  return () => document.removeEventListener('visibilitychange', onChange)
-}
-const startOfToday = () => new Date().setHours(0, 0, 0, 0)
-
-/** When today began, in the listener's time zone. Looked at again when the app returns to the foreground, as midnight may have passed. */
-export const useStartOfToday = () => useSyncExternalStore(subscribeToForeground, startOfToday)
 
 /** The day groups that have episodes. Each keeps its episodes in the order given. */
 export function groupByDay(episodes: Episode[], today: number) {

@@ -436,7 +436,7 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
         let status = player.timeControlStatus
         guard status != lastStatus else { return }
         lastStatus = status
-        let pausedItself = status == .paused && player.rate == 0 && isTold
+        let pausedItself = PlaybackEvents.pausedItself(isPaused: status == .paused, rate: player.rate, toldToPlay: isTold)
         callbacks.onStatusChanged?(
             currentGeneration,
             Self.mapStatus(status),

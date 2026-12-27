@@ -1,5 +1,5 @@
-# Pull requests and pushes to main run the app checks and a separate
-# Disposable worker and storage job using synthetic audio and local services.
+# Pull requests and pushes to main exercise the app, WebKit layout, and the
+# disposable audio worker and storage using synthetic data and local services.
 # Production deploys (amplify.yml) repeat the lockfile check, npm run check
 # and npm run build.
 name: CI
@@ -17,8 +17,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
-    name: Lint, typecheck, test
+  app:
+    name: App checks
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -30,12 +30,32 @@ jobs:
       - run: npm ci
       - name: Lockfile unchanged by install
         run: git diff --exit-code package-lock.json
+      - name: Install media tools for the Vitest audio fixtures
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Lint, typecheck, test
+        env:
+          TINCAN_FULL_TESTS: '1'
         run: npm run check
       - name: Verify the Xcode Cloud artifact handoff
         run: python3 -B scripts/iphone/receive_test.py
+      - name: Check certificate setup with disposable issuers
+        run: bash scripts/iphone/setup.test.sh
       - name: Build
         run: npm run build
+
+  phone:
+    name: iPhone layout in WebKit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps webkit
+      - run: npm run test:phone
 
   prepared-audio:
     name: Disposable worker and storage
@@ -52,3 +72,19 @@ jobs:
       - run: pipx install --force uv
       - run: uv run amplify/preparedAudio/test/local.py
       - run: uv run scripts/adSkipping/test/local.py
+
+  # Keep the existing required status. Run even if a dependency failed or
+  # was skipped, since GitHub can accept a skipped job as a passing check.
+  check:
+    name: Lint, typecheck, test
+    needs: [app, phone, prepared-audio]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require every Linux suite
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq 'map_values(.result)' <<< "$RESULTS"
+          jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$RESULTS"

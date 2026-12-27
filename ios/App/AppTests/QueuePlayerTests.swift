@@ -2537,3 +2537,79 @@ extension QueuePlayerTests {
         XCTAssertTrue(try journal("finished").isEmpty)
     }
 }
+
+// MARK: - Ordinary playback while the page is suspended
+
+extension QueuePlayerTests {
+    func testSeekingAfterALoadFailureCannotSaveAnUnheardPosition() async throws {
+        changes.episodeOwner = "A"
+        player.load(episode("one"), at: 31, play: true)
+        let generation = try XCTUnwrap(standard.loadedGenerations.last)
+        standard.callbacks.onFailed?(generation, URLError(.cannotDecodeContentData), Date())
+        XCTAssertEqual((player.state["loaded"] as? [String: Any])?["status"] as? String, "failed")
+
+        player.seek(to: 85)
+        player.enterBackground()
+        XCTAssertTrue(try journal("position").isEmpty)
+        XCTAssertTrue(try journal("finished").isEmpty)
+    }
+
+    // iOS can report a pause just before it reports a network failure. Once
+    // the listener has also paused, that failure must not cause an auto-resume.
+    func testListenerPauseWinsOverAnImmediatelyFollowingNetworkFailure() async throws {
+        player.load(episode("one"), at: 0, play: true)
+        let generation = try play(standard, to: 39)
+        player.enterBackground()
+        let now = Date()
+        standard.pause()
+        standard.callbacks.onStatusChanged?(generation, .paused, false, true, now)
+        player.lockScreen.use(.pause)
+        player.networkChanged(isOnline: false)
+        standard.callbacks.onFailed?(generation, URLError(.networkConnectionLost), now.addingTimeInterval(0.1))
+        player.networkChanged(isOnline: true)
+
+        XCTAssertEqual(standard.loadedGenerations, [generation])
+        XCTAssertEqual((player.state["loaded"] as? [String: Any])?["status"] as? String, "paused")
+        XCTAssertEqual(player.lockScreen.now?.position, 39)
+        player.lockScreen.use(.play)
+        XCTAssertEqual(standard.loadedPositions.last, 39)
+        XCTAssertEqual(standard.loadedGenerations.count, 2)
+    }
+
+    func testLockedNextUsesThePrefetchedFileAndIgnoresThePreviousEnd() async throws {
+        changes.episodeOwner = "A"
+        player.setQueue([.init(item: episode("two"), position: 7)], known: [])
+        player.load(episode("one"), at: 0, play: true)
+        let generation = try play(standard, to: 95)
+        let ahead = try XCTUnwrap(standard.prefetchedToken)
+        player.enterBackground()
+        player.lockScreen.use(.next)
+        standard.callbacks.onEnded?(generation, Date())
+
+        XCTAssertEqual(standard.promotedTokens, [ahead])
+        XCTAssertEqual(player.loadedId, "two")
+        XCTAssertEqual(standard.currentTime, 7)
+        XCTAssertEqual(standard.transportStatus, .playing)
+        XCTAssertEqual(try journal("taken").count, 1)
+        XCTAssertTrue(try journal("finished").isEmpty)
+    }
+
+    func testAnExplicitPauseAtTheEndKeepsTheSuccessorSilent() async throws {
+        changes.episodeOwner = "A"
+        player.setQueue([.init(item: episode("two"), position: 7)], known: [])
+        player.load(episode("one"), at: 0, play: true)
+        let generation = try play(standard, to: 120)
+        let ended = Date()
+        standard.pause()
+        standard.callbacks.onStatusChanged?(generation, .paused, false, true, ended)
+        player.lockScreen.use(.pause)
+        standard.callbacks.onEnded?(generation, ended)
+
+        XCTAssertEqual(player.loadedId, "two")
+        XCTAssertEqual(standard.transportStatus, .paused)
+        XCTAssertEqual(try journal("finished").count, 1)
+        player.lockScreen.use(.play)
+        XCTAssertEqual(standard.transportStatus, .playing)
+        XCTAssertEqual(standard.currentTime, 7)
+    }
+}

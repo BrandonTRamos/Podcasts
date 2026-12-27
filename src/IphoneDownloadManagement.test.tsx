@@ -429,9 +429,11 @@ describe('opening TinCan after it was closed with a download under way', () => {
   it('starts one again by itself if iOS can’t go on from what it kept, but only once', async () => {
     const closed = await closedPartWay()
     closed.downloads.interrupt(first.title, 350)
+    const report = closed.downloads.holdAnswer()
     const app = await closed.open()
-    // Once native code has said how things stood, which the launch doesn't wait for.
-    await waitFor(() => expect(app.downloads.started).toHaveLength(2))
+    expect(app.downloads.started).toHaveLength(1)
+    await act(async () => report())
+    expect(app.downloads.started).toHaveLength(2)
 
     await act(async () => app.downloads.cannotGoOn(first.title))
     expect(app.downloads.started).toHaveLength(3)

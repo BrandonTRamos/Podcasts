@@ -1,0 +1,221 @@
+import { expect, test, type Locator, type Page } from '@playwright/test'
+import { resolve } from 'node:path'
+import { build } from 'vite'
+
+// Bundle the real index, CSS and App. Only the entry that supplies services
+// changes. Fulfil requests from memory so a test can never contact a live API.
+const origin = 'https://phone.test'
+const files = new Map<string, { contentType: string; body: string }>()
+test.beforeAll(async () => {
+  const result = await build({
+    logLevel: 'error',
+    resolve: { alias: { '/src/main.tsx': resolve('src/test/phone.tsx') } },
+    build: { write: false },
+  })
+  if (!('output' in result)) throw new Error('Expected a single client build')
+  for (const asset of result.output) {
+    const url = origin + '/' + asset.fileName
+    if (asset.type === 'chunk') files.set(url, { contentType: 'text/javascript', body: asset.code })
+    else if (url.endsWith('.css')) {
+      // Headless WebKit has no notch or home indicator. Supply device insets
+      // at the env() calls, leaving the app's own layout rules in control.
+      const body = String(asset.source)
+        .replaceAll('env(safe-area-inset-top)', '47px')
+        .replaceAll('env(safe-area-inset-bottom)', '34px')
+      files.set(url, { contentType: 'text/css', body })
+    } else if (url.endsWith('.html')) files.set(url, { contentType: 'text/html', body: String(asset.source) })
+  }
+  files.set('https://shows.test/cover.svg', {
+    contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><rect width="96" height="96" fill="#ed007e"/></svg>',
+  })
+})
+
+async function open(page: Page) {
+  await page.route('**/*', route => {
+    const asset = files.get(route.request().url())
+    return asset ? route.fulfill(asset) : route.abort()
+  })
+  await page.goto(origin + '/index.html')
+  await expect(page.getByRole('heading', { name: 'Latest', exact: true })).toBeVisible()
+  await expect(page.locator('#splash')).toHaveCount(0)
+}
+
+test.afterEach(async ({ page }) => {
+  expect(await page.pageErrors()).toEqual([])
+})
+
+const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name, exact: typeof name === 'string' })
+
+// A Playwright click can scroll the target into view. Check its bounds and
+// hit-test its center before interacting, including fixed bars and overlays.
+async function reachable(controls: Locator) {
+  await expect(controls.first()).toBeVisible()
+  await expect.poll(() => controls.evaluateAll(items => items.flatMap(item => {
+    const { left, top, right, bottom, width, height } = item.getBoundingClientRect()
+    const hit = document.elementFromPoint(left + width / 2, top + height / 2)
+    if (width > 0 && height > 0 && left >= 0 && right <= innerWidth && top >= 0 && bottom <= innerHeight && hit && item.contains(hit)) return []
+    return [{ control: item.getAttribute('aria-label') ?? item.textContent, left, top, right, bottom, hit: hit?.tagName }]
+  }))).toEqual([])
+}
+
+for (const [width, height] of [[320, 700], [390, 844]]) {
+  test.describe(`${width} × ${height}`, () => {
+    test.use({ viewport: { width, height } })
+
+    test('the active tab and player controls stay inside the phone', async ({ page }) => {
+      await open(page)
+      await expect(page.locator('meta[name=viewport]')).toHaveAttribute('content', /viewport-fit=cover/)
+      const sections = page.getByRole('navigation', { name: 'Sections' })
+      await reachable(sections.getByRole('button'))
+      await expect.poll(() => sections.evaluate(bar => innerHeight - bar.getBoundingClientRect().bottom)).toBeGreaterThan(20)
+      // The highlight follows the selected tab, including after a move.
+      await button(page, 'Downloads').tap()
+      const active = sections.locator('button[aria-current=page]')
+      await expect(active).toHaveAccessibleName('Downloads')
+      await expect.poll(async () => {
+        const tab = (await active.boundingBox())!
+        const pill = (await sections.locator('.tab-bar-pill').boundingBox())!
+        return Math.abs(tab.x + tab.width / 2 - pill.x - pill.width / 2)
+      }).toBeLessThan(2)
+      await button(page, 'Latest').tap()
+      const filters = page.getByRole('group', { name: 'Quick filters' })
+      // The chips may scroll on compact screens. The last choice must
+      // remain reachable without scrolling the whole page sideways.
+      await filters.evaluate(el => { el.scrollLeft = el.scrollWidth })
+      await reachable(filters.getByRole('button').last())
+      await filters.getByRole('button').last().tap()
+      await expect(filters.getByRole('button').last()).toHaveAttribute('aria-pressed', 'true')
+      await filters.getByRole('button', { name: 'All' }).tap()
+      await button(page, /^Play Episode 18\b/).tap()
+      await page.getByRole('region', { name: 'Mini player' }).getByRole('button', { name: /^Episode 18/ }).tap()
+      await expect(button(page, 'Close now playing')).toBeVisible()
+      if (width === 390) await page.setViewportSize({ width: 375, height: 667 })
+      await reachable(page.getByRole('main').getByRole('button'))
+      await reachable(page.getByRole('slider', { name: 'Seek' }))
+      const foot = button(page, /Change speed/)
+      await expect.poll(() => foot.evaluate(el => innerHeight - el.getBoundingClientRect().bottom)).toBeGreaterThanOrEqual(33)
+    })
+
+    for (const playing of [false, true]) {
+      test(`last row menu clears the bars with playback ${playing ? 'on' : 'off'}`, async ({ page }) => {
+        await open(page)
+        if (width === 320) await page.addStyleTag({ content: 'html { font-size: 20px }' })
+        if (playing) {
+          await button(page, /^Play Episode 18\b/).tap()
+          await expect(page.getByRole('region', { name: 'Mini player' })).toBeVisible()
+        }
+        const last = page.getByRole('heading', { name: 'Earlier release 1', exact: true })
+        await last.scrollIntoViewIfNeeded()
+        await last.click({ button: 'right' })
+        const menu = page.getByRole('group', { name: 'More actions for Earlier release 1', exact: true })
+        await expect(menu.getByRole('button', { name: 'Download', exact: true })).toBeVisible()
+        await reachable(menu.getByRole('button'))
+      })
+    }
+
+    test('chapter titles wrap without hiding the times or actions', async ({ page }) => {
+      await open(page)
+      await button(page, 'Library').tap()
+      await page.getByRole('tab', { name: 'Audiobooks' }).tap()
+      await button(page, 'Connect Audiobookshelf').tap()
+      await button(page, /^Windward/).tap()
+      await expect(button(page, 'Close now playing')).toBeVisible()
+      await page.evaluate(() => window.dispatchEvent(new Event('chapters')))
+      await button(page, /Show all chapters/).tap()
+      const dialog = page.getByRole('dialog', { name: 'Chapters' })
+      await expect(dialog.getByRole('listitem')).toHaveCount(2)
+      await reachable(dialog.getByRole('button'))
+      await expect(dialog.getByText('Across the bay to the other side of the island')).toBeInViewport()
+      await expect(dialog.getByText('0:00', { exact: true })).toBeInViewport()
+      expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
+    })
+
+    test('the offline notice clears the status bar and Settings', async ({ page }) => {
+      await open(page)
+      await page.evaluate(() => window.dispatchEvent(new Event('offline')))
+      const notice = page.getByText(/You’re offline/)
+      const gear = button(page, 'Settings')
+      await expect(notice).toBeVisible()
+      await reachable(gear)
+      const text = (await notice.boundingBox())!
+      const control = (await gear.boundingBox())!
+      expect(text.y).toBeGreaterThanOrEqual(47)
+      expect(text.x + text.width <= control.x || text.y >= control.y + control.height).toBe(true)
+    })
+
+    test('the category picker fits the details sheet', async ({ page }) => {
+      await open(page)
+      await button(page, 'Library').tap()
+      await button(page, 'News and interviews, 18 podcasts').tap()
+      await button(page, /^Show 1\b/).tap()
+      await button(page, 'Show details').tap()
+      const sheet = page.getByRole('dialog', { name: 'Show details' })
+      await reachable(sheet.getByLabel('Category'))
+      expect(await sheet.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
+    })
+  })
+}
+
+// The WebKit regression left layout and hit testing intact but painted a blank
+// cover. Sample inside the solid fixture just above the moving glass edge.
+test('a cover crossing the tab bar still paints', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await open(page)
+  await button(page, 'Library').tap()
+  await button(page, 'News and interviews, 18 podcasts').tap()
+  const covers = page.getByRole('list', { name: 'News and interviews' }).locator('img')
+  const bar = page.getByRole('navigation', { name: 'Sections' })
+  const edge = await bar.evaluate(el => el.getBoundingClientRect().top)
+  await expect(covers).toHaveCount(18)
+  const index = await covers.evaluateAll((images, y) =>
+    images.findIndex(image => image.getBoundingClientRect().top > y), edge)
+  expect(index).toBeGreaterThanOrEqual(0)
+  const cover = covers.nth(index)
+  await cover.evaluate(async (node, y) => {
+    await (node as HTMLImageElement).decode()
+    const rect = node.getBoundingClientRect()
+    window.scrollBy(0, rect.top + rect.height / 2 - y)
+  }, edge)
+  await expect.poll(() => cover.evaluate(el => el.getBoundingClientRect().top)).toBeLessThan(edge - 16)
+  const rect = (await cover.boundingBox())!
+  expect(rect.y + rect.height).toBeGreaterThan(edge)
+  const pixels = await page.screenshot({
+    clip: { x: Math.round(rect.x + rect.width / 2), y: Math.round(edge) - 16, width: 4, height: 4 },
+  })
+  const [red, green, blue] = await page.evaluate(async png => {
+    const image = new Image()
+    image.src = 'data:image/png;base64,' + png
+    await image.decode()
+    const context = document.createElement('canvas').getContext('2d')!
+    context.drawImage(image, 0, 0)
+    return [...context.getImageData(1, 1, 1, 1).data]
+  }, pixels.toString('base64'))
+  // The bar's fade tints the cover. Its magenta still distinguishes it
+  // from a blank row in either theme without a pixel-perfect screenshot.
+  expect(red - green).toBeGreaterThan(90)
+  expect(blue - green).toBeGreaterThan(40)
+})
+
+test.describe('returning with animations enabled', () => {
+  test.use({ viewport: { width: 390, height: 844 }, reducedMotion: 'no-preference' })
+
+  test('closing Now Playing leaves Latest at its previous scroll position', async ({ page }) => {
+    await open(page)
+    await button(page, /^Play Episode 18\b/).tap()
+    const mini = page.getByRole('region', { name: 'Mini player' })
+    await expect(mini).toBeVisible()
+    const heading = page.getByRole('heading', { name: 'Episode 10', exact: true })
+    await heading.evaluate(node => node.scrollIntoView({ block: 'center' }))
+    const top = await heading.evaluate(node => node.getBoundingClientRect().top)
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
+    await mini.getByRole('button', { name: /^Episode 18/ }).tap()
+    await button(page, 'Close now playing').tap()
+    await expect(heading).toBeVisible()
+    // Recheck after WebKit has applied its own scroll anchoring during the transition.
+    await page.evaluate(async () => {
+      await Promise.allSettled(document.getAnimations().filter(a => a.effect?.getComputedTiming().iterations !== Infinity)
+        .map(a => a.finished))
+    })
+    expect(Math.abs(await heading.evaluate(node => node.getBoundingClientRect().top) - top)).toBeLessThan(2)
+  })
+})

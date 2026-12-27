@@ -79,7 +79,7 @@ describe('the client', () => {
 
   it('has none of `npm run dev`: neither its entry nor the stand-in native bridge', () => {
     expect(client.modules).toContain('src/main.tsx')
-    expect(client.modules.filter((id) => id === 'src/lookAtTheScreens.ts' || id.startsWith('src/test/'))).toEqual([])
+    expect(client.modules.filter((id) => id === 'src/lookAtTheScreens.ts' || id.startsWith('src/test/') || id.startsWith('tests/phone/'))).toEqual([])
   })
 
   it('does not ship the offline ad worker, which skips automatic releases', () => {

@@ -1376,6 +1376,19 @@ final class StreamingSmartSpeedPipelineTests: XCTestCase {
         return (bytes, manifest)
     }
 
+    func testPreparedMP3ResumeExtendsTheExactWindowOnlyWhileACutIsStillPossible() throws {
+        let (_, earlier) = try longPreparedMP3(repeats: 26)
+        let (_, later) = try longPreparedMP3(repeats: 26, intervals: [.init(start: 95, end: 110)])
+        let (_, beyond) = try longPreparedMP3(repeats: 26, intervals: [.init(start: 115, end: 130)])
+        XCTAssertTrue(PreparedMP3Start.supports(90, manifest: earlier))
+        XCTAssertFalse(PreparedMP3Start.supports(Double(90).nextUp, manifest: earlier))
+        XCTAssertTrue(PreparedMP3Start.supports(91, manifest: later))
+        XCTAssertTrue(PreparedMP3Start.supports(Double(110).nextDown, manifest: later))
+        XCTAssertFalse(PreparedMP3Start.supports(110, manifest: later))
+        XCTAssertTrue(PreparedMP3Start.supports(120, manifest: beyond))
+        XCTAssertFalse(PreparedMP3Start.supports(Double(120).nextUp, manifest: beyond))
+    }
+
     func testPacketIndexRequiresTheRightTimelineAndOrderedInBoundsOffsets() throws {
         let (_, manifest) = try longPreparedMP3(repeats: 26)
         let offsets = (0..<94).map { Int64(45 + 20_000 * $0) }

@@ -8,7 +8,7 @@ test('the private storage stack has no client grants, blocks overwrites and expi
   const stack = new Stack()
   definePreparedAudio(stack)
   const template = Template.fromStack(stack)
-  template.resourceCountIs('AWS::IAM::Policy', 0)
+  expect(template.findResources('AWS::IAM::Policy')).toEqual({})
   template.hasResourceProperties('AWS::S3::Bucket', {
     PublicAccessBlockConfiguration: {
       BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true,

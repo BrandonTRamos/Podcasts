@@ -172,6 +172,19 @@ describe('while an episode plays with the app hidden', () => {
     expect(seekBar()).toHaveValue('900')
   })
 
+  it('catches up when shown without a queue change or another native playback event', async () => {
+    const { data, device } = await setUp()
+    const app = await launchAndPlayOnIphone(data, device)
+    await app.user.click(within(app.miniPlayer()).getByRole('button', { name: new RegExp(first.title) }))
+    const seek = app.ui.getByRole('slider', { name: 'Seek' })
+    await setIphoneVisibility(app, 'hidden')
+    act(() => app.native.audio.playTo(900))
+    expect(seek).toHaveValue('600')
+
+    await setIphoneVisibility(app, 'visible')
+    expect(seek).toHaveValue('900')
+  })
+
   describe('shown again while a command it gave is still on its way to native code', () => {
     /**
      * Plays to ten minutes in, with now playing open, then hides the app. The
