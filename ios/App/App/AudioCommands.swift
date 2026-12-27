@@ -14,6 +14,20 @@ struct AudioCommands<Plugin: AnyObject> {
         case refuse
     }
 
+    enum Configuration: Equatable {
+        case apply(owner: String)
+        case reject(message: String, code: String)
+    }
+
+    /// A preference or grant belongs to this page and listener. It cannot
+    /// acknowledge a transport command or report success without applying it.
+    func configuration(from plugin: Plugin, owner: String?, active: String?) -> Configuration {
+        guard plugin === self.plugin else { return .reject(message: "Page replaced", code: "REPLACED") }
+        guard let owner, !owner.isEmpty else { return .reject(message: "Missing owner", code: "INVALID") }
+        guard owner == active else { return .reject(message: "Account changed", code: "OWNER_MISMATCH") }
+        return .apply(owner: owner)
+    }
+
     /// The newest window's, or nil if that window has gone.
     private(set) weak var plugin: Plugin?
     /// The last command taken up, whichever page gave it.

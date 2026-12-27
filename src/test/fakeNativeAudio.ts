@@ -104,12 +104,18 @@ export class FakeNativeAudio {
         act()
       return this.#state()
     }
+    function requireListener(owner: string, active: string | undefined) {
+      if (!page.open) throw Object.assign(new Error('Page replaced'), { code: 'REPLACED' })
+      if (!owner) throw Object.assign(new Error('Missing owner'), { code: 'INVALID' })
+      if (owner !== active) throw Object.assign(new Error('Account changed'), { code: 'OWNER_MISMATCH' })
+    }
     return {
       setAutomaticAdSkipping: async ({ owner, enabled }) => {
+        requireListener(owner, this.#changes.episodeOwner)
         checkRefusal('setAutomaticAdSkipping')
-        if (page.open && this.#changes.episodeOwner === owner) this.automaticAdSkipping = enabled
+        this.automaticAdSkipping = enabled
       },
-      configurePrepared: async () => {},
+      configurePrepared: async ({ owner }) => requireListener(owner, this.#changes.episodeOwner),
       bindAccount: ({ command: id, owner }) =>
         command('bindAccount', id, () => {
           if (!owner || this.#changes.episodeOwner !== owner) {

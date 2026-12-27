@@ -646,3 +646,43 @@ it('rejects a previous login’s late sequence answer and restores each listener
   expect(await screen.findByRole('button', { name: /Continue listening.*Beginning.*15:30/ })).toBeVisible()
   expect(screen.queryByText(title)).toBeNull()
 })
+
+it('rejects an upgrade receipt delivered after the authenticated listener changes', async () => {
+  const device = new FakeDevice()
+  const auth = fakeAuth(owner, { device })
+  let reply!: (id: string) => void
+  const receipt = new Promise<string>(resolve => { reply = resolve })
+  const services = fakeIphoneServices({
+    auth: { ...auth, originalListener: () => receipt },
+    data: fakeDataApi(),
+    device,
+  })
+  await auth.signIn(owner.email, owner.password)
+  await services.auth.storedSession()
+  const original = 'fake-' + owner.email
+  expect(services.listenerId()).toBe(original)
+  const upgrade = services.upgradeReady()
+
+  // The original request was valid. Only the response belongs to the old login.
+  await fakeAuth(other).signIn(other.email, other.password)
+  await services.auth.storedSession()
+  expect(services.listenerId()).toBe('fake-' + other.email)
+  reply(original)
+  expect(await upgrade).toBe(false)
+})
+
+it('rejects both prepared audio settings from a replaced page or listener', async () => {
+  const native = new FakeNativeBridge()
+  const audio = native.openPage().audio
+  await audio.bindAccount({ command: 'first', owner: 'one' })
+  await audio.setAutomaticAdSkipping({ owner: 'one', enabled: true })
+  await audio.bindAccount({ command: 'second', owner: 'two' })
+  const stale = () => [
+    audio.configurePrepared({ owner: 'one' }),
+    audio.setAutomaticAdSkipping({ owner: 'one', enabled: true }),
+  ]
+  await Promise.all(stale().map(answer => expect(answer).rejects.toMatchObject({ code: 'OWNER_MISMATCH' })))
+  expect(native.audio.automaticAdSkipping).toBe(false)
+  native.openPage()
+  await Promise.all(stale().map(answer => expect(answer).rejects.toMatchObject({ code: 'REPLACED' })))
+})
