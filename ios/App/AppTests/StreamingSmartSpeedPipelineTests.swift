@@ -32,6 +32,7 @@ private final class StreamingTestSampleBufferSink: SampleBufferSink, @unchecked 
 
     private var pullQueue: DispatchQueue?
     private var pullBlock: (@Sendable () -> Void)?
+    private var pullRequest = 0
     private var periodicObservers: [PeriodicObserver] = []
     private var boundaryObservers: [BoundaryObserver] = []
     private var _enqueuedBuffers: [CMSampleBuffer] = []
@@ -95,11 +96,27 @@ private final class StreamingTestSampleBufferSink: SampleBufferSink, @unchecked 
     }
 
     func requestMediaDataWhenReady(on queue: DispatchQueue, using block: @escaping @Sendable () -> Void) {
-        lock.withLock {
+        let request = lock.withLock {
             pullQueue = queue
             pullBlock = block
+            pullRequest += 1
+            return pullRequest
         }
-        queue.async { block() }
+        serve(request)
+    }
+
+    /// AVFoundation calls again and again while it has room, until told to stop, even if nothing was enqueued.
+    private func serve(_ request: Int) {
+        guard let queue = lock.withLock({ pullRequest == request ? pullQueue : nil }) else { return }
+        queue.async { [weak self] in
+            guard let self else { return }
+            let block = self.lock.withLock { () -> (@Sendable () -> Void)? in
+                guard self.pullRequest == request, self._isReadyForMoreMediaData, let block = self.pullBlock else { return nil }
+                return block
+            }
+            block?()
+            queue.asyncAfter(deadline: .now() + 0.001) { self.serve(request) }
+        }
     }
 
     func stopRequestingMediaData() {

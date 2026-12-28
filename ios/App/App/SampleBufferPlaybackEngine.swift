@@ -514,7 +514,6 @@ private final class DecodeWorker: @unchecked Sendable {
 
         if starting, let stream = preparedMP3 { stream.byteSource.prefetchPreparedGap(from: stream.parseByteOffset) }
         if !reachedSourceEOF {
-            startRequestingMediaDataIfNeeded(generation: generation, epoch: activeEpoch)
             pumpBuffers(generation: generation, epoch: activeEpoch)
         }
 
@@ -620,7 +619,6 @@ private final class DecodeWorker: @unchecked Sendable {
             if isPlayingWanted, let stream = preparedMP3 { stream.byteSource.prefetchPreparedGap(from: stream.parseByteOffset) }
             resetClock(at: actual, epoch: epoch)
             if userSeek { shared.setBufferedSeconds(source.bufferedSeconds(from: actual)) }
-            startRequestingMediaDataIfNeeded(generation: generation, epoch: epoch)
             pumpBuffers(generation: generation, epoch: epoch)
             resumeAfterRefill(generation: generation, epoch: epoch)
             return true
@@ -758,7 +756,6 @@ private final class DecodeWorker: @unchecked Sendable {
         let wasWaiting = isWaitingForSource
         isWaitingForSource = false
         if !reachedSourceEOF {
-            startRequestingMediaDataIfNeeded(generation: generation, epoch: activeEpoch)
             pumpBuffers(generation: generation, epoch: activeEpoch)
         }
         if wasWaiting, isPlayingWanted, !isSynchronizerPlaying, !hasEmittedEOF {
@@ -790,7 +787,6 @@ private final class DecodeWorker: @unchecked Sendable {
         shared.setBufferedSeconds(source?.bufferedSeconds(from: actualStartSeconds))
 
         installPeriodicObserverIfNeeded()
-        startRequestingMediaDataIfNeeded(generation: generation, epoch: epoch)
         pumpBuffers(generation: generation, epoch: epoch)
 
         let shouldEmitReady = !suppressNextReadyCallback
@@ -859,7 +855,8 @@ private final class DecodeWorker: @unchecked Sendable {
               let source, let format = currentFormat, let trimmer else { return }
 
         shared.setWantsDataAvailable(true)
-        var depth = skipAds ? targetBufferDepthSeconds * max(1, Double(baseSpeed)) : targetBufferDepthSeconds
+        // The render clock runs at the listener's speed, so this is the same listening time at any of them.
+        var depth = targetBufferDepthSeconds * max(1, Double(baseSpeed))
         if streamFrames != nil || adReader != nil {
             if isSynchronizerPlaying { reportSkips(through: sink.currentTime) }
             let now = shared.mediaTime(forRenderTime: sink.currentTime.seconds)
@@ -949,8 +946,21 @@ private final class DecodeWorker: @unchecked Sendable {
         shared.setBufferedSeconds(source.bufferedSeconds(from: currentMediaSeconds))
         shared.pruneTimeline(beforeRenderTime: currentRenderSeconds, epoch: epoch)
 
+        let isFull = enqueuedAheadSeconds() >= depth
+        let yields = iterations >= Self.maxPullIterationsPerPump && sink.isReadyForMoreMediaData && !isFull
+        // The renderer calls again at once for as long as it has room, which kept a core busy. So it is only asked
+        // while it is what holds this up. Otherwise the timer, new data or play() fills it next.
+        if isFull || isWaitingForSource || yields {
+            stopRequestingMediaDataIfNeeded()
+        } else if !isRequestingMediaData {
+            isRequestingMediaData = true
+            sink.requestMediaDataWhenReady(on: queue) { [weak self] in
+                self?.pumpBuffers(generation: generation, epoch: epoch)
+            }
+        }
+
         if !reachedSourceEOF && !isWaitingForSource {
-            if iterations >= Self.maxPullIterationsPerPump && sink.isReadyForMoreMediaData && enqueuedAheadSeconds() < depth {
+            if yields {
                 // Yield to allow pause/seek commands to interleave cleanly across very long silences.
                 queue.async { [weak self] in
                     self?.pumpBuffers(generation: generation, epoch: epoch)
@@ -959,7 +969,7 @@ private final class DecodeWorker: @unchecked Sendable {
                 // Buffer is full or renderer isn't requesting more right now; suppress redundant network wakeups.
                 if nextRenderFrame > 0 { adReader?.finishOpening() }
                 shared.setWantsDataAvailable(false)
-                if enqueuedAheadSeconds() >= depth && isSynchronizerPlaying {
+                if isFull && isSynchronizerPlaying {
                     armRefillTimerIfNeeded(generation: generation, epoch: epoch)
                 }
             }
@@ -1210,14 +1220,6 @@ private final class DecodeWorker: @unchecked Sendable {
         if let token = boundaryObserverToken {
             sink.removeTimeObserver(token)
             boundaryObserverToken = nil
-        }
-    }
-
-    private func startRequestingMediaDataIfNeeded(generation: Int, epoch: UInt64) {
-        guard !isRequestingMediaData else { return }
-        isRequestingMediaData = true
-        sink.requestMediaDataWhenReady(on: queue) { [weak self] in
-            self?.pumpBuffers(generation: generation, epoch: epoch)
         }
     }
 
