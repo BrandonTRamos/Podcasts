@@ -1,7 +1,7 @@
 import { isStored } from './downloads'
 import { copiedPodcasts } from './localCopy'
 import { overHttps, refusal } from './native/calls'
-import type { NativeDownload, NativeDownloads, NativeDownloadsState } from './native/downloads'
+import type { NativeDownload, NativeDownloads, NativeDownloadsEvent } from './native/downloads'
 import type { Device, DownloadFailure, Downloads, DownloadsService, DownloadState, Episode } from './services'
 
 /** The iPhone app's downloads service. */
@@ -87,16 +87,29 @@ function libraryDownloads(
   /** The most that iOS has kept of each on giving up, in bytes. */
   const furthest = new Map<string, number>()
   const listeners = new Set<() => void>()
+  const files = new Set<() => void>()
+  const rows = new Map<string, Set<() => void>>()
   let version = 0
+  let filesVersion = 0
+  let reading: Promise<void> | undefined
+  let missed: Extract<NativeDownloadsEvent, { progress: unknown }> | undefined
   let watching = false
   /** The app has been opened, or the network has returned, and what was interrupted is still to be resumed. */
   let toResume = false
   /** The last reading failed. Only the first in a row is worth a line. */
   let readingFails = false
 
-  function changed() {
+  function changed(progress?: string[]) {
     version++
-    listeners.forEach((listener) => listener())
+    const notify = (listener: () => void) => listener()
+    if (progress) {
+      for (const id of progress) rows.get(id)?.forEach(notify)
+    } else {
+      filesVersion++
+      files.forEach(notify)
+      for (const row of rows.values()) row.forEach(notify)
+    }
+    listeners.forEach(notify)
   }
 
   function get(episodeId: string): DownloadState {
@@ -107,8 +120,28 @@ function libraryDownloads(
   }
 
   /** Takes up what native code reports, unless it is from before what it last reported. */
-  function take(state: NativeDownloadsState) {
+  function take(state: NativeDownloadsEvent) {
     if (!binding || state.binding !== binding || state.version < latest) return
+    if ('progress' in state) {
+      if (latest < state.since) {
+        // A new page or missed event needs the complete set before it can
+        // interpret byte counts. Never let progress hide a late completion.
+        if (!missed || missed.version < state.version) missed = state
+        if (!reading) void refresh(false)
+        return
+      }
+      latest = state.version
+      const moved: string[] = []
+      for (const { id, bytes, total } of state.progress) {
+        const file = reported.get(id)
+        if (file?.state.status !== 'downloading') continue
+        if (file.state.bytes === bytes && file.state.total === (total ?? null)) continue
+        file.state = { status: 'downloading', bytes, total: total ?? null }
+        moved.push(id)
+      }
+      if (moved.length) changed(moved)
+      return
+    }
     const before = reported
     latest = state.version
     settled = state.settled
@@ -134,14 +167,14 @@ function libraryDownloads(
 
   const canStart = () => watching && document.visibilityState === 'visible'
 
-  function refresh() {
+  function refresh(opening = true) {
     if (!binding) return Promise.resolve()
-    return native.read({ binding }).then(
+    const request = native.read({ binding }).then(
       (state) => {
         if (!binding) return
         readingFails = false
         // Only now: what was reported before may have been settled for the last time that the app was opened.
-        toResume = true
+        if (opening) toResume = true
         take(state)
         // It may have been out of date, and then nothing was done with it.
         resumeOnceSettled()
@@ -151,7 +184,17 @@ function libraryDownloads(
         if (!readingFails) log.record(`downloads not read: ${refusal(error)}`)
         readingFails = true
       },
-    )
+    ).finally(() => {
+      if (reading !== request) return
+      reading = undefined
+      const update = missed
+      missed = undefined
+      if (!binding || !update || update.version <= latest || readingFails) return
+      if (update.since <= latest) take(update)
+      else if (opening) void refresh(false)
+    })
+    reading = request
+    return request
   }
 
   /** A download resumed before iOS has reported on it could be fetched again for nothing, or lose what iOS kept. */
@@ -264,11 +307,21 @@ function libraryDownloads(
       }
     },
 
-    subscribe(listener) {
-      listeners.add(listener)
-      return () => void listeners.delete(listener)
+    subscribe(listener, id) {
+      const group = id === undefined ? listeners : (rows.get(id) ?? new Set<() => void>())
+      if (id !== undefined) rows.set(id, group)
+      group.add(listener)
+      return () => {
+        group.delete(listener)
+        if (id !== undefined && !group.size) rows.delete(id)
+      }
     },
     getVersion: () => version,
+    subscribeFiles(listener) {
+      files.add(listener)
+      return () => void files.delete(listener)
+    },
+    getFilesVersion: () => filesVersion,
   }
 
   return {

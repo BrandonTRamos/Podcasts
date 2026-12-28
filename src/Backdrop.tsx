@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import type { Book, BookService } from './books'
-import { useBookCover } from './useBookCover'
+import type { Book } from './books'
+import { type BookCovers, useBookCover } from './useBookCover'
 
 /**
  * The soft color behind a podcast's page and Now Playing: a blurred copy of the cover under a wash of the
@@ -22,7 +22,7 @@ function Picture({ url, referrerPolicy }: { url: string; referrerPolicy?: 'no-re
   )
 }
 
-export function BookBackdrop({ book, service }: { book: Book; service?: BookService }) {
-  const [image] = useBookCover(book, service)
+export function BookBackdrop({ book, covers }: { book: Book; covers?: BookCovers }) {
+  const [image] = useBookCover(book, covers)
   return <Backdrop url={image} />
 }

@@ -1,7 +1,9 @@
+import { isObject } from './isObject'
 import { sequenceOf } from './sequence'
 import { getAmplifyDataClientConfig } from '@aws-amplify/backend/function/runtime'
 import { Amplify } from 'aws-amplify'
 import { generateClient } from 'aws-amplify/data'
+import { episodeBatch, episodesInOrder } from '../data/episodeBatch'
 import { conditionFailed } from '../data/conditions'
 import { hasListener } from '../data/listener'
 import { type GraphQLErrors, listAll } from '../data/pages'
@@ -92,6 +94,23 @@ export async function amplifyFeedStore(): Promise<FeedStore> {
     async getEpisode(id) {
       const data = checked(await Episode.get({ id }))
       return hasListener(data) ? toEpisode(data) : null
+    },
+
+    async getEpisodes(ids) {
+      // Keep getEpisode's exact lookup and authorization. Alias a small group
+      // in one request rather than scanning the shared table with a filter.
+      const lookup = episodeBatch(ids, [
+        'id', 'listenerId', 'podcastId', 'guid', 'title', 'publishedAt', 'durationSeconds', 'enclosureUrl',
+        'enclosureType', 'showNotes', 'chaptersUrl', 'transcriptUrl', 'transcriptKind',
+      ])
+      type Response = { data: Record<string, Schema['Episode']['type'] | null>; errors?: GraphQLErrors }
+      let response: Response
+      try {
+        response = await client.graphql(lookup) as Response
+      } catch (error) {
+        throw episodeLookupError(error)
+      }
+      return episodesInOrder(ids, checked(response)).map(row => hasListener(row) ? toEpisode(row) : null)
     },
 
     async createEpisode({ publishedAt, ...episode }) {
@@ -222,6 +241,16 @@ const idOf = ({ id }: { id: string }) => id
 async function remove(operation: Promise<{ errors?: GraphQLErrors }>) {
   const { errors } = await operation
   throwIfErrors(errors?.filter((error) => !conditionFailed(error)))
+}
+
+/** A GraphQL rejection can contain partial rows with private URLs. Pass only
+ * the messages through to the feed handler's URL redaction. */
+function episodeLookupError(error: unknown) {
+  if (isObject(error) && Array.isArray(error.errors)) {
+    const messages = error.errors.flatMap(e => isObject(e) && typeof e.message === 'string' ? [e.message] : [])
+    if (messages.length) return new Error(messages.join('; '))
+  }
+  return error instanceof Error ? error : new Error('Episode lookup failed')
 }
 
 function checked<T>({ data, errors }: { data: T; errors?: GraphQLErrors }): T {

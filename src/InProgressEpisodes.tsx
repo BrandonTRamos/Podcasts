@@ -3,7 +3,6 @@ import { type EpisodeActions, EpisodeRow } from './EpisodeRow'
 import { isInProgress } from './episodes'
 import { useEpisodeList } from './lists'
 import { Loading } from './Loading'
-import type { DataApi } from './services'
 
 /**
  * Every episode started but not finished, whatever its podcast, the one
@@ -11,16 +10,14 @@ import type { DataApi } from './services'
  * or marked played on this device leaves at once.
  */
 export function InProgressEpisodes({
-  data,
   actions,
   hasBooks,
 }: {
-  data: Pick<DataApi, 'observeInProgress'>
   actions: EpisodeActions
   hasBooks: boolean
 }) {
   const { listening } = actions
-  const { list: started, statesStatus, ready } = useEpisodeList(data, data.observeInProgress, actions)
+  const { list: started, statesStatus, ready } = useEpisodeList(listening, listening.observeInProgress, actions)
   const sorted = useMemo(
     () =>
       started.status === 'loaded'

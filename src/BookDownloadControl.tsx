@@ -1,6 +1,6 @@
 import { type Book, canDownload, shortTitle } from './books'
 import { DownloadControl } from './DownloadControl'
-import { useBookDownloadState } from './useBookDownloads'
+import { useBookDownload } from './useBookDownloads'
 import type { Books } from './useBooks'
 
 export function BookDownloadControl({ shelf, book, title = shortTitle(book), manage = false }: {
@@ -9,8 +9,7 @@ export function BookDownloadControl({ shelf, book, title = shortTitle(book), man
   title?: string
   manage?: boolean
 }) {
-  const { files } = useBookDownloadState(shelf)
-  const file = files.get(book.id)
+  const file = useBookDownload(shelf, book.id)
   const downloadable = canDownload(book)
   if (!file && !downloadable) return null
   const canRemove = file && (manage || file.status === 'downloading' || file.status === 'interrupted' || !file.current || (!downloadable && file.status !== 'downloaded'))

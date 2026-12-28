@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import type { Downloads, DownloadsService, DownloadState, StoredDownload } from './services'
 
 /** Whether the device holds something of the download, or has lost it: what the downloads screen lists. */
@@ -29,4 +29,11 @@ export function useDownloads(service: DownloadsService): Downloads {
 /** Only screens that display downloads need to redraw as bytes arrive. */
 export function useDownloadUpdates(downloads: Downloads) {
   useSyncExternalStore(downloads.subscribe, downloads.getVersion)
+}
+
+
+/** A progress report for one episode should only wake its own rows. */
+export function useEpisodeDownload(downloads: Downloads, id: string) {
+  const subscribe = useCallback((listener: () => void) => downloads.subscribe(listener, id), [downloads, id])
+  return useSyncExternalStore(subscribe, () => downloads.get(id))
 }

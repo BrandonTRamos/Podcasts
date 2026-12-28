@@ -7,6 +7,17 @@ struct DownloadCopy {
 }
 
 extension DownloadStore {
+    /// Bytes alone cannot grant playback. Progress events contain every active
+    /// transfer so missing an intermediate event loses no information.
+    func transferProgress() throws -> [[String: Any]] {
+        try downloads().compactMap { download in
+            guard download.state == .downloading, download.isRemoved != true else { return nil }
+            var progress: [String: Any] = ["id": download.wanted.episode, "bytes": Int(clamping: download.bytes)]
+            if let total = download.total { progress["total"] = Int(clamping: total) }
+            return progress
+        }
+    }
+
     /// Expose the edited recording marker only alongside a playable copy. A
     /// transfer pin alone can still belong to a partial or unverified download.
     func episodeReport(for download: Download, episode: Any, verifying: Bool) -> [String: Any] {

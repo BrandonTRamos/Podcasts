@@ -12,6 +12,7 @@ export function createQueueSync(
     joined: () => boolean
     /** The stored changes that the queue the app tells takes account of, by their IDs. */
     knownTaken: () => string[]
+    checkAgain(): void
   },
 ) {
   /** What it was last told of the upcoming queue. */
@@ -36,7 +37,10 @@ export function createQueueSync(
       localCopy,
     }))
     void send('setQueue', (command) => audio.setQueue({ ...command, queue, known: player.knownTaken() })).then((done) => {
-      if (!done) queueIsNew = true
+      if (!done) {
+        queueIsNew = true
+        player.checkAgain()
+      }
     })
   }
 

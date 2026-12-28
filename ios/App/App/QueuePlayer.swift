@@ -57,8 +57,6 @@ final class QueuePlayer {
 
     static let speeds: ClosedRange<Float> = 0.5...3
 
-    /// How often to keep where it is while it plays, for the log to say if this run ends without a word.
-    private static let tickSeconds = 10
     /// The player can say that it has paused just before it says that its file has failed. A pause this short a
     /// time before a failure, in seconds, was part of it: the episode is still wanted.
     private static let pauseBeforeFailure: TimeInterval = 1
@@ -115,10 +113,11 @@ final class QueuePlayer {
             onLeftStopped: { [weak self] in self?.changed() }
         )
     )
-    private lazy var storedPlace = StoredPlace(changes: changes, log: log, owner: StoredPlace.Owner(
+    private(set) lazy var storedPlace = StoredPlace(changes: changes, log: log, owner: StoredPlace.Owner(
         recording: { [weak self] in self?.loaded?.recording },
         isInOrder: { [weak self] in self?.queue.playingInOrder == true },
         isAtEnd: { [weak self] in self?.loaded?.isAtEnd == true },
+        noteStatus: { [weak self] in self?.noteStatus(at: Date()) },
         takeChange: { [weak self] in self?.takePlaceChange() }
     ))
     private var loaded: Loaded?
@@ -136,7 +135,6 @@ final class QueuePlayer {
     /// How many seconds the lock screen's skip buttons move by. JavaScript gives the listener's own as it starts.
     private var skips = (back: 15.0, forward: 30.0)
     private var lastTransportStatus = PlaybackEngineTransportStatus.paused
-    private var ticks: DispatchSourceTimer?
     private var willTellOfChange = false
 
     #if os(iOS)
@@ -171,8 +169,6 @@ final class QueuePlayer {
         observeCoordinator()
         observeApp()
         observeNetwork()
-        startTicks()
-        storedPlace.startStoring()
         lockScreen.setSkips(back: skips.back, forward: skips.forward)
         showOnLockScreen()
     }
@@ -579,14 +575,21 @@ final class QueuePlayer {
 
     /// The state as JavaScript is given it (`NativeAudioState` in `src/native/audio.ts`), but for its command.
     /// Positions are not rounded: JavaScript compares them with those it gave.
-    var state: [String: Any] {
+    var state: [String: Any] { report(knownMedia: nil) }
+
+    /// Event listeners can reuse the recording and chapter list. Commands
+    /// and getState always get a complete, independent snapshot.
+    func report(knownMedia: String?) -> [String: Any] {
         var all: [String: Any] = ["finishedOrTaken": storedPlace.finishedOrTaken, "queued": queue.entries.count]
         all["bookChanges"] = storedPlace.bookChanges
         all["sequenceSeeks"] = sequenceSeeks
         all["selection"] = selection
         guard let loaded else { return all }
-        all["loaded"] = loaded.forJavaScript(status: status, position: position, undoSkip: currentOffer?.token,
-                                              offersPublisher: file.offersPublisher, queue: queue, next: nextEpisode)
+        let includeMedia = knownMedia != loaded.mediaKey
+        all["mediaKey"] = loaded.mediaKey
+        all[includeMedia ? "loaded" : "playback"] = loaded.forJavaScript(
+            status: status, position: position, undoSkip: currentOffer?.token, offersPublisher: file.offersPublisher,
+            queue: queue, next: nextEpisode, includeMedia: includeMedia)
         return all
     }
 
@@ -703,10 +706,11 @@ final class QueuePlayer {
     }
 
     /// Has the next episode's file fetched as the loaded one nears its end.
-    private func fetchAhead() {
+    private func fetchAhead(at seconds: Double? = nil) {
         // While it moves on, the next one has left the queue, but has yet to be loaded. Its file is still wanted.
-        guard !isMovingOn, let loaded, loaded.replay == nil, loaded.isTold, let id = loadedId else { return }
-        let due = queue.ahead(of: id, position: coordinator.editedTime(forSource: position),
+        guard coordinator.supportsPrefetch, !isMovingOn, let loaded, loaded.replay == nil,
+              loaded.isTold, let id = loadedId else { return }
+        let due = queue.ahead(of: id, position: coordinator.editedTime(forSource: seconds ?? position),
                               length: coordinator.editedDuration ?? loaded.duration, speed: Double(speed))
         if let failed = file.fetchAhead(due, next: queue.next(after: id)?.item) { queue.failedAhead(failed) }
     }
@@ -1326,6 +1330,8 @@ final class QueuePlayer {
         let isOutOfAudio = coordinator.isOutOfAudio
         record(events.changed(to: status, isOutOfAudio: isOutOfAudio, at: at), at: at)
         log.playback(status, at: loaded.map { _ in position })
+        storedPlace.follow(playing: (status == .playing || status == .waiting) && coordinator.transportStatus != .paused,
+                           pending: status != .failed && activeBook == nil && loaded?.place.hasChange == true)
     }
 
     private func record(_ event: PlaybackEvents.Event?, at: Date) {
@@ -1353,13 +1359,14 @@ final class QueuePlayer {
         guard status == .playing else { return }
         let seconds = playerSeconds
         loaded?.place.played(to: seconds)
-        // Read first: the next line can't look at what it is changing.
-        let position = position
+        // Use one sample of the render clock for recovery, the lock screen and prefetch.
+        guard let loaded else { return }
+        let position = loaded.place.position(player: seconds)
         file.played(to: position)
         let now = Date()
         record(events.played(to: position, at: now), at: now)
-        if let nowPlaying { lockScreen.played(to: nowPlaying) }
-        fetchAhead()
+        lockScreen.played(to: loaded.nowPlaying(position: position, speed: speed, status: .playing))
+        fetchAhead(at: position)
         tellOfChange()
     }
 
@@ -1378,19 +1385,6 @@ final class QueuePlayer {
         guard generation == file.generation, failure.summary != loaded?.networkError else { return }
         loaded?.networkError = failure.summary
         record("network error", at: at, ["error": .failure(failure)])
-    }
-
-    private func startTicks() {
-        let timer = DispatchSource.makeTimerSource(queue: .main)
-        timer.schedule(deadline: .now() + .seconds(Self.tickSeconds), repeating: .seconds(Self.tickSeconds))
-        timer.setEventHandler { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, self.coordinator.transportStatus != .paused else { return }
-                self.noteStatus(at: Date())
-            }
-        }
-        timer.resume()
-        ticks = timer
     }
 
     /// iOS restarted what plays audio (`PlaybackInterruptions`), so the engines are made again.
@@ -1459,7 +1453,7 @@ final class QueuePlayer {
 
     /// Once for all that changes together.
     private func tellOfChange() {
-        guard !willTellOfChange else { return }
+        guard !isInBackground, !willTellOfChange else { return }
         willTellOfChange = true
         DispatchQueue.main.async {
             self.willTellOfChange = false

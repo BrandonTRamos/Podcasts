@@ -21,40 +21,38 @@ export async function storeEpisodes(
   { andOlderStored = false } = {},
 ) {
   const sorted = newestFirst(episodes)
-  await storeEach(sorted.slice(0, limit), (parsed) => storeEpisode(store, podcast, parsed))
+  await storeEach(store, podcast, sorted.slice(0, limit))
   if (!andOlderStored || sorted.length <= limit) return
   // Episodes kept from further back (see `keepEpisode.ts`), brought up to date too.
   const stored = new Set(await store.listEpisodeIds(podcast.id, podcast.listenerId))
   const older = sorted.slice(limit).filter((parsed) => stored.has(episodeId(podcast.id, parsed.guid)))
-  await storeEach(older, (parsed) => storeEpisode(store, podcast, parsed))
+  await storeEach(store, podcast, older)
 }
 
-async function storeEach<T>(items: T[], run: (item: T) => Promise<void>) {
-  if (items.length === 0) return
-  let next = 0
-  let firstError: unknown
-  let failed = false
-  async function worker() {
-    while (!failed && next < items.length) {
-      const item = items[next++]
-      try {
-        await run(item)
-      } catch (error) {
-        if (!failed) {
-          failed = true
-          firstError = error
-        }
-      }
-    }
+function record(podcast: PodcastRecord, parsed: ParsedEpisode): EpisodeRecord {
+  return { id: episodeId(podcast.id, parsed.guid), podcastId: podcast.id, listenerId: podcast.listenerId, ...parsed }
+}
+
+async function storeEach(store: FeedStore, podcast: PodcastRecord, items: ParsedEpisode[]) {
+  for (let i = 0; i < items.length; i += CONCURRENCY) {
+    const batch = items.slice(i, i + CONCURRENCY).map(item => record(podcast, item))
+    const ids = batch.map(episode => episode.id)
+    const existing = store.getEpisodes && ids.length > 1
+      ? await store.getEpisodes(ids)
+      : await Promise.all(ids.map(id => store.getEpisode(id)))
+    // Settle every write already started before reporting a partial failure.
+    const results = await Promise.allSettled(batch.map((episode, index) => storeIfChanged(store, episode, existing[index])))
+    for (const result of results) if (result.status === 'rejected') throw result.reason
   }
-  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, items.length) }, worker))
-  if (failed) throw firstError
 }
 
-/** Stores one of a feed's episodes: adds it if it is not yet stored, or updates it if the feed has changed it. */
+/** A single Add uses the same comparison as a feed refresh. */
 export async function storeEpisode(store: FeedStore, podcast: PodcastRecord, parsed: ParsedEpisode) {
-  const episode: EpisodeRecord = { id: episodeId(podcast.id, parsed.guid), podcastId: podcast.id, listenerId: podcast.listenerId, ...parsed }
-  const existing = await store.getEpisode(episode.id)
+  const episode = record(podcast, parsed)
+  await storeIfChanged(store, episode, await store.getEpisode(episode.id))
+}
+
+async function storeIfChanged(store: FeedStore, episode: EpisodeRecord, existing: EpisodeRecord | null) {
   if (!existing) {
     try {
       await store.createEpisode(episode)
@@ -63,7 +61,7 @@ export async function storeEpisode(store: FeedStore, podcast: PodcastRecord, par
       const winner = await store.getEpisode(episode.id)
       if (!winner || !sameEpisode(winner, episode)) throw error
     }
-  } else if (existing.listenerId !== podcast.listenerId || existing.podcastId !== podcast.id) throw new Error('Episode ownership mismatch')
+  } else if (existing.id !== episode.id || existing.listenerId !== episode.listenerId || existing.podcastId !== episode.podcastId) throw new Error('Episode ownership mismatch')
   else if (!sameEpisode(existing, episode)) await store.updateEpisode(episode)
 }
 

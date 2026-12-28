@@ -1,13 +1,16 @@
-import { type Book, type BookService, shortTitle } from './books'
-import { useBookCover } from './useBookCover'
+import { useRef } from 'react'
+import { type Book, shortTitle } from './books'
+import { type BookCovers, useBookCover } from './useBookCover'
 
-export function BookCover({ book, title = shortTitle(book), service, size }: {
+export function BookCover({ book, title = shortTitle(book), covers, size, lazy }: {
   book: Book
   title?: string
-  service?: BookService
+  covers?: BookCovers
+  lazy?: boolean
   size?: 'mini' | 'hero'
 }) {
-  const [image, onFailed] = useBookCover(book, service)
+  const placeholder = useRef<HTMLSpanElement>(null)
+  const [image, onFailed] = useBookCover(book, covers, lazy ? placeholder : undefined)
   const artwork = size ? `artwork artwork-${size}` : ''
   return image ? (
     <img
@@ -21,7 +24,7 @@ export function BookCover({ book, title = shortTitle(book), service, size }: {
       onError={onFailed}
     />
   ) : (
-    <span className={`cover-fallback ${artwork}`} aria-hidden="true">
+    <span ref={placeholder} className={`cover-fallback ${artwork}`} aria-hidden="true">
       {title}
     </span>
   )

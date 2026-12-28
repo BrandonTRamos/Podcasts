@@ -506,8 +506,9 @@ final class AVQueuePlaybackEngine: PlaybackEngine {
 
     private func periodicTick() {
         guard isTold, player.timeControlStatus == .playing else { return }
-        if bookLoader != nil, pendingBookSeek == nil, currentTime.isFinite { lastBookPosition = currentTime }
-        callbacks.onPeriodicPosition?(currentGeneration, currentTime)
+        let seconds = currentTime
+        if bookLoader != nil, pendingBookSeek == nil, seconds.isFinite { lastBookPosition = seconds }
+        callbacks.onPeriodicPosition?(currentGeneration, seconds)
     }
 
     // MARK: - Standalone Voice Boost processing tap

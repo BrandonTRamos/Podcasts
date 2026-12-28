@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { type FormEvent, type ReactNode, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
 import { newestFirst } from '../amplify/data/latestEpisodes'
 import { wordMatcher } from '../amplify/feeds/matchWords'
@@ -8,7 +8,7 @@ import { CategoryPicker } from './CategoryPicker'
 import { ContinueListening, type SequencePlace } from './ContinueListening'
 import { type EpisodeActions, EpisodeRow } from './EpisodeRow'
 import { EpisodeTools } from './EpisodeTools'
-import { isStored, useDownloadUpdates } from './downloads'
+import { isStored } from './downloads'
 import { recentlyAdded } from './episodes'
 import { Loading } from './Loading'
 import { useNewEpisodeIds } from './newEpisodes'
@@ -247,7 +247,6 @@ function EpisodeList({
   onSearchTermChange: (term: string) => void
   actions: EpisodeActions
 }) {
-  useDownloadUpdates(actions.downloads)
   const stateOf = actions.listening.get
   const formId = useId()
   // Open from the start for words kept from before a visit to an episode.
@@ -260,6 +259,7 @@ function EpisodeList({
   const found = load?.status === 'done' && load.search.outcome === 'found' ? load.search.episodes : null
 
   const recent = view === 'recentlyAdded'
+  useSyncExternalStore(actions.downloads.subscribeFiles, () => recent ? actions.downloads.getFilesVersion() : 0)
   const { inLibrary, all } = useMemo(() => {
     const inLibrary = new Map<string, Episode>()
     for (const episode of [...kept, ...episodes]) if (episode.podcastId === podcastId) inLibrary.set(episode.id, episode)

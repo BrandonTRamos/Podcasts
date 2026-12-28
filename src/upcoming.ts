@@ -14,7 +14,7 @@ import type { Downloads, Episode, PlayableEpisode, Player, UpcomingEpisode } fro
 export function tellUpcoming(
   player: Pick<Player, 'setUpcoming'>,
   listening: Pick<ListeningStore, 'queue' | 'get' | 'subscribe'>,
-  downloads: Pick<Downloads, 'localCopy' | 'subscribe'>,
+  downloads: Pick<Downloads, 'localCopy' | 'subscribeFiles'>,
   toPlayable: (episode: Episode) => PlayableEpisode,
 ): { stop: () => void; refresh: () => void } {
   /** The queue as last told. Most changes to either store leave it as it was. */
@@ -32,7 +32,7 @@ export function tellUpcoming(
     player.setUpcoming(upcoming)
   }
   tell()
-  const stopFollowing = [listening.subscribe(tell), downloads.subscribe(tell)]
+  const stopFollowing = [listening.subscribe(tell), downloads.subscribeFiles(tell)]
   return {
     stop: () => stopFollowing.forEach((stop) => stop()),
     refresh: tell,

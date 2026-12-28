@@ -238,6 +238,8 @@ export interface Observer<T> {
 }
 
 export interface DataApi {
+  /** A fresh set of shared listening observations for one signed-in library. */
+  openListening?(stillSignedIn: (subject: string) => boolean): Pick<DataApi, 'observeEpisodeStates' | 'observeQueue' | 'observeInProgress'>
   /** Listener-scoped expiry times (Unix seconds) for edited recordings. Never persist this index. */
   preparedEpisodes?(stillSignedIn?: (subject: string) => boolean): Promise<ReadonlyMap<string, number>>
   /** The accepted place, or the newer place already saved for this book. */
@@ -704,10 +706,12 @@ export interface Downloads {
    * since they were opened. Returns a function that stops it.
    */
   watchDevice(): () => void
-  /** Calls the listener whenever a download's state or stored copy changes, at once. Returns a function that stops it. */
-  subscribe(listener: () => void): () => void
-  /** Changes whenever a download's state or stored copy does. */
+  /** Follow all downloads, or just one episode including its byte counts. */
+  subscribe(listener: () => void, episodeId?: string): () => void
   getVersion(): number
+  /** Changes to files, receipts and availability, excluding byte progress. */
+  subscribeFiles(listener: () => void): () => void
+  getFilesVersion(): number
 }
 
 /** Where the app gets its downloads from. There is one for the app's whole lifetime. */

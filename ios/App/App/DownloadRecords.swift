@@ -167,3 +167,56 @@ final class DownloadRecords {
         try FileManager.default.contentsOfDirectory(atPath: folder.path)
     }
 }
+
+/// Which try at which download one of iOS's tasks is. iOS keeps this with the task, and it holds no address.
+struct DownloadTask: Hashable {
+    let attempt: String
+    let episode: String
+    let prepared: Bool
+
+    init(attempt: String, episode: String, prepared: Bool = false) {
+        self.prepared = prepared
+        self.attempt = attempt
+        self.episode = episode
+    }
+
+    /// From a task's description. Nil if it isn't one of these.
+    init?(_ description: String?) {
+        guard let parts = description?.split(separator: " ", maxSplits: 1), parts.count == 2 else { return nil }
+        let prepared = parts[0].hasPrefix("prepared:")
+        self.init(attempt: String(parts[0].dropFirst(prepared ? "prepared:".count : 0)),
+                  episode: String(parts[1]), prepared: prepared)
+    }
+
+    var description: String { (prepared ? "prepared:" : "") + "\(attempt) \(episode)" }
+}
+
+/// The prefix is absent on transfers from the original, unassigned library.
+struct DownloadTransfer {
+    let library: UUID
+    let task: DownloadTask
+
+    init(_ library: UUID, _ task: DownloadTask) {
+        self.library = library
+        self.task = task
+    }
+
+    init?(_ description: String?) {
+        guard let parts = description?.split(separator: ":", maxSplits: 1), parts.count == 2,
+              let library = UUID(uuidString: String(parts[0])),
+              let task = DownloadTask(String(parts[1])) else { return nil }
+        self.init(library, task)
+    }
+
+    var description: String { "\(library.uuidString):\(task.description)" }
+}
+
+/// The download bridge reports codes only. Errors can contain private URLs.
+enum DownloadAccess: Error {
+    case replaced
+
+    static func refusal(_ error: Error) -> String {
+        if case DownloadAccess.replaced = error { return "REPLACED" }
+        return Failure(error).isOutOfSpace ? "NO_SPACE" : "UNAVAILABLE"
+    }
+}

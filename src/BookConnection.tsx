@@ -1,6 +1,6 @@
 import { type RefObject, useLayoutEffect, useRef, useState } from 'react'
 import { MoreActions } from './MoreActions'
-import { useBookDownloadState } from './useBookDownloads'
+import { useBookDownloadProblem } from './useBookDownloads'
 import type { Books } from './useBooks'
 
 const problems = {
@@ -41,7 +41,7 @@ const EMPTY = 'No audiobooks yet. Add a book in Audiobookshelf, then refresh.'
 /** The connection in Settings: always there, with everything that can be done with it. */
 export function BookConnection({ shelf }: { shelf: Books }) {
   const { catalog, busy } = shelf
-  const { downloadProblem } = useBookDownloadState(shelf)
+  const downloadProblem = useBookDownloadProblem(shelf)
   const [asking, setAsking] = useState(false)
   const { connected, problem, signInAgain } = connectionOf(shelf)
   return (
@@ -85,7 +85,7 @@ export function BookConnectionNotice({ shelf }: { shelf: Books }) {
 
 /** What went wrong with storing a download, over the audiobooks. */
 export function BookDownloadProblem({ shelf }: { shelf: Books }) {
-  const { downloadProblem } = useBookDownloadState(shelf)
+  const downloadProblem = useBookDownloadProblem(shelf)
   return downloadProblem && <p role="alert">{downloadProblem}</p>
 }
 

@@ -32,13 +32,14 @@ import {
 /**
  * The chapters that native code reports for the loaded recording, as the app is
  * to have them. The same ones as `before` are kept as they were, as they come
- * with every report, about twice a second while playing.
+ * with every report, about twice a second while playing. The bridge reuses
+ * the array between changes. Other sources can send a fresh equivalent list.
  */
 function embeddedChapters(read: NativeChapter[] | undefined, before: Chapter[]): Chapter[] {
   if (!read?.length) return NO_CHAPTERS
-  const same = read.length === before.length &&
+  const same = read === before || read.length === before.length &&
     read.every(({ start, title }, i) => start === before[i].start && title === before[i].title)
-  return same ? before : read.map(({ start, title }) => ({ start, title }))
+  return same ? before : read
 }
 
 /** A stale command for one kind must never target the other, even with identical IDs. */
@@ -68,8 +69,8 @@ function playbackMode({ sequenceNext, caughtUp, stopsAfterCurrent }:
  * Native code stores the listener's place on the phone as it moves, and that
  * is the only source of positions: one from here could be out of date. This
  * gives the app what is stored (`iphoneStoredChanges.ts`), each change with
- * the time it was made, every `SAVE_INTERVAL_MS`, and whenever JavaScript may
- * have been stopped.
+ * the time it was made, every `SAVE_INTERVAL_MS` while playing or retrying,
+ * and whenever JavaScript may have been stopped.
  *
  * Native code holds the queue too, and moves on through it by itself. It
  * stores each episode that ends or is taken from the queue in the same way.
@@ -109,10 +110,14 @@ export function createIphonePlayer(
   /** Runs out when an episode that had played has been silent for long enough to show as loading. */
   let graceTimer: ReturnType<typeof setTimeout> | null = null
 
+  let checks: ReturnType<typeof setInterval> | undefined
+  let pausedMove = false
+
   const commands = createCommands(audio, log, heard)
   const { send } = commands
   const stored = createStoredChanges(changes, log, books, {
     app: () => app,
+    checkAgain,
     sequences: () => sequences,
     placeGiven(episodeId, position) {
       if (episodeId === state.episode?.id) knownPlace = position
@@ -124,7 +129,7 @@ export function createIphonePlayer(
     },
   })
   const { takeChanges } = stored
-  const queue = createQueueSync(audio, send, { joined: () => !waiting, knownTaken: stored.knownTaken })
+  const queue = createQueueSync(audio, send, { joined: () => !waiting, knownTaken: stored.knownTaken, checkAgain })
 
   function bookPreferences() {
     return { speed: bookSpeed, skip: podcast.skip, smartSpeed: false, voiceBoost: false }
@@ -133,6 +138,7 @@ export function createIphonePlayer(
   function set(next: PlayerState) {
     if (next.episode?.id !== state.episode?.id) log.loaded(next.episode?.id ?? null)
     state = next
+    if ((next.episode || next.book) && next.playing) checkAgain()
     listeners.forEach((listener) => listener())
   }
 
@@ -302,10 +308,20 @@ export function createIphonePlayer(
     void send('play', (command) => audio.play({ ...command, ...target, localCopy }))
   }
 
+  function watchPausedMove() {
+    if (state.episode && !state.playing) {
+      // The native five-second checkpoint can land just after an existing
+      // read. Keep one complete interval after that read for a paused move.
+      pausedMove = checks !== undefined
+      checkAgain()
+    }
+  }
+
   function seekTo(seconds: number, relativeSeconds?: number) {
     if (!state.episode && !state.book) return
     const target = nativeTarget(state)
     const position = Math.min(Math.max(seconds, 0), fileDuration ?? (state.book?.duration || Infinity))
+    watchPausedMove()
     update({ position })
     void send('seek', (command) => audio.seek({ ...command, ...target, position, relativeSeconds }))
   }
@@ -350,6 +366,23 @@ export function createIphonePlayer(
     void send('setAudioEffects', (command) => audio.setAudioEffects({ ...command, voiceBoost, smartSpeed }))
   }
 
+  /** Leave a quiet library alone. A final read after playback catches the
+   * last native checkpoint. A failed read, write or queue handoff rearms it. */
+  function checkAgain() {
+    if (!app || checks !== undefined) return
+    checks = setInterval(() => {
+      if (!pausedMove && !((state.episode || state.book) && state.playing)) stopChecking()
+      pausedMove = false
+      void takeChanges()
+    }, SAVE_INTERVAL_MS)
+  }
+
+  function stopChecking() {
+    clearInterval(checks)
+    checks = undefined
+    pausedMove = false
+  }
+
   /**
    * Takes what is stored as the app goes to the background and as it comes
    * back, when it also asks where native audio has got to, and every so often
@@ -362,11 +395,10 @@ export function createIphonePlayer(
       void takeChanges()
       if (document.visibilityState !== 'hidden') audio.getState().then(heard, () => {})
     }
-    const timer = setInterval(takeStored, SAVE_INTERVAL_MS)
     document.addEventListener('visibilitychange', visibilityChanged)
     window.addEventListener('pagehide', takeStored)
     return () => {
-      clearInterval(timer)
+      stopChecking()
       document.removeEventListener('visibilitychange', visibilityChanged)
       window.removeEventListener('pagehide', takeStored)
     }
@@ -527,6 +559,7 @@ export function createIphonePlayer(
     resume: () => whenJoined(playOn),
     undoSkip: token => whenJoined(() => {
       if (!state.episode || token !== state.undoSkip) return
+      watchPausedMove()
       update({ undoSkip: undefined })
       void send('undoSkip', command => audio.undoSkip({ ...command, token })).then(takeChanges)
     }),

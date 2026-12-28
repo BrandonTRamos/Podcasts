@@ -1607,6 +1607,74 @@ final class SampleBufferPlaybackEngineTests: XCTestCase {
 
     // MARK: - Asking for more audio
 
+    func testRefillDeadlinesUseListeningTimeAndLeaveRoomForDelayedTicks() {
+        for step in 10...60 {
+            let speed = Float(step) / 20
+            let policy = SampleBufferRefill(depth: 1.2, speed: speed, checksBreaks: false)
+            let delay = policy.delay(ahead: policy.target, waiting: false)
+            XCTAssertGreaterThanOrEqual(delay, 0.59)
+            let deadline = delay * Double(speed)
+            XCTAssertFalse(policy.due(at: 0, nextTickIn: 0.5, deadline: deadline))
+            let lastTick = (ceil(deadline / 0.5) - 1) * 0.5
+            XCTAssertTrue(policy.due(at: lastTick, nextTickIn: 0.5, deadline: deadline))
+            XCTAssertTrue(policy.due(at: deadline, nextTickIn: 0.5, deadline: deadline))
+            XCTAssertFalse(policy.needsRoom(at: policy.target * 0.5))
+            XCTAssertTrue(policy.needsRoom(at: policy.target * 0.1))
+            XCTAssertEqual(policy.target / Double(speed) - delay, delay, accuracy: 0.001)
+            XCTAssertEqual(policy.delay(ahead: 0.45, waiting: true), 0.4 / Double(speed), accuracy: 0.001)
+
+            let legacy = SampleBufferRefill(depth: 1.2, speed: speed, checksBreaks: true)
+            XCTAssertTrue(legacy.due(at: 0, nextTickIn: 0.1, deadline: 1))
+            XCTAssertTrue(legacy.needsRoom(at: legacy.target))
+            XCTAssertEqual(legacy.delay(ahead: legacy.target, waiting: false), 0.2)
+        }
+    }
+
+    func testFrequentPositionCallbacksDoNotKeepToppingUpAnAlreadyHealthyBuffer() async throws {
+        for speed: Float in [0.5, 1, 1.15, 2, 3] {
+            let source = InterruptedRangeSource(samples: Array(repeating: 0.125, count: 40 * 48_000), available: 40 * 48_000)
+            let sink = FakeSampleBufferSink()
+            let engine = SampleBufferPlaybackEngine(sink: sink, sourceFactory: { _ in source })
+            defer { engine.unload() }
+            engine.setBaseSpeed(speed)
+            engine.load(source: .init(url: URL(filePath: "/speech.caf"), isCopy: true), at: 0, generation: 1)
+            engine.play(atRate: speed)
+            try await waitUntil { engine.transportStatus == .playing }
+            var refills = 0
+            // Ten seconds of listening. The synchronizer reports every half
+            // media second, so a faster speed produces more position callbacks.
+            let ticks = Int((20 * speed).rounded())
+            for step in 1...ticks {
+                let time = Double(step) * 0.5
+                let before = sink.totalEnqueuedFrames
+                XCTAssertGreaterThan(Double(before) / 48_000, time)
+                sink.advanceClock(to: time, timescale: 48_000)
+                sink.drainRendererQueue()
+                if sink.totalEnqueuedFrames > before { refills += 1 }
+            }
+            XCTAssertLessThanOrEqual(refills, 23, "Refilled too often at \(speed)×")
+            XCTAssertEqual(sink.pullCount, 0)
+            XCTAssertEqual(sink.rate, speed)
+        }
+    }
+
+    func testFasterSpeedImmediatelyReplacesTheSlowerRefillDeadline() async throws {
+        let source = InterruptedRangeSource(samples: Array(repeating: 0.5, count: 10 * 48_000), available: 10 * 48_000)
+        let sink = FakeSampleBufferSink()
+        let engine = SampleBufferPlaybackEngine(sink: sink, sourceFactory: { _ in source })
+        defer { engine.unload() }
+        engine.setBaseSpeed(0.5)
+        engine.load(source: .init(url: URL(filePath: "/speech.caf"), isCopy: true), at: 0, generation: 1)
+        engine.play(atRate: 0.5)
+        try await waitUntil { engine.transportStatus == .playing }
+        sink.advanceClock(to: 0.4, tick: false)
+        engine.setBaseSpeed(3)
+        sink.drainRendererQueue()
+        XCTAssertGreaterThanOrEqual(sink.totalEnqueuedFrames, 4 * 48_000)
+        XCTAssertEqual(sink.rate, 3)
+        XCTAssertEqual(sink.pullCount, 0)
+    }
+
     /// The renderer calls again at once while it has room. Left asked with enough queued, it kept a core of the
     /// owner's iPhone busy for as long as Smart Speed played (2026-12-28).
     func testRendererIsNotAskedAgainOnceEnoughIsQueuedPlayingOrPaused() async throws {

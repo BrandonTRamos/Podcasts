@@ -14,13 +14,21 @@ export class FakeNativeBooks {
     if (!this.hidden) this.expired?.()
   }
 
-  private changes?: () => void
+  private changes?: (progressOnly?: boolean) => void
+  private attempt = 0
+  snapshotReads = 0
+  progressReads = 0
   private copies = new Map<string, Map<string, BookDownload>>()
   report(copy: BookDownload) {
     if (!this.owner) return
     const copies = this.copies.get(this.owner) ?? new Map<string, BookDownload>()
-    this.copies.set(this.owner, copies.set(copy.book.id, copy))
-    if (!this.hidden) this.changes?.()
+    const previous = copies.get(copy.book.id)
+    const progress = copy.status === 'downloading' && previous?.status === 'downloading' &&
+      copy.current === previous.current && copy.total === previous.total
+    const attempt = progress ? previous.attempt : String(++this.attempt)
+    copies.set(copy.book.id, copy.status === 'downloading' ? { ...copy, attempt } : copy)
+    this.copies.set(this.owner, copies)
+    if (!this.hidden) this.changes?.(progress)
   }
 
   /** How the download of this recording stands, or "none". */
@@ -51,10 +59,18 @@ export class FakeNativeBooks {
         }
       },
       onDownloadsChanged: (listener) => {
-        this.changes = () => { if (page.open) listener() }
+        this.changes = progress => { if (page.open) listener(progress) }
         return () => { this.changes = undefined }
       },
-      downloads: async () => [...(this.copies.get(this.owner ?? '')?.values() ?? [])],
+      downloads: async () => {
+        this.snapshotReads++
+        return [...(this.copies.get(this.owner ?? '')?.values() ?? [])]
+      },
+      downloadProgress: async () => {
+        this.progressReads++
+        return [...(this.copies.get(this.owner ?? '')?.values() ?? [])].flatMap(file =>
+          file.status === 'downloading' && file.attempt ? [{ attempt: file.attempt, bytes: file.bytes }] : [])
+      },
       download: async ({ id }) => {
         const book = this.cache.books.find((book) => book.id === id)
         if (!book?.supported) throw new Error()

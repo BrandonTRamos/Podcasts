@@ -25,16 +25,19 @@ export interface Shelf {
   books: Book[]
 }
 
-export type BookDownload = { book: Book; current: boolean } & Exclude<DownloadState, { status: 'none' }>
+export type BookDownload = { book: Book; current: boolean; attempt?: string } & Exclude<DownloadState, { status: 'none' }>
 
 /** Whether a complete copy of the recording, as the catalog has it now, is on this device. */
-export const isStored = (file: BookDownload | undefined) => file?.status === 'downloaded' && file.current
+export type BookAvailability = Pick<BookDownload, 'status' | 'current'>
+export const isStored = (file: BookAvailability | undefined) => file?.status === 'downloaded' && file.current
 
 export const canDownload = (book: Book) => book.supported && book.downloadable !== false
 
 export interface BookService {
   downloads(): Promise<BookDownload[]>
-  onDownloadsChanged(listener: () => void): () => void
+  /** Opaque identifiers for active attempts only, with their current byte counts. */
+  downloadProgress(): Promise<{ attempt: string; bytes: number }[]>
+  onDownloadsChanged(listener: (progressOnly?: boolean) => void): () => void
   download(options: { id: string }): Promise<void>
   removeDownload(options: { id: string }): Promise<void>
   onExpiry(listener: () => void): () => void

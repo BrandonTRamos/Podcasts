@@ -333,6 +333,11 @@ actor Audiobookshelf {
         return shelf
     }
 
+    func downloadProgress() throws -> [BookTransferProgress] {
+        guard let connection else { return [] }
+        return try downloads?.progress(connection.cache) ?? []
+    }
+
     func downloadStates() throws -> [BookDownloadState] {
         guard let connection else { return [] }
         return try downloads?.states(connection.cache, catalog: catalog) ?? []

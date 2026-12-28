@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { BookCover } from './BookCover'
 import { BookDownloadControl } from './BookDownloadControl'
 import { type Book, shortTitle } from './books'
@@ -53,15 +54,8 @@ export function DownloadsScreen({ actions, onRemove, shelf, onOpenBook }: {
         {hint && <p>{hint}</p>}
         <ul className="downloads-list" aria-label={label}>
           {files.map(({ episodeId, episode, state }) => (
-            <li key={episodeId} className="list-row">
-              <DownloadHeading episode={episode} actions={actions} playable={state.status === 'downloaded'}
-                adFree={adFreeStatus(actions.prepared, episodeId, state)} />
-              <DownloadControl
-                download={state}
-                onDownload={episode ? () => actions.downloads.download(episode) : undefined}
-                onRemove={() => onRemove(episodeId)}
-              />
-            </li>
+            <EpisodeDownload key={episodeId} episodeId={episodeId} episode={episode} state={state}
+              actions={actions} onRemove={onRemove} adFree={adFreeStatus(actions.prepared, episodeId, state)} />
           ))}
         </ul>
       </section>
@@ -85,22 +79,8 @@ export function DownloadsScreen({ actions, onRemove, shelf, onOpenBook }: {
           <h2>Audiobooks</h2>
           <ul className="downloads-list" aria-label="Audiobook downloads">
             {books.map(({ book, current, status }) => (
-              <li key={book.id} className="list-row">
-                <div className="cover-heading">
-                  <BookCover book={book} service={shelf.service} size="mini" />
-                  <div>
-                    <h3>
-                      {current && status === 'downloaded' ? (
-                        <button type="button" className="plain" onClick={() => onOpenBook(book, true)}>
-                          {shortTitle(book)}
-                        </button>
-                      ) : shortTitle(book)}
-                    </h3>
-                    <p className="episode-meta">{book.author}</p>
-                  </div>
-                </div>
-                <BookDownloadControl shelf={shelf} book={book} manage />
-              </li>
+              <BookFile key={book.id} book={book} playable={current && status === 'downloaded'}
+                shelf={shelf} onOpenBook={onOpenBook} />
             ))}
           </ul>
         </section>
@@ -114,6 +94,47 @@ export function DownloadsScreen({ actions, onRemove, shelf, onOpenBook }: {
     </main>
   )
 }
+
+/** The totals change with every delivery. Unchanged rows keep their controls and covers. */
+const EpisodeDownload = memo(function EpisodeDownload({ episodeId, episode, state, actions, onRemove, adFree }:
+  StoredDownload & { actions: EpisodeActions; onRemove: (episodeId: string) => void; adFree?: AdFree }) {
+  return (
+    <li className="list-row">
+      <DownloadHeading episode={episode} actions={actions} playable={state.status === 'downloaded'} adFree={adFree} />
+      <DownloadControl
+        download={state}
+        onDownload={episode ? () => actions.downloads.download(episode) : undefined}
+        onRemove={() => onRemove(episodeId)}
+      />
+    </li>
+  )
+})
+
+const BookFile = memo(function BookFile({ book, playable, shelf, onOpenBook }: {
+  book: Book
+  playable: boolean
+  shelf: Books
+  onOpenBook: (book: Book, play: boolean) => void
+}) {
+  return (
+    <li className="list-row">
+      <div className="cover-heading">
+        <BookCover lazy book={book} covers={shelf.covers} size="mini" />
+        <div>
+          <h3>
+            {playable ? (
+              <button type="button" className="plain" onClick={() => onOpenBook(book, true)}>
+                {shortTitle(book)}
+              </button>
+            ) : shortTitle(book)}
+          </h3>
+          <p className="episode-meta">{book.author}</p>
+        </div>
+      </div>
+      <BookDownloadControl shelf={shelf} book={book} manage />
+    </li>
+  )
+})
 
 function DownloadHeading({ episode, actions, playable, adFree }: {
   episode: Episode | null

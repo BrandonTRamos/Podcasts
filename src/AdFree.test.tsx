@@ -159,6 +159,21 @@ it('coalesces a burst of live releases into one library refresh', async () => {
   expect(marked).not.toHaveTextContent('Just published too')
 })
 
+it('keeps the marker snapshot stable on an unchanged poll and updates a renewed expiry', async () => {
+  vi.useFakeTimers({ now: new Date('2026-12-26T12:00:00Z') })
+  const expires = Date.now() / 1000 + 3600
+  const read = vi.fn(async () => new Map([['a', expires]]))
+  const { result } = renderHook(() => usePreparedEpisodes(read, 1))
+  await act(() => vi.advanceTimersByTimeAsync(0))
+  const before = result.current
+  await act(() => vi.advanceTimersByTimeAsync(300_000))
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(result.current).toBe(before)
+  read.mockResolvedValueOnce(new Map([['a', expires + 60]]))
+  await act(() => vi.advanceTimersByTimeAsync(300_000))
+  expect(result.current.ready.get('a')).toBe(expires + 60)
+})
+
 it('drops expired cloud markers locally, keeps verified copies and polls only while visible', async () => {
   vi.useFakeTimers({ now: new Date('2026-12-26T12:00:00Z') })
   const read = vi.fn(async () => ready('b')).mockResolvedValueOnce(new Map([['a', Date.now() / 1000 + 2]]))

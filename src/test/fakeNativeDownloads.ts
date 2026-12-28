@@ -1,4 +1,4 @@
-import type { NativeDownload, NativeDownloads, NativeDownloadsState } from '../native/downloads'
+import type { NativeDownload, NativeDownloads, NativeDownloadsEvent, NativeDownloadsState } from '../native/downloads'
 import type { DownloadFailure } from '../services'
 
 /**
@@ -13,9 +13,10 @@ export class FakeNativeDownloads {
   #owner?: string
   #binding?: string
   #version = 0
+  #snapshot = 0
   #inBackground = false
   #settled = true
-  #listeners = new Set<(state: NativeDownloadsState) => void>()
+  #listeners = new Set<(state: NativeDownloadsEvent) => void>()
   #refuseNext: { name: 'start' | 'remove'; code: string } | null = null
   refuseClear = false
   #unreadable = false
@@ -119,7 +120,12 @@ export class FakeNativeDownloads {
 
   /** This much of the file has arrived, of this many bytes if the host says. */
   arrive(title: string, bytes: number, total?: number) {
-    this.#report(title, { bytes, total })
+    this.#change(title, { bytes, total })
+    if (this.#inBackground) return
+    const progress = this.#downloads.filter(file => file.status === 'downloading')
+      .map(({ episode, bytes, total }) => ({ id: episode.id, bytes, total }))
+    const event = { binding: this.#binding ?? '', version: this.#version, since: this.#snapshot, progress }
+    this.#listeners.forEach(listener => listener(event))
   }
 
   /** The whole file has arrived, and is stored. */
@@ -239,6 +245,7 @@ export class FakeNativeDownloads {
   }
 
   #state(): NativeDownloadsState {
+    this.#snapshot = this.#version
     return { binding: this.#binding ?? '', version: this.#version, settled: this.#settled, downloads: [...this.#downloads] }
   }
 }

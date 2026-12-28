@@ -11,10 +11,14 @@ interface BooksPlugin extends Record<ShelfMethod, () => Promise<Partial<Shelf>>>
   join(): Promise<void>
   bindAccount: NativeBridge['books']['bindAccount']
   cover: BookService['cover']
-  downloads(): Promise<{ downloads?: BookDownload[] }>
+  downloads(options?: { progressOnly: true }): Promise<{
+    downloads?: BookDownload[]
+    progress?: Awaited<ReturnType<BookService['downloadProgress']>>
+  }>
   download: BookService['download']
   removeDownload: BookService['removeDownload']
-  addListener(event: 'expired' | 'downloadsChanged', listener: () => void): Promise<PluginListenerHandle>
+  addListener(event: 'expired', listener: () => void): Promise<PluginListenerHandle>
+  addListener(event: 'downloadsChanged', listener: (event: { progressOnly?: boolean }) => void): Promise<PluginListenerHandle>
 }
 
 export function capacitorBooks(): NativeBridge['books'] {
@@ -36,9 +40,13 @@ export function capacitorBooks(): NativeBridge['books'] {
       await joined
       return (await plugin.downloads()).downloads ?? []
     },
+    downloadProgress: async () => {
+      await joined
+      return (await plugin.downloads({ progressOnly: true })).progress ?? []
+    },
     download: (options) => joined.then(() => plugin.download(options)),
     removeDownload: (options) => joined.then(() => plugin.removeDownload(options)),
-    onDownloadsChanged: (listener) => stopping(plugin.addListener('downloadsChanged', listener)),
+    onDownloadsChanged: (listener) => stopping(plugin.addListener('downloadsChanged', event => listener(event.progressOnly))),
     onExpiry: (listener) => stopping(plugin.addListener('expired', listener)),
   }
 }

@@ -33,7 +33,7 @@ public class BooksPlugin: CAPPlugin, CAPBridgedPlugin {
             return try item(owner).read(isUnlocked: unlocked)
         }, write: { try item($0).write($1) }, onExpiry: {
             DispatchQueue.main.async {
-                guard UIApplication.shared.applicationState == .active else { return }
+                guard UIApplication.shared.applicationState != .background else { return }
                 BooksPlugin.active?.notifyListeners("expired", data: [:])
             }
         }, onReplacement: {
@@ -125,17 +125,21 @@ public class BooksPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    @MainActor static func downloadsChanged() {
-        guard UIApplication.shared.applicationState == .active else { return }
-        active?.notifyListeners("downloadsChanged", data: [:])
+    @MainActor static func downloadsChanged(progressOnly: Bool) {
+        guard UIApplication.shared.applicationState != .background else { return }
+        active?.notifyListeners("downloadsChanged", data: ["progressOnly": progressOnly])
     }
 
     @objc func downloads(_ call: CAPPluginCall) {
         struct Snapshot: Encodable { let downloads: [BookDownloadState] }
+        struct Progress: Encodable { let progress: [BookTransferProgress] }
+        let progressOnly = call.getBool("progressOnly") == true
         accept(call) {
             Self.commands.submit { books in
-                do { call.resolve(with: Snapshot(downloads: try books.downloadStates())) }
-                catch { call.reject("Cannot read downloads", "STORAGE") }
+                do {
+                    if progressOnly { call.resolve(with: Progress(progress: try books.downloadProgress())) }
+                    else { call.resolve(with: Snapshot(downloads: try books.downloadStates())) }
+                } catch { call.reject("Cannot read downloads", "STORAGE") }
             }
         }
     }

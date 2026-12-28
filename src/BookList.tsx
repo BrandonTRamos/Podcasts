@@ -1,7 +1,8 @@
-import { type CSSProperties, useRef, useSyncExternalStore } from 'react'
+import { type CSSProperties, useMemo, useRef } from 'react'
 import { bookDownloadAction } from './bookDownloadAction'
 import { type BookActions, BookRow } from './BookRow'
 import type { Book } from './books'
+import { useBookAvailability } from './useBookDownloads'
 import { useSwipeRow } from './swipeRow'
 import type { Books } from './useBooks'
 
@@ -12,10 +13,10 @@ const ACTION_PX = 104
 export function BookList({ label, books, shelf, actions }: { label: string; books: Book[]; shelf: Books; actions: BookActions }) {
   const list = useRef<HTMLUListElement>(null)
   // The books and what a swipe of each uncovers, and so not every step of a download.
-  const uncovers = useSyncExternalStore(shelf.subscribeDownloads, () => {
-    const { files } = shelf.getDownloadsSnapshot()
+  const files = useBookAvailability(shelf)
+  const uncovers = useMemo(() => {
     return books.map((book) => `${book.id} ${bookDownloadAction(book, files.get(book.id))?.label}`).join('\n')
-  })
+  }, [books, files])
   const { swiped, close } = useSwipeRow(list, ACTION_PX, uncovers)
   return (
     <ul ref={list} className="tray book-list" aria-label={label} style={{ '--uncovered': `${ACTION_PX}px` } as CSSProperties}>

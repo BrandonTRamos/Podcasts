@@ -31,7 +31,16 @@ export interface NativeDownloads {
    * stopped there. So ask for the state on its return. Returns a function
    * that stops it.
    */
-  onState(listener: (state: NativeDownloadsState) => void): () => void
+  onState(listener: (state: NativeDownloadsEvent) => void): () => void
+}
+
+/** Byte updates since a full snapshot include all active transfers, never
+ * playable URLs. Only a snapshot can add, remove or verify a stored copy. */
+export type NativeDownloadsEvent = NativeDownloadsState | {
+  binding: string
+  version: number
+  since: number
+  progress: { id: string; bytes: number; total?: number }[]
 }
 
 export interface NativeDownloadsState {

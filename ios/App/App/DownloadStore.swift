@@ -79,29 +79,6 @@ struct Download: Codable, Equatable {
     var task: DownloadTask { DownloadTask(attempt: attempt, episode: wanted.episode, prepared: prepared != nil) }
 }
 
-/// Which try at which download one of iOS's tasks is. iOS keeps this with the task, and it holds no address.
-struct DownloadTask: Hashable {
-    let attempt: String
-    let episode: String
-    let prepared: Bool
-
-    init(attempt: String, episode: String, prepared: Bool = false) {
-        self.prepared = prepared
-        self.attempt = attempt
-        self.episode = episode
-    }
-
-    /// From a task's description. Nil if it isn't one of these.
-    init?(_ description: String?) {
-        guard let parts = description?.split(separator: " ", maxSplits: 1), parts.count == 2 else { return nil }
-        let prepared = parts[0].hasPrefix("prepared:")
-        self.init(attempt: String(parts[0].dropFirst(prepared ? "prepared:".count : 0)),
-                  episode: String(parts[1]), prepared: prepared)
-    }
-
-    var description: String { (prepared ? "prepared:" : "") + "\(attempt) \(episode)" }
-}
-
 /// Keeps the downloads, and their files, in a folder of their own: the records
 /// (`DownloadRecords`), and for each download its audio, its artwork and what
 /// iOS gives to go on from an interrupted one. Each file's name starts with
@@ -172,6 +149,8 @@ final class DownloadStore {
     private let records: DownloadRecords
     /// Oldest first. Nil until they have been read.
     private var kept: [Download]?
+    /// Recheck the ID at the cached index. Removal can shift the remaining rows.
+    private var indices: [String: Int] = [:]
     private var resumes: [String: PreparedResume] = [:]
     private var hasToldOfRecovery = false
 
@@ -404,6 +383,7 @@ final class DownloadStore {
         resumes[download.name] = nil
         let rest = (kept ?? []).filter { $0.name != download.name }
         kept = rest
+        indices[download.wanted.episode] = nil
         // If it can't be written now, the mark is still there for the next launch.
         try? records.write(rest)
         return Removal(was: download.state, bytes: bytes)
@@ -418,12 +398,16 @@ final class DownloadStore {
 
     /// This much has arrived, of this many bytes if the host says. It is kept in memory alone, as it comes so often.
     /// With `atLeast`, more than this may have: iOS's own count for a task may leave out what came before it.
-    func received(_ bytes: Int64, atLeast: Bool = false, of total: Int64?, for task: DownloadTask) {
-        guard let index = kept?.firstIndex(where: { $0.wanted.episode == task.episode }),
-              let download = kept?[index], download.task == task, download.state == .downloading else { return }
-        let known = download.bytes
-        kept?[index].bytes = atLeast ? max(bytes, known) : bytes
-        if let total, !atLeast || total >= known { kept?[index].total = total }
+    @discardableResult
+    func received(_ bytes: Int64, atLeast: Bool = false, of total: Int64?, for task: DownloadTask) -> Bool {
+        guard let index = index(of: task.episode), let download = kept?[index],
+              download.task == task, download.state == .downloading else { return false }
+        let count = atLeast ? max(bytes, download.bytes) : bytes
+        let length = total.flatMap { !atLeast || $0 >= download.bytes ? $0 : nil } ?? download.total
+        guard count != download.bytes || length != download.total else { return false }
+        kept?[index].bytes = count
+        kept?[index].total = length
+        return true
     }
 
     /// How much of its file has arrived, or is kept to go on from.
@@ -544,6 +528,44 @@ final class DownloadStore {
         }
     }
 
+    /// Share only within this listener's folder. Each download keeps its own
+    /// name so removing one episode never invalidates another episode's cover.
+    func artworkToFetch() -> [URL] {
+        var ready: [URL: URL] = [:]
+        var missing: [URL: [URL]] = [:]
+        for download in (try? downloads()) ?? [] {
+            guard let address = download.wanted.artwork else { continue }
+            let file = artworkFile(of: download)
+            if exists(file) { ready[address] = file }
+            else { missing[address, default: []].append(file) }
+        }
+        return missing.compactMap { address, files in
+            guard let original = ready[address] else { return address }
+            for file in files { linkArtwork(original, to: file) }
+            return nil
+        }
+    }
+
+    private func linkArtwork(_ original: URL, to file: URL) {
+        do { try FileManager.default.linkItem(at: original, to: file) }
+        catch {
+            if (try? FileManager.default.copyItem(at: original, to: file)) != nil { protect(file) }
+        }
+    }
+
+    func keepArtwork(_ picture: Data, at address: URL) {
+        var original: URL?
+        for download in (try? downloads()) ?? [] where download.wanted.artwork == address {
+            let file = artworkFile(of: download)
+            if exists(file) { original = file }
+            else if let original { linkArtwork(original, to: file) }
+            else if (try? picture.write(to: file, options: .atomic)) != nil {
+                protect(file)
+                original = file
+            }
+        }
+    }
+
     func keepArtwork(_ picture: Data, for episode: String) {
         guard let download = find(episode) else { return }
         let file = artworkFile(of: download)
@@ -553,7 +575,15 @@ final class DownloadStore {
 
     // MARK: - Helpers
 
-    private func find(_ episode: String) -> Download? { kept?.first { $0.wanted.episode == episode } }
+    private func index(of episode: String) -> Int? {
+        guard let kept else { return nil }
+        if let i = indices[episode], kept.indices.contains(i), kept[i].wanted.episode == episode { return i }
+        let index = kept.firstIndex { $0.wanted.episode == episode }
+        indices[episode] = index
+        return index
+    }
+
+    func find(_ episode: String) -> Download? { index(of: episode).flatMap { kept?[$0] } }
 
     /// It can be gone on from where it was only with what iOS gave for that.
     private func interrupt(
@@ -666,16 +696,6 @@ final class DownloadStore {
     }
 }
 
-/// The download bridge reports codes only. Errors can contain private URLs.
-enum DownloadAccess: Error {
-    case replaced
-
-    static func refusal(_ error: Error) -> String {
-        if case DownloadAccess.replaced = error { return "REPLACED" }
-        return Failure(error).isOutOfSpace ? "NO_SPACE" : "UNAVAILABLE"
-    }
-}
-
 /// Keep the original Downloads folder separate until the verified upgrade.
 /// An account has a random directory ID, renewed after sign-out. Only this ID
 /// needs to travel with iOS's tasks. Never put the listener in a task or log.
@@ -777,24 +797,4 @@ final class DownloadLibraries {
         _ = try? store.downloads()
         return store
     }
-}
-
-/// The prefix is absent on transfers from the original, unassigned library.
-struct DownloadTransfer {
-    let library: UUID
-    let task: DownloadTask
-
-    init(_ library: UUID, _ task: DownloadTask) {
-        self.library = library
-        self.task = task
-    }
-
-    init?(_ description: String?) {
-        guard let parts = description?.split(separator: ":", maxSplits: 1), parts.count == 2,
-              let library = UUID(uuidString: String(parts[0])),
-              let task = DownloadTask(String(parts[1])) else { return nil }
-        self.init(library, task)
-    }
-
-    var description: String { "\(library.uuidString):\(task.description)" }
 }

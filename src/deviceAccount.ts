@@ -73,6 +73,7 @@ export function openLibrary(services: Services) {
   const preparedEpisodes = services.data.preparedEpisodes
   const data = withLocalCopy({
     ...services.data,
+    ...services.data.openListening?.(sameListener),
     preparedEpisodes: preparedEpisodes && (() => inSession(() => preparedEpisodes(sameListener))),
     episodeArchive: id => inSession(() => services.data.episodeArchive(id, sameListener)),
     keepEpisode: (podcastId, episodeId, options) => inSession(() =>

@@ -12,10 +12,10 @@ export function AudioOutput({ place, theme }: { place: Services['placeAudioOutpu
     const notices = element.closest('.app-shell')?.querySelector('.notices')
     const viewport = window.visualViewport
     let frame = 0
-    let shown = false
+    let shown: { x: number; y: number; width: number; height: number } | undefined
     function hide() {
       if (!shown) return
-      shown = false
+      shown = undefined
       place({ visible: false })
     }
     const update = () => {
@@ -30,10 +30,10 @@ export function AudioOutput({ place, theme }: { place: Services['placeAudioOutpu
         return hide()
       }
       const scale = viewport?.scale ?? 1
-      shown = true
-      place({
-        visible: true, x: x * scale, y: y * scale, width: width * scale, height: height * scale, theme,
-      })
+      const next = { x: x * scale, y: y * scale, width: width * scale, height: height * scale }
+      if (shown && shown.x === next.x && shown.y === next.y && shown.width === next.width && shown.height === next.height) return
+      shown = next
+      place({ visible: true, ...next, theme })
     }
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(update)

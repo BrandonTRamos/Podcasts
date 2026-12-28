@@ -203,3 +203,39 @@ final class SampleBufferState: @unchecked Sendable {
         }
     }
 }
+
+/// Refill ordinary audio in batches. Depth and the render clock are in media
+/// seconds. The timer runs in wall time, including when speed changes mid-buffer.
+struct SampleBufferRefill {
+    let target: Double
+    private let rate: Double
+    private let checksBreaks: Bool
+
+    init(depth: Double, speed: Float, checksBreaks: Bool) {
+        rate = Double(speed)
+        target = depth * max(1, rate)
+        self.checksBreaks = checksBreaks
+    }
+
+    /// A position callback just before the deadline can do the work in the
+    /// same wakeup. Legacy skips use the entire buffer for their rollback budget.
+    func due(at renderTime: Double, nextTickIn: Double, deadline: Double) -> Bool {
+        checksBreaks || renderTime + nextTickIn >= deadline
+    }
+
+    /// If the renderer fills first, let it drain a useful amount before asking
+    /// for more room. Near empty we need its callback as soon as it can accept PCM.
+    func needsRoom(at ahead: Double) -> Bool {
+        checksBreaks || ahead <= target * 0.25
+    }
+
+    func delay(ahead: Double, waiting: Bool) -> TimeInterval {
+        if checksBreaks { return 0.2 }
+        // When there are no bytes, only an underrun or new data needs attention.
+        // Keep a floor even if a stalled render clock stops just short of empty.
+        if waiting { return max(0.05, (ahead - 0.05) / rate) }
+        // Leave half the queued audio in reserve. A renderer that holds less
+        // than our target must be revisited sooner than a full one.
+        return max(0.05, min(ahead, target) * 0.5 / rate)
+    }
+}

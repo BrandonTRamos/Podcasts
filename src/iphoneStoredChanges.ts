@@ -20,6 +20,7 @@ export function createStoredChanges(
   books: ReturnType<typeof createBookSync>,
   player: {
     app: () => PlayerApp | null
+    checkAgain(): void
     sequences: () => ReturnType<typeof createSequenceSync> | undefined
     /** The app is about to be given this place for an episode. */
     placeGiven: (episodeId: string, position: number) => void
@@ -72,6 +73,7 @@ export function createStoredChanges(
     } catch (error) {
       if (!readingFails) log.record(`stored changes not read: ${refusal(error)}`)
       readingFails = true
+      if (to === player.app() && owner === books.owner()) player.checkAgain()
       return
     } finally {
       activeReads--
@@ -118,6 +120,11 @@ export function createStoredChanges(
       if (placesChanged) player.placesChanged()
     }
     books.sendPending(ordered)
+    // Synced book and sequence records are permanent offline copies, and
+    // selection is local. Only outstanding work needs another journal read.
+    if (ordered.some(change => change.kind === 'position' || change.kind === 'finished' ||
+      change.kind === 'taken' || change.kind === 'reached' ||
+      ((change.kind === 'book' || change.kind === 'sequence') && !change.synced))) player.checkAgain()
     player.allTaken()
   }
 
