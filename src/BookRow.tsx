@@ -7,7 +7,7 @@ import { CheckIcon } from './Icons'
 import { usePresence } from './motion'
 import { PlayRing, RingArc } from './PlayRing'
 import type { SwipedRow } from './swipeRow'
-import { useBookDownloadState } from './useBookDownloads'
+import { useBookDownload } from './useBookDownloads'
 import type { Books } from './useBooks'
 
 /** What a row of any list of books does. */
@@ -67,7 +67,7 @@ export function BookRow({ book, shelf, actions, swiped, onSwipeDone }: {
   /** What the swipe uncovered has been tapped. */
   onSwipeDone: () => void
 }) {
-  const file = useBookDownloadState(shelf).files.get(book.id)
+  const file = useBookDownload(shelf, book.id)
   const place = shelf.places.get(book.id)
   const title = shortTitle(book)
   const downloaded = isStored(file)
@@ -88,7 +88,7 @@ export function BookRow({ book, shelf, actions, swiped, onSwipeDone }: {
     <li className="book-row" data-swipe={downloadAction ? book.id : undefined} data-swiped={swiped}>
       <div className="book-card">
         <button className="plain book-open" type="button" onClick={() => actions.onOpen(book)}>
-          <BookCover book={book} service={shelf.service} size="mini" />
+          <BookCover lazy book={book} covers={shelf.covers} size="mini" />
           <span className="book-text">
             <strong>{title}</strong>
             <span>{book.author}</span>

@@ -39,7 +39,7 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
   useSyncExternalStore(listening.subscribe, listening.getVersion)
   const queue = listening.queue()
   // Byte ticks leave the badge unchanged. A new receipt can change it even at the same size.
-  useSyncExternalStore(downloads.subscribe, () =>
+  useSyncExternalStore(downloads.subscribeFiles, () =>
     queue.map((episode) => {
       const state = downloads.get(episode.id)
       return state.status !== 'downloaded' ? '0' : state.adFree ? '2' : '1'

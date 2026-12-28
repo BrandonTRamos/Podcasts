@@ -1,4 +1,5 @@
 import { type ComponentProps, Fragment, memo, type MouseEvent, type ReactNode, useContext, useRef } from 'react'
+import { useEpisodeDownload } from './downloads'
 import { DownloadControl } from './DownloadControl'
 import { EpisodeMenu } from './EpisodeMenu'
 import { formatDuration, hasLength } from './format'
@@ -42,7 +43,7 @@ export interface EpisodeActions {
 
 export function EpisodeRow({ episode, actions, isNew = false, showPodcast = false, canAdd = false, underHeading = false, hideDate = false }: RowProps) {
   const podcast = showPodcast ? actions.podcastOf(episode.podcastId) : undefined
-  const download = actions.downloads.get(episode.id)
+  const download = useEpisodeDownload(actions.downloads, episode.id)
   return (
     <Row
       episode={episode}

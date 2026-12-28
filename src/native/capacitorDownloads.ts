@@ -1,10 +1,10 @@
 import { registerPlugin, type PluginListenerHandle } from '@capacitor/core'
 import { stopping } from './capacitorEvents'
-import type { NativeDownloads, NativeDownloadsState } from './downloads'
+import type { NativeDownloads, NativeDownloadsEvent } from './downloads'
 
 /** `DownloadsPlugin.swift`, whose `jsName` this must be. */
 interface DownloadsPlugin extends Omit<NativeDownloads, 'onState'> {
-  addListener(event: 'state', listener: (state: NativeDownloadsState) => void): Promise<PluginListenerHandle>
+  addListener(event: 'state', listener: (state: NativeDownloadsEvent) => void): Promise<PluginListenerHandle>
 }
 
 export function capacitorDownloads(): NativeDownloads {

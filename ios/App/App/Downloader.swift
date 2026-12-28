@@ -13,8 +13,8 @@ final class Downloader: NSObject, @unchecked Sendable {
 
     static let books = BookDownloads(
         root: URL.applicationSupportDirectory.appending(path: "BookDownloads"), protect: Downloader.protect,
-        session: { Downloader.shared.session }, changed: {
-            DispatchQueue.main.async { BooksPlugin.downloadsChanged() }
+        session: { Downloader.shared.session }, changed: { progressOnly in
+            DispatchQueue.main.async { BooksPlugin.downloadsChanged(progressOnly: progressOnly) }
         }
     )
 
@@ -48,11 +48,12 @@ final class Downloader: NSObject, @unchecked Sendable {
     /// Only saves making a state that wouldn't be sent: it can be out of date (`isAway`).
     private var isInBackground = true
     private var willTell = false
+    /// Only byte counts have changed since this complete event.
+    private var lastSnapshot: Int?
     private static let maxConcurrentArtworkFetches = 3
-    /// The episodes whose artwork is being fetched.
-    private var fetching: [String: Task<Void, Never>] = [:]
-    private var pendingArtwork: [(episode: String, address: URL)] = []
-    /// Cached JSON objects for `download.wanted.details` so 250ms progress updates don't re-parse unchanged episodes.
+    private var fetching: [URL: Task<Void, Never>] = [:]
+    private var pendingArtwork = Set<URL>()
+    /// Cached JSON objects for repeated snapshots of the same download.
     private var parsedDetails: [String: (details: Data, object: Any)] = [:]
     private var onChange: (@MainActor ([String: Any]) -> Void)?
     /// Resolves a prepared recording for a podcast download on behalf of the active Listener.
@@ -96,6 +97,7 @@ final class Downloader: NSObject, @unchecked Sendable {
     @MainActor
     private func moved(isAway: Bool) {
         self.isAway = isAway
+        Self.books.moved(inBackground: isAway)
         queue.async { self.isInBackground = isAway }
     }
 
@@ -152,6 +154,7 @@ final class Downloader: NSObject, @unchecked Sendable {
 
     private func detach() {
         binding = nil
+        lastSnapshot = nil
         for check in checks { check.done.leave() }
         checks.removeAll()
         for task in fetching.values { task.cancel() }
@@ -257,6 +260,7 @@ final class Downloader: NSObject, @unchecked Sendable {
                     self.record("download verification failed", about: job.episode)
                 }
                 finished.done.leave()
+                self.lastSnapshot = nil
                 self.arrived()
                 self.verifyNext()
             }
@@ -378,6 +382,7 @@ final class Downloader: NSObject, @unchecked Sendable {
             store.received(task.countOfBytesReceived, atLeast: true, of: expected(task), for: name)
         }
         version += 1
+        lastSnapshot = nil
         if reports.looked(missing: store.missing(from: names)) { waitForReports() }
     }
 
@@ -437,24 +442,33 @@ final class Downloader: NSObject, @unchecked Sendable {
 
     private func changed() {
         version += 1
+        lastSnapshot = nil
         tellJavaScript()
     }
 
     /// More has arrived, which comes too often to tell of each time.
     private func arrived() {
         version += 1
-        guard !willTell else { return }
+        guard !isInBackground, !willTell else { return }
         willTell = true
         queue.asyncAfter(deadline: .now() + Self.gathering) {
             self.willTell = false
-            self.tellJavaScript()
+            if self.lastSnapshot != self.version { self.tellJavaScript() }
         }
     }
 
     private func tellJavaScript() {
-        guard !isInBackground, let onChange, let binding, let state = try? state(binding) else { return }
+        guard !isInBackground, let onChange, let binding else { return }
+        let event: [String: Any]
+        if let lastSnapshot, let progress = try? current(binding).transferProgress() {
+            event = ["binding": binding, "version": version, "since": lastSnapshot, "progress": progress]
+        } else {
+            guard let snapshot = try? state(binding) else { return }
+            lastSnapshot = version
+            event = snapshot
+        }
         DispatchQueue.main.async {
-            if !self.isAway { onChange(state) }
+            if !self.isAway { onChange(event) }
         }
     }
 
@@ -486,26 +500,21 @@ final class Downloader: NSObject, @unchecked Sendable {
     /// Keeps each download's picture beside it, for the lock screen to show with no network. One that can't be fetched
     /// is tried again as the app is next opened, and takes nothing away from its download.
     private func fetchMissingArtwork(_ store: DownloadStore) {
-        let queued = Set(pendingArtwork.map(\.episode))
-        for (episode, address) in store.missingArtwork() where fetching[episode] == nil && !queued.contains(episode) {
-            pendingArtwork.append((episode, address))
-        }
+        pendingArtwork = Set(store.artworkToFetch()).subtracting(fetching.keys)
         drainArtworkFetches(store)
     }
 
     private func drainArtworkFetches(_ store: DownloadStore) {
         // Met here on `queue`, and next inside `queue.async`: never from the task between them.
         nonisolated(unsafe) let store = store
-        while fetching.count < Self.maxConcurrentArtworkFetches, !pendingArtwork.isEmpty {
-            let (episode, address) = pendingArtwork.removeFirst()
-            guard fetching[episode] == nil else { continue }
+        while fetching.count < Self.maxConcurrentArtworkFetches, let address = pendingArtwork.popFirst() {
             let id = binding
-            fetching[episode] = Task {
+            fetching[address] = Task {
                 let picture = await ArtworkFile.fetch(address).flatMap(ArtworkFile.jpeg)
                 queue.async {
                     guard let current = try? self.current(id), current === store else { return }
-                    self.fetching[episode] = nil
-                    if let picture { store.keepArtwork(picture, for: episode) }
+                    self.fetching[address] = nil
+                    if let picture { store.keepArtwork(picture, at: address) }
                     self.drainArtworkFetches(store)
                 }
             }
@@ -559,10 +568,8 @@ extension Downloader: URLSessionDownloadDelegate {
             return Self.books.received(book, bytes: totalBytesWritten)
         }
         guard let name = activeTask(downloadTask), let store = try? current(binding),
-              store.isWanted(name) else { return }
-        store.received(
-            totalBytesWritten, of: totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : nil, for: name
-        )
+              store.received(totalBytesWritten, of: totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : nil,
+                             for: name) else { return }
         arrived()
     }
 

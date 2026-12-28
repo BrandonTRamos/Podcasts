@@ -983,6 +983,58 @@ final class DownloadStoreTests: XCTestCase {
 
     // MARK: - Artwork
 
+    func testSharedArtworkNeedsOneFetchAndSurvivesRemovingTheFirstDownload() throws {
+        _ = try start("first")
+        _ = try start("second")
+        XCTAssertEqual(store.artworkToFetch(), [artwork])
+        // A third episode joins while the first fetch is in flight.
+        _ = try start("third")
+        let photo = Data("picture".utf8)
+        store.keepArtwork(photo, at: artwork)
+        XCTAssertTrue(store.missingArtwork().isEmpty)
+        _ = try store.remove("first")
+        _ = try start("fourth")
+        XCTAssertTrue(store.artworkToFetch().isEmpty)
+        _ = try store.remove("second")
+        _ = try store.remove("third")
+        launch()
+        let file = try XCTUnwrap(store.artwork(at: artwork))
+        XCTAssertEqual(try Data(contentsOf: file), photo)
+        _ = try store.remove("fourth")
+        XCTAssertNil(store.artwork(at: artwork))
+        // A result that arrives after removal cannot recreate a file.
+        store.keepArtwork(photo, at: artwork)
+        _ = try start("again")
+        XCTAssertEqual(store.artworkToFetch(), [artwork])
+    }
+
+    func testOnlyActiveByteCountsCrossTheBridgeBetweenFullSnapshots() throws {
+        let first = try start("one")
+        XCTAssertEqual(try finish(first), .stored(bytes: 1000))
+        let second = try start("two")
+        let third = try start("three")
+        XCTAssertTrue(store.received(40, of: 500, for: second))
+        XCTAssertFalse(store.received(40, of: 500, for: second))
+        XCTAssertTrue(store.received(15, of: nil, for: third))
+        let progress = try store.transferProgress()
+        XCTAssertEqual(progress.compactMap { $0["id"] as? String }, ["two", "three"])
+        XCTAssertEqual(progress.compactMap { $0["bytes"] as? Int }, [40, 15])
+        XCTAssertEqual(Set(progress[0].keys), ["id", "bytes", "total"])
+        XCTAssertEqual(Set(progress[1].keys), ["id", "bytes"])
+        // Deletion shifts the cached indices. A late callback cannot touch
+        // the recording now in its old slot, or a retry with the same ID.
+        _ = try store.remove("two")
+        XCTAssertTrue(store.received(25, of: nil, for: third))
+        XCTAssertFalse(store.received(100, of: 500, for: second))
+        let retry = try start("two")
+        XCTAssertFalse(store.received(200, of: 500, for: second))
+        XCTAssertEqual(store.bytes(of: retry), 0)
+        XCTAssertEqual(store.bytes(of: third), 25)
+        XCTAssertTrue(store.isWanted(retry))
+        XCTAssertEqual(try finish(third), .stored(bytes: 1000))
+        XCTAssertEqual(try store.transferProgress().compactMap { $0["id"] as? String }, ["two"])
+    }
+
     func testArtworkIsKeptWithTheDownloadAndFoundByItsAddress() throws {
         _ = try start()
         XCTAssertNil(store.artwork(at: artwork))

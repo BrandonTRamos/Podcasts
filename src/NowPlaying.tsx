@@ -45,7 +45,7 @@ export function MiniPlayer({
     <section className="mini-player" aria-label="Mini player">
       <button type="button" className="mini-player-open" onClick={onOpen} aria-description="Opens now playing">
         {book ? (
-          <BookCover key={book.id} book={book} service={shelf.service} size="mini" />
+          <BookCover key={book.id} book={book} covers={shelf.covers} size="mini" />
         ) : (
           <Artwork url={episode.artworkUrl} size="mini" />
         )}
@@ -151,7 +151,7 @@ export function NowPlayingScreen({
   return (
     <main className="now-playing" data-loading={finding || undefined}>
       {book ? (
-        <BookBackdrop book={book} service={shelf.service} />
+        <BookBackdrop book={book} covers={shelf.covers} />
       ) : (
         <Backdrop url={chapterPicture.url ?? episode.artworkUrl} referrerPolicy={chapterPicture.url ? 'no-referrer' : undefined} />
       )}
@@ -170,7 +170,7 @@ export function NowPlayingScreen({
       <header className="now-playing-header">
         <div className="now-playing-cover">
           {book ? (
-            <BookCover key={book.id} book={book} service={shelf.service} size="hero" />
+            <BookCover key={book.id} book={book} covers={shelf.covers} size="hero" />
           ) : (
             <Cover chapterPicture={chapterPicture} artworkUrl={episode.artworkUrl} />
           )}

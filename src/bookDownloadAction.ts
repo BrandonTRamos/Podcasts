@@ -1,4 +1,4 @@
-import { type Book, type BookDownload, canDownload } from './books'
+import { type Book, type BookAvailability, canDownload } from './books'
 
 /** The one thing to do about a book's download from its row. */
 export interface BookDownloadAction {
@@ -27,7 +27,7 @@ const actions = {
  * a recording that has since changed, or can no longer be downloaded, can't be
  * carried on with, only deleted.
  */
-export function bookDownloadAction(book: Book, file: BookDownload | undefined): BookDownloadAction | null {
+export function bookDownloadAction(book: Book, file: BookAvailability | undefined): BookDownloadAction | null {
   if (!file) return canDownload(book) ? actions.none : null
   if (file.status === 'downloading') return actions.downloading
   if (!file.current) return actions.useless

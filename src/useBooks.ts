@@ -1,3 +1,4 @@
+import { bookCovers, type BookCovers } from './useBookCover'
 import { useBookDownloads } from './useBookDownloads'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Player } from './services'
@@ -5,8 +6,17 @@ import type { Book, BookService, BookState, Shelf } from './books'
 
 export function useBooks(service: BookService | undefined, online: boolean, player: Player) {
   // Settings and Library share this state. Disconnect supersedes even a refresh already returning to the page.
-  const [savedCatalog, setCatalog] = useState<Shelf>()
-  const catalog = service ? savedCatalog : undefined
+  const [saved, setSaved] = useState<{ service: BookService; catalog: Shelf; covers: BookCovers }>()
+  const current = saved?.service === service ? saved : undefined
+  const catalog = current?.catalog
+  // A refresh keeps the same private connection. A new login, even to a
+  // library with the same display name, must never see the previous covers.
+  function accept(source: BookService, shelf: Shelf, replace = false) {
+    setSaved(before => ({
+      service: source, catalog: shelf,
+      covers: !replace && before?.service === source ? before.covers : bookCovers(source),
+    }))
+  }
   const [busy, setBusy] = useState(true)
   const [places, setPlaces] = useState(() => new Map<string, BookState>())
   const bookChanged = useCallback((change: BookState) => {
@@ -32,10 +42,10 @@ export function useBooks(service: BookService | undefined, online: boolean, play
     if (action === 'disconnect' && player.getState().book) player.stop()
     try {
       const result = await service[action]()
-      if (generation.current === request) setCatalog(result)
+      if (generation.current === request) accept(service, result, action !== 'refresh')
       return generation.current === request ? result : undefined
     } catch {
-      if (generation.current === request) setCatalog((previous) => ({ books: [], ...previous, problem: 'storage' }))
+      if (generation.current === request) accept(service, { books: [], ...catalog, problem: 'storage' })
       return undefined
     } finally {
       if (generation.current === request) {
@@ -56,7 +66,7 @@ export function useBooks(service: BookService | undefined, online: boolean, play
       const current = await service.current().catch(() => undefined)
       if (before !== generation.current || current?.problem !== 'expired') return
       invalidate()
-      setCatalog(current)
+      accept(service, current)
       setBusy(false)
     }
     const checkExpiry = () => void readExpiry()
@@ -66,10 +76,10 @@ export function useBooks(service: BookService | undefined, online: boolean, play
       .current()
       .then(
         (value) => {
-          if (generation.current === request) setCatalog(value)
+          if (generation.current === request) accept(service, value, true)
         },
         () => {
-          if (generation.current === request) setCatalog({ books: [], problem: 'storage' })
+          if (generation.current === request) accept(service, { books: [], problem: 'storage' }, true)
         },
       )
       .finally(() => {
@@ -113,7 +123,7 @@ export function useBooks(service: BookService | undefined, online: boolean, play
     unfinished,
     places,
     bookChanged,
-    service,
+    covers: current?.covers,
     busy: !!service && busy,
     online,
     refresh,

@@ -5,7 +5,10 @@ import { ChevronLeftIcon } from './Icons'
 export function Artwork({ url, size = 'small' }: { url: string | null; size?: 'mini' | 'small' | 'large' | 'hero' }) {
   const className = `artwork artwork-${size}`
   const [failed, setFailed] = useState<string | null>(null)
-  return url && url !== failed ? <img className={className} src={url} alt="" onError={() => setFailed(url)} /> : <span className={className} aria-hidden="true" />
+  return url && url !== failed ? (
+    <img className={className} src={url} alt="" loading={size === 'small' ? 'lazy' : 'eager'}
+      decoding="async" onError={() => setFailed(url)} />
+  ) : <span className={className} aria-hidden="true" />
 }
 
 export function BackButton({ label, onBack, destination = label, children }: {

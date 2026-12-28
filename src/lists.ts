@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import { useDownloadUpdates } from './downloads'
 import type { EpisodeActions } from './EpisodeRow'
 import { useEpisodeStatesOfEach } from './listening'
 import type { Episode, InProgressEpisode, Observer } from './services'
@@ -21,9 +20,8 @@ export function useList<T>(data: object, observe: Observe<T>) {
 export function useEpisodeList<T extends Episode | InProgressEpisode>(
   data: object,
   observe: Observe<T>,
-  { listening, downloads }: EpisodeActions,
+  { listening }: EpisodeActions,
 ) {
-  useDownloadUpdates(downloads)
   const list = useList(data, observe)
   const [ready, setReady] = useState(false)
   const statesStatus = useEpisodeStatesOfEach(listening, list.status === 'loaded' ? list.items : null)

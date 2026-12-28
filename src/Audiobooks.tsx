@@ -9,7 +9,7 @@ import { FilterChips } from './FilterChips'
 import { formatDuration } from './format'
 import { type Book, isStored } from './books'
 import { DirectionalView } from './MotionViews'
-import { useBookDownloadState } from './useBookDownloads'
+import { useBookAvailability, useBookDownloadProblem } from './useBookDownloads'
 import type { Books } from './useBooks'
 
 export function BooksInProgress({ shelf, actions }: { shelf: Books; actions: BookActions }) {
@@ -66,7 +66,7 @@ export function Audiobooks({ shelf, actions, filter, onSelectFilter }: {
 
 /** Unsupported recordings show only with no filter on. */
 function FilteredBooks({ shelf, actions, filter }: { shelf: Books; actions: BookActions; filter: BookFilter }) {
-  const { files } = useBookDownloadState(shelf)
+  const files = useBookAvailability(shelf)
   const shown = shelf.ordered.filter((book) => {
     if (filter === 'all') return true
     if (!book.supported) return false
@@ -81,11 +81,11 @@ function FilteredBooks({ shelf, actions, filter }: { shelf: Books; actions: Book
 }
 
 export function BookDetails({ recording, shelf, close }: { recording: Book; shelf: Books; close: () => void }) {
-  const { downloadProblem } = useBookDownloadState(shelf)
+  const downloadProblem = useBookDownloadProblem(shelf)
   return (
     <Dialog id="recording" title={recording.title} onClose={close}>
       <div className="cover-heading">
-        <BookCover book={recording} title={recording.title} service={shelf.service} size="mini" />
+        <BookCover book={recording} title={recording.title} covers={shelf.covers} size="mini" />
         <div>
           <strong>{recording.author}</strong>
           {recording.edition && <p>{recording.edition}</p>}
