@@ -43,12 +43,31 @@ const UNFILTERED = '.backdrop, .dialog-backdrop, .confirm-sheet, .more-actions-p
 /** An element taller than this is filtered by its parts, as a filter over a whole list is slow and loses sharpness. */
 const TALLEST_PX = 320
 
+// These lists lay out every child vertically in document order. The queue
+// can reorder and hide rows during a drag, so it uses the general walk.
+const STACKS = '.episodes, .latest-days, .transcript-cues, .downloads-list, .book-list, .search-results'
+
 /** The parts of the screen under the bar: rows and cards, not the lists that hold them. */
 export function rimTargets(screen: Element, bar: DOMRect): Set<Element> {
   const targets = new Set<Element>()
   const look = (parent: Element) => {
-    for (const item of Array.from(parent.children)) {
+    const children = parent.children
+    let first = 0
+    let end = children.length
+    const ordered = end > 8 && parent.matches(STACKS)
+    if (ordered) {
+      // Variable row heights, including open menus. Find the first possible
+      // overlap without forcing layout reads for the rest of a long feed.
+      while (first < end) {
+        const middle = (first + end) >>> 1
+        if (children[middle].getBoundingClientRect().bottom <= bar.top) first = middle + 1
+        else end = middle
+      }
+    }
+    for (let i = first; i < children.length; i++) {
+      const item = children[i]
       const rect = item.getBoundingClientRect()
+      if (ordered && rect.top >= bar.bottom) break
       if (rect.bottom <= bar.top || rect.top >= bar.bottom || rect.width === 0) continue
       if (item.matches(UNFILTERED)) continue
       if (item.childElementCount > 0 && (rect.height > TALLEST_PX || item.querySelector(UNFILTERED))) look(item)
@@ -99,23 +118,30 @@ export function followScreen(bar: HTMLElement, map: SVGFEImageElement): () => vo
   }
 
   let frame = 0
+  let dirty = true
   const update = () => {
     frame = 0
+    if (document.visibilityState === 'hidden') return
     const stage = shell.querySelector('.screen-stage')
     const screen = stage?.querySelector('main')
     const { over, x, y } = measure(bar)
     // A screen sliding in is off its place, and a drag moves rows by itself.
     const moving = stage?.getAnimations?.().length || screen?.classList.contains('dragging')
     if (!screen || moving || over.width === 0) return bend(new Set())
-    if (map.getAttribute('x') !== String(x)) map.setAttribute('x', String(x))
-    if (map.getAttribute('y') !== String(y)) {
+    const movedX = map.getAttribute('x') !== String(x)
+    const movedY = map.getAttribute('y') !== String(y)
+    if (movedX) map.setAttribute('x', String(x))
+    if (movedY) {
       map.setAttribute('y', String(y))
-      // The page can still be moving with no more scroll events to say so.
-      schedule()
+      // Check the scroll offset once more for iOS momentum. If the offset
+      // settled and nothing changed, the previous row measurements still hold.
+      frame = requestAnimationFrame(update)
     }
-    bend(rimTargets(screen, over))
+    if (dirty || movedX || movedY) bend(rimTargets(screen, over))
+    dirty = false
   }
   const schedule = () => {
+    dirty = true
     if (!frame) frame = requestAnimationFrame(update)
   }
 

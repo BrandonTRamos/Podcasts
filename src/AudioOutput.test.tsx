@@ -55,6 +55,16 @@ it('moves with the visual viewport, hides a clipped button and cancels a pending
   expect(native.audio.calls).toEqual([])
 })
 
+it('avoids placing the native picker again when a nested scroll leaves its bounds unchanged', () => {
+  const { row, placement } = mount()
+  const first = placement()
+  for (let frame = 0; frame < 30; frame++) {
+    row.dispatchEvent(new Event('scroll'))
+    vi.advanceTimersToNextFrame()
+  }
+  expect(placement()).toBe(first)
+})
+
 it('hides on backgrounding without waiting for a frame and restores the picker on return', () => {
   const { placement } = mount()
   expect(placement().visible).toBe(true)

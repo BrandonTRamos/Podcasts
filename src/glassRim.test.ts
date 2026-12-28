@@ -27,6 +27,48 @@ describe('rimTargets', () => {
     expect([...rimTargets(screen, BAR)]).toEqual([rows[1]])
   })
 
+  it.each(['episodes', 'latest-days', 'transcript-cues', 'downloads-list', 'book-list', 'search-results'])(
+    'bounds geometry reads on long variable-height %s lists without missing a row or a menu',
+    className => {
+      let reads = 0
+      let top = 0
+      const bounds: DOMRect[] = []
+      const rows = Array.from({ length: 1024 }, (_, i) => {
+        const height = 30 + (i * 17) % 110
+        const rect = new DOMRect(12, top, 366, height)
+        top += height
+        bounds.push(rect)
+        const row = document.createElement('li')
+        row.getBoundingClientRect = () => { reads++; return rect }
+        return row
+      })
+      const list = box('ol', 0, top, ...rows)
+      list.className = className
+      const screen = box('main', 0, top, list)
+      for (const y of [0, bounds[17].bottom, bounds[512].top - 1, top * 0.8, top - 20]) {
+        reads = 0
+        const bar = new DOMRect(16, y, 358, 68)
+        const expected = rows.filter((_, i) => bounds[i].bottom > bar.top && bounds[i].top < bar.bottom)
+        expect([...rimTargets(screen, bar)]).toEqual(expected)
+        expect(reads).toBeLessThanOrEqual(16)
+      }
+      const menu = box('div', bounds[900].top, 44)
+      menu.className = 'more-actions-panel'
+      rows[900].append(menu)
+      const overMenu = new DOMRect(0, bounds[900].top, 358, 10)
+      expect([...rimTargets(screen, overMenu)]).toEqual([])
+    },
+  )
+
+  it('does not assume an animated queue has vertically ordered children', () => {
+    const rows = Array.from({ length: 20 }, (_, i) => box('li', i * 100, 100))
+    const moved = rows.pop()!
+    rows.unshift(moved)
+    const list = box('ol', 0, 2000, ...rows)
+    list.className = 'queued'
+    expect([...rimTargets(box('main', 0, 2000, list), new DOMRect(0, 1900, 390, 44))]).toEqual([moved])
+  })
+
   it.each([1, 9])('keeps a %i-row podcast list and its ancestors out of the displacement filter', (count) => {
     const rows = Array.from({ length: count }, (_, i) => box('li', 720 + i * 96, 96))
     const list = box('ul', 720, count * 96, ...rows)

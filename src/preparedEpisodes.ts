@@ -38,7 +38,13 @@ export function usePreparedEpisodes(read: DataApi['preparedEpisodes'], approval?
       const result = await Promise.race([read(), timeout]).catch(() => EMPTY)
       if (closed) return
       window.clearTimeout(deadline)
-      setIndex(result)
+      // A poll often returns the same markers. Preserve the snapshot so
+      // the library and its expiry timer can stay untouched.
+      setIndex(current => {
+        if (current.size !== result.size) return result
+        for (const [id, expires] of result) if (current.get(id) !== expires) return result
+        return current
+      })
       busy = false
       if (queued) {
         queued = false
