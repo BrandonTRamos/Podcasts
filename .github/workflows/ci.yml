@@ -36,6 +36,8 @@ jobs:
         env:
           TINCAN_FULL_TESTS: '1'
         run: npm run check
+      - name: Check one-episode access with synthetic settings
+        run: python3 -B scripts/adSkipping/oneEpisode/test_helper.py
       - name: Verify the Xcode Cloud artifact handoff
         run: python3 -B scripts/iphone/receive_test.py
       - name: Check certificate setup with disposable issuers
