@@ -2,6 +2,7 @@ import Accelerate
 import AVFoundation
 import CoreMedia
 import Foundation
+import Synchronization
 import XCTest
 
 /// Deterministic in-memory `SampleBufferSink` for testing the full `SampleBufferPlaybackEngine` end-to-end on macOS
@@ -40,6 +41,8 @@ private final class FakeSampleBufferSink: SampleBufferSink, @unchecked Sendable 
 
     private var pullQueue: DispatchQueue?
     private var pullBlock: (@Sendable () -> Void)?
+    private var pullRequest = 0
+    private var _pullCount = 0
     private var periodicObservers: [PeriodicObserver] = []
     private var boundaryObservers: [BoundaryObserver] = []
 
@@ -56,7 +59,12 @@ private final class FakeSampleBufferSink: SampleBufferSink, @unchecked Sendable 
 
     var currentTime: CMTime { lock.withLock { _currentTime } }
     var rate: Float { lock.withLock { _rate } }
-    var isReadyForMoreMediaData: Bool { lock.withLock { _isReadyForMoreMediaData } }
+    var isReadyForMoreMediaData: Bool {
+        get { lock.withLock { _isReadyForMoreMediaData } }
+        set { lock.withLock { _isReadyForMoreMediaData = newValue } }
+    }
+    /// How many times the engine has been asked for more audio.
+    var pullCount: Int { lock.withLock { _pullCount } }
     var status: SampleBufferSinkStatus { lock.withLock { _status } }
     var error: Error? { lock.withLock { _error } }
 
@@ -83,11 +91,27 @@ private final class FakeSampleBufferSink: SampleBufferSink, @unchecked Sendable 
     }
 
     func requestMediaDataWhenReady(on queue: DispatchQueue, using block: @escaping @Sendable () -> Void) {
-        lock.withLock {
+        let request = lock.withLock {
             pullQueue = queue
             pullBlock = block
+            pullRequest += 1
+            return pullRequest
         }
-        queue.async { block() }
+        serve(request)
+    }
+
+    /// AVFoundation calls again and again while it has room, until told to stop, even if nothing was enqueued.
+    private func serve(_ request: Int) {
+        guard let queue = lock.withLock({ pullRequest == request ? pullQueue : nil }) else { return }
+        queue.async {
+            let block = self.lock.withLock { () -> (@Sendable () -> Void)? in
+                guard self.pullRequest == request, self._isReadyForMoreMediaData, let block = self.pullBlock else { return nil }
+                self._pullCount += 1
+                return block
+            }
+            block?()
+            queue.asyncAfter(deadline: .now() + 0.001) { [weak self] in self?.serve(request) }
+        }
     }
 
     func stopRequestingMediaData() {
@@ -249,6 +273,56 @@ private final class FakeSampleBufferSink: SampleBufferSink, @unchecked Sendable 
         }
         handler?(error)
     }
+}
+
+/// Apple's own renderer, counting how often it asks the engine for more audio.
+private final class CountingLiveSink: SampleBufferSink, @unchecked Sendable {
+    private let live = AVSampleBufferSink()
+    private let pulls = Atomic<Int>(0)
+    private let enqueued = Atomic<Int>(0)
+    var pullCount: Int { pulls.load(ordering: .relaxed) }
+    var enqueuedCount: Int { enqueued.load(ordering: .relaxed) }
+
+    var currentTime: CMTime { live.currentTime }
+    var rate: Float { live.rate }
+    var isReadyForMoreMediaData: Bool { live.isReadyForMoreMediaData }
+    var status: SampleBufferSinkStatus { live.status }
+    var error: Error? { live.error }
+    var onAutomaticFlush: (@Sendable (CMTime) -> Void)? {
+        get { live.onAutomaticFlush }
+        set { live.onAutomaticFlush = newValue }
+    }
+    var onFailure: (@Sendable (Error?) -> Void)? {
+        get { live.onFailure }
+        set { live.onFailure = newValue }
+    }
+
+    func prepare(for format: PCMFormat) { live.prepare(for: format) }
+    func enqueue(_ sampleBuffer: CMSampleBuffer) {
+        enqueued.wrappingAdd(1, ordering: .relaxed)
+        live.enqueue(sampleBuffer)
+    }
+    func requestMediaDataWhenReady(on queue: DispatchQueue, using block: @escaping @Sendable () -> Void) {
+        live.requestMediaDataWhenReady(on: queue) { [weak self] in
+            self?.pulls.wrappingAdd(1, ordering: .relaxed)
+            block()
+        }
+    }
+    func stopRequestingMediaData() { live.stopRequestingMediaData() }
+    func flush() { live.flush() }
+    func setRate(_ rate: Float, time: CMTime) { live.setRate(rate, time: time) }
+    func addPeriodicTimeObserver(
+        forInterval interval: CMTime, queue: DispatchQueue, using block: @escaping @Sendable (CMTime) -> Void
+    ) -> Any {
+        live.addPeriodicTimeObserver(forInterval: interval, queue: queue, using: block)
+    }
+    func addBoundaryTimeObserver(
+        forTime time: CMTime, queue: DispatchQueue, using block: @escaping @Sendable () -> Void
+    ) -> Any {
+        live.addBoundaryTimeObserver(forTime: time, queue: queue, using: block)
+    }
+    func removeTimeObserver(_ token: Any) { live.removeTimeObserver(token) }
+    func rebuild() { live.rebuild() }
 }
 
 /// The fixture can deliver a missing range independently of the decode queue.
@@ -1528,6 +1602,94 @@ final class SampleBufferPlaybackEngineTests: XCTestCase {
         XCTAssertTrue(componentDetails.text.contains("why=component-not-found"))
         XCTAssertTrue(componentDetails.text.contains("component=1234"))
         XCTAssertFalse(componentDetails.text.contains("other"))
+    }
+
+    // MARK: - Asking for more audio
+
+    /// The renderer calls again at once while it has room. Left asked with enough queued, it kept a core of the
+    /// owner's iPhone busy for as long as Smart Speed played (2026-12-28).
+    func testRendererIsNotAskedAgainOnceEnoughIsQueuedPlayingOrPaused() async throws {
+        let url = try SyntheticAudioFixtures.writeCAF(segments: [(30, -18, 440)])
+        defer { try? FileManager.default.removeItem(at: url) }
+        for speed: Float in [1, 3] {
+            let sink = FakeSampleBufferSink()
+            let engine = SampleBufferPlaybackEngine(sink: sink)
+            defer { engine.unload() }
+            engine.setAudioEffects(.init(smartSpeed: true))
+            engine.setBaseSpeed(speed)
+            engine.load(source: .init(url: url, isCopy: true), at: 0, generation: 1)
+            // The same depth in listening time at every speed.
+            let depth = Int(1.2 * Double(speed) * 48_000)
+            try await waitUntil { engine.isReady && sink.totalEnqueuedFrames >= depth }
+            try await assertQuiet(sink, "paused before playing at \(speed)×")
+
+            engine.play(atRate: speed)
+            try await waitUntil { sink.rate == speed }
+            try await assertQuiet(sink, "playing at \(speed)×")
+
+            // The refill timer alone keeps it topped up.
+            sink.advanceClock(to: Double(speed), tick: false)
+            try await waitUntil { sink.totalEnqueuedFrames >= depth + Int(Double(speed) * 48_000) }
+
+            engine.pause()
+            try await waitUntil { sink.rate == 0 }
+            try await assertQuiet(sink, "paused at \(speed)×")
+        }
+    }
+
+    func testRendererIsNotAskedAgainWhileTheStreamHasNothingToGive() async throws {
+        let source = InterruptedRangeSource(available: 24_000)
+        let sink = FakeSampleBufferSink()
+        let engine = SampleBufferPlaybackEngine(sink: sink, sourceFactory: { _ in source })
+        defer { engine.unload() }
+        engine.setAudioEffects(.init(smartSpeed: true))
+        engine.load(source: .init(url: try XCTUnwrap(URL(string: "https://example.invalid/a.mp3")), isCopy: false),
+                    at: 0, generation: 1)
+        engine.play(atRate: 1)
+        try await waitUntil { sink.rate == 1 && source.requestedMissingRange }
+        try await assertQuiet(sink, "waiting for the network")
+        let before = sink.totalEnqueuedFrames
+        source.deliver()
+        try await waitUntil { sink.totalEnqueuedFrames > before }
+    }
+
+    func testRendererWithNoRoomIsAskedUntilItHasSome() async throws {
+        let url = try SyntheticAudioFixtures.writeCAF(segments: [(5, -18, 440)])
+        defer { try? FileManager.default.removeItem(at: url) }
+        let sink = FakeSampleBufferSink()
+        sink.isReadyForMoreMediaData = false
+        let engine = SampleBufferPlaybackEngine(sink: sink)
+        defer { engine.unload() }
+        engine.setAudioEffects(.init(smartSpeed: true))
+        engine.load(source: .init(url: url, isCopy: true), at: 0, generation: 1)
+        try await waitUntil { engine.isReady }
+        XCTAssertEqual(sink.totalEnqueuedFrames, 0)
+        sink.isReadyForMoreMediaData = true
+        try await waitUntil { sink.totalEnqueuedFrames >= 57_600 }
+        try await assertQuiet(sink, "once it had room")
+    }
+
+    private func assertQuiet(_ sink: FakeSampleBufferSink, _ when: String) async throws {
+        try await Task.sleep(for: .milliseconds(50))
+        let before = sink.pullCount
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertLessThanOrEqual(sink.pullCount - before, 2, "Asked over and over \(when)")
+    }
+
+    func testLiveRendererRarelyAsksForMoreWhilePlaying() async throws {
+        let url = try SyntheticAudioFixtures.writeCAF(segments: [(10, -24, 440)])
+        defer { try? FileManager.default.removeItem(at: url) }
+        let sink = CountingLiveSink()
+        let engine = SampleBufferPlaybackEngine(sink: sink)
+        defer { engine.unload() }
+        engine.setAudioEffects(.init(smartSpeed: true))
+        engine.load(source: .init(url: url, isCopy: true), at: 0, generation: 1)
+        engine.play(atRate: 1)
+        try await waitUntil(timeout: 10) { sink.rate == 1 && sink.enqueuedCount > 0 }
+        let before = sink.pullCount
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertNotEqual(sink.status, .failed)
+        XCTAssertLessThan(sink.pullCount - before, 100, "Apple's renderer asked over and over in two seconds")
     }
 
     func testLiveAVSampleBufferAudioRendererAcceptsInterleavedMonoAndStereoPCM() throws {
