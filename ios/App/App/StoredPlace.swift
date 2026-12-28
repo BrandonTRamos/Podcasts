@@ -14,12 +14,21 @@ final class StoredPlace {
         /// Episodes are played in order, so each place is a checkpoint of the sequence too.
         let isInOrder: @MainActor () -> Bool
         let isAtEnd: @MainActor () -> Bool
+        let noteStatus: @MainActor () -> Void
         /// Where the recording now is, if that is to be stored and has changed since this was last asked.
         let takeChange: @MainActor () -> (seconds: Double, at: Date)?
     }
 
-    /// How often to store the place, in seconds: how much can be lost if the app is ended.
-    private static let storeSeconds = 5
+    /// The run history needs a position every ten seconds. On episodes,
+    /// piggyback on every other five-second listening checkpoint. Books
+    /// checkpoint on their own playback clock. A paused seek can need one save.
+    enum Schedule {
+        case episode, book, pending
+        var seconds: Int { self == .book ? 10 : 5 }
+    }
+
+    private(set) var schedule: Schedule?
+    private var historyDue = false
 
     /// How many finished and taken episodes have been stored since the app started, for JavaScript to tell that there
     /// is a new one.
@@ -37,18 +46,38 @@ final class StoredPlace {
         self.owner = owner
     }
 
-    /// Stores an episode's place every few seconds from now on. A book has its own times (`BookPlayback`).
-    func startStoring() {
+    func follow(playing: Bool, pending: Bool) {
+        let next: Schedule? = playing ? (owner.recording()?.book == nil ? .episode : .book) : (pending ? .pending : nil)
+        guard next != schedule else { return }
+        storing?.cancel()
+        storing = nil
+        schedule = next
+        historyDue = false
+        guard let next else { return }
         let timer = DispatchSource.makeTimerSource(queue: .main)
-        timer.schedule(deadline: .now() + .seconds(Self.storeSeconds), repeating: .seconds(Self.storeSeconds))
+        let interval = DispatchTimeInterval.seconds(next.seconds)
+        timer.schedule(deadline: .now() + interval, repeating: next == .pending ? .never : interval)
         timer.setEventHandler { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, self.owner.recording()?.book == nil else { return }
-                self.store()
-            }
+            MainActor.assumeIsolated { self?.tick() }
         }
-        timer.resume()
         storing = timer
+        timer.resume()
+    }
+
+    func tick() {
+        switch schedule {
+        case .episode:
+            store()
+            if historyDue { owner.noteStatus() }
+            historyDue.toggle()
+        case .book:
+            owner.noteStatus()
+        case .pending:
+            follow(playing: false, pending: false)
+            store()
+        case nil:
+            break
+        }
     }
 
     /// Stores the place as a listening change, if it has moved since it was last stored, or was loaded.

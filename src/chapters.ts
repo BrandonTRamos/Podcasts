@@ -57,9 +57,16 @@ function notesLines(notes: string): string[] {
 
 /** The index of the chapter playing at this position, or -1 before the first. */
 export function chapterIndexAt(chapters: Chapter[], position: number): number {
-  let index = -1
-  while (index + 1 < chapters.length && chapters[index + 1].start <= position) index++
-  return index
+  // Playback repeatedly looks up positions near the end of long books.
+  // Find the first chapter strictly after this time in the ordered list.
+  let low = 0
+  let high = chapters.length
+  while (low < high) {
+    const middle = (low + high) >>> 1
+    if (chapters[middle].start <= position) low = middle + 1
+    else high = middle
+  }
+  return low - 1
 }
 
 /**

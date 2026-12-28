@@ -335,6 +335,61 @@ describe('the position', () => {
     expect(lastSave(app.data)).toEqual({ positionSeconds: 321 })
   })
 
+  it('leaves no recurring journal reads at idle but still collects a later move while paused', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    const app = await renderShow()
+    const journal = app.native.changes
+    const count = journal.reads
+    await act(() => vi.advanceTimersByTimeAsync(10 * SAVE_INTERVAL_MS))
+    expect(journal.reads).toBe(count)
+    await playTo(app, 100)
+    await act(async () => app.player.pause())
+    await act(() => vi.advanceTimersByTimeAsync(3 * SAVE_INTERVAL_MS))
+    const paused = journal.reads
+    await act(() => vi.advanceTimersByTimeAsync(10 * SAVE_INTERVAL_MS))
+    expect(journal.reads).toBe(paused)
+    await act(async () => app.player.seekTo(42))
+    const item = app.audio.loaded!.episode!
+    // A paused ordinary seek stores its position on the next native checkpoint.
+    journal.store({ kind: 'position', at: Date.now(), episodeId: item.id, podcastId: item.podcastId, position: 42 })
+    await act(() => vi.advanceTimersByTimeAsync(SAVE_INTERVAL_MS))
+    expect(lastSave(app.data)?.positionSeconds).toBe(42)
+  })
+
+  it('collects a paused Undo Skip checkpoint even just after the final read', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    const app = await renderShow()
+    await playTo(app, 100)
+    await act(() => vi.advanceTimersByTimeAsync(SAVE_INTERVAL_MS - 1000))
+    app.audio.automaticAdSkipping = true
+    await act(async () => app.audio.skippedAd('skip', 100, 132))
+    await act(async () => app.player.pause())
+    await act(() => vi.advanceTimersByTimeAsync(1000))
+    await act(async () => app.player.undoSkip('skip'))
+    expect(app.audio.loaded).toMatchObject({ status: 'paused', position: 100 })
+    const item = app.audio.loaded!.episode!
+    await act(() => vi.advanceTimersByTimeAsync(5000))
+    app.native.changes.store({ kind: 'position', at: Date.now(), episodeId: item.id, podcastId: item.podcastId, position: 100 })
+    await act(() => vi.advanceTimersByTimeAsync(SAVE_INTERVAL_MS))
+    expect(lastSave(app.data)?.positionSeconds).toBe(100)
+  })
+
+  it('retries a failed journal read while paused, then stops once it is clean', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    const app = await renderShow()
+    await playTo(app, 322)
+    const journal = app.native.changes
+    journal.refuseReading = true
+    await act(async () => app.player.pause())
+    await act(() => vi.advanceTimersByTimeAsync(2 * SAVE_INTERVAL_MS))
+    journal.refuseReading = false
+    await act(() => vi.advanceTimersByTimeAsync(3 * SAVE_INTERVAL_MS))
+    expect(lastSave(app.data)?.positionSeconds).toBe(322)
+    const count = journal.reads
+    await act(() => vi.advanceTimersByTimeAsync(5 * SAVE_INTERVAL_MS))
+    expect(journal.reads).toBe(count)
+  })
+
   it('is saved at intervals while playing', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
     const app = await renderShow()

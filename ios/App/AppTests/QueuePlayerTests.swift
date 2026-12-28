@@ -1091,6 +1091,71 @@ final class QueuePlayerTests: XCTestCase {
         return generation
     }
 
+    func testPlayingPauseAndPausedSeekDriveCheckpointsWithoutAnIdleTimer() throws {
+        changes.episodeOwner = "A"
+        XCTAssertNil(player.storedPlace.schedule)
+        player.load(episode("one"), at: 0, play: true)
+        let generation = try play(standard, to: 10)
+        standard.callbacks.onStatusChanged?(generation, .playing, false, false, Date())
+        XCTAssertEqual(player.storedPlace.schedule, .episode)
+        player.storedPlace.tick()
+        XCTAssertEqual(try journal("position").last?["position"] as? Double, 10)
+        player.pause(by: "listener")
+        XCTAssertNil(player.storedPlace.schedule)
+        player.seek(to: 53)
+        XCTAssertEqual(player.storedPlace.schedule, .pending)
+        player.storedPlace.tick()
+        XCTAssertEqual(try journal("position").last?["position"] as? Double, 53)
+        XCTAssertNil(player.storedPlace.schedule)
+        player.adopt(17)
+        XCTAssertNil(player.storedPlace.schedule)
+        player.stop()
+        XCTAssertNil(player.storedPlace.schedule)
+        XCTAssertEqual(try journal("position").last?["position"] as? Double, 53)
+    }
+
+    func testOneCheckpointTimerRestsAtIdleAndStillSavesAPausedMove() throws {
+        final class Events {
+            var recording: PlayedRecording?
+            var place = Place(at: 0)
+            var logTicks = 0
+        }
+        let events = Events()
+        changes.episodeOwner = "A"
+        let storage = StoredPlace(changes: changes, log: PlaybackLog(), owner: .init(
+            recording: { events.recording }, isInOrder: { false }, isAtEnd: { false },
+            noteStatus: { events.logTicks += 1 }, takeChange: { events.place.takeChange() }
+        ))
+        XCTAssertNil(storage.schedule)
+        events.recording = .episode(episode("one"))
+        storage.follow(playing: true, pending: false)
+        XCTAssertEqual(storage.schedule?.seconds, 5)
+        for step in 1...12 {
+            events.place.played(to: Double(step * 5))
+            storage.follow(playing: true, pending: events.place.hasChange)
+            storage.tick()
+            XCTAssertEqual(try journal("position").last?["position"] as? Double, Double(step * 5))
+            XCTAssertEqual(events.logTicks, step / 2)
+        }
+        storage.follow(playing: false, pending: events.place.hasChange)
+        XCTAssertNil(storage.schedule)
+        let move = events.place.move(to: 15)
+        XCTAssertTrue(events.place.arrived(move))
+        storage.follow(playing: false, pending: events.place.hasChange)
+        XCTAssertEqual(storage.schedule, .pending)
+        storage.tick()
+        XCTAssertEqual(try journal("position").last?["position"] as? Double, 15)
+        XCTAssertNil(storage.schedule)
+        events.recording = .book(BookPlayback(book("another"), owner: "A"))
+        storage.follow(playing: true, pending: false)
+        XCTAssertEqual(storage.schedule?.seconds, 10)
+        storage.tick()
+        XCTAssertTrue(try journal("book").isEmpty)
+        XCTAssertEqual(events.logTicks, 7)
+        storage.follow(playing: false, pending: false)
+        XCTAssertNil(storage.schedule)
+    }
+
     func testBookCheckpointsEveryMinuteOfListeningRegardlessOfSpeedWithoutAPage() async throws {
         let generation = try await openBook("one")
         player.lockScreen.use(.play)
@@ -1212,6 +1277,27 @@ final class QueuePlayerTests: XCTestCase {
         XCTAssertEqual(standard.loadedPositions.last, 1200)
     }
 
+    func testOnlyRepeatedEventsOmitMediaAndAReplacementNeedsANewKey() throws {
+        player.load(episode("one"), at: 0, play: true, following: [episode("two")])
+        let full = player.report(knownMedia: nil)
+        let key = try XCTUnwrap(full["mediaKey"] as? String)
+        XCTAssertNotNil((full["loaded"] as? [String: Any])?["episode"])
+        _ = try play(standard, to: 12.125)
+        let tick = player.report(knownMedia: key)
+        let playback = try XCTUnwrap(tick["playback"] as? [String: Any])
+        XCTAssertNil(tick["loaded"])
+        XCTAssertNil(playback["episode"])
+        XCTAssertEqual(playback["status"] as? String, "playing")
+        XCTAssertEqual(playback["position"] as? Double, 12.125)
+        XCTAssertEqual(playback["sequenceNext"] as? String, "two")
+        XCTAssertNotNil((player.state["loaded"] as? [String: Any])?["episode"])
+        player.next(by: "remote")
+        let next = player.report(knownMedia: key)
+        XCTAssertNotEqual(next["mediaKey"] as? String, key)
+        let loaded = try XCTUnwrap(next["loaded"] as? [String: Any])
+        XCTAssertEqual((loaded["episode"] as? [String: Any])?["id"] as? String, "two")
+    }
+
     func testReportsCatalogChaptersInPlaybackOrderWithinTheActualRecording() async throws {
         let server = RecordingServer()
         server.chapters = #"""
@@ -1260,8 +1346,15 @@ final class QueuePlayerTests: XCTestCase {
         catalogStream = try await shelf.stream(id: id, owner: "first")
         standard.chapterAsset = AVURLAsset(url: try SyntheticAudioFixtures.resource("book.m4b"))
         let generation = try await openBook(id)
+        let previous = try XCTUnwrap(player.state["mediaKey"] as? String)
         standard.callbacks.onDurationChanged?(generation, 4000)
-        let loaded = try XCTUnwrap(player.state["loaded"] as? [String: Any])
+        let changed = player.report(knownMedia: previous)
+        let key = try XCTUnwrap(changed["mediaKey"] as? String)
+        XCTAssertNotEqual(previous, key)
+        let tick = try XCTUnwrap(player.report(knownMedia: key)["playback"] as? [String: Any])
+        XCTAssertNil(tick["book"])
+        XCTAssertNil(tick["chapters"])
+        let loaded = try XCTUnwrap(changed["loaded"] as? [String: Any])
         let chapters = try XCTUnwrap(loaded["chapters"] as? [[String: Any]])
         XCTAssertEqual(chapters.compactMap { $0["title"] as? String }, ["Prologue", "Departure"])
     }

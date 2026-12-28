@@ -14,6 +14,7 @@ export class FakeNativeChanges {
   refuseRemoving = false
   /** What is stored can't be read, as before the phone is first unlocked. */
   refuseReading = false
+  reads = 0
   #made = 0
   #heldReads: (() => void)[] | null = null
 
@@ -61,6 +62,7 @@ export class FakeNativeChanges {
       }),
       read: ({ owner }) =>
         answer(() => {
+          this.reads++
           if (this.refuseReading) throw new Error('Not read')
           const visible = this.stored.filter((change) => owner && change.owner === owner)
           return { changes: visible.map((change) => ({ ...change })) }

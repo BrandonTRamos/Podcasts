@@ -69,8 +69,13 @@ public class AudioPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    @MainActor private var lastMediaKey: String?
+
     @MainActor private func tellOfChange() {
-        notifyListeners("state", data: AudioPlugin.state)
+        var event = AudioPlugin.player.report(knownMedia: lastMediaKey)
+        lastMediaKey = event["mediaKey"] as? String
+        if let command = AudioPlugin.commands.last { event["command"] = command }
+        notifyListeners("state", data: event)
     }
 
     /// The page may not yet know what is playing when it disconnects the shelf.

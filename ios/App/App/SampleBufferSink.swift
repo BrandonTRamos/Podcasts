@@ -58,6 +58,27 @@ protocol SampleBufferSink: AnyObject {
     func rebuild()
 }
 
+/// The decode queue owns the processor and its scratch space. Ordinary Smart
+/// Speed needs neither the three Audio Units nor a second copy of its samples.
+final class SampleBufferVoiceBoost {
+    private let processor = VoiceBoostProcessor()
+    private let scratch = PCMScratchBuffer()
+
+    init(format: PCMFormat, maxFrames: Int) throws {
+        try processor.prepare(sampleRate: format.sampleRate, channelCount: format.channelCount, maxFrames: UInt32(maxFrames))
+    }
+
+    func reset() { processor.reset() }
+
+    func process(_ block: TrimmedPCMBlock) throws -> UnsafePointer<AudioBufferList> {
+        guard let buffers = scratch.load(channels: block.channels, frameCount: block.frameCount) else {
+            throw PCMSampleBufferBuilder.BuildError.invalidInput
+        }
+        processor.process(bufferList: buffers, frameCount: UInt32(block.frameCount), enabled: true)
+        return UnsafePointer(buffers)
+    }
+}
+
 /// Builds and inspects interleaved 32-bit float PCM `CMSampleBuffer`s for `AVSampleBufferAudioRenderer`.
 enum PCMSampleBufferBuilder {
     enum BuildError: Error, Equatable {

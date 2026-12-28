@@ -320,7 +320,6 @@ final class SampleBufferPlaybackEngine: PlaybackEngine {
 
 private final class DecodeWorker: @unchecked Sendable {
     private static let maxPullIterationsPerPump = 128
-    private static let refillTimerIntervalMs = 200
 
     private let queue: DispatchQueue
     private let sink: any SampleBufferSink
@@ -346,8 +345,7 @@ private final class DecodeWorker: @unchecked Sendable {
         return stream
     }
     private var trimmer: LookaheadSilenceTrimmer?
-    private let voiceBoost = VoiceBoostProcessor()
-    private var isVoiceBoostPrepared: Bool = false
+    private var voiceBoost: SampleBufferVoiceBoost?
     private var currentFormat: PCMFormat?
     private var formatDescription: CMAudioFormatDescription?
     private var renderTimescale: CMTimeScale = 48_000
@@ -372,9 +370,7 @@ private final class DecodeWorker: @unchecked Sendable {
     private var boundaryObserverToken: Any?
     private var periodicObserverToken: Any?
     private var refillTimer: DispatchSourceTimer?
-
-    /// Reusable non-interleaved Float32 scratch storage and `AudioBufferList` owned strictly on `queue`.
-    private let scratch = PCMScratchBuffer()
+    private var refillAt: Double = 0
 
     // Worker-to-engine callbacks (invoked from `queue`, hopped to `@MainActor` by `SampleBufferPlaybackEngine`).
     var onReady: ((Int, PlaybackEngineReadyInfo, Date) -> Void)?
@@ -414,10 +410,6 @@ private final class DecodeWorker: @unchecked Sendable {
                 self?.handleRendererFailure(error)
             }
         }
-    }
-
-    deinit {
-        scratch.release()
     }
 
     // MARK: - Commands (all called strictly on `queue`)
@@ -518,6 +510,7 @@ private final class DecodeWorker: @unchecked Sendable {
         }
 
         if !canStartPlayback {
+            cancelRefillTimer()
             isSynchronizerPlaying = false
             sink.setRate(0, time: .invalid)
             onStatusChanged?(generation, .waiting, true, false, Date())
@@ -533,7 +526,7 @@ private final class DecodeWorker: @unchecked Sendable {
     private func startRenderer(_ generation: Int, epoch: UInt64, time: CMTime) {
         isSynchronizerPlaying = true
         sink.setRate(baseSpeed, time: time)
-        armRefillTimerIfNeeded(generation: generation, epoch: epoch)
+        scheduleRefill()
         onStatusChanged?(generation, .playing, false, false, Date())
         reportSkips(through: sink.currentTime)
     }
@@ -666,6 +659,9 @@ private final class DecodeWorker: @unchecked Sendable {
             rebuildOutput()
         } else if isSynchronizerPlaying {
             sink.setRate(speed, time: .invalid)
+            // A faster clock can empty the old buffer before its scheduled refill.
+            if isWaitingForSource { scheduleRefill() }
+            else if !reachedSourceEOF { pumpBuffers(generation: activeGeneration, epoch: activeEpoch) }
         }
     }
 
@@ -675,12 +671,11 @@ private final class DecodeWorker: @unchecked Sendable {
         guard let loadedEngineSource else { return }
         let previouslySkipping = skipAds
         skipAds = effects.skipsAds(in: loadedEngineSource)
-        guard isSourceReady, !hasEmittedEOF else { return }
+        guard isSourceReady else { return }
+        if voiceBoostChanged, let currentFormat { configureVoiceBoost(for: currentFormat) }
+        guard !hasEmittedEOF else { return }
         if previouslySkipping != skipAds || smartChanged || (voiceBoostChanged && (isLocalFile || skipAds)) {
             rebuildOutput()
-        } else if voiceBoostChanged {
-            // Ordinary streams change DSP on the next chunk without a packet seek.
-            voiceBoost.reset()
         }
     }
 
@@ -703,8 +698,7 @@ private final class DecodeWorker: @unchecked Sendable {
         currentFormat = nil
         formatDescription = nil
         trimmer = nil
-        voiceBoost.tearDown()
-        isVoiceBoostPrepared = false
+        voiceBoost = nil
     }
 
     func tearDown() {
@@ -712,9 +706,7 @@ private final class DecodeWorker: @unchecked Sendable {
         removePeriodicObserver()
         sink.onAutomaticFlush = nil
         sink.onFailure = nil
-        voiceBoost.tearDown()
-        isVoiceBoostPrepared = false
-        scratch.release()
+        voiceBoost = nil
     }
 
     // MARK: - Pipeline setup & pump loop
@@ -826,28 +818,29 @@ private final class DecodeWorker: @unchecked Sendable {
             renderTimescale = CMTimeScale(max(1, Int32(format.sampleRate.rounded())))
             formatDescription = try? PCMSampleBufferBuilder.makeFormatDescription(for: format)
             trimmer = LookaheadSilenceTrimmer(format: format, baseSpeed: baseSpeed)
-
-            do {
-                try voiceBoost.prepare(
-                    sampleRate: format.sampleRate,
-                    channelCount: format.channelCount,
-                    maxFrames: UInt32(SampleBufferPlaybackEngine.readChunkFrames)
-                )
-                isVoiceBoostPrepared = true
-            } catch {
-                isVoiceBoostPrepared = false
-                let from: LogValue = isLocalFile ? "stored" : "stream"
-                onLog?(
-                    "audio effects not prepared",
-                    Date(),
-                    SampleBufferPlaybackEngine.voiceBoostPrepareFailureLogDetails(for: error, from: from)
-                )
-            }
+            voiceBoost = nil
         } else {
             trimmer?.setBaseSpeed(baseSpeed)
             trimmer?.reset()
-            voiceBoost.reset()
+            voiceBoost?.reset()
         }
+        configureVoiceBoost(for: format)
+    }
+
+    private func configureVoiceBoost(for format: PCMFormat) {
+        guard effects.voiceBoost else { voiceBoost = nil; return }
+        guard voiceBoost == nil else { return }
+        do {
+            voiceBoost = try SampleBufferVoiceBoost(format: format, maxFrames: SampleBufferPlaybackEngine.readChunkFrames)
+        } catch {
+            let from: LogValue = isLocalFile ? "stored" : "stream"
+            onLog?("audio effects not prepared", Date(),
+                   SampleBufferPlaybackEngine.voiceBoostPrepareFailureLogDetails(for: error, from: from))
+        }
+    }
+
+    private var refill: SampleBufferRefill {
+        SampleBufferRefill(depth: targetBufferDepthSeconds, speed: baseSpeed, checksBreaks: adReader != nil)
     }
 
     private func pumpBuffers(generation: Int, epoch: UInt64) {
@@ -856,7 +849,7 @@ private final class DecodeWorker: @unchecked Sendable {
 
         shared.setWantsDataAvailable(true)
         // The render clock runs at the listener's speed, so this is the same listening time at any of them.
-        var depth = targetBufferDepthSeconds * max(1, Double(baseSpeed))
+        var depth = refill.target
         if streamFrames != nil || adReader != nil {
             if isSynchronizerPlaying { reportSkips(through: sink.currentTime) }
             let now = shared.mediaTime(forRenderTime: sink.currentTime.seconds)
@@ -941,16 +934,18 @@ private final class DecodeWorker: @unchecked Sendable {
             }
         }
 
-        let currentRenderSeconds = max(sink.currentTime.seconds.isFinite ? sink.currentTime.seconds : 0, 0)
+        let clock = sink.currentTime.seconds
+        let currentRenderSeconds = clock.isFinite ? max(clock, 0) : 0
         let currentMediaSeconds = shared.mediaTime(forRenderTime: currentRenderSeconds)
         shared.setBufferedSeconds(source.bufferedSeconds(from: currentMediaSeconds))
         shared.pruneTimeline(beforeRenderTime: currentRenderSeconds, epoch: epoch)
 
-        let isFull = enqueuedAheadSeconds() >= depth
+        let ahead = max(Double(nextRenderFrame) / format.sampleRate - currentRenderSeconds, 0)
+        let isFull = ahead >= depth
         let yields = iterations >= Self.maxPullIterationsPerPump && sink.isReadyForMoreMediaData && !isFull
         // The renderer calls again at once for as long as it has room, which kept a core busy. So it is only asked
         // while it is what holds this up. Otherwise the timer, new data or play() fills it next.
-        if isFull || isWaitingForSource || yields {
+        if isFull || isWaitingForSource || yields || (isSynchronizerPlaying && !refill.needsRoom(at: ahead)) {
             stopRequestingMediaDataIfNeeded()
         } else if !isRequestingMediaData {
             isRequestingMediaData = true
@@ -969,13 +964,12 @@ private final class DecodeWorker: @unchecked Sendable {
                 // Buffer is full or renderer isn't requesting more right now; suppress redundant network wakeups.
                 if nextRenderFrame > 0 { adReader?.finishOpening() }
                 shared.setWantsDataAvailable(false)
-                if isFull && isSynchronizerPlaying {
-                    armRefillTimerIfNeeded(generation: generation, epoch: epoch)
-                }
             }
         }
 
-        if isPlayingWanted && !isSynchronizerPlaying && !hasEmittedEOF && nextRenderFrame > 0 && canStartPlayback {
+        if isSynchronizerPlaying {
+            scheduleRefill()
+        } else if isPlayingWanted && !hasEmittedEOF && nextRenderFrame > 0 && canStartPlayback {
             startRenderer(generation, epoch: epoch, time: .invalid)
         }
     }
@@ -998,15 +992,9 @@ private final class DecodeWorker: @unchecked Sendable {
         let pts = CMTime(value: nextRenderFrame, timescale: renderTimescale)
         do {
             let sampleBuffer: CMSampleBuffer
-            if effects.voiceBoost && isVoiceBoostPrepared {
-                guard let bufferList = scratch.load(channels: block.channels, frameCount: frameCount) else { return }
-                voiceBoost.process(
-                    bufferList: bufferList,
-                    frameCount: UInt32(frameCount),
-                    enabled: true
-                )
+            if let voiceBoost {
                 sampleBuffer = try PCMSampleBufferBuilder.makeSampleBuffer(
-                    bufferList: UnsafePointer(bufferList),
+                    bufferList: try voiceBoost.process(block),
                     frameCount: frameCount,
                     format: format,
                     formatDescription: formatDescription,
@@ -1095,20 +1083,20 @@ private final class DecodeWorker: @unchecked Sendable {
         let renderSeconds = renderTime.seconds.isFinite ? max(renderTime.seconds, 0) : 0
         reportSkips(through: renderTime)
         let mediaSeconds = shared.monotonicMediaTime(forRenderTime: renderSeconds)
-        shared.setBufferedSeconds(source?.bufferedSeconds(from: mediaSeconds))
-        shared.pruneTimeline(beforeRenderTime: renderSeconds, epoch: activeEpoch)
         onPeriodicPosition?(activeGeneration, mediaSeconds)
-        if !reachedSourceEOF {
-            if isWaitingForSource {
-                checkUnderrunWhileWaiting(generation: activeGeneration)
-            } else {
-                pumpBuffers(generation: activeGeneration, epoch: activeEpoch)
-            }
+        if !reachedSourceEOF, !isWaitingForSource,
+           refill.due(at: renderSeconds, nextTickIn: periodicIntervalSeconds, deadline: refillAt) {
+            pumpBuffers(generation: activeGeneration, epoch: activeEpoch)
+        } else {
+            shared.setBufferedSeconds(source?.bufferedSeconds(from: mediaSeconds))
+            shared.pruneTimeline(beforeRenderTime: renderSeconds, epoch: activeEpoch)
+            checkUnderrunWhileWaiting(generation: activeGeneration)
         }
     }
 
     private func checkUnderrunWhileWaiting(generation: Int) {
         guard isWaitingForSource, isSynchronizerPlaying, enqueuedAheadSeconds() <= 0.05 else { return }
+        cancelRefillTimer()
         shared.recordUnderrun()
         isSynchronizerPlaying = false
         sink.setRate(0, time: .invalid)
@@ -1229,27 +1217,32 @@ private final class DecodeWorker: @unchecked Sendable {
         sink.stopRequestingMediaData()
     }
 
-    private func armRefillTimerIfNeeded(generation: Int, epoch: UInt64) {
-        guard refillTimer == nil, !reachedSourceEOF else { return }
-        let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(
-            deadline: .now() + .milliseconds(Self.refillTimerIntervalMs),
-            repeating: .milliseconds(Self.refillTimerIntervalMs)
-        )
-        timer.setEventHandler { [weak self] in
-            guard let self, self.activeGeneration == generation, self.activeEpoch == epoch, self.isSynchronizerPlaying else {
-                return
-            }
-            if !self.reachedSourceEOF {
-                if self.isWaitingForSource {
-                    self.checkUnderrunWhileWaiting(generation: generation)
-                } else {
-                    self.pumpBuffers(generation: generation, epoch: epoch)
-                }
+    /// A single deadline backs up the position observer even when its ticks stop.
+    /// Every refill, rate change or network delivery replaces the old deadline.
+    private func scheduleRefill() {
+        guard isSynchronizerPlaying, !reachedSourceEOF else { return }
+        let timer = refillTimer ?? DispatchSource.makeTimerSource(queue: queue)
+        let clock = sink.currentTime.seconds
+        let seconds = clock.isFinite ? max(clock, 0) : 0
+        let ahead = max(Double(nextRenderFrame) / Double(renderTimescale) - seconds, 0)
+        let delay = refill.delay(ahead: ahead, waiting: isWaitingForSource)
+        // Share an existing position wakeup if the next tick would arrive too late.
+        refillAt = seconds + delay * Double(baseSpeed)
+        let leeway = isWaitingForSource || adReader != nil ? 0 : Int(min(40, delay * 100))
+        timer.schedule(deadline: .now() + delay, leeway: .milliseconds(leeway))
+        guard refillTimer == nil else { return }
+        timer.setEventHandler { [weak self, generation = activeGeneration, epoch = activeEpoch] in
+            guard let self, self.activeGeneration == generation, self.activeEpoch == epoch,
+                  self.isSynchronizerPlaying, !self.reachedSourceEOF else { return }
+            if self.isWaitingForSource {
+                self.checkUnderrunWhileWaiting(generation: generation)
+                self.scheduleRefill()
+            } else {
+                self.pumpBuffers(generation: generation, epoch: epoch)
             }
         }
-        timer.resume()
         refillTimer = timer
+        timer.resume()
     }
 
     private func cancelRefillTimer() {
@@ -1274,7 +1267,7 @@ private final class DecodeWorker: @unchecked Sendable {
         pendingSkips.removeAll()
         rebuildCutsOnPlay = false
         trimmer?.reset()
-        voiceBoost.reset()
+        voiceBoost?.reset()
     }
 
     private func stopPlaybackAndFlush() {

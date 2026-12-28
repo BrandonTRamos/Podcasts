@@ -237,6 +237,19 @@ describe('finding chapters in show notes', () => {
     expect(parseChapters('10:00 Later\n05:00 Earlier')).toEqual([])
   })
 
+  it('finds the current chapter near either end of a long book without scanning all earlier chapters', () => {
+    let reads = 0
+    const chapters = Array.from({ length: 2048 }, (_, index) => ({
+      get start() { reads++; return index + 0.25 },
+      title: String(index),
+    }))
+    for (const position of [0, 0.25, 400, 2047.249, 2047.25, 3000]) {
+      reads = 0
+      expect(chapterIndexAt(chapters, position)).toBe(Math.min(2047, Math.floor(position - 0.25)))
+      expect(reads).toBeLessThanOrEqual(12)
+    }
+  })
+
   it('finds where to step to from a position', () => {
     const chapters = [
       { start: 60, title: 'One' },

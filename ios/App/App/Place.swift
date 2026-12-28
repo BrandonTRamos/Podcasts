@@ -75,6 +75,7 @@ struct Place {
     private static let beforeEnd = 5.0
 
     var isMoving: Bool { moving != nil }
+    var hasChange: Bool { (held ?? seen) != lastRead }
 
     init(at seconds: Double) {
         held = seconds
@@ -95,10 +96,9 @@ struct Place {
     /// then, an old place would win over anything changed on another device since.
     @discardableResult
     mutating func takeChange() -> (seconds: Double, at: Date)? {
-        let now = held ?? seen
-        guard now != lastRead else { return nil }
-        lastRead = now
-        return (now, seenAt)
+        guard hasChange else { return nil }
+        lastRead = held ?? seen
+        return (lastRead, seenAt)
     }
 
     /// It is to move here, which the loaded file is known to have or not. Returns which move this is, for `arrived`.
