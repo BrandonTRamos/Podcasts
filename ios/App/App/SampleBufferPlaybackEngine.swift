@@ -952,8 +952,11 @@ private final class DecodeWorker: @unchecked Sendable {
         // while it is what holds this up. Otherwise the timer, new data or play() fills it next.
         if isFull || isWaitingForSource || yields {
             stopRequestingMediaDataIfNeeded()
-        } else {
-            startRequestingMediaDataIfNeeded(generation: generation, epoch: epoch)
+        } else if !isRequestingMediaData {
+            isRequestingMediaData = true
+            sink.requestMediaDataWhenReady(on: queue) { [weak self] in
+                self?.pumpBuffers(generation: generation, epoch: epoch)
+            }
         }
 
         if !reachedSourceEOF && !isWaitingForSource {
@@ -1217,14 +1220,6 @@ private final class DecodeWorker: @unchecked Sendable {
         if let token = boundaryObserverToken {
             sink.removeTimeObserver(token)
             boundaryObserverToken = nil
-        }
-    }
-
-    private func startRequestingMediaDataIfNeeded(generation: Int, epoch: UInt64) {
-        guard !isRequestingMediaData else { return }
-        isRequestingMediaData = true
-        sink.requestMediaDataWhenReady(on: queue) { [weak self] in
-            self?.pumpBuffers(generation: generation, epoch: epoch)
         }
     }
 
