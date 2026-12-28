@@ -32,6 +32,10 @@ The backend fetches by episode ID because most hosts block browser requests. The
 - Raise `FEED_READER_VERSION` in [parseFeed](../amplify/feeds/parseFeed.ts) when extraction changes. A stale `feedReaderVersion` forces one full fetch, including updates to already stored [older episodes](search.md#older-episodes) still listed. Write the version last.
 - Record `lastFetchError` once per failure state and continue. Unexpected failures record `failed` and fail the run after the other feeds finish.
 
+[Feed storage](../amplify/feeds/storeEpisodes.ts) reads groups of five episode IDs through aliases of the existing AppSync primary-key query. The IDs are variables. Every result must be present under its correct alias, including an explicit null for a missing episode. A failed or incomplete read cannot authorize an insert. Writes still go through the ordinary mutations, and the feed version is written last.
+
+[Sequential playback](../amplify/feeds/archive.ts) targets 1 MiB of escaped UTF-8 JSON per response, leaving room for the continuation token. A single unusually large item travels alone. Each continuation still verifies the complete order and subscription, since a publisher change could otherwise skip an episode.
+
 ## Latest episodes
 
 Trusted writes set both `Episode.listenerId` and `Episode.listing` to the podcast’s listener. AppSync authorizes reads and subscriptions by `listenerId`. The iPhone pages through its `listEpisodesByDate` listing partition by descending `publishedAt`, up to 50 across subscriptions. Undated items stay out. [Migration](library-migration.md) must populate both fields even on older saved episodes. Reads never backfill them. [Latest](../src/LatestScreen.tsx) groups by [local calendar day](../src/latestDays.ts).

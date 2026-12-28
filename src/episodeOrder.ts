@@ -86,9 +86,11 @@ function availableOrder(saved: Episode[], archive: Episode[], start?: Episode) {
       ? { ...episode, hasTranscript: local.hasTranscript }
       : { ...episode, needsKeep: true })
   }
-  return [...byId.values()].sort((a, b) =>
-    timestamp(a.publishedAt) - timestamp(b.publishedAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
-  )
+  // An archive can hold thousands of releases. Parse each date once and
+  // keep the deterministic ID tie-break for equal and undated episodes.
+  return Array.from(byId.values(), episode => ({ episode, at: timestamp(episode.publishedAt) }))
+    .sort((a, b) => a.at - b.at || (a.episode.id < b.episode.id ? -1 : a.episode.id > b.episode.id ? 1 : 0))
+    .map(({ episode }) => episode)
 }
 
 /** The saved list can announce 53 before 51. Only publish an offer after every feed page arrives. */

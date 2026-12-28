@@ -55,6 +55,8 @@ export interface ListeningStore {
   refresh(): void
   /** Sends every change made here that the backend does not have yet: the network may be back. */
   sendUnsynced(): void
+  /** In Progress shares the same subscription lifetime as the queue and podcast states. */
+  observeInProgress: DataApi['observeInProgress']
   /** Keeps the queue current, whatever podcasts it holds. Returns a function that stops watching. */
   watchQueue(): () => void
   /** Whether the watched queue has arrived. */
@@ -112,7 +114,7 @@ export function mergePending(previous: string, current: string) {
 }
 
 export function createListeningStore(
-  data: Pick<DataApi, 'observeEpisodeStates' | 'saveEpisodeState' | 'observeQueue'>,
+  data: Pick<DataApi, 'observeEpisodeStates' | 'saveEpisodeState' | 'observeQueue' | 'observeInProgress'>,
   storage: DeviceStorage,
 ): ListeningStore {
   /** As last saved, by any device. */
@@ -122,8 +124,22 @@ export function createListeningStore(
   /** Cached merged state for episodes with pending local changes, preserving reference identity across reads. */
   const merged = new Map<string, EpisodeState>()
   const watches = new Map<string, { watchers: number; status: ListeningStatus; stop: () => void }>()
+  // A tab change unmounts one list before the next receives its cached
+  // episodes. Keep the live watches through that handoff, using one cleanup
+  // for the whole group. Refresh and leaving the library release them at once.
+  let release: ReturnType<typeof setTimeout> | undefined
+  function releaseUnused() {
+    clearTimeout(release)
+    release = undefined
+    for (const [id, watch] of watches) {
+      if (watch.watchers) continue
+      watch.stop()
+      watches.delete(id)
+    }
+  }
   /** Details of every episode that has been queued, here or elsewhere, to show and play it. */
   const episodes = new Map<string, Episode>()
+  const inProgress = new Set<{ observer: Parameters<DataApi['observeInProgress']>[0]; stop: () => void }>()
   const queueWatch = { watchers: 0, status: 'loading' as ListeningStatus, stop: () => {} }
   const listeners = new Set<() => void>()
   /** Podcasts unsubscribed from: nothing more is kept or saved for their episodes. */
@@ -381,8 +397,10 @@ export function createListeningStore(
         if (stopped || !watch) return
         stopped = true
         if (--watch.watchers === 0) {
-          watch.stop()
-          watches.delete(podcastId)
+          if (!queueWatch.watchers || watch.status === 'failed') {
+            watch.stop()
+            watches.delete(podcastId)
+          } else release ??= setTimeout(releaseUnused, 250)
         }
       }
     },
@@ -393,13 +411,22 @@ export function createListeningStore(
 
     refresh() {
       sendUnsynced()
-      for (const [podcastId, watch] of watches) {
-        watch.stop()
-        watch.stop = observe(podcastId)
-      }
-      if (queueWatch.watchers > 0) {
-        queueWatch.stop()
-        queueWatch.stop = observeQueue()
+      releaseUnused()
+      // Close every consumer of the shared connection before opening any
+      // of them again. The old socket may have died during suspension.
+      for (const watch of watches.values()) watch.stop()
+      for (const watch of inProgress) watch.stop()
+      if (queueWatch.watchers > 0) queueWatch.stop()
+      for (const [podcastId, watch] of watches) watch.stop = observe(podcastId)
+      for (const watch of inProgress) watch.stop = data.observeInProgress(watch.observer)
+      if (queueWatch.watchers > 0) queueWatch.stop = observeQueue()
+    },
+
+    observeInProgress(observer) {
+      const watch = { observer, stop: data.observeInProgress(observer) }
+      inProgress.add(watch)
+      return () => {
+        if (inProgress.delete(watch)) watch.stop()
       }
     },
 
@@ -412,7 +439,10 @@ export function createListeningStore(
       return () => {
         if (stopped) return
         stopped = true
-        if (--queueWatch.watchers === 0) queueWatch.stop()
+        if (--queueWatch.watchers === 0) {
+          queueWatch.stop()
+          releaseUnused()
+        }
       }
     },
 

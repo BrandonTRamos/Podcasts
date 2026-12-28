@@ -63,9 +63,25 @@ interface ArchivePage {
   token: string | null
 }
 
-const ARCHIVE_PAGE_SIZE = 250
+// Every continuation has to verify the entire publisher archive again. Use
+// the same conservative response budget as transcripts, measured after JSON
+// escaping. Reserve room for the wrapper, decimal offset and version token.
+const PAGE_BYTES = 1024 * 1024
+const ENVELOPE_BYTES = 128
 
-export function createArchiveHandler({ store }: { store: FeedStore }) {
+function pageEnd(episodes: FeedEpisode[], offset: number, budget: number) {
+  let bytes = ENVELOPE_BYTES
+  let end = offset
+  while (end < episodes.length) {
+    bytes += Buffer.byteLength(JSON.stringify(episodes[end])) + 1
+    // An individual item cannot be split. Always make progress on a long URL.
+    if (bytes > budget && end > offset) break
+    end++
+  }
+  return end
+}
+
+export function createArchiveHandler({ store, pageBytes = PAGE_BYTES }: { store: FeedStore; pageBytes?: number }) {
   return withUrlsRedactedFromErrors('episodeArchive', async (event: ArchiveEvent): Promise<ArchivePage> => {
     const listener = listenerIdOf(event)
     const { podcastId, token } = event.arguments
@@ -79,7 +95,7 @@ export function createArchiveHandler({ store }: { store: FeedStore }) {
     }))
     if (!all) throw new Error('Archive unavailable')
     if (token != null && offset >= all.length) throw new Error('Archive unavailable')
-    const end = offset + ARCHIVE_PAGE_SIZE
+    const end = pageEnd(all, offset, pageBytes)
     const needsVersion = token != null || end < all.length
     const version = needsVersion ? hashArchiveVersion(podcast.sourceRequestId, all) : ''
     // Stateless pages. A publisher edit between requests must never silently drop a successor.

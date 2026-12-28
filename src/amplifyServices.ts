@@ -2,13 +2,14 @@ import { toPodcastPreview, toPodcastSearch } from './directoryResults'
 import { sequenceOf } from '../amplify/feeds/sequence'
 import { generateClient } from 'aws-amplify/data'
 import { confirmResetPassword, fetchAuthSession, getCurrentUser, resetPassword, signOut, updatePassword } from 'aws-amplify/auth'
+import { episodeBatch, episodesInOrder } from '../amplify/data/episodeBatch'
 import { newestFirst, timestamp } from '../amplify/data/latestEpisodes'
 import { listAll, type GraphQLErrors, type Page } from '../amplify/data/pages'
 import { Amplify } from 'aws-amplify'
 import type { NativeAudio } from './native/audio'
 import { beginSignIn, finishSignInStep, newPasswordChallenge, signInClearingStaleSession } from './amplifyFirstLogin'
 import { episodeFields, modelFields, noteFields } from './modelFields'
-import { isInProgress } from './episodes'
+import { stateObservations } from './stateObservations'
 import type { Schema } from '../amplify/data/resource'
 import {
   type BookState,
@@ -20,7 +21,6 @@ import {
   type PodcastPreviewResult,
   type PodcastSearch,
   type Observer,
-  type QueueSnapshot,
   type SavedEpisodeState,
   type Services,
   type SignInResult,
@@ -54,26 +54,49 @@ export function amplifyServices(onLatestFailed?: LatestFailed, configurePrepared
 
   type StateFilter = NonNullable<Parameters<typeof client.models.EpisodeState.list>[0]>['filter']
 
-  /** Every listening state the filter matches, all pages of them. */
-  function listStates(filter: StateFilter) {
-    return listAll(
-      (nextToken) => client.models.EpisodeState.list({ filter, selectionSet: [...stateFields], limit: 1000, nextToken }),
-      toSavedEpisodeState,
-      (errors) => {
-        if (errors?.length) throw new Error('Could not list listening states')
+  function openListening(stillSignedIn?: (subject: string) => boolean) {
+    return stateObservations({
+      async episodes(ids) {
+        const { authToken } = await listenerCredentials(stillSignedIn)
+        if (ids.length === 1) {
+          const { data, errors } = await client.models.Episode.get({ id: ids[0] }, { authToken, selectionSet: [...episodeFields] })
+          throwIfErrors(errors)
+          return [data ? toEpisode(data) : null]
+        }
+        const answer = await client.graphql({ ...episodeBatch(ids, episodeFields), authToken }) as {
+          data: Record<string, EpisodeFields | null>; errors?: GraphQLErrors
+        }
+        throwIfErrors(answer.errors)
+        return episodesInOrder(ids, answer.data).map(row => row && toEpisode(row))
       },
-    )
+      subscribe({ next, error }) {
+        const model = client.models.EpisodeState
+        const selectionSet = [...stateFields]
+        const subscriptions = [
+          model.onCreate({ selectionSet }).subscribe({ next: row => next(toSavedEpisodeState(row)), error }),
+          model.onUpdate({ selectionSet }).subscribe({ next: row => next(toSavedEpisodeState(row)), error }),
+          model.onDelete({ selectionSet }).subscribe({ next: row => next(toSavedEpisodeState(row), true), error }),
+        ]
+        return () => subscriptions.forEach(subscription => subscription.unsubscribe())
+      },
+      async list(which, active) {
+        const filter: StateFilter = which === 'queue' ? { queueOrder: { attributeExists: true } }
+          : which === 'inProgress' ? { played: { eq: false }, positionSeconds: { gt: 0 } }
+          : { or: which.map(id => ({ podcastId: { eq: id } })) }
+        const { authToken, subject } = await listenerCredentials(stillSignedIn)
+        return listAll(
+          nextToken => {
+            if (!active() || (stillSignedIn && !stillSignedIn(subject))) throw new Error('Listening session ended')
+            return client.models.EpisodeState.list({ authToken, filter, selectionSet: [...stateFields], limit: 1000, nextToken })
+          },
+          toSavedEpisodeState, throwIfErrors,
+        )
+      },
+    })
   }
 
   async function updatePodcast(input: Parameters<typeof client.mutations.organizePodcast>[0]) {
     required(await client.mutations.organizePodcast(input))
-  }
-
-  /** One episode's details, or null if it no longer exists. */
-  async function fetchEpisode(id: string): Promise<Episode | null> {
-    const { data, errors } = await client.models.Episode.get({ id }, { selectionSet: [...episodeFields] })
-    throwIfErrors(errors)
-    return data ? toEpisode(data) : null
   }
 
   return {
@@ -514,14 +537,8 @@ export function amplifyServices(onLatestFailed?: LatestFailed, configurePrepared
         return () => subscription.unsubscribe()
       },
 
-      observeEpisodeStates(podcastId, observer) {
-        const source = client.models.EpisodeState.observeQuery({
-          filter: { podcastId: { eq: podcastId } },
-          selectionSet: [...stateFields],
-        })
-        // Wait for every page before letting the listener resume an episode.
-        return observeList(source, observer, toSavedEpisodeState, true)
-      },
+      openListening,
+      ...openListening(),
 
       async listBookStates(stillSignedIn) {
         const { authToken } = await listenerCredentials(stillSignedIn)
@@ -551,116 +568,7 @@ export function amplifyServices(onLatestFailed?: LatestFailed, configurePrepared
         }))
         return toSavedEpisodeState(saved)
       },
-
-      observeQueue(observer) {
-        return observeChosenStates(
-          () => listStates({ queueOrder: { attributeExists: true } }),
-          (state) => state.queueOrder !== null,
-          observer,
-        )
-      },
-
-      observeInProgress(observer) {
-        return observeChosenStates(
-          () => listStates({ played: { eq: false }, positionSeconds: { gt: 0 } }),
-          isInProgress,
-          { next: ({ entries }) => observer.next(entries), error: () => observer.error() },
-        )
-      },
     },
-  }
-
-  /**
-   * Every episode whose listening state `chosen` picks, with its details and
-   * state: all of them once `list` has fetched them, then again whenever any
-   * device saves a state that joins, leaves or changes among them. Each
-   * delivery is the whole set, with `asOf` as for `QueueSnapshot`.
-   *
-   * Not observeQuery with a filter: its live updates are filtered too, so it
-   * would miss an episode leaving. Instead the chosen states are listed, and
-   * every state change is watched and sorted here.
-   */
-  function observeChosenStates(
-    list: () => Promise<SavedEpisodeState[]>,
-    chosen: (state: SavedEpisodeState) => boolean,
-    observer: Observer<QueueSnapshot>,
-  ): () => void {
-    /** The latest state seen of each episode, chosen or not, so an older event cannot undo a newer one. */
-    const latest = new Map<string, SavedEpisodeState>()
-    const episodes = new Map<string, Episode>()
-    /** Its state was deleted, or its episode is gone with its podcast: left out until its state changes again. */
-    const leftOut = new Set<string>()
-    /** The latest save any live event has shown; null until the first. */
-    let asOf: string | null = null
-    let synced = false
-    let closed = false
-    const fail = () => {
-      if (!closed) observer.error()
-    }
-
-    const shown = (state: SavedEpisodeState) => chosen(state) && !leftOut.has(state.episodeId)
-
-    /** Keeps the state if it is the newest seen. Returns whether it changes what is shown. */
-    function take(state: SavedEpisodeState, deleted = false): boolean {
-      const current = latest.get(state.episodeId)
-      if (current && Date.parse(current.updatedAt) > Date.parse(state.updatedAt)) return false
-      const wasShown = current !== undefined && shown(current)
-      latest.set(state.episodeId, state)
-      if (deleted) leftOut.add(state.episodeId)
-      else leftOut.delete(state.episodeId)
-      return wasShown || shown(state)
-    }
-
-    const showing = () => [...latest.values()].filter(shown)
-
-    /** Sends the whole set, once the details of every episode in it have been fetched. */
-    async function deliver(snapshotAsOf: string | null) {
-      let missing = showing().filter((state) => !episodes.has(state.episodeId))
-      while (missing.length) {
-        const found = await Promise.all(missing.map((state) => fetchEpisode(state.episodeId)))
-        if (closed) return
-        missing.forEach(({ episodeId }, i) => {
-          const episode = found[i]
-          if (episode) episodes.set(episodeId, episode)
-          else leftOut.add(episodeId)
-        })
-        missing = showing().filter((state) => !episodes.has(state.episodeId))
-      }
-      if (closed) return
-      observer.next({
-        entries: showing().map((state) => ({ state, episode: episodes.get(state.episodeId)! })),
-        asOf: snapshotAsOf,
-      })
-    }
-
-    function onEvent(state: SavedEpisodeState, deleted = false) {
-      if (asOf === null || Date.parse(state.updatedAt) > Date.parse(asOf)) asOf = state.updatedAt
-      if (take(state, deleted) && synced) deliver(asOf).catch(fail)
-    }
-    const selectionSet = [...stateFields]
-    const subscriptions = [
-      client.models.EpisodeState.onCreate({ selectionSet }).subscribe({ next: (record) => onEvent(toSavedEpisodeState(record)), error: fail }),
-      client.models.EpisodeState.onUpdate({ selectionSet }).subscribe({ next: (record) => onEvent(toSavedEpisodeState(record)), error: fail }),
-      client.models.EpisodeState.onDelete({ selectionSet }).subscribe({
-        next: (record) => onEvent(toSavedEpisodeState(record), true),
-        error: fail,
-      }),
-    ]
-
-    list()
-      .then((states) => {
-        if (closed) return
-        for (const state of states) take(state)
-        synced = true
-        // A fresh fetch: it takes account of every save so far.
-        return deliver(null)
-      })
-      .catch(fail)
-
-    return () => {
-      closed = true
-      subscriptions.forEach((subscription) => subscription.unsubscribe())
-    }
   }
 }
 

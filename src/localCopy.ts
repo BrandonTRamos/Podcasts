@@ -26,14 +26,14 @@ export function withLocalCopy(
   const { storage } = device
 
   function observeWithCopy<T>(
-    key: string,
+    key: string | null,
     observe: (observer: Observer<T>) => () => void,
     observer: Observer<T>,
     /** What of a value to keep: by default, all of it. */
     toCopy: (value: T) => T = (value) => value,
     waitForLive = false,
   ): () => void {
-    const copy = waitForLive ? undefined : readJson<T>(storage, COPY_PREFIX + key)
+    const copy = waitForLive || key === null ? undefined : readJson<T>(storage, COPY_PREFIX + key)
     let closed = false
     let delivered = false
     let stopLive: (() => void) | null = null
@@ -56,9 +56,15 @@ export function withLocalCopy(
       }
       stopLive = observe({
         next(value) {
-          if (closed || !current()) return
+          if (closed) return
+          if (!current()) {
+            stopLive?.()
+            stopLive = null
+            waitForNetwork()
+            return
+          }
           delivered = true
-          writeJson(storage, COPY_PREFIX + key, toCopy(value))
+          if (key !== null) writeJson(storage, COPY_PREFIX + key, toCopy(value))
           observer.next(value)
         },
         error() {
@@ -105,6 +111,9 @@ export function withLocalCopy(
     observeEpisodeStates: (podcastId, observer) =>
       observeWithCopy(`states:${podcastId}`, (o) => data.observeEpisodeStates(podcastId, o), observer),
     observeQueue: (observer) => observeWithCopy('queue', data.observeQueue, observer, copyOfQueue),
+    // In Progress has no persistent list, but shares the same session renewal
+    // and reconnect rules as the queue, including between paged reads.
+    observeInProgress: observer => observeWithCopy(null, data.observeInProgress, observer),
   }
 }
 

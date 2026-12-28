@@ -124,6 +124,8 @@ export interface FeedStore extends CategoryStore, EpisodeStateStore {
   updatePodcast(id: string, changes: Partial<Omit<PodcastRecord, 'id' | 'feedUrl' | 'listenerId' | 'sourceRequestId'>>): Promise<void>
   /** Reads only. Legacy episode migration is a separate, verified operation. */
   getEpisode(id: string): Promise<EpisodeRecord | null>
+  /** A bounded group of the same primary-key reads, returned in request order. */
+  getEpisodes?(ids: string[]): Promise<(EpisodeRecord | null)[]>
   /** Fails if an episode with this ID already exists. */
   createEpisode(episode: EpisodeRecord): Promise<void>
   /** Replaces an existing episode's fields. */

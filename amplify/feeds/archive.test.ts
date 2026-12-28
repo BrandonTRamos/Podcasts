@@ -20,11 +20,46 @@ async function library() {
   fakeHttp({ [url]: feed(400, 500, next('/older?key=private')), [older]: feed(20, 401) })
   const flow = feedHandlers()
   const podcastId = (await flow.subscribeAndIngest(url)).podcastId!
-  const archive = createArchiveHandler({ store: flow.data.store })
+  // Exercise continuation handling with smaller pages than the live budget.
+  const archive = createArchiveHandler({ store: flow.data.store, pageBytes: 64 * 1024 })
   const read = (token?: string, sub = firstListener) =>
     archive({ identity: identityOf(sub), arguments: { podcastId, token } })
   return { ...flow, podcastId, read }
 }
+
+it('reads a typical two-thousand-episode archive in a single publisher request', async () => {
+  const { data, podcastId } = await library()
+  const http = fakeHttp({ [url]: feed(1, 2000) })
+  const read = createArchiveHandler({ store: data.store })
+  const result = await read({ identity: identityOf(firstListener), arguments: { podcastId } })
+  expect(result.episodes).toHaveLength(2000)
+  expect(result.token).toBeNull()
+  expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(1024 * 1024)
+  expect(http.requested).toEqual([url])
+})
+
+it('counts UTF-8 bytes and JSON escapes, keeping long enclosures and continuing without duplicates', async () => {
+  const { data, podcastId } = await library()
+  const suffix = '界'.repeat(80)
+  const long = feed(1, 16).replaceAll('Release ', '“🚲” \\ "Release ').replaceAll('.mp3', '.mp3?q=' + suffix)
+  fakeHttp({ [url]: long })
+  const pageBytes = 1800
+  const read = createArchiveHandler({ store: data.store, pageBytes })
+  let token: string | null = null
+  let pages = 0
+  const titles: string[] = []
+  do {
+    const page = await read({ identity: identityOf(firstListener), arguments: { podcastId, token } })
+    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(pageBytes)
+    expect(page.episodes.length).toBeGreaterThan(0)
+    titles.push(...page.episodes.map(item => item.title))
+    token = page.token
+    pages++
+    expect(pages).toBeLessThanOrEqual(16)
+  } while (token)
+  expect(pages).toBeGreaterThan(1)
+  expect(titles).toEqual(Array.from({ length: 16 }, (_, i) => '“🚲” \\ "Release ' + (i + 1)))
+})
 
 it('pages through the overlapping publisher archive without importing the backlog or exposing continuation URLs', async () => {
   const { data, read, podcastId } = await library()

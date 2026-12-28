@@ -201,7 +201,7 @@ export function LibraryScreen({
         ) : view === 'inProgress' ? (
           <>
             {shelf.unfinished.length > 0 && <BooksInProgress shelf={shelf} actions={bookActions} />}
-            <InProgressEpisodes data={data} actions={episodeActions} hasBooks={shelf.unfinished.length > 0} />
+            <InProgressEpisodes actions={episodeActions} hasBooks={shelf.unfinished.length > 0} />
           </>
         ) : (
           <>
