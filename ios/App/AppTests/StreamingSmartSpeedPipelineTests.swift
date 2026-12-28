@@ -108,13 +108,14 @@ private final class StreamingTestSampleBufferSink: SampleBufferSink, @unchecked 
     /// AVFoundation calls again and again while it has room, until told to stop, even if nothing was enqueued.
     private func serve(_ request: Int) {
         guard let queue = lock.withLock({ pullRequest == request ? pullQueue : nil }) else { return }
-        queue.async {
+        queue.async { [weak self] in
+            guard let self else { return }
             let block = self.lock.withLock { () -> (@Sendable () -> Void)? in
                 guard self.pullRequest == request, self._isReadyForMoreMediaData, let block = self.pullBlock else { return nil }
                 return block
             }
             block?()
-            queue.asyncAfter(deadline: .now() + 0.001) { [weak self] in self?.serve(request) }
+            queue.asyncAfter(deadline: .now() + 0.001) { self.serve(request) }
         }
     }
 
