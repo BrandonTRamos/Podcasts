@@ -1,0 +1,13 @@
+{
+  "account": "",
+  "worker": "",
+  "path": "",
+  "AWS_REGION": "",
+  "PREPARED_AUDIO_LISTENER_ID": "",
+  "AD_SKIPPING_GATE_TABLE": "",
+  "PREPARED_AUDIO_TABLE": "",
+  "PLAYBACK_EPISODES_TABLE": "",
+  "PODCASTS_TABLE": "",
+  "EPISODES_DATE_INDEX": "",
+  "PREPARED_AUDIO_BUCKET": ""
+}

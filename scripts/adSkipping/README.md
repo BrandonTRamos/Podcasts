@@ -159,3 +159,22 @@ await audio.extendSpots(owner, episodeId, {
 ```
 
 Verify a fresh grant returns the new pin and intervals with the same digest and object version. Check that the original and any previous correction still renew with their own intervals. Existing downloads keep their manifests. No audio upload is required.
+
+## One episode on the owner’s Linux host
+
+The preprocess-podcast skill selects a release and calls the [one-episode helper](oneEpisode/).
+Install a reviewed revision with `bash scripts/adSkipping/oneEpisode/install.sh`.
+Repeat after helper updates. The installed files stay independent of branch changes.
+
+On a new host the first run creates a blank, private
+`~/.config/tincan/one-episode/settings.json` and stops. Fill in the account number,
+absolute path to the pinned worker checkout (`worker`), executable search path
+(`path`), and deployment values from the owner’s environment. Keep mode 0600.
+The worker symlink must resolve to that checkout. The timer must be disabled and
+inactive, the service stopped, and the recurring worker environment absent.
+Run the installer again. Installation does not start a worker or change the gate.
+
+Keep AWS credentials in the local AWS CLI profile, outside the settings file.
+The helper checks the account and owner gate and passes temporary credentials
+to the pinned worker process. Use the skill for queue checks and locking.
+Run `python3 -B scripts/adSkipping/oneEpisode/test_helper.py` for offline checks.
