@@ -21,7 +21,12 @@
   position: absolute;
   z-index: -1;
   inset: -1.875rem 0 calc(-1 * var(--tabbar-gap));
-  background: linear-gradient(transparent, color-mix(in srgb, var(--bg) 78%, transparent) 55%);
+  background: linear-gradient(transparent, color-mix(in srgb, var(--bg) var(--bar-fade, 78%), transparent) 55%);
+}
+
+/* The glass adds a second tint. Keep episode text visible through both layers. */
+.app-shell:has(.episodes) .bottom-bars {
+  --bar-fade: 52%;
 }
 
 /* Room at the foot of each screen, so that the bars hide nothing. */

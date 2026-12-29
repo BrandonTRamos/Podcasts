@@ -76,6 +76,164 @@ async function reachable(controls: Locator) {
   }))).toEqual([])
 }
 
+async function checkEpisodeLayout(row: Locator, clearBottom: number) {
+  const geometry = await row.evaluate(el => {
+    const bounds = el.getBoundingClientRect()
+    const rect = (selector: string) => el.querySelector(selector)!.getBoundingClientRect()
+    const title = el.querySelector('h2 button')!
+    const text = title.getBoundingClientRect()
+    const range = document.createRange()
+    range.selectNodeContents(title)
+    const lines = Array.from(range.getClientRects())
+    const date = rect('.episode-meta')
+    const duration = rect('.episode-line')
+    const add = rect('.add-button')
+    const play = rect('.play-ring')
+    const center = (r: DOMRect) => r.top + r.height / 2
+    return {
+      top: bounds.top, bottom: bounds.bottom,
+      gap: (el.nextElementSibling?.getBoundingClientRect().top ?? bounds.bottom) - bounds.bottom,
+      lines: lines.length,
+      fits: lines.length > 0 && lines.every(line => line.left >= text.left - 1 && line.right <= text.right + 1 &&
+        line.top >= text.top - 1 && line.bottom <= text.bottom + 1) &&
+        bounds.left <= text.left && text.right <= add.left && add.right <= play.left && play.right <= bounds.right &&
+        bounds.top <= date.top && date.bottom <= text.top && text.bottom <= duration.top && duration.bottom <= bounds.bottom,
+      aligned: [add, play].every(r => r.width >= 44 && r.height >= 44 && Math.abs(center(r) - center(bounds)) < 1),
+    }
+  })
+  expect(geometry, await row.getByRole('heading').innerText()).toMatchObject({ gap: 0, fits: true, aligned: true })
+  expect(geometry.top).toBeGreaterThanOrEqual(47)
+  expect(geometry.bottom).toBeLessThanOrEqual(clearBottom)
+  await reachable(row.locator('h2 button, .add-button, .play-ring'))
+  return geometry.lines
+}
+
+// A filtered row can still have correct bounds and hit targets while WebKit
+// paints it blank. Leave its foot under the tabs and sample the exposed title.
+async function checkCrossingTitle(page: Page, row: Locator, clearBottom: number) {
+  const tabs = page.getByRole('navigation', { name: 'Sections' })
+  const edge = await tabs.evaluate(el => el.getBoundingClientRect().top)
+  await row.evaluate(async (el, y) => {
+    window.scrollBy(0, el.getBoundingClientRect().bottom - y - 6)
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  }, edge)
+  const box = (await row.boundingBox())!
+  expect(box.y).toBeLessThan(edge)
+  expect(box.y + box.height).toBeGreaterThan(edge)
+  expect(await row.evaluate(el => !!el.closest('[data-glass-rim]'))).toBe(false)
+  const title = (await row.getByRole('heading').boundingBox())!
+  expect(title.y + 20).toBeLessThan(clearBottom)
+  const pixels = await page.screenshot({
+    clip: { x: Math.ceil(title.x), y: Math.ceil(title.y), width: Math.floor(title.width), height: 20 },
+  })
+  const ink = await page.evaluate(async png => {
+    const image = new Image()
+    image.src = 'data:image/png;base64,' + png
+    await image.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width = image.width
+    const context = canvas.getContext('2d')!
+    context.drawImage(image, 0, 0)
+    const { data } = context.getImageData(0, 0, image.width, image.height)
+    return data.filter((value, i) => i % 4 === 0 && value > 160).length
+  }, pixels.toString('base64'))
+  expect(ink).toBeGreaterThan(30)
+}
+
+// Compare the same glass, shadows and background with and without the list.
+// Visibility preserves layout and scroll position, including the safe-area gap.
+async function titleInk(page: Page, clip: { x: number; y: number; width: number; height: number }) {
+  const painted = await page.screenshot({ clip })
+  const hidden = await page.screenshot({ clip, style: '.episodes { visibility: hidden !important }' })
+  return page.evaluate(async pngs => {
+    const [shown, blank] = await Promise.all(pngs.map(async png => {
+      const image = new Image()
+      image.src = 'data:image/png;base64,' + png
+      await image.decode()
+      const canvas = document.createElement('canvas')
+      canvas.width = image.width
+      canvas.height = image.height
+      const context = canvas.getContext('2d')!
+      context.drawImage(image, 0, 0)
+      return context.getImageData(0, 0, image.width, image.height).data
+    }))
+    // Dark mode titles lighten the background. Ignore small compositing differences.
+    let ink = 0
+    for (let i = 0; i < shown.length; i += 4) {
+      if (shown[i] - blank[i] >= 24 && shown[i + 1] - blank[i + 1] >= 24) ink++
+    }
+    return ink
+  }, [painted.toString('base64'), hidden.toString('base64')])
+}
+
+async function finishTransitions(page: Page) {
+  await page.evaluate(async () => {
+    await Promise.allSettled(document.getAnimations().filter(a => a.effect?.getComputedTiming().iterations !== Infinity)
+      .map(a => a.finished))
+  })
+}
+
+async function checkUnderTabs(page: Page, heading: Locator, playing: boolean) {
+  await expect(heading).toBeVisible()
+  await finishTransitions(page)
+  const mini = page.getByRole('region', { name: 'Mini player' })
+  await expect(mini).toHaveCount(playing ? 1 : 0)
+  const tabs = page.getByRole('navigation', { name: 'Sections' })
+  const bar = (await tabs.boundingBox())!
+  const bottom = bar.y + bar.height
+  const foot = await page.evaluate(() => innerHeight)
+  const icons = (await tabs.locator('.icon').first().boundingBox())!
+  // Stay inside the capsule, between its upper rim and the icons. Then put
+  // the very same line halfway between the bottom of the tabs and the screen.
+  const inside = Math.ceil(bar.y) + 4
+  const below = Math.round((bottom + foot) / 2) - 7
+  expect(inside + 14).toBeLessThan(icons.y)
+  expect(below).toBeGreaterThan(bottom)
+  expect(below + 14).toBeLessThan(foot)
+  for (const [region, y] of [['behind the tabs', inside], ['below the tabs', below]] as const) {
+    await heading.evaluate(async (el, top) => {
+      window.scrollBy(0, el.getBoundingClientRect().top - top)
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    }, y - 3)
+    const title = (await heading.boundingBox())!
+    expect(Math.abs(title.y - (y - 3))).toBeLessThan(2)
+    expect(title.height).toBeGreaterThan(35)
+    expect(await heading.evaluate(el => !!el.closest('[data-glass-rim]'))).toBe(false)
+    const x = Math.ceil(Math.max(title.x, bar.x + bar.height / 2))
+    const right = Math.floor(Math.min(title.x + title.width, bar.x + bar.width - bar.height / 2))
+    const ink = await titleInk(page, { x, y, width: right - x, height: 14 })
+    expect(ink, (await heading.innerText()) + ' ' + region).toBeGreaterThan(60)
+  }
+
+  // Scrolling under the bars is intentional, but an explicit scroll to a row
+  // should leave it clear of the controls on every screen.
+  const overlay = playing ? mini : tabs
+  const rowBottom = await heading.evaluate(el => {
+    const row = el.closest('.episode-row')!
+    row.scrollIntoView({ block: 'end' })
+    return row.getBoundingClientRect().bottom
+  })
+  expect(rowBottom).toBeLessThanOrEqual((await overlay.boundingBox())!.y)
+}
+
+async function openEpisodes(page: Page, playing: boolean) {
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await open(page)
+  const mini = page.getByRole('region', { name: 'Mini player' })
+  if (playing) {
+    await button(page, /^Play Episode 18\b/).tap()
+    await expect(mini).toBeVisible()
+  }
+  return mini
+}
+
+async function openShow(page: Page) {
+  await button(page, 'Library').tap()
+  await button(page, 'News and interviews, 18 podcasts').tap()
+  await button(page, /^Show 2\b/).tap()
+  await expect(page.getByRole('tab', { name: 'Episodes', exact: true })).toHaveAttribute('aria-selected', 'true')
+}
+
 for (const [width, height] of [[320, 700], [390, 844]]) {
   test.describe(`${width} × ${height}`, () => {
     test.use({ viewport: { width, height } })
@@ -116,6 +274,41 @@ for (const [width, height] of [[320, 700], [390, 844]]) {
     })
 
     for (const playing of [false, true]) {
+      test(`show episodes wrap and scroll clear of the bars with playback ${playing ? 'on' : 'off'}`, async ({ page }) => {
+        const mini = await openEpisodes(page, playing)
+        await openShow(page)
+        await expect(button(page, 'All')).toHaveAttribute('aria-pressed', 'true')
+        const rows = page.getByRole('list', { name: 'Episodes', exact: true }).getByRole('listitem')
+        await expect(rows).toHaveCount(13)
+        expect((await button(page, 'Back to library').boundingBox())!.y).toBeGreaterThanOrEqual(47)
+        const overlay = playing ? mini : page.getByRole('navigation', { name: 'Sections' })
+        const clearBottom = (await overlay.boundingBox())!.y
+        const middle = rows.nth(6)
+        await checkCrossingTitle(page, middle, clearBottom)
+        await checkUnderTabs(page, middle.getByRole('heading'), playing)
+        await middle.evaluate(el => el.scrollIntoView({ block: 'start' }))
+        await checkEpisodeLayout(middle, clearBottom)
+
+        // Pass back over the same rows, then go all the way to the scroll limit.
+        for (let i = 0; i <= 12; i++) {
+          const row = rows.nth(i)
+          if (i === 12) await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+          else await row.evaluate(el => el.scrollIntoView({ block: 'end' }))
+          const lines = await checkEpisodeLayout(row, clearBottom)
+          const day = 13 - i
+          if (i > 0) {
+            await expect(row.getByRole('heading')).toHaveText(new RegExp(`^Field notes ${day}\\b`))
+            await expect(row.locator('time')).toHaveText(new RegExp(`^Nov ${day}(, 2025)?$`))
+            await expect(row.locator('.episode-line p')).toHaveText(`1 hr ${day} min`)
+            if (day % 3 === 1) expect(lines).toBeGreaterThanOrEqual(4)
+          }
+        }
+        await rows.last().locator('.add-button').tap()
+        await expect(rows.last().locator('.add-button')).toHaveAttribute('aria-pressed', 'true')
+        await rows.last().locator('.play-ring').tap()
+        await expect(mini).toContainText('Field notes 1 from the mountains')
+      })
+
       test(`last row menu clears the bars with playback ${playing ? 'on' : 'off'}`, async ({ page }) => {
         await open(page)
         if (width === 320) await page.addStyleTag({ content: 'html { font-size: 20px }' })
@@ -178,6 +371,49 @@ for (const [width, height] of [[320, 700], [390, 844]]) {
     })
   })
 }
+
+test.describe('scrolling episode lists with animations enabled', () => {
+  test.use({ viewport: { width: 390, height: 844 }, reducedMotion: 'no-preference' })
+
+  for (const playing of [false, true]) {
+    test(`Unplayed, Recently Added and feed results paint under the tabs with playback ${playing ? 'on' : 'off'}`, async ({ page }) => {
+      await openEpisodes(page, playing)
+      await openShow(page)
+      await button(page, 'Unplayed').tap()
+      await expect(button(page, 'Unplayed')).toHaveAttribute('aria-pressed', 'true')
+      const episodes = page.getByRole('list', { name: 'Episodes', exact: true })
+      await expect(episodes.getByRole('listitem')).toHaveCount(12)
+      await checkUnderTabs(page, episodes.getByRole('heading', { name: /^Field notes 4 / }), playing)
+
+      await page.getByRole('tab', { name: 'Recently Added' }).tap()
+      const recent = page.getByRole('list', { name: 'Recently added' })
+      await checkUnderTabs(page, recent.getByRole('heading', { name: /^Field notes 4 / }), playing)
+
+      await page.getByRole('tab', { name: 'Episodes', exact: true }).tap()
+      await button(page, 'Search episodes').tap()
+      await page.getByRole('searchbox', { name: 'Search episodes' }).fill('Archive')
+      await button(page, 'Search older episodes').tap()
+      const more = page.getByRole('list', { name: 'More from the feed' })
+      await checkUnderTabs(page, more.getByRole('heading', { name: /^Archive 4 / }), playing)
+    })
+
+    test(`Latest, In Progress and previews paint under the tabs with playback ${playing ? 'on' : 'off'}`, async ({ page }) => {
+      await openEpisodes(page, playing)
+      const latest = page.getByRole('list', { name: 'Latest episodes' })
+      await checkUnderTabs(page, latest.getByRole('heading', { name: /^Episode 6 / }), playing)
+
+      await button(page, 'Library').tap()
+      await page.getByRole('tab', { name: 'In Progress' }).tap()
+      const started = page.getByRole('list', { name: 'In progress' })
+      await checkUnderTabs(page, started.getByRole('heading', { name: /^Episode 6 / }), playing)
+
+      await button(page, 'Search').tap()
+      await button(page, 'Mountain radio').tap()
+      const preview = page.locator('main.preview').getByRole('list', { name: 'Episodes' })
+      await checkUnderTabs(page, preview.getByRole('heading', { name: /^Archive 4 / }), playing)
+    })
+  }
+})
 
 test('the output picker clears book details and follows scrolling in landscape with large text', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
@@ -288,10 +524,7 @@ test.describe('returning with animations enabled', () => {
     await button(page, 'Close now playing').tap()
     await expect(heading).toBeVisible()
     // Recheck after WebKit has applied its own scroll anchoring during the transition.
-    await page.evaluate(async () => {
-      await Promise.allSettled(document.getAnimations().filter(a => a.effect?.getComputedTiming().iterations !== Infinity)
-        .map(a => a.finished))
-    })
+    await finishTransitions(page)
     expect(Math.abs(await heading.evaluate(node => node.getBoundingClientRect().top) - top)).toBeLessThan(2)
   })
 })

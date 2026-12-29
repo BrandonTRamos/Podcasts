@@ -84,6 +84,12 @@
   border-radius: 0.625rem;
 }
 
+/* When WebKit scrolls a row or focused control into view, clear the notch and floating bars. */
+.episode-row,
+.episode-row button {
+  scroll-margin-block: var(--pill-top) var(--bar-clearance);
+}
+
 /* The plus is drawn well inside its target, so it stands closer to its neighbors. */
 .episode-row-with-add {
   grid-template-columns: minmax(0, 1fr) 2.75rem var(--ring);
