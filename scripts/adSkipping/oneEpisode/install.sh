@@ -12,7 +12,10 @@ fi
 python3 -B -c 'import single_poll; single_poll.preflight()'
 exec 9>>"$dest/run.py"
 flock -n 9 || { echo 'Episode in progress' >&2; exit 1; }
-for file in settings.example.json session.py single_poll.py verify.py run.py; do
+for file in settings.example.json session.py single_poll.py verify.py favorites.py run.py; do
   install -m 600 "$file" "$dest/$file.new"
   mv -f "$dest/$file.new" "$dest/$file"
 done
+units="$HOME/.config/systemd/user"
+mkdir -p "$units"
+install -m 644 tincan-favorites.{service,timer} "$units/"
