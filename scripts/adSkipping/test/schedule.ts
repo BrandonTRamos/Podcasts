@@ -903,14 +903,20 @@ void test('edited stereo MP3 ranges are pinned to rendered bytes without stale p
 void test('hourly favorites skip history, recheck membership and prepare each new release once', async () => {
   now += day
   const show = 'favorite'
-  const options = { requireFavorite: true, activatedAt: new Date(now).toISOString() }
+  const feedUrl = origin + '/feed/' + show
+  const options = { favoriteFeedHash: digest(Buffer.from(feedUrl)), activatedAt: new Date(now).toISOString() }
   await release('archive', show)
   await release('new-release', show, { publishedAt: options.activatedAt })
   downloads.length = 0
   // The owner's snapshot is stale. The Podcast no longer has a favorite order.
   assert.partialDeepStrictEqual(await poll(show, options), { published: 0, failed: 0, retryable: 1, turnsToday: 0 })
   assert.deepEqual(downloads, [])
-  await put(podcasts, { id: show, listenerId: owner, favoriteOrder: 0 })
+  // Even a queued job cannot download audio if the address has since changed.
+  await put(podcasts, { id: show, listenerId: owner, favoriteOrder: 0, feedUrl: feedUrl + '/private' })
+  now += 60 * 60_000
+  assert.partialDeepStrictEqual(await poll(show, options), { published: 0, retryable: 1, turnsToday: 0 })
+  assert.deepEqual(downloads, [])
+  await put(podcasts, { id: show, listenerId: owner, favoriteOrder: 0, feedUrl })
   now += 60 * 60_000
   turns.push([{ start: 0, end: 2, category: 'paid-spot', confidence: 0.99,
     evidence: 'Purchase instructions', continuesBefore: false, continuesAfter: false }])

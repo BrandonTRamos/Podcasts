@@ -7,10 +7,12 @@ import os
 import subprocess
 import sys
 from datetime import datetime, timezone
+from http.client import HTTPException
 from pathlib import Path
 
 import session
 import single_poll
+from public_feed import public_feed
 
 
 def favorites():
@@ -18,18 +20,18 @@ def favorites():
     request = dict(
         TableName=session.R["PODCASTS_TABLE"],
         ConsistentRead=True,
-        ProjectionExpression="id,listenerId,favoriteOrder",
+        ProjectionExpression="id,listenerId,favoriteOrder,feedUrl,title",
         FilterExpression="listenerId = :owner AND attribute_type(favoriteOrder, :number)",
         ExpressionAttributeValues={":owner": owner, ":number": {"S": "N"}},
     )
-    shows = set()
+    shows = {}
     while True:
         page = session.aws("dynamodb", "scan", request)
         for row in page["Items"]:
             if row.get("listenerId") == owner and "N" in row.get("favoriteOrder", {}):
                 show = row["id"]["S"]
                 session.validate_show(show)
-                shows.add(show)
+                shows[show] = row
         if not page.get("LastEvaluatedKey"):
             return shows
         request["ExclusiveStartKey"] = page["LastEvaluatedKey"]
@@ -46,7 +48,7 @@ def snapshot(path, shows, now):
     return starts
 
 
-def poll(show, start):
+def poll(show, start, feed_hash):
     token = session.aws(
         "sts", "get-federation-token",
         dict(Name="tincan-favorite", DurationSeconds=10800, Policy=session.favorite_policy(show)),
@@ -63,6 +65,7 @@ def poll(show, start):
         AWS_SESSION_TOKEN=token["SessionToken"],
         ACTIVATED_AT=start,
         FAVORITE_SHOW=show,
+        FAVORITE_FEED_SHA256=feed_hash,
     )
     result = subprocess.run(
         ["node", "--import", "tsx", "scripts/adSkipping/schedule.ts"],
@@ -82,19 +85,25 @@ def run():
     root = Path.home() / ".local/state/tincan" / key
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     now = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-    starts = snapshot(root / "favorites.json", favorites(), now)
+    shows = favorites()
+    starts = snapshot(root / "favorites.json", shows, now)
     totals = dict(published=0, failed=0, backlog=0, exhausted=0)
     errors = 0
+    skipped = 0
     paused = False
     for show, start in starts.items():
         try:
-            report = poll(show, start)
+            feed_hash = public_feed(shows[show])
+            if feed_hash is None:
+                skipped += 1
+                continue
+            report = poll(show, start, feed_hash)
             for name in totals:
                 totals[name] += report[name]
             paused |= report["paused"]
-        except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
+        except (OSError, HTTPException, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError):
             errors += 1
-    print(session.compact(dict(favorites=len(starts), errors=errors, paused=paused, **totals)))
+    print(session.compact(dict(favorites=len(starts), skipped=skipped, errors=errors, paused=paused, **totals)))
     return int(bool(errors or totals["failed"]))
 
 
