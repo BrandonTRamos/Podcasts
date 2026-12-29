@@ -181,11 +181,20 @@ Run `python3 -B scripts/adSkipping/oneEpisode/test_helper.py` for offline checks
 
 ## Hourly favorites on the owner’s Linux host
 
-Enable only with owner approval to send audio from **all current and future
-favorites** to OpenAI, including private and paid feeds. Use the one-episode
-installation above with a pinned worker that supports `FAVORITE_SHOW`. The
-installer also copies the favorites units without enabling them. The parent
-needs permission to scan the Podcast table for the owner's favorite IDs.
+Enable only with owner approval to send audio from **public favorites** to
+OpenAI. Use the one-episode installation above with a pinned worker that
+supports `FAVORITE_SHOW` and `FAVORITE_FEED_SHA256`. The installer copies
+the favorites units without enabling them. The parent needs permission to
+scan the Podcast table for the owner's favorites, titles and feed addresses.
+
+The hourly launcher excludes private and unverified feeds. It rejects
+credentialed URLs, query strings, common private-feed markers and sensitive
+titles locally. For remaining candidates it searches Apple Podcasts with
+title words and compares the returned feed addresses locally. Only an exact
+match qualifies. A public show with a separate subscriber feed keeps the
+subscriber feed out of the worker. A public feed absent from the search
+results is also skipped. Directory outages count as errors and the next poll
+tries again. Neither feed addresses nor titles go in logs or the snapshot.
 
 ```sh
 systemctl --user daemon-reload
@@ -198,7 +207,8 @@ systemctl --user list-timers tincan-favorites.timer
 The first run sets the publication cutoff. Each check starts at minute 17,
 after the scheduled feed refresh. Newly added favorites start at the previous
 check. Removed shows drop out on the next check. The worker also rechecks
-favorite status before sending audio and publishing. Keep the private
+favorite status and the verified feed address before downloading, sending
+audio and publishing. Keep the private
 `favorites.json` beside the queue across upgrades.
 
 The launcher shares the manual helper's lock and processes shows sequentially

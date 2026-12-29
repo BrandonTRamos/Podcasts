@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { GetItemCommand, QueryCommand, type DynamoDBClient, type AttributeValue } from '@aws-sdk/client-dynamodb'
@@ -24,7 +25,7 @@ export interface Schedule {
   clipConcurrency?: number
   dailyJobs?: number
   dailyTurns?: number
-  requireFavorite?: boolean
+  favoriteFeedHash?: string
   approvedShows: Record<string, 'ordinary' | 'curl'>
 }
 
@@ -81,10 +82,14 @@ export async function runSchedule(config: Schedule, { db, s3, connect, resolve, 
       || !Object.hasOwn(config.approvedShows, Item.podcastId.S)) return null
     const podcast = await db.send(new GetItemCommand({
       TableName: config.podcasts, Key: { id: Item.podcastId }, ConsistentRead: true,
-      ProjectionExpression: config.requireFavorite ? 'listenerId, favoriteOrder' : 'listenerId',
+      ProjectionExpression: config.favoriteFeedHash ? 'listenerId, favoriteOrder, feedUrl' : 'listenerId',
     }))
     if (podcast.Item?.listenerId?.S !== owner) return null
-    if (config.requireFavorite && podcast.Item.favoriteOrder?.N === undefined) return null
+    if (config.favoriteFeedHash) {
+      const feed = podcast.Item.feedUrl?.S
+      if (podcast.Item.favoriteOrder?.N === undefined || !feed
+        || createHash('sha256').update(feed).digest('hex') !== config.favoriteFeedHash) return null
+    }
     return { listenerId: owner, url: Item.enclosureUrl.S, podcastId: Item.podcastId.S }
   }
   const { openQueue, BudgetPaused } = await import('./queue.ts')

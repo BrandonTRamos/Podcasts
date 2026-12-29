@@ -91,7 +91,7 @@ def favorite_policy(show):
 def _policy_for_show(show, episode):
     episodes = table("PLAYBACK_EPISODES_TABLE")
     favorite = episode is None
-    fields = "id listenerId favoriteOrder" if favorite else "id listenerId"
+    fields = "id listenerId favoriteOrder feedUrl" if favorite else "id listenerId"
     return policy(
         [
             allow(GATE, [GET, "dynamodb:ConditionCheckItem"], "pilot"),

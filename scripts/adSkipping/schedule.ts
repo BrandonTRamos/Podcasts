@@ -21,13 +21,16 @@ function settings(): Schedule {
   const owner = required('PREPARED_AUDIO_LISTENER_ID')
   const activatedAt = required('ACTIVATED_AT')
   const favorite = process.env.FAVORITE_SHOW
-  if (favorite !== undefined && (!favorite || process.env.APPROVED_SHOWS !== undefined)) throw new Error()
+  const favoriteFeedHash = process.env.FAVORITE_FEED_SHA256
+  if (favorite !== undefined || favoriteFeedHash !== undefined) {
+    if (!favorite || !/^[a-f0-9]{64}$/.test(favoriteFeedHash ?? '') || process.env.APPROVED_SHOWS !== undefined) throw new Error()
+  }
   const approvedShows = favorite ? { [favorite]: 'ordinary' } : JSON.parse(process.env.APPROVED_SHOWS ?? '{}')
   if (!isListenerId(owner) || new Date(activatedAt).toISOString() !== activatedAt
     || !approvedShows || typeof approvedShows !== 'object' || Array.isArray(approvedShows)
     || Object.values(approvedShows).some(method => method !== 'ordinary' && method !== 'curl')) throw new Error()
   return {
-    owner, activatedAt, approvedShows, requireFavorite: Boolean(favorite),
+    owner, activatedAt, approvedShows, favoriteFeedHash,
     maxAttempts: limit('MAX_ATTEMPTS'), concurrency: limit('CONCURRENCY'),
     clipConcurrency: limit('CLIP_CONCURRENCY'),
     dailyJobs: limit('DAILY_JOBS'), dailyTurns: limit('DAILY_TURNS'),
@@ -45,7 +48,7 @@ async function main() {
   process.once('SIGTERM', stop)
   try {
     const result = await runSchedule(config, { db: new DynamoDBClient({}), s3: new S3Client({}), signal: controller.signal })
-    console.log(JSON.stringify({ ...result, requireFavorite: config.requireFavorite }))
+    console.log(JSON.stringify({ ...result, requireFavorite: Boolean(config.favoriteFeedHash) }))
     if (result.failed || controller.signal.aborted) process.exitCode = 1
   } catch {
     console.error('TinCan worker run failed')

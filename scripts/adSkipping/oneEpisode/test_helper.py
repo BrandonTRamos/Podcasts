@@ -1,5 +1,6 @@
 """Offline regression checks using a disposable home and no AWS calls."""
 
+import hashlib
 import json
 import os
 import unittest
@@ -64,7 +65,7 @@ class HelperTests(unittest.TestCase):
             dict(Items=[row("c", {"N": "1.5"}), row("d", {"N": "1"}, "other")]),
         ]
         with patch.object(self.session, "aws", side_effect=pages) as aws:
-            self.assertEqual(self.favorites.favorites(), {"a" * 64, "c" * 64})
+            self.assertEqual(set(self.favorites.favorites()), {"a" * 64, "c" * 64})
             self.assertEqual(aws.call_args.args[2]["ExclusiveStartKey"], cursor)
 
     def test_activation_survives_restart_and_resets_after_removal(self):
@@ -87,6 +88,7 @@ class HelperTests(unittest.TestCase):
         podcast = statements[3]["Condition"]["ForAllValues:StringEquals"]
         self.assertEqual(podcast["dynamodb:LeadingKeys"], [show])
         self.assertIn("favoriteOrder", podcast["dynamodb:Attributes"])
+        self.assertIn("feedUrl", podcast["dynamodb:Attributes"])
         with self.assertRaises(ValueError):
             self.session.favorite_policy("*")
 
@@ -95,14 +97,64 @@ class HelperTests(unittest.TestCase):
         with (
             patch.object(self.poll, "preflight"),
             patch.object(self.session, "verify_parent"),
-            patch.object(self.favorites, "favorites", return_value={"a" * 64, "b" * 64}),
+            patch.object(self.favorites, "favorites", return_value={"a": {}, "b": {}}),
+            patch.object(self.favorites, "public_feed", return_value="f" * 64),
             patch.object(self.favorites, "poll", side_effect=[RuntimeError("private"), report]) as poll,
             patch("builtins.print") as output,
         ):
             self.assertEqual(self.favorites.run(), 1)
             self.assertEqual(poll.call_count, 2)
             output.assert_called_once()
-            self.assertEqual(json.loads(output.call_args.args[0]), dict(report, favorites=2, errors=1))
+            self.assertEqual(json.loads(output.call_args.args[0]), dict(report, favorites=2, skipped=0, errors=1))
+
+    def test_private_addresses_and_sensitive_titles_never_leave_the_host(self):
+        with patch("public_feed.urlopen") as request:
+            for url in [
+                "https://www.patreon.com/rss/example?auth=fixture",
+                "https://api.substack.com/feed/podcast/123/private/fixture.rss",
+                "https://example.org/%70rivate/fixture",
+                "https://user:password@example.org/rss",
+                "https://example.org/feed?key=fixture",
+                "https://[broken",
+                "",
+            ]:
+                row = dict(feedUrl={"S": url}, title={"S": "Example"})
+                self.assertIsNone(self.favorites.public_feed(row))
+            for title in ["Members only", "Show for me@example.org", "https://example.org/password"]:
+                row = dict(feedUrl={"S": "https://example.org/rss"}, title={"S": title})
+                self.assertIsNone(self.favorites.public_feed(row))
+            request.assert_not_called()
+
+    def test_same_title_is_not_evidence_of_a_public_feed(self):
+        public = "https://example.org/public.rss"
+        row = dict(feedUrl={"S": "https://example.org/opaque"}, title={"S": "My Podcast"})
+        with patch("public_feed.urlopen") as request:
+            response = request.return_value.__enter__.return_value
+            response.read.return_value = json.dumps(dict(results=[dict(feedUrl=public)]))
+            self.assertIsNone(self.favorites.public_feed(row))
+            self.assertTrue(request.call_args.args[0].endswith("term=My+Podcast"))
+            self.assertNotIn("example.org", request.call_args.args[0])
+            row["feedUrl"]["S"] = public
+            self.assertEqual(self.favorites.public_feed(row), hashlib.sha256(public.encode()).hexdigest())
+
+    def test_private_and_unverified_favorites_cannot_start_workers(self):
+        rows = {
+            "a": dict(feedUrl={"S": "https://example.org/private/rss"}, title={"S": "Example"}),
+            "b": dict(feedUrl={"S": "https://example.org/opaque"}, title={"S": "Example"}),
+        }
+        with (
+            patch.object(self.poll, "preflight"),
+            patch.object(self.session, "verify_parent"),
+            patch.object(self.favorites, "favorites", return_value=rows),
+            patch("public_feed.search", side_effect=[[], TimeoutError()]),
+            patch.object(self.favorites, "poll") as poll,
+            patch("builtins.print") as output,
+        ):
+            self.assertEqual(self.favorites.run(), 0)
+            self.assertEqual(json.loads(output.call_args.args[0])["skipped"], 2)
+            self.assertEqual(self.favorites.run(), 1)
+            self.assertEqual(json.loads(output.call_args.args[0])["errors"], 1)
+            poll.assert_not_called()
 
     def test_gate_required(self):
         identity = {"Account": "fixture", "Arn": "arn:aws:iam::fixture:user/test"}
