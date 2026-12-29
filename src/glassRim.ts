@@ -35,10 +35,10 @@ export function rimMap(width: number, height: number): string | null {
 
 /**
  * Filters pin fixed descendants and put open menus behind later rows. WebKit
- * can also paint a whole podcast row blank when the rim crosses it. Let those
- * lists show through the tinted bar without displacing them or their parents.
+ * can also blank a library cover or a show’s entire episode row as the rim
+ * crosses it. Keep those lists and their parents out of the filter.
  */
-const UNFILTERED = '.backdrop, .dialog-backdrop, .confirm-sheet, .more-actions-panel, .dragged-podcast, .dragged-episode, [role="dialog"], .podcasts'
+const UNFILTERED = '.backdrop, .dialog-backdrop, .confirm-sheet, .more-actions-panel, .dragged-podcast, .dragged-episode, [role="dialog"], .podcasts, .show-episodes .episodes'
 
 /** An element taller than this is filtered by its parts, as a filter over a whole list is slow and loses sharpness. */
 const TALLEST_PX = 320

@@ -80,6 +80,26 @@ describe('rimTargets', () => {
     expect([...rimTargets(screen, BAR)]).toEqual([heading])
   })
 
+  it.each([1, 12])('keeps a %i-row show episode list and its ancestors out of the displacement filter', count => {
+    let bottom = 720
+    const rows = Array.from({ length: count }, (_, i) => {
+      const height = i % 2 ? 84 : 144
+      const row = box('li', bottom, height)
+      bottom += height
+      return row
+    })
+    const list = box('ol', 720, bottom - 720, ...rows)
+    list.className = 'episodes'
+    const view = box('div', 720, bottom - 720, list)
+    const tools = box('div', 672, 48)
+    const section = box('div', 672, bottom - 672, tools, view)
+    section.className = 'show-episodes'
+    const screen = box('main', 0, bottom, section)
+
+    expect([...rimTargets(screen, BAR)]).toEqual([tools])
+    expect([...rimTargets(screen, new DOMRect(16, bottom - 40, 358, 68))]).toEqual([])
+  })
+
   it('leaves an open menu and a dialog alone, with the row each is in', () => {
     const words = box('p', 690, 30)
     const menu = box('div', 700, 100)

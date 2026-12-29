@@ -29,6 +29,15 @@ for (let n = 1; n <= 18; n++) {
   if (n === 1) data.ingest(id, Array.from({ length: 32 }, (_, i) => ({
     title: `Earlier release ${i + 1}`, durationSeconds: 1800, publishedAt: new Date(2025, 11, i + 1, 12).toISOString(),
   })))
+  // Before Latest's cutoff, a show with alternating row heights and a wrapped final title.
+  if (n === 2) data.ingest(id, Array.from({ length: 12 }, (_, i) => ({
+    title: `Field notes ${i + 1}` + [
+      ' from the mountains with the writers, photographers and guides who crossed the range in winter',
+      ' on the long journey home with our friends from the valley',
+      '',
+    ][i % 3],
+    durationSeconds: 3600 + (i + 1) * 60, publishedAt: new Date(2025, 10, i + 1, 12).toISOString(),
+  })))
 }
 
 const device = new FakeDevice()
