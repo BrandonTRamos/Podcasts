@@ -1,0 +1,9 @@
+[Unit]
+Description=Prepare new episodes from TinCan favorites
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/.config/tincan/one-episode
+ExecStart=/usr/bin/python3 -B favorites.py
+UMask=0077
+NoNewPrivileges=yes

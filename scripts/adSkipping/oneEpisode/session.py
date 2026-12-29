@@ -42,13 +42,15 @@ def compact(obj):
     return json.dumps(obj, separators=(",", ":"))
 
 
-def allow(resource, actions, keys=None, attributes=None):
+def allow(resource, actions, keys=None, attributes=None, *, prefix=False):
     item = dict(Effect="Allow", Action=actions, Resource=resource)
     if keys:
-        cond = {"dynamodb:LeadingKeys": [keys]}
+        operator = "ForAllValues:StringLike" if prefix else "ForAllValues:StringEquals"
+        conditions = {operator: {"dynamodb:LeadingKeys": [keys]}}
         if attributes:
-            cond["dynamodb:Attributes"] = attributes.split()
-        item["Condition"] = {"ForAllValues:StringEquals": cond}
+            exact = conditions.setdefault("ForAllValues:StringEquals", {})
+            exact["dynamodb:Attributes"] = attributes.split()
+        item["Condition"] = conditions
     return item
 
 
@@ -67,12 +69,29 @@ GET = "dynamodb:GetItem"
 GATE = table("AD_SKIPPING_GATE_TABLE")
 
 
-def worker_policy(show, episode):
+def validate_show(show):
     if not re.fullmatch(
         "[a-f0-9]{64}|[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}", show
-    ) or not re.fullmatch(show + ":[a-f0-9]{32}", episode):
+    ):
+        raise ValueError("Expected a single show")
+
+
+def worker_policy(show, episode):
+    validate_show(show)
+    if not re.fullmatch(show + ":[a-f0-9]{32}", episode):
         raise ValueError("Expected a single show and a matching episode")
+    return _policy_for_show(show, episode)
+
+
+def favorite_policy(show):
+    validate_show(show)
+    return _policy_for_show(show, None)
+
+
+def _policy_for_show(show, episode):
     episodes = table("PLAYBACK_EPISODES_TABLE")
+    favorite = episode is None
+    fields = "id listenerId favoriteOrder" if favorite else "id listenerId"
     return policy(
         [
             allow(GATE, [GET, "dynamodb:ConditionCheckItem"], "pilot"),
@@ -85,10 +104,11 @@ def worker_policy(show, episode):
             allow(
                 episodes,
                 GET,
-                episode,
+                show + ":*" if favorite else episode,
                 "id listenerId podcastId enclosureUrl listing publishedAt",
+                prefix=favorite,
             ),
-            allow(table("PODCASTS_TABLE"), GET, show, "id listenerId"),
+            allow(table("PODCASTS_TABLE"), GET, show, fields),
             allow(table("PREPARED_AUDIO_TABLE"), [GET, "dynamodb:PutItem"], OWNER),
             allow(
                 "arn:aws:s3:::" + R["PREPARED_AUDIO_BUCKET"] + "/" + OWNER + "/*",

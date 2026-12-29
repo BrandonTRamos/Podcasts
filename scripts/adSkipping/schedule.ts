@@ -20,12 +20,14 @@ function settings(): Schedule {
   required('AD_SKIPPING_GATE_TABLE')
   const owner = required('PREPARED_AUDIO_LISTENER_ID')
   const activatedAt = required('ACTIVATED_AT')
-  const approvedShows = JSON.parse(process.env.APPROVED_SHOWS ?? '{}')
+  const favorite = process.env.FAVORITE_SHOW
+  if (favorite !== undefined && (!favorite || process.env.APPROVED_SHOWS !== undefined)) throw new Error()
+  const approvedShows = favorite ? { [favorite]: 'ordinary' } : JSON.parse(process.env.APPROVED_SHOWS ?? '{}')
   if (!isListenerId(owner) || new Date(activatedAt).toISOString() !== activatedAt
     || !approvedShows || typeof approvedShows !== 'object' || Array.isArray(approvedShows)
     || Object.values(approvedShows).some(method => method !== 'ordinary' && method !== 'curl')) throw new Error()
   return {
-    owner, activatedAt, approvedShows,
+    owner, activatedAt, approvedShows, requireFavorite: Boolean(favorite),
     maxAttempts: limit('MAX_ATTEMPTS'), concurrency: limit('CONCURRENCY'),
     clipConcurrency: limit('CLIP_CONCURRENCY'),
     dailyJobs: limit('DAILY_JOBS'), dailyTurns: limit('DAILY_TURNS'),
@@ -43,7 +45,7 @@ async function main() {
   process.once('SIGTERM', stop)
   try {
     const result = await runSchedule(config, { db: new DynamoDBClient({}), s3: new S3Client({}), signal: controller.signal })
-    console.log(JSON.stringify(result))
+    console.log(JSON.stringify({ ...result, requireFavorite: config.requireFavorite }))
     if (result.failed || controller.signal.aborted) process.exitCode = 1
   } catch {
     console.error('TinCan worker run failed')

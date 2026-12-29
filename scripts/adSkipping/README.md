@@ -1,6 +1,6 @@
 # TinCan episode worker
 
-The Pop!_OS user timer runs every quarter hour. A missed run catches up after sleep or at the next user session. The worker reads the Library's existing Episode date index. It never refreshes feeds, queues episodes or writes Listening state.
+The Pop!_OS user timers support hourly favorites or a fixed list every quarter hour. Use only one. A missed run catches up after sleep or at the next user session. The worker reads the Library's existing Episode date index. It never refreshes feeds, queues episodes or writes Listening state.
 
 For each new approved recording the worker removes qualifying ads **before publication**. It writes the playable audio and a timing map to the Listener's private S3 prefix. The ready row in DynamoDB identifies the recording and the map by checksum. A version 2 playback grant carries the verified map and an empty list of playback skips. The iPhone uses that map for resume positions, chapters, transcript cues and show-note links.
 
@@ -170,11 +170,39 @@ On a new host the first run creates a blank, private
 `~/.config/tincan/one-episode/settings.json` and stops. Fill in the account number,
 absolute path to the pinned worker checkout (`worker`), executable search path
 (`path`), and deployment values from the owner’s environment. Keep mode 0600.
-The worker symlink must resolve to that checkout. The timer must be disabled and
-inactive, the service stopped, and the recurring worker environment absent.
+The worker symlink must resolve to that checkout. The fixed-list `tincan-worker.timer`
+must be disabled and inactive, its service stopped, and `worker.env` absent.
 Run the installer again. Installation does not start a worker or change the gate.
 
 Keep AWS credentials in the local AWS CLI profile, outside the settings file.
 The helper checks the account and owner gate and passes temporary credentials
 to the pinned worker process. Use the skill for queue checks and locking.
 Run `python3 -B scripts/adSkipping/oneEpisode/test_helper.py` for offline checks.
+
+## Hourly favorites on the owner’s Linux host
+
+Enable only with owner approval to send audio from **all current and future
+favorites** to OpenAI, including private and paid feeds. Use the one-episode
+installation above with a pinned worker that supports `FAVORITE_SHOW`. The
+installer also copies the favorites units without enabling them. The parent
+needs permission to scan the Podcast table for the owner's favorite IDs.
+
+```sh
+systemctl --user daemon-reload
+systemctl --user start tincan-favorites.service
+journalctl --user -u tincan-favorites.service -n 5
+systemctl --user enable --now tincan-favorites.timer
+systemctl --user list-timers tincan-favorites.timer
+```
+
+The first run sets the publication cutoff. Each check starts at minute 17,
+after the scheduled feed refresh. Newly added favorites start at the previous
+check. Removed shows drop out on the next check. The worker also rechecks
+favorite status before sending audio and publishing. Keep the private
+`favorites.json` beside the queue across upgrades.
+
+The launcher shares the manual helper's lock and processes shows sequentially
+with separate temporary credentials. The existing journal, retry limits and
+daily worker budgets apply across shows. Logs report aggregate counts only.
+Stop future checks with `systemctl --user disable --now tincan-favorites.timer`.
+Let any running service finish before updating the installation.

@@ -24,6 +24,7 @@ export interface Schedule {
   clipConcurrency?: number
   dailyJobs?: number
   dailyTurns?: number
+  requireFavorite?: boolean
   approvedShows: Record<string, 'ordinary' | 'curl'>
 }
 
@@ -79,9 +80,11 @@ export async function runSchedule(config: Schedule, { db, s3, connect, resolve, 
       || !Item.publishedAt?.S || Item.publishedAt.S < config.activatedAt || Item.publishedAt.S > new Date(now()).toISOString()
       || !Object.hasOwn(config.approvedShows, Item.podcastId.S)) return null
     const podcast = await db.send(new GetItemCommand({
-      TableName: config.podcasts, Key: { id: Item.podcastId }, ConsistentRead: true, ProjectionExpression: 'listenerId',
+      TableName: config.podcasts, Key: { id: Item.podcastId }, ConsistentRead: true,
+      ProjectionExpression: config.requireFavorite ? 'listenerId, favoriteOrder' : 'listenerId',
     }))
     if (podcast.Item?.listenerId?.S !== owner) return null
+    if (config.requireFavorite && podcast.Item.favoriteOrder?.N === undefined) return null
     return { listenerId: owner, url: Item.enclosureUrl.S, podcastId: Item.podcastId.S }
   }
   const { openQueue, BudgetPaused } = await import('./queue.ts')

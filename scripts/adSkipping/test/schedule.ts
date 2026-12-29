@@ -899,3 +899,23 @@ void test('edited stereo MP3 ranges are pinned to rendered bytes without stale p
   assert.equal(response.status, 206)
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), body.subarray(start, start + 8192))
 })
+
+void test('hourly favorites skip history, recheck membership and prepare each new release once', async () => {
+  now += day
+  const show = 'favorite'
+  const options = { requireFavorite: true, activatedAt: new Date(now).toISOString() }
+  await release('archive', show)
+  await release('new-release', show, { publishedAt: options.activatedAt })
+  downloads.length = 0
+  // The owner's snapshot is stale. The Podcast no longer has a favorite order.
+  assert.partialDeepStrictEqual(await poll(show, options), { published: 0, failed: 0, retryable: 1, turnsToday: 0 })
+  assert.deepEqual(downloads, [])
+  await put(podcasts, { id: show, listenerId: owner, favoriteOrder: 0 })
+  now += 60 * 60_000
+  turns.push([{ start: 0, end: 2, category: 'paid-spot', confidence: 0.99,
+    evidence: 'Purchase instructions', continuesBefore: false, continuesAfter: false }])
+  assert.equal((await poll(show, options)).published, 1)
+  assert.deepEqual((await grant('new-release'))?.timeline?.removed, [{ start: 0, end: 2 }])
+  assert.equal((await poll(show, options)).published, 0)
+  assert.deepEqual(downloads, ['/new-release'])
+})
