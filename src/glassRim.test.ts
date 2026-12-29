@@ -27,7 +27,7 @@ describe('rimTargets', () => {
     expect([...rimTargets(screen, BAR)]).toEqual([rows[1]])
   })
 
-  it.each(['episodes', 'latest-days', 'transcript-cues', 'downloads-list', 'book-list', 'search-results'])(
+  it.each(['latest-days', 'transcript-cues', 'downloads-list', 'book-list', 'search-results'])(
     'bounds geometry reads on long variable-height %s lists without missing a row or a menu',
     className => {
       let reads = 0
@@ -80,7 +80,20 @@ describe('rimTargets', () => {
     expect([...rimTargets(screen, BAR)]).toEqual([heading])
   })
 
-  it.each([1, 12])('keeps a %i-row show episode list and its ancestors out of the displacement filter', count => {
+  it('skips a long episode list without measuring individual rows', () => {
+    const read = vi.fn((index: number) => new DOMRect(12, index * 90, 366, 90))
+    const rows = Array.from({ length: 1024 }, (_, i) => {
+      const row = document.createElement('li')
+      row.getBoundingClientRect = () => read(i)
+      return row
+    })
+    const list = box('ol', 0, rows.length * 90, ...rows)
+    list.className = 'episodes tray'
+    expect([...rimTargets(box('main', 0, rows.length * 90, list), BAR)]).toEqual([])
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it.each([1, 12])('keeps a %i-row episode list and its ancestors out of the displacement filter', count => {
     let bottom = 720
     const rows = Array.from({ length: count }, (_, i) => {
       const height = i % 2 ? 84 : 144
@@ -93,11 +106,14 @@ describe('rimTargets', () => {
     const view = box('div', 720, bottom - 720, list)
     const tools = box('div', 672, 48)
     const section = box('div', 672, bottom - 672, tools, view)
-    section.className = 'show-episodes'
     const screen = box('main', 0, bottom, section)
 
-    expect([...rimTargets(screen, BAR)]).toEqual([tools])
-    expect([...rimTargets(screen, new DOMRect(16, bottom - 40, 358, 68))]).toEqual([])
+    for (const [page, wrapper] of [['podcast', 'show-episodes'], ['podcast preview', 'tray'], ['latest', 'latest-days']]) {
+      screen.className = page
+      section.className = wrapper
+      expect([...rimTargets(screen, BAR)], page).toEqual([tools])
+      expect([...rimTargets(screen, new DOMRect(16, bottom - 40, 358, 68))], page).toEqual([])
+    }
   })
 
   it('leaves an open menu and a dialog alone, with the row each is in', () => {

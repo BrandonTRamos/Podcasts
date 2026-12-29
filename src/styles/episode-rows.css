@@ -85,8 +85,8 @@
 }
 
 /* When WebKit scrolls a row or focused control into view, clear the notch and floating bars. */
-.show-episodes .episode-row,
-.show-episodes .episode-row button {
+.episode-row,
+.episode-row button {
   scroll-margin-block: var(--pill-top) var(--bar-clearance);
 }
 

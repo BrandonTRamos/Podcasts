@@ -35,17 +35,17 @@ export function rimMap(width: number, height: number): string | null {
 
 /**
  * Filters pin fixed descendants and put open menus behind later rows. WebKit
- * can also blank a library cover or a show’s entire episode row as the rim
+ * can also blank a library cover or an entire episode row as the rim
  * crosses it. Keep those lists and their parents out of the filter.
  */
-const UNFILTERED = '.backdrop, .dialog-backdrop, .confirm-sheet, .more-actions-panel, .dragged-podcast, .dragged-episode, [role="dialog"], .podcasts, .show-episodes .episodes'
+const UNFILTERED = '.backdrop, .dialog-backdrop, .confirm-sheet, .more-actions-panel, .dragged-podcast, .dragged-episode, [role="dialog"], .podcasts, .episodes'
 
 /** An element taller than this is filtered by its parts, as a filter over a whole list is slow and loses sharpness. */
 const TALLEST_PX = 320
 
 // These lists lay out every child vertically in document order. The queue
 // can reorder and hide rows during a drag, so it uses the general walk.
-const STACKS = '.episodes, .latest-days, .transcript-cues, .downloads-list, .book-list, .search-results'
+const STACKS = '.latest-days, .transcript-cues, .downloads-list, .book-list, .search-results'
 
 /** The parts of the screen under the bar: rows and cards, not the lists that hold them. */
 export function rimTargets(screen: Element, bar: DOMRect): Set<Element> {
