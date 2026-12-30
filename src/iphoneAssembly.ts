@@ -6,6 +6,7 @@ import { createIphonePlayer } from './iphonePlayer'
 import { createIphoneSession } from './iphoneSession'
 import type { NativeBridge } from './native/bridge'
 import { refusal } from './native/calls'
+import { migrateSkip } from './playerSettings'
 import type { TextStore } from './playbackLog'
 import type { Device, DeviceStorage, PlaybackLog, Services } from './services'
 
@@ -44,7 +45,7 @@ export function assembleIphoneServices({
     isOnline: () => session.confirmed() && device.isOnline(),
   }, session.owner)
   const downloads = createIphoneDownloads(bridge.downloads, device)
-  const player = createIphonePlayer(bridge, playbackLog, downloads.copiesKnown, bookSync, device)
+  const player = createIphonePlayer(bridge, playbackLog, downloads.copiesKnown, bookSync, device, anyDevice.storage)
   // Reconnect may verify while the listener is still using the app. Only
   // adopt after the old library has unmounted and stopped writing its cache.
   let verifiedListener: string | undefined
@@ -73,6 +74,7 @@ export function assembleIphoneServices({
         await downloads.clear(previous)
         await bridge.changes.forget({ owner: previous, includeBooks: true })
         const records = accountStorage(anyDevice.storage, previous)
+        migrateSkip(records, anyDevice.storage)
         for (const key of records.keys()) records.remove(key)
         await playbackLog.clear()
         await bridge.books.bindAccount({ clearing: previous })
