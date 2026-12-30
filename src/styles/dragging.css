@@ -1,11 +1,17 @@
 /*
- * Press and hold a podcast to drag it: no text selection or link menu on the
- * way.
+ * WebKit can select the text under a lifted cover when the original tile
+ * disappears. Protect the grid from first contact, then the whole Library
+ * as the finger crosses headings and the page scrolls beneath it.
  */
-.podcasts li {
+.podcasts,
+.library.dragging,
+.library.dragging * {
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
+}
+
+.podcasts li {
   -webkit-tap-highlight-color: transparent;
 }
 
