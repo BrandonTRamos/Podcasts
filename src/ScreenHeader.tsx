@@ -9,12 +9,13 @@ export function PodcastArtwork({ podcastId, title, url, size, children }: {
   size?: 'mini' | 'small' | 'large' | 'hero'
   children?: ReactNode
 }) {
-  const open = useContext(OpenCover)
+  const actionFor = useContext(OpenCover)
+  const open = podcastId && actionFor?.(podcastId, title ?? '', url)
   const picture = children ?? <Artwork url={url} size={size} />
-  if (!open || !podcastId) return picture
+  if (!open) return picture
   return (
     <button type="button" className="plain podcast-link" aria-label={title ? `Open podcast ${title}` : 'Open podcast'}
-      onClick={() => open(podcastId, title ?? '', url)}>
+      onClick={open}>
       {picture}
     </button>
   )

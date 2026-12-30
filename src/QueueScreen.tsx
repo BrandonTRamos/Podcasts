@@ -327,7 +327,7 @@ function QueuedEpisode({ episode, actions, children }: { episode: Episode; actio
       </div>
       <button
         type="button"
-        className="icon-button queued-play"
+        className="icon-button"
         aria-label={`Play ${episode.title}`}
         onClick={() => onPlay(episode)}
         disabled={unavailable}

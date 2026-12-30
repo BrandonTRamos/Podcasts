@@ -48,6 +48,16 @@ afterEach(() => {
 })
 
 describe('downloading an episode', () => {
+  it('opens the podcast from the downloaded cover without starting playback', async () => {
+    const app = await setUpIphone()
+    await download(app, first.title, row(first.title))
+    await downloaded(first.title)
+    await app.user.click(screen.getByRole('button', { name: 'Downloads' }))
+    await app.user.click(await screen.findByRole('button', { name: `Open podcast ${show.title}` }))
+    expect(await screen.findByRole('heading', { level: 1, name: show.title })).toBeInTheDocument()
+    expect(playback(app.native).loads).toBe(0)
+  })
+
   it('shows the badge in the latest episodes too', async () => {
     const app = await setUpIphone()
     const { user } = app

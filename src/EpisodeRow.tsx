@@ -193,7 +193,7 @@ const Row = memo(function Row({
 
 /** Whether a press here is on the row itself, or its title, which is as good as the row, and not on another control or the menu. */
 const isOffControls = (target: Element) =>
-  !target.closest('.more-actions-panel') && (target.closest('h2, h3') !== null || !target.closest('button'))
+  !target.closest('.more-actions-panel') && (target.closest('h2, h3, .podcast-link') !== null || !target.closest('button'))
 
 /**
  * An episode's entry in a list. A tap anywhere on it opens the episode, as its

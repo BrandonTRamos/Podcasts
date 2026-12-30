@@ -144,10 +144,12 @@ describe('an uncovered Remove', () => {
 
   it.each([
     ['its own title', () => title('Bravo')],
+    ['its own cover', () => within(row('Bravo')).getByRole('button', { name: /^Open podcast/ })],
     ['its own Play button', () => screen.getByRole('button', { name: 'Play Bravo' })],
     ['its own handle', () => handle('Bravo')],
     ['another title', () => title('Alpha')],
     ['another card', () => row('Alpha')],
+    ['another cover', () => within(row('Alpha')).getByRole('button', { name: /^Open podcast/ })],
     ['another Play button', () => screen.getByRole('button', { name: 'Play Alpha' })],
     ['another handle', () => handle('Alpha')],
     ['the gear', () => screen.getByRole('button', { name: 'Settings' })],
@@ -253,6 +255,7 @@ describe('an uncovered Remove', () => {
 describe('a swipe and the other gestures', () => {
   it.each([
     ['its title', () => title('Bravo')],
+    ['its cover', () => within(row('Bravo')).getByRole('button', { name: /^Open podcast/ })],
     ['its Play button', () => screen.getByRole('button', { name: 'Play Bravo' })],
   ])('neither opens nor plays the episode, begun on %s', async (_, target) => {
     const { native } = await atQueue()

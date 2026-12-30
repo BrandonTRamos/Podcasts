@@ -313,16 +313,22 @@ export function SignedInApp({
 
   const { subscribedByFeedUrl, markSubscribed } = podcastSearch
   const openCover = useCallback((podcastId: string, title: string, artworkUrl: string | null) => {
-    setNowPlayingOpen(false)
-    if (isPreviewPodcast(podcastId)) {
-      const feedUrl = podcastId.slice(PREVIEW_ID_PREFIX.length)
-      const subscribed = subscribedByFeedUrl[feedUrl]
-      if (subscribed && podcastById(subscribed)) return openPodcast(subscribed)
-      setScreen({ name: 'preview', podcast: { feedUrl, title, artworkUrl, author: null, podcastId: null } })
-    } else {
-      openPodcast(podcastId)
+    const feedUrl = isPreviewPodcast(podcastId) ? podcastId.slice(PREVIEW_ID_PREFIX.length) : undefined
+    const id = feedUrl ? subscribedByFeedUrl[feedUrl] : podcastId
+    if (id && podcastById(id)) {
+      return () => {
+        setNowPlayingOpen(false)
+        if (showId === id && window.scrollY !== 0) window.scrollTo(0, 0)
+        openPodcast(id)
+      }
     }
-  }, [openPodcast, podcastById, subscribedByFeedUrl])
+    // A loaded episode can outlive its subscription on another device.
+    if (!feedUrl) return undefined
+    return () => {
+      setNowPlayingOpen(false)
+      setScreen({ name: 'preview', podcast: { feedUrl, title, artworkUrl, author: null, podcastId: null } })
+    }
+  }, [openPodcast, podcastById, showId, subscribedByFeedUrl])
 
   const handleSubscribedFromPreview = useCallback(
     (feedUrl: string, podcastId: string) => {
