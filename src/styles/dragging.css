@@ -1,11 +1,10 @@
 /*
- * WebKit can select the text under a lifted cover when the original tile
- * disappears. Protect the grid from first contact, then the whole Library
- * as the finger crosses headings and the page scrolls beneath it.
+ * WebKit can select text under a lifted cover or queue row. Protect the
+ * grid from first contact, then include the headings and fixed mini player
+ * as the page scrolls beneath the finger.
  */
 .podcasts,
-.library.dragging,
-.library.dragging * {
+.app-shell:has(main.dragging) {
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;

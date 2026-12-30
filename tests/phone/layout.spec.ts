@@ -451,7 +451,7 @@ test('the output picker clears book details and follows scrolling in landscape w
 
 test('holding a cover keeps category text out of the drag and drops the show in place', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  await open(page)
+  const mini = await openEpisodes(page, true)
   const category = await openGrid(page)
   const titles = category.locator('.podcast-title')
   const first = await titles.first().innerText()
@@ -468,6 +468,7 @@ test('holding a cover keeps category text out of the drag and drops the show in 
   await expect(lifted).toHaveText(second)
   await expect(heading).toHaveCSS('-webkit-user-select', 'none')
   await expect(lifted).toHaveCSS('-webkit-user-select', 'none')
+  await expect(mini.locator('.mini-player-title')).toHaveCSS('-webkit-user-select', 'none')
   await held.dispatchEvent('touchmove', { touches: [finger(to)] })
   await expect(category.locator('li').first()).toHaveClass('drop-gap')
   await held.dispatchEvent('touchend', { touches: [], changedTouches: [finger(to)] })
