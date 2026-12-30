@@ -315,3 +315,33 @@ it('polls active work while visible, then returns to the normal refresh interval
   await act(() => vi.advanceTimersByTimeAsync(30_000))
   expect(read).toHaveBeenCalledTimes(3)
 })
+
+it('does not lose a request to an older poll or a renewal, and ignores replies after revocation', async () => {
+  vi.useFakeTimers()
+  const api = removalApi()
+  const read = vi.fn(async () => ready('first'))
+  const { result, rerender } = renderHook((approval: number) => usePreparedEpisodes(read, approval, api), { initialProps: 1 })
+  await act(() => vi.advanceTimersByTimeAsync(0))
+  let poll!: (value: AdRemovalJobs) => void
+  api.adRemovalJobs.mockReturnValueOnce(new Promise(resolve => { poll = resolve }))
+  await act(() => vi.advanceTimersByTimeAsync(300_000))
+  let accepted!: (value: 'queued') => void
+  api.requestAdRemoval.mockReturnValueOnce(new Promise(resolve => { accepted = resolve }))
+  act(() => {
+    result.current.request!('second')
+    result.current.request!('second')
+  })
+  expect(api.requestAdRemoval).toHaveBeenCalledTimes(1)
+  await act(async () => poll({ active: true, jobs: new Map() }))
+  expect(result.current.jobs?.get('second')).toBe('requesting')
+  rerender(2)
+  await act(async () => accepted('queued'))
+  expect(result.current.jobs?.get('second')).toBe('queued')
+  let late!: (value: AdRemovalJobs) => void
+  api.adRemovalJobs.mockReturnValueOnce(new Promise(resolve => { late = resolve }))
+  await act(() => vi.advanceTimersByTimeAsync(2_000))
+  rerender(0)
+  await act(async () => late({ active: true, jobs: new Map([['second', 'processing']]) }))
+  expect(result.current.jobs?.size).toBe(0)
+  expect(result.current.request).toBeUndefined()
+})
