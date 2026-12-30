@@ -119,7 +119,7 @@ describe('pulling down to refresh', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t refresh.')
   })
 
-  it('works from the latest episodes too, but not from an open podcast', async () => {
+  it('works from the latest episodes too', async () => {
     const data = fakeDataApi()
     data.seedPodcast(showUrl, { title: 'The Example Show' })
     const user = await renderSignedIn(data)
@@ -127,12 +127,24 @@ describe('pulling down to refresh', () => {
     await user.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Latest' }))
     await pull(300)
     expect(data.refreshRequests()).toHaveLength(1)
+  })
 
-    await user.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Library' }))
+  it('catches up on missed episodes and requests only the open podcast’s feed', async () => {
+    const data = fakeDataApi()
+    const showId = data.seedPodcast(showUrl, { title: 'The Example Show' })
+    data.seedPodcast(otherUrl, { title: 'The Other Show' })
+    const user = await renderSignedIn(data)
     await user.click(await screen.findByRole('button', { name: /The Example Show/ }))
-    await screen.findByRole('heading', { name: 'The Example Show', level: 1 })
-    await vi.waitFor(() => expect(screen.queryByText('Refreshing…')).not.toBeInTheDocument())
+    await screen.findByText('No episodes yet.')
+
+    data.sleep()
+    act(() => void data.ingest(showId, [{ title: 'Missed episode', publishedAt: null, durationSeconds: 3600 }]))
+    data.wake()
+    expect(screen.queryByText('Missed episode')).not.toBeInTheDocument()
+
     await pull(300)
-    expect(data.refreshRequests()).toHaveLength(1)
+
+    expect(data.refreshRequests()).toEqual([showId])
+    expect(await screen.findByText('Missed episode')).toBeInTheDocument()
   })
 })
