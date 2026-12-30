@@ -8,7 +8,7 @@ import { CheckIcon, HandleIcon, PlayIcon } from './Icons'
 import { useListDrag, type Zone } from './listDrag'
 import { Loading } from './Loading'
 import { MoreActions } from './MoreActions'
-import { Artwork } from './ScreenHeader'
+import { PodcastArtwork } from './ScreenHeader'
 import { animates, usePresence } from './motion'
 import type { Episode } from './services'
 import { type SwipedRow, useSwipeRow } from './swipeRow'
@@ -30,7 +30,7 @@ type FocusTarget = { menuOf: string } | 'heading'
 
 /**
  * The episodes lined up to play after the current one, in order. Tapping one
- * opens its show notes, and its artwork plays it. Its handle drags it to
+ * opens its show notes, and its artwork opens the podcast. Its handle drags it to
  * another place, and tapped, opens a menu that moves or removes it. Swiping it
  * left uncovers a button that removes it too.
  */
@@ -304,18 +304,7 @@ function QueuedEpisode({ episode, actions, children }: { episode: Episode; actio
   const unavailable = !online && !downloaded
   return (
     <div className="queued-card">
-      <button
-        type="button"
-        className="queued-play"
-        aria-label={`Play ${episode.title}`}
-        onClick={() => onPlay(episode)}
-        disabled={unavailable}
-      >
-        <Artwork url={podcast?.artworkUrl ?? null} />
-        <span className="queued-play-mark">
-          <PlayIcon size={13} />
-        </span>
-      </button>
+      <PodcastArtwork podcastId={episode.podcastId} title={podcast?.title} url={podcast?.artworkUrl ?? null} />
       <div className="queued-episode">
         <h2>
           <button type="button" className="plain" onClick={() => onOpen(episode)}>
@@ -336,6 +325,15 @@ function QueuedEpisode({ episode, actions, children }: { episode: Episode; actio
         )}
         {unavailable && <UnavailableOffline />}
       </div>
+      <button
+        type="button"
+        className="icon-button queued-play"
+        aria-label={`Play ${episode.title}`}
+        onClick={() => onPlay(episode)}
+        disabled={unavailable}
+      >
+        <PlayIcon size={20} />
+      </button>
       <div data-swipe-ignore>{children}</div>
     </div>
   )

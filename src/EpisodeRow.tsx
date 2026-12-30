@@ -5,7 +5,7 @@ import { EpisodeMenu } from './EpisodeMenu'
 import { formatDuration, hasLength } from './format'
 import { LocalDates } from './localDates'
 import { CheckIcon, InfoIcon, PlusIcon } from './Icons'
-import { Artwork } from './ScreenHeader'
+import { PodcastArtwork } from './ScreenHeader'
 import type { ListeningStore } from './listening'
 import { useLongPress } from './longPress'
 import { panelIsOpen } from './openPanels'
@@ -160,7 +160,7 @@ const Row = memo(function Row({
   )
   return (
     <EpisodeCard className={className} onOpen={open} {...hold}>
-      {showPodcast && <Artwork url={artworkUrl} />}
+      {showPodcast && <PodcastArtwork podcastId={episode.podcastId} title={podcastTitle} url={artworkUrl} />}
       <EpisodeRowMain
         episode={episode}
         adFree={adFree}

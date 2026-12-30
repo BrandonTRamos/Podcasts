@@ -1,5 +1,24 @@
-import { type ReactNode, type Ref, useState } from 'react'
+import { useContext, type ReactNode, type Ref, useState } from 'react'
 import { ChevronLeftIcon } from './Icons'
+import { OpenCover } from './openCover'
+
+export function PodcastArtwork({ podcastId, title, url, size, children }: {
+  podcastId?: string
+  title?: string | null
+  url: string | null
+  size?: 'mini' | 'small' | 'large' | 'hero'
+  children?: ReactNode
+}) {
+  const open = useContext(OpenCover)
+  const picture = children ?? <Artwork url={url} size={size} />
+  if (!open || !podcastId) return picture
+  return (
+    <button type="button" className="plain podcast-link" aria-label={title ? `Open podcast ${title}` : 'Open podcast'}
+      onClick={() => open(podcastId, title ?? '', url)}>
+      {picture}
+    </button>
+  )
+}
 
 /** A cover. One that fails to load leaves the same plain square as having none, not a broken picture. */
 export function Artwork({ url, size = 'small' }: { url: string | null; size?: 'mini' | 'small' | 'large' | 'hero' }) {

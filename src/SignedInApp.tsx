@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { OpenCover } from './openCover'
 import { useDownloads } from './downloads'
 import { DownloadsScreen } from './DownloadsScreen'
 import type { EpisodeActions } from './EpisodeRow'
@@ -41,6 +42,7 @@ import { type Tab, TabBar } from './TabBar'
 import {
   isPreviewEpisode,
   isPreviewPodcast,
+  PREVIEW_ID_PREFIX,
   type DataApi,
   type Device,
   type DownloadsService,
@@ -309,7 +311,19 @@ export function SignedInApp({
     setScreen({ name: 'podcast', podcastId, from })
   }, [])
 
-  const { markSubscribed } = podcastSearch
+  const { subscribedByFeedUrl, markSubscribed } = podcastSearch
+  const openCover = useCallback((podcastId: string, title: string, artworkUrl: string | null) => {
+    setNowPlayingOpen(false)
+    if (isPreviewPodcast(podcastId)) {
+      const feedUrl = podcastId.slice(PREVIEW_ID_PREFIX.length)
+      const subscribed = subscribedByFeedUrl[feedUrl]
+      if (subscribed && podcastById(subscribed)) return openPodcast(subscribed)
+      setScreen({ name: 'preview', podcast: { feedUrl, title, artworkUrl, author: null, podcastId: null } })
+    } else {
+      openPodcast(podcastId)
+    }
+  }, [openPodcast, podcastById, subscribedByFeedUrl])
+
   const handleSubscribedFromPreview = useCallback(
     (feedUrl: string, podcastId: string) => {
       markSubscribed(feedUrl, podcastId)
@@ -587,7 +601,7 @@ export function SignedInApp({
   }
 
   const undoSkip = playerState.episode && account?.adSkipping?.eligible && account.adSkipping.enabled && playerState.undoSkip
-  return (
+  const shell = (
     <div
       className={
         showingNowPlaying
@@ -663,4 +677,5 @@ export function SignedInApp({
       {!showingNowPlaying && <GlassRim />}
     </div>
   )
+  return <OpenCover.Provider value={openCover}>{shell}</OpenCover.Provider>
 }

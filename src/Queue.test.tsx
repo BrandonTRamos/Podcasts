@@ -212,7 +212,16 @@ describe('editing the queue', () => {
     expect(data.savedState(secondId)).toMatchObject({ queueOrder: null })
   })
 
-  it('plays a queued episode when its artwork is tapped, and takes it off the queue', async () => {
+  it('opens the podcast from the cover without playing or dequeuing', async () => {
+    const { device } = await withThreeQueuedOnIphone()
+    await device.user.click(within(device.queueEntry(second.title)).getByRole('button', { name: `Open podcast ${show.title}` }))
+    expect(await device.ui.findByRole('heading', { name: show.title, level: 1 })).toBeInTheDocument()
+    expect(playback(device.native).address).toBeNull()
+    await device.user.click(device.ui.getByRole('button', { name: 'Queue' }))
+    expect(device.queued()).toEqual([first.title, second.title, third.title])
+  })
+
+  it('plays a queued episode when Play is tapped, and takes it off the queue', async () => {
     const { device } = await withThreeQueuedOnIphone()
 
     await device.user.click(within(device.queueEntry(second.title)).getByRole('button', { name: `Play ${second.title}` }))
@@ -251,11 +260,11 @@ describe('a queued episode’s row', () => {
 
   const buttons = (row: HTMLElement) => within(row).getAllByRole('button').map((button) => button.getAttribute('aria-label') ?? button.textContent)
 
-  it('has its podcast and length, and only its artwork, title and menu to tap', async () => {
+  it('has its podcast and length, with separate cover, title, play and menu controls', async () => {
     const device = await atQueue([first, second])
 
     expect(device.queueEntry(first.title)).toHaveTextContent(`${show.title} · 45 min`)
-    expect(buttons(device.queueEntry(first.title))).toEqual([`Play ${first.title}`, first.title, `More actions for ${first.title}`])
+    expect(buttons(device.queueEntry(first.title))).toEqual([`Open podcast ${show.title}`, first.title, `Play ${first.title}`, `More actions for ${first.title}`])
   })
 
   it.each([
@@ -296,7 +305,7 @@ describe('a queued episode’s row', () => {
     expect(await device.ui.findByRole('heading', { name: second.title, level: 1 })).toBeInTheDocument()
   })
 
-  it('plays from the saved place by its artwork, with or without a picture', async () => {
+  it('plays from the saved place without a picture', async () => {
     const device = await atQueue([first, second], { ...show, artworkUrl: null })
 
     await device.user.click(within(device.queueEntry(first.title)).getByRole('button', { name: `Play ${first.title}` }))
