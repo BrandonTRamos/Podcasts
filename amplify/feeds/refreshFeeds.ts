@@ -3,7 +3,7 @@ import type { FeedHandlerOptions, PodcastRecord } from './feedStore'
 import { redactUrls, withUrlsRedactedFromErrors } from './feedUrl'
 import { fetchFeed } from './fetchFeed'
 import { FEED_READER_VERSION } from './parseFeed'
-import type { AfterRefresh, RefreshedRelease } from './refreshed'
+import { errorName, type AfterRefresh, type RefreshedRelease } from './refreshed'
 import { episodeId, storeEpisodes } from './storeEpisodes'
 
 /**
@@ -105,7 +105,11 @@ export function createRefreshFeedsHandler({
         const observed = podcasts.map(({ id, listenerId, favoriteOrder }) => ({ id, listenerId, favoriteOrder }))
         await afterRefresh(observed, releases, hourly)
       }
-      catch { throw new Error('Favorite preparation unavailable') }
+      catch (error) {
+        console.error(`Favorite preparation failed: ${errorName(error)}`)
+        // oxlint-disable-next-line preserve-caught-error -- Lambda would log the cause and its details.
+        throw new Error('Favorite preparation unavailable')
+      }
     }
     if (failures) throw new Error(`${failures} of ${podcasts.length} podcasts could not be refreshed`)
   }
