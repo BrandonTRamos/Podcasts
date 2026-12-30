@@ -32,6 +32,8 @@ The backend fetches by episode ID because most hosts block browser requests. The
 - Raise `FEED_READER_VERSION` in [parseFeed](../amplify/feeds/parseFeed.ts) when extraction changes. A stale `feedReaderVersion` forces one full fetch, including updates to already stored [older episodes](search.md#older-episodes) still listed. Write the version last.
 - Record `lastFetchError` once per failure state and continue. Unexpected failures record `failed` and fail the run after the other feeds finish.
 
+After feed storage, the [favorites dispatcher](../amplify/favoriteJobs/refresh.ts) considers the configured Listener’s public favorites. It combines newly stored releases with an overlapping read of the date index, including on unchanged hourly refreshes. The [worker](../scripts/adSkipping/cloud/README.md) rechecks authorization before downloading, analyzing and publishing. These operations never write listening history.
+
 [Feed storage](../amplify/feeds/storeEpisodes.ts) reads groups of five episode IDs through aliases of the existing AppSync primary-key query. The IDs are variables. Every result must be present under its correct alias, including an explicit null for a missing episode. A failed or incomplete read cannot authorize an insert. Writes still go through the ordinary mutations, and the feed version is written last.
 
 [Sequential playback](../amplify/feeds/archive.ts) targets 1 MiB of escaped UTF-8 JSON per response, leaving room for the continuation token. A single unusually large item travels alone. Each continuation still verifies the complete order and subscription, since a publisher change could otherwise skip an episode.

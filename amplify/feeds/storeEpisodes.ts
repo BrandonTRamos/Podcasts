@@ -21,12 +21,14 @@ export async function storeEpisodes(
   { andOlderStored = false } = {},
 ) {
   const sorted = newestFirst(episodes)
-  await storeEach(store, podcast, sorted.slice(0, limit))
-  if (!andOlderStored || sorted.length <= limit) return
+  const newest = sorted.slice(0, limit)
+  await storeEach(store, podcast, newest)
+  if (!andOlderStored || sorted.length <= limit) return newest
   // Episodes kept from further back (see `keepEpisode.ts`), brought up to date too.
   const stored = new Set(await store.listEpisodeIds(podcast.id, podcast.listenerId))
   const older = sorted.slice(limit).filter((parsed) => stored.has(episodeId(podcast.id, parsed.guid)))
   await storeEach(store, podcast, older)
+  return newest
 }
 
 function record(podcast: PodcastRecord, parsed: ParsedEpisode): EpisodeRecord {

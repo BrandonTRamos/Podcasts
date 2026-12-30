@@ -8,6 +8,8 @@ There is one environment: `main` is production. Development uses the sandbox ([R
   2. deploys the backend (`npx ampx pipeline-deploy`, CloudFormation), which writes `amplify_outputs.json` for this build;
   3. publishes three files, and builds no client to publish: the retirement page (`site/index.html`), production's configuration (`amplify_outputs.json`, as the backend deploy wrote it), and `deployed-commit.txt` (the commit deployed, and the SHA-256 of that configuration; for signed iPhone builds). Failing to write the marker never stops the deploy.
 
+  The same production CDK app includes the [favorite preparation host and worker](../scripts/adSkipping/cloud/README.md). CDK deploys the retained host stack, its versioned software release and the refresh function through the same pipeline. An unchanged worker package stays cached on the stopped instance. Never inject the Codex login into the build.
+
   The web app is retired (`docs/adr/0003-the-iphone-app-is-the-only-client.md`). Its address shows the retirement page, which says that TinCan is now the iPhone app and loads nothing from anywhere else. On opening, it clears what the web app left in that browser: the service worker's registration and stored shell, the stored downloads, and the local records, sign-in included. Whatever is missing or refused there is passed over. The web app's service worker asks the network first for a page, so a browser that still has the web app stored is shown the page whenever it is online.
 
   Only `main` is connected. Do not connect other branches or turn on pull-request previews: each connected branch deploys its own backend.

@@ -230,6 +230,11 @@ async function openEpisodes(page: Page, playing: boolean) {
 async function openShow(page: Page) {
   await button(page, 'Library').tap()
   await button(page, 'News and interviews, 18 podcasts').tap()
+  // The cover is mounted two frames before the grid starts expanding.
+  // WebKit can aim a tap at the heading while the cover is still clipped.
+  const category = page.getByRole('region', { name: 'News and interviews' })
+  await expect(category.locator('.category-body')).toHaveAttribute('data-phase', 'open')
+  await finishTransitions(page)
   await button(page, /^Show 2\b/).tap()
   await expect(page.getByRole('tab', { name: 'Episodes', exact: true })).toHaveAttribute('aria-selected', 'true')
 }

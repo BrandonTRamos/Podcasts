@@ -3,7 +3,7 @@ export const model = 'gpt-6.3-astra'
 export const account = { account: { type: 'chatgpt' } }
 export const catalog = { data: [{ model, inputModalities: ['text', 'audio'] }] }
 export function isolated(id: string) {
-  return { model, modelProvider: 'openai', isolatedDynamicTools: true, thread: { id } }
+  return { model, modelProvider: 'openai', reasoningEffort: 'medium', isolatedDynamicTools: true, thread: { id } }
 }
 
 export async function request(method: string, thread = 't') {

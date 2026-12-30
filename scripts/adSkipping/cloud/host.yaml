@@ -1,0 +1,232 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Persistent TinCan favorites worker. No schedule, public endpoint, or stored login in this stack.
+Parameters:
+  Listener: { Type: String, NoEcho: true, AllowedPattern: '[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}' }
+  Image: { Type: AWS::EC2::Image::Id }
+  Vpc: { Type: AWS::EC2::VPC::Id }
+  Subnet: { Type: AWS::EC2::Subnet::Id }
+  Episodes: { Type: String, AllowedPattern: '[a-zA-Z0-9_.-]+' }
+  Podcasts: { Type: String, AllowedPattern: '[a-zA-Z0-9_.-]+' }
+  Gate: { Type: String, AllowedPattern: '[a-zA-Z0-9_.-]+' }
+  Recordings: { Type: String, AllowedPattern: '[a-zA-Z0-9_.-]+' }
+  Bucket: { Type: String, AllowedPattern: '[a-z0-9.-]+' }
+Resources:
+  Jobs:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: listenerId, AttributeType: S }
+        - { AttributeName: id, AttributeType: S }
+      KeySchema:
+        - { AttributeName: listenerId, KeyType: HASH }
+        - { AttributeName: id, KeyType: RANGE }
+      DeletionProtectionEnabled: true
+  Host:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: DispatchAndSSM
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ssm:UpdateInstanceInformation
+                  - ssmmessages:CreateControlChannel
+                  - ssmmessages:CreateDataChannel
+                  - ssmmessages:OpenControlChannel
+                  - ssmmessages:OpenDataChannel
+                Resource: '*'
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:UpdateItem, dynamodb:DeleteItem]
+                Resource: !GetAtt Jobs.Arn
+                Condition:
+                  ForAllValues:StringEquals:
+                    dynamodb:LeadingKeys: [!Ref Listener]
+              - Effect: Allow
+                Action: dynamodb:GetItem
+                Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Gate}
+                Condition:
+                  ForAllValues:StringEquals:
+                    dynamodb:LeadingKeys: [pilot]
+  Publisher:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { AWS: !GetAtt Host.Arn }
+            Action: [sts:AssumeRole, sts:TagSession]
+      Policies:
+        - PolicyName: PublishOneRelease
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:ConditionCheckItem]
+                Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Gate}
+                Condition:
+                  ForAllValues:StringEquals:
+                    dynamodb:LeadingKeys: [pilot]
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:ConditionCheckItem]
+                Resource: !GetAtt Jobs.Arn
+                Condition:
+                  ForAllValues:StringEquals:
+                    dynamodb:LeadingKeys: [!Ref Listener]
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:ConditionCheckItem]
+                Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Episodes}
+                Condition:
+                  ForAllValues:StringEquals:
+                    dynamodb:LeadingKeys: ['${aws:PrincipalTag/Episode}']
+                    dynamodb:Attributes: [id, listenerId, listing, podcastId, publishedAt, enclosureUrl, title]
+                  'Null':
+                    dynamodb:LeadingKeys: 'false'
+                    dynamodb:Attributes: 'false'
+                    aws:PrincipalTag/Episode: 'false'
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:ConditionCheckItem]
+                Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Podcasts}
+                Condition:
+                  ForAllValues:StringEquals:
+                    dynamodb:LeadingKeys: ['${aws:PrincipalTag/Podcast}']
+                    dynamodb:Attributes: [id, listenerId, favoriteOrder, feedUrl, title]
+                  'Null':
+                    dynamodb:LeadingKeys: 'false'
+                    dynamodb:Attributes: 'false'
+                    aws:PrincipalTag/Podcast: 'false'
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem]
+                Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Recordings}
+                Condition:
+                  ForAllValues:StringEquals:
+                    dynamodb:LeadingKeys: [!Ref Listener]
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource: !Sub arn:${AWS::Partition}:s3:::${Bucket}/${Listener}/*
+  AssumePublisher:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: RequestEpisodeSession
+      Roles: [!Ref Host]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: [sts:AssumeRole, sts:TagSession]
+            Resource: !GetAtt Publisher.Arn
+            Condition:
+              ForAllValues:StringEquals:
+                aws:TagKeys: [Episode, Podcast]
+              'Null':
+                aws:RequestTag/Episode: 'false'
+                aws:RequestTag/Podcast: 'false'
+  Profile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref Host]
+  Firewall:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      VpcId: !Ref Vpc
+      GroupDescription: TinCan. No inbound access. Outbound web and SSM only.
+      SecurityGroupEgress:
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0 }
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0 }
+  Worker:
+    Type: AWS::EC2::Instance
+    DependsOn: AssumePublisher
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      InstanceType: m6a.large
+      ImageId: !Ref Image
+      IamInstanceProfile: !Ref Profile
+      DisableApiTermination: true
+      InstanceInitiatedShutdownBehavior: stop
+      MetadataOptions:
+        HttpTokens: required
+        HttpPutResponseHopLimit: 1
+        HttpEndpoint: enabled
+        HttpProtocolIpv6: disabled
+      NetworkInterfaces:
+        - DeviceIndex: '0'
+          SubnetId: !Ref Subnet
+          GroupSet: [!Ref Firewall]
+          AssociatePublicIpAddress: true
+          DeleteOnTermination: true
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs:
+            Encrypted: true
+            VolumeType: gp3
+            VolumeSize: 20
+            DeleteOnTermination: true
+      Tags:
+        - { Key: Name, Value: TinCan-favorites }
+      PropagateTagsToVolumeOnCreation: true
+      UserData:
+        Fn::Base64: |
+          #!/bin/bash
+          set -eu
+          umask 077
+          exec >/var/log/tincan-bootstrap.log 2>&1
+          trap 'echo "failed-$LINENO" > /var/lib/tincan-stage' ERR
+          echo starting >/var/lib/tincan-stage
+          cat >/etc/systemd/system/tincan-guard.service <<'UNIT'
+          [Unit]
+          Description=Limit the lifetime of each TinCan worker boot
+          [Service]
+          Type=simple
+          ExecStart=/bin/sh -c '/usr/bin/sleep 2700 && /usr/bin/systemctl --no-block poweroff'
+          [Install]
+          WantedBy=multi-user.target
+          UNIT
+          chmod 644 /etc/systemd/system/tincan-guard.service
+          systemctl daemon-reload
+          systemctl enable --now tincan-guard.service
+          export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
+          apt-get -o Acquire::Retries=3 update -qq
+          apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 install -y -qq --no-install-recommends ffmpeg curl ca-certificates python3-boto3 iptables
+          apt-get clean
+          useradd -m -s /usr/sbin/nologin tincan
+          chmod 0700 /home/tincan
+          install -o tincan -g tincan -m 0700 -d /home/tincan/.codex
+          cat > /home/tincan/.codex/config.toml <<'TOML'
+          forced_login_method = "chatgpt"
+          model_provider = "openai"
+          cli_auth_credentials_store = "file"
+          [history]
+          persistence = "none"
+          TOML
+          chown tincan:tincan /home/tincan/.codex/config.toml
+          cat >/etc/systemd/system/tincan-imds.service <<'UNIT'
+          [Unit]
+          Description=Prevent the media user from using the instance role
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/sbin/iptables -I OUTPUT -m owner --uid-owner tincan -d 169.254.169.254/32 -j REJECT
+          RemainAfterExit=yes
+          [Install]
+          WantedBy=multi-user.target
+          UNIT
+          chmod 644 /etc/systemd/system/tincan-imds.service
+          systemctl daemon-reload
+          systemctl enable --now tincan-imds.service
+          ffmpeg -v quiet -encoders | grep -q libmp3lame
+          echo ready >/var/lib/tincan-stage
+Outputs:
+  Instance: { Value: !Ref Worker }
+  JobTable: { Value: !Ref Jobs }
+  PublisherArn: { Value: !GetAtt Publisher.Arn }

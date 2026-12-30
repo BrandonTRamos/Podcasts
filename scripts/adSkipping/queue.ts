@@ -213,6 +213,18 @@ export function openQueue(config: Schedule, now: () => number) {
         WHERE status IN ('pending','retryable') AND due<=? AND attempts<? ORDER BY due, jobs.rowid`)
         .all(now(), maxAttempts).map(row => String(row.id))
     },
+    // A cloud claim can only act on this particular job. Return times,
+    // never identifiers, for reconciliation with the remote retry schedule.
+    disposition(id: string) {
+      const job = db.prepare('SELECT status, due, until, attempts FROM jobs WHERE id=?').get(id)
+      if (!job) return
+      const resume = db.prepare('SELECT max(resume) AS resume FROM usage').get()!.resume
+      return {
+        ready: job.status === 'ready' || job.status === 'expired',
+        exhausted: job.status === 'retryable' && Number(job.attempts) >= maxAttempts,
+        due: Math.max(Number(job.due), Number(job.until ?? 0)), resume: Number(resume ?? 0),
+      }
+    },
     report() {
       const counts = { pending: 0, processing: 0, retryable: 0, exhausted: 0, ready: 0, expired: 0 }
       for (const row of db.prepare(`SELECT CASE WHEN status='retryable' AND attempts>=? THEN 'exhausted'

@@ -20,13 +20,14 @@ try:
         # Never resolve the real Codex executable, even if the replay is missing.
         for name in ("node", "curl", "ffmpeg", "ffprobe"):
             os.symlink(shutil.which(name), os.path.join(home, name))
-        subprocess.run(
-            ["node", "--import", "tsx", "scripts/adSkipping/test/schedule.ts"],
-            env=dict(PATH=home, HOME=home, TMPDIR=home,
-                     AWS_ENDPOINT_URL=f"http://127.0.0.1:{port}", AWS_REGION="us-east-1",
-                     AWS_ACCESS_KEY_ID="fixture", AWS_SECRET_ACCESS_KEY="fixture",
-                     AD_SKIPPING_GATE_TABLE="pilot-gate"),
-            check=True,
-        )
+        for suite in ("schedule", "cloud"):
+            subprocess.run(
+                ["node", "--import", "tsx", f"scripts/adSkipping/test/{suite}.ts"],
+                env=dict(PATH=home, HOME=home, TMPDIR=home,
+                         AWS_ENDPOINT_URL=f"http://127.0.0.1:{port}", AWS_REGION="us-east-1",
+                         AWS_ACCESS_KEY_ID="fixture", AWS_SECRET_ACCESS_KEY="fixture",
+                         AD_SKIPPING_GATE_TABLE="pilot-gate"),
+                check=True,
+            )
 finally:
     server.stop()

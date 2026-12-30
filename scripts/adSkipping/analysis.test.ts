@@ -28,7 +28,7 @@ test('requires ChatGPT login even when the local file does not exist', async () 
 test('checks native audio and tool isolation before touching the recording', async () => {
   const textOnly = { data: [{ model, inputModalities: ['text'] }] }
   await expect(analyzeEpisode('missing', () => replay(account, textOnly))).rejects.toThrow(/Astra.*audio/)
-  for (const mismatch of [{ isolatedDynamicTools: false }, { model: 'other' }, { modelProvider: 'other' }]) {
+  for (const mismatch of [{ isolatedDynamicTools: false }, { model: 'other' }, { modelProvider: 'other' }, { reasoningEffort: 'low' }]) {
     await expect(analyzeEpisode('missing', () => replay(account, catalog, { ...isolated, ...mismatch })))
       .rejects.toThrow(/isolated/)
   }
