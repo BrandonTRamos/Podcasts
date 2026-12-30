@@ -568,3 +568,22 @@ test.describe('returning with animations enabled', () => {
     expect(Math.abs(await heading.evaluate(node => node.getBoundingClientRect().top) - top)).toBeLessThan(2)
   })
 })
+
+test('pulling a show down keeps its cover tint behind the status bar', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await openEpisodes(page, false)
+  await openShow(page)
+  const backdrop = page.locator('.subscribed-show .backdrop[data-loaded]')
+  await expect(backdrop).toBeVisible()
+  const back = button(page, 'Back to library')
+  const resting = (await back.boundingBox())!.y
+  const finger = (clientY: number) => ({ identifier: 1, clientX: 150, clientY })
+  const show = page.locator('.subscribed-show')
+  await show.dispatchEvent('touchstart', { touches: [finger(200)] })
+  await show.dispatchEvent('touchmove', { touches: [finger(500)] })
+  expect((await back.boundingBox())!.y).toBeGreaterThan(resting + 70)
+  expect((await backdrop.boundingBox())!.y).toBeCloseTo(0, 0)
+  await show.dispatchEvent('touchcancel', { touches: [] })
+  await expect.poll(async () => (await back.boundingBox())!.y).toBeCloseTo(resting, 0)
+  expect((await backdrop.boundingBox())!.y).toBeCloseTo(0, 0)
+})
