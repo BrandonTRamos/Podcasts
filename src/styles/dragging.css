@@ -1,11 +1,16 @@
 /*
- * Press and hold a podcast to drag it: no text selection or link menu on the
- * way.
+ * WebKit can select text under a lifted cover or queue row. Protect the
+ * grid from first contact, then include the headings and fixed mini player
+ * as the page scrolls beneath the finger.
  */
-.podcasts li {
+.podcasts,
+.app-shell:has(main.dragging) {
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
+}
+
+.podcasts li {
   -webkit-tap-highlight-color: transparent;
 }
 

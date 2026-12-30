@@ -4,9 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { inListOrder, placementsFor } from './categories'
 import type { Podcast } from './services'
-import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices } from './test/fakes'
+import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { fingerAt, holdAndDrag, holdAndMove, letGo, on, pastTheEndOf, shownIn, stubLibraryGrid } from './test/libraryGrid'
-import { hold, openLibrary, stubReducedMotion } from './test/ui'
+import { hold, openLibrary, setIphoneVisibility, stubReducedMotion } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 
@@ -65,10 +65,11 @@ async function launch(data: ReturnType<typeof fakeDataApi>) {
   const device = new FakeDevice()
   const auth = fakeAuth(owner, { device })
   await auth.signIn(owner.email, owner.password)
-  render(<App services={fakeIphoneServices({ auth, data, device })} />)
+  const native = new FakeNativeBridge()
+  render(<App services={fakeIphoneServices({ auth, data, device, native })} />)
   const user = userEvent.setup()
   await openLibrary(user)
-  return { user }
+  return { user, native }
 }
 
 const toggle = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name}, \\d+ podcasts?$`) })
@@ -101,7 +102,10 @@ const heading = (name: string) => toggle(name).closest('h2')!.parentElement!
 
 describe('dragging a podcast in the library', () => {
   beforeEach(stubLibraryGrid)
-  afterEach(() => void vi.restoreAllMocks())
+  afterEach(() => {
+    vi.restoreAllMocks()
+    Reflect.deleteProperty(document, 'visibilityState')
+  })
 
   it.each([
     ['back along its line', 'Charlie', () => on(rowOf('Alpha')), ['Charlie', 'Alpha', 'Bravo', 'Delta', 'Echo', 'Foxtrot', 'Golf']],
@@ -225,15 +229,23 @@ describe('dragging a podcast in the library', () => {
     expect(screen.getByRole('heading', { name: 'Library' })).toBeInTheDocument()
   })
 
-  it('leaves it where it was when the system takes the touch away part way', async () => {
-    await launch(backendWith(['Alpha', 'Bravo', 'Charlie', 'Delta']))
+  it.each([
+    ['the system takes the touch away', async (row: HTMLElement) => void fireEvent.touchCancel(row, { touches: [] })],
+    ['the app is hidden', async (_: HTMLElement, native: FakeNativeBridge) => setIphoneVisibility({ native }, 'hidden')],
+    ['another finger lands outside the grid', async () => {
+      fireEvent.touchStart(document.body, { touches: [{ clientX: 40, clientY: 165 }, { clientX: 60, clientY: 10 }] })
+    }],
+  ])('leaves it where it was when %s', async (_, interrupt) => {
+    const { native } = await launch(backendWith(['Alpha', 'Bravo', 'Charlie', 'Delta']))
     await screen.findByRole('list', { name: 'Podcasts' })
 
     const row = rowOf('Delta')
     await holdAndMove(row, on(rowOf('Alpha')))
     expect(shownIn('Podcasts')).toEqual(['gap', 'Alpha', 'Bravo', 'Charlie'])
-    fireEvent.touchCancel(row, { touches: [] })
+    await interrupt(row, native)
 
+    expect(document.querySelector('.dragged-podcast')).toBeNull()
+    await letGo(row)
     expect(titlesIn('Podcasts')).toEqual(['Alpha', 'Bravo', 'Charlie', 'Delta'])
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
     expect(titlesIn('Podcasts')).toEqual(['Alpha', 'Bravo', 'Charlie', 'Delta'])

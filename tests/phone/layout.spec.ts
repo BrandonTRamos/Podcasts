@@ -227,7 +227,7 @@ async function openEpisodes(page: Page, playing: boolean) {
   return mini
 }
 
-async function openShow(page: Page) {
+async function openGrid(page: Page) {
   await button(page, 'Library').tap()
   await button(page, 'News and interviews, 18 podcasts').tap()
   // The cover is mounted two frames before the grid starts expanding.
@@ -235,6 +235,11 @@ async function openShow(page: Page) {
   const category = page.getByRole('region', { name: 'News and interviews' })
   await expect(category.locator('.category-body')).toHaveAttribute('data-phase', 'open')
   await finishTransitions(page)
+  return category
+}
+
+async function openShow(page: Page) {
+  await openGrid(page)
   await button(page, /^Show 2\b/).tap()
   await expect(page.getByRole('tab', { name: 'Episodes', exact: true })).toHaveAttribute('aria-selected', 'true')
 }
@@ -442,6 +447,34 @@ test('the output picker clears book details and follows scrolling in landscape w
   await expect.poll(() => outputPlacement(page)).toEqual({ visible: false })
   await player.evaluate(el => { el.scrollTop = 0 })
   await expectOutputBesideClose(page)
+})
+
+test('holding a cover keeps category text out of the drag and drops the show in place', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const mini = await openEpisodes(page, true)
+  const category = await openGrid(page)
+  const titles = category.locator('.podcast-title')
+  const first = await titles.first().innerText()
+  const second = await titles.nth(1).innerText()
+  await expect(titles.nth(1)).toHaveCSS('-webkit-user-select', 'none')
+  // Touch events keep targeting the original tile even after it goes out of sight.
+  const held = category.locator('li:not(.drop-gap)').nth(1).locator('.podcast-artwork')
+  const from = (await held.boundingBox())!
+  const heading = category.locator('.category-name')
+  const to = (await heading.boundingBox())!
+  const finger = (box: typeof from) => ({ identifier: 1, clientX: box.x + box.width / 4, clientY: box.y + box.height / 2 })
+  await held.dispatchEvent('touchstart', { touches: [finger(from)] })
+  const lifted = page.locator('.dragged-podcast .podcast-title')
+  await expect(lifted).toHaveText(second)
+  await expect(heading).toHaveCSS('-webkit-user-select', 'none')
+  await expect(lifted).toHaveCSS('-webkit-user-select', 'none')
+  await expect(mini.locator('.mini-player-title')).toHaveCSS('-webkit-user-select', 'none')
+  await held.dispatchEvent('touchmove', { touches: [finger(to)] })
+  await expect(category.locator('li').first()).toHaveClass('drop-gap')
+  await held.dispatchEvent('touchend', { touches: [], changedTouches: [finger(to)] })
+  await expect(lifted).toHaveCount(0)
+  await expect(titles.first()).toHaveText(second)
+  await expect(titles.nth(1)).toHaveText(first)
 })
 
 // The WebKit regression left layout and hit testing intact but painted a blank

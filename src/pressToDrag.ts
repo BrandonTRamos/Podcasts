@@ -22,12 +22,11 @@ export const HOLD_MS = 400
  * With `hold` false, for a handle that has no other use for movement, moving
  * starts the drag at once instead, and only a press that doesn't move is left
  * to click. Such a handle needs `touch-action: none`, so that it never scrolls
- * the page. With `cancelWhenHidden`, the app going out of sight ends a drag as
- * a touch the system takes away does.
+ * the page. Hiding the app or adding another finger cancels the gesture.
  *
  * Returns the props to spread on each draggable element, given its ID.
  */
-export function usePressToDrag(handlers: DragHandlers, { hold = true, cancelWhenHidden = false } = {}) {
+export function usePressToDrag(handlers: DragHandlers, { hold = true } = {}) {
   const latest = useRef(handlers)
   const dragging = useRef(false)
   const cancelPending = useRef<(() => void) | null>(null)
@@ -83,10 +82,6 @@ export function usePressToDrag(handlers: DragHandlers, { hold = true, cancelWhen
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') onCancel()
     }
-    // A first finger coming down means this one's end was never heard, as when what it was on left the page.
-    const onNewTouch = (event: TouchEvent) => {
-      if (event.touches.length === 1) onCancel()
-    }
 
     function claim() {
       release ??= claimFinger()
@@ -108,7 +103,7 @@ export function usePressToDrag(handlers: DragHandlers, { hold = true, cancelWhen
       window.removeEventListener('touchcancel', onCancel)
       window.removeEventListener('blur', onCancel)
       window.removeEventListener('scroll', stop, true)
-      window.removeEventListener('touchstart', onNewTouch, true)
+      window.removeEventListener('touchstart', onCancel, true)
       document.removeEventListener('visibilitychange', onVisibility)
       release?.()
       release = null
@@ -124,8 +119,10 @@ export function usePressToDrag(handlers: DragHandlers, { hold = true, cancelWhen
     window.addEventListener('touchend', onEnd)
     window.addEventListener('touchcancel', onCancel)
     window.addEventListener('blur', onCancel)
-    window.addEventListener('touchstart', onNewTouch, true)
-    if (cancelWhenHidden) document.addEventListener('visibilitychange', onVisibility)
+    // The next touch is a second finger (possibly off the list) or a new
+    // press after a missed touchend. Neither should drop this item.
+    window.addEventListener('touchstart', onCancel, true)
+    document.addEventListener('visibilitychange', onVisibility)
     // The page scrolling while held means the press was a scroll.
     if (hold) window.addEventListener('scroll', stop, true)
     else claim()

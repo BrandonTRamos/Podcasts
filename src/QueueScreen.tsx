@@ -113,7 +113,7 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
 
   const { drag, bind, ghost } = useListDrag<Episode, Place>({
     container: listRef,
-    press: { hold: false, cancelWhenHidden: true },
+    press: { hold: false },
     // What a row scrolled to is kept clear of.
     covered() {
       const row = listRef.current?.querySelector('li')
