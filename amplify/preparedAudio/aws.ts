@@ -1,5 +1,5 @@
 import { publicationGate } from '../data/adSkipping.js'
-import { GetItemCommand, TransactWriteItemsCommand, type DynamoDBClient } from '@aws-sdk/client-dynamodb'
+import { GetItemCommand, TransactWriteItemsCommand, type DynamoDBClient, type ConditionCheck } from '@aws-sdk/client-dynamodb'
 import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3ServiceException, type PutObjectCommandInput, type S3Client } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { marshall, unmarshall } from '@aws-sdk/util-dynamodb'
@@ -7,8 +7,8 @@ import type { AudioStorage, StoredRecording } from './audio.js'
 import { recordingHeader } from './format.js'
 import { maxTimelineBytes } from './timeline.js'
 
-export function awsAudioStorage({ s3, db, Bucket, TableName }: {
-  s3: S3Client, db: DynamoDBClient, Bucket: string, TableName: string
+export function awsAudioStorage({ s3, db, Bucket, TableName, checks }: {
+  s3: S3Client, db: DynamoDBClient, Bucket: string, TableName: string, checks?: () => ConditionCheck[]
 }): AudioStorage {
   async function put(Key: string, Body: Uint8Array, digest: string, extra: Pick<PutObjectCommandInput, 'Metadata' | 'ContentType'>) {
     try {
@@ -80,6 +80,7 @@ export function awsAudioStorage({ s3, db, Bucket, TableName }: {
         }
       await db.send(new TransactWriteItemsCommand({ TransactItems: [
         { ConditionCheck: publicationGate(row.listenerId) },
+        ...(checks?.() ?? []).map(ConditionCheck => ({ ConditionCheck })),
         { Put: { TableName, Item: marshall(row), ...condition } },
       ] }))
     },

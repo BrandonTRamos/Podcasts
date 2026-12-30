@@ -1,6 +1,8 @@
 # TinCan episode worker
 
-The Pop!_OS user timers support hourly favorites or a fixed list every quarter hour. Use only one. A missed run catches up after sleep or at the next user session. The worker reads the Library's existing Episode date index. It never refreshes feeds, queues episodes or writes Listening state.
+Production uses the existing hourly and manual feed refresher with the [EC2 favorites worker](cloud/README.md). It starts only for the configured Listener’s verified public favorites. Leave both local timers disabled during cloud operation.
+
+For local fallback the Pop!_OS user timers support hourly favorites or a fixed list every quarter hour. Use only one. A missed run catches up after sleep or at the next user session. The worker reads the Library's existing Episode date index. It never refreshes feeds, queues episodes or writes Listening state.
 
 For each new approved recording the worker removes qualifying ads **before publication**. It writes the playable audio and a timing map to the Listener's private S3 prefix. The ready row in DynamoDB identifies the recording and the map by checksum. A version 2 playback grant carries the verified map and an empty list of playback skips. The iPhone uses that map for resume positions, chapters, transcript cues and show-note links.
 
@@ -179,7 +181,7 @@ The helper checks the account and owner gate and passes temporary credentials
 to the pinned worker process. Use the skill for queue checks and locking.
 Run `python3 -B scripts/adSkipping/oneEpisode/test_helper.py` for offline checks.
 
-## Hourly favorites on the owner’s Linux host
+## Hourly favorites on the owner’s Linux host (fallback)
 
 Enable only with owner approval to send audio from **public favorites** to
 OpenAI. Use the one-episode installation above with a pinned worker that

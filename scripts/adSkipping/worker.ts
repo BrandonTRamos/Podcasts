@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { GetItemCommand, QueryCommand, type DynamoDBClient, type AttributeValue } from '@aws-sdk/client-dynamodb'
+import { GetItemCommand, QueryCommand, type DynamoDBClient, type AttributeValue, type ConditionCheck } from '@aws-sdk/client-dynamodb'
 import type { S3Client } from '@aws-sdk/client-s3'
 import { adSkippingEligible } from '../../amplify/data/adSkipping.ts'
 import { createPreparedAudio } from '../../amplify/preparedAudio/audio.ts'
@@ -29,7 +29,22 @@ export interface Schedule {
   approvedShows: Record<string, 'ordinary' | 'curl'>
 }
 
+// The cloud dispatcher has already claimed one public release. It supplies
+// an additional live guard and atomic publication conditions. Local schedules
+// retain their normal discovery, journal and publisher behavior.
+export interface Target {
+  episode: string
+  show: string
+  published: string
+  enclosureHash: string
+  showTitle: string
+  episodeTitle: string
+  authorize: () => Promise<boolean>
+  checks: () => ConditionCheck[]
+}
+
 interface Services {
+  target?: Target
   db: DynamoDBClient
   s3: S3Client
   connect?: () => Server | Promise<Server>
@@ -63,7 +78,7 @@ async function* releases(db: DynamoDBClient, config: Schedule, start: string, un
   } while (cursor)
 }
 
-export async function runSchedule(config: Schedule, { db, s3, connect, resolve, signal, now = Date.now }: Services) {
+export async function runSchedule(config: Schedule, { db, s3, connect, resolve, signal, target, now = Date.now }: Services) {
   const { owner, episodes, Bucket, TableName } = config
   const started = performance.now()
   const counts = { published: 0, failed: 0, retries: 0, clipRetries: 0, bytes: 0 }
@@ -71,20 +86,24 @@ export async function runSchedule(config: Schedule, { db, s3, connect, resolve, 
   let seconds = 0
   let modelTokens: number | null = null
   const server = connect ?? ((abort: AbortSignal) => connectCodex(tokens => { modelTokens = (modelTokens ?? 0) + tokens }, abort))
-  const storage = awsAudioStorage({ db, s3, Bucket, TableName })
+  if (target && (!config.favoriteFeedHash || !Object.hasOwn(config.approvedShows, target.show))) throw new Error('Missing approval')
+  const storage = awsAudioStorage({ db, s3, Bucket, TableName, checks: target?.checks })
   async function episode(id: string) {
     const { Item } = await db.send(new GetItemCommand({
       TableName: episodes, Key: { id: { S: id } }, ConsistentRead: true,
-      ProjectionExpression: 'listenerId, podcastId, enclosureUrl, listing, publishedAt',
+      ProjectionExpression: 'listenerId, podcastId, enclosureUrl, listing, publishedAt' + (target ? ', title' : ''),
     }))
     if (Item?.listenerId?.S !== owner || Item.listing?.S !== owner || !Item.enclosureUrl?.S || !Item.podcastId?.S
       || !Item.publishedAt?.S || Item.publishedAt.S < config.activatedAt || Item.publishedAt.S > new Date(now()).toISOString()
       || !Object.hasOwn(config.approvedShows, Item.podcastId.S)) return null
+    if (target && (target.episodeTitle !== Item.title?.S || target.episode !== id || target.show !== Item.podcastId.S || target.published !== Item.publishedAt.S
+      || createHash('sha256').update(Item.enclosureUrl.S).digest('hex') !== target.enclosureHash || !await target.authorize())) return null
     const podcast = await db.send(new GetItemCommand({
       TableName: config.podcasts, Key: { id: Item.podcastId }, ConsistentRead: true,
-      ProjectionExpression: config.favoriteFeedHash ? 'listenerId, favoriteOrder, feedUrl' : 'listenerId',
+      ProjectionExpression: config.favoriteFeedHash ? 'listenerId, favoriteOrder, feedUrl' + (target ? ', title' : '') : 'listenerId',
     }))
     if (podcast.Item?.listenerId?.S !== owner) return null
+    if (target && podcast.Item.title?.S !== target.showTitle) return null
     if (config.favoriteFeedHash) {
       const feed = podcast.Item.feedUrl?.S
       if (podcast.Item.favoriteOrder?.N === undefined || !feed
@@ -95,19 +114,25 @@ export async function runSchedule(config: Schedule, { db, s3, connect, resolve, 
   const { openQueue, BudgetPaused } = await import('./queue.ts')
   const queue = openQueue(config, now)
   const report = () => ({
+    ...(target && { disposition: queue.disposition(target.episode) }),
     ...counts, ...queue.report(), boundaries, modelTokens, audioMinutes: seconds / 60, elapsedMs: Math.ceil(performance.now() - started),
   })
   try {
     await queue.recover()
     if (!Object.keys(config.approvedShows).length || !await adSkippingEligible(owner)) return report()
     for (const id of queue.uncertain()) {
+      if (target && id !== target.episode) continue
       queue.reconcile(id, (await storage.read(owner, id))?.expires)
     }
-    const through = now()
-    for await (const { id, show } of releases(db, config, queue.start, new Date(through).toISOString())) {
-      queue.enqueue(id, show)
+    if (target) {
+      queue.enqueue(target.episode, target.show)
+    } else {
+      const through = now()
+      for await (const { id, show } of releases(db, config, queue.start, new Date(through).toISOString())) {
+        queue.enqueue(id, show)
+      }
+      queue.checkpoint(through)
     }
-    queue.checkpoint(through)
     async function processRelease(id: string) {
       const claim = queue.claim(id)
       if (!claim) return
@@ -178,7 +203,7 @@ export async function runSchedule(config: Schedule, { db, s3, connect, resolve, 
         await rm(dir, { recursive: true, force: true })
       }
     }
-    const jobs = queue.pending().values()
+    const jobs = queue.pending().filter(id => !target || target.episode === id).values()
     async function drain() {
       for (const id of jobs) {
         if (signal?.aborted || queue.paused() || !await adSkippingEligible(owner)) return

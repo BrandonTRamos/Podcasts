@@ -3,7 +3,8 @@ import type { FeedHandlerOptions, PodcastRecord } from './feedStore'
 import { redactUrls, withUrlsRedactedFromErrors } from './feedUrl'
 import { fetchFeed } from './fetchFeed'
 import { FEED_READER_VERSION } from './parseFeed'
-import { storeEpisodes } from './storeEpisodes'
+import type { AfterRefresh, RefreshedRelease } from './refreshed'
+import { episodeId, storeEpisodes } from './storeEpisodes'
 
 /**
  * What the refresher is invoked with: the `refreshPodcast` mutation's event,
@@ -38,8 +39,9 @@ export function createRefreshFeedsHandler({
   store,
   episodeLimit,
   now = () => new Date(),
-}: FeedHandlerOptions) {
-  async function refresh(podcast: PodcastRecord) {
+  afterRefresh,
+}: FeedHandlerOptions & { afterRefresh?: AfterRefresh }) {
+  async function refresh(podcast: PodcastRecord, releases: RefreshedRelease[]) {
     // A podcast last read by an older feed reader is read in full, so its stored episodes gain what is now taken.
     const behind = (podcast.feedReaderVersion ?? 0) < FEED_READER_VERSION
     const since = behind ? { etag: null, lastModified: null } : { etag: podcast.etag, lastModified: podcast.lastModified }
@@ -59,7 +61,15 @@ export function createRefreshFeedsHandler({
       return
     }
 
-    await storeEpisodes(store, podcast, fetched.feed.episodes, episodeLimit, { andOlderStored: behind })
+    const stored = await storeEpisodes(store, podcast, fetched.feed.episodes, episodeLimit, { andOlderStored: behind })
+    // A manual refresh can finish before the date index reflects its writes.
+    if (afterRefresh && typeof podcast.favoriteOrder === 'number') {
+      for (const episode of stored) {
+        if (episode.publishedAt) releases.push({
+          id: episodeId(podcast.id, episode.guid), podcastId: podcast.id, publishedAt: episode.publishedAt,
+        })
+      }
+    }
     // Last, so a run that fails part-way leaves the old versions, and the next fetches the feed in full again.
     await store.updatePodcast(podcast.id, {
       ...fetched.feed.podcast,
@@ -71,15 +81,15 @@ export function createRefreshFeedsHandler({
   }
 
   /** Refreshes each podcast, a few at a time. Resolves once all are done; rejects then if any failed unexpectedly. */
-  async function refreshEach(podcasts: PodcastRecord[]) {
-    if (podcasts.length === 0) return
+  async function refreshEach(podcasts: PodcastRecord[], hourly: boolean) {
+    const releases: RefreshedRelease[] = []
     let next = 0
     let failures = 0
     async function worker() {
       while (next < podcasts.length) {
         const podcast = podcasts[next++]
         try {
-          await refresh(podcast)
+          await refresh(podcast, releases)
         } catch (error) {
           failures++
           console.error(`Refreshing podcast ${podcast.id} failed: ${redactUrls(String(error))}`)
@@ -88,6 +98,15 @@ export function createRefreshFeedsHandler({
       }
     }
     await Promise.all(Array.from({ length: Math.min(CONCURRENCY, podcasts.length) }, worker))
+    // Also reconcile missed work after 304s and partial failures. Ad preparation
+    // must never mark a good feed as failed or expose an infrastructure error.
+    if (afterRefresh) {
+      try {
+        const observed = podcasts.map(({ id, listenerId, favoriteOrder }) => ({ id, listenerId, favoriteOrder }))
+        await afterRefresh(observed, releases, hourly)
+      }
+      catch { throw new Error('Favorite preparation unavailable') }
+    }
     if (failures) throw new Error(`${failures} of ${podcasts.length} podcasts could not be refreshed`)
   }
 
@@ -97,11 +116,11 @@ export function createRefreshFeedsHandler({
       const listenerId = listenerIdOf(event)
       if (!podcastId) return
       const podcast = await store.getPodcast(podcastId)
-      if (podcast?.listenerId === listenerId) await refreshEach([podcast])
+      if (podcast?.listenerId === listenerId) await refreshEach([podcast], false)
       return
     }
     if (event?.source === 'tincan.hourly' && !('identity' in event) && !('arguments' in event)) {
-      await refreshEach(await store.listPodcasts())
+      await refreshEach(await store.listPodcasts(), true)
     }
   })
 }

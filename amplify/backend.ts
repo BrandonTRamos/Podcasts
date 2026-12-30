@@ -24,6 +24,8 @@ import { subscribeFunction } from './functions/subscribe/resource'
 import { topPodcastsFunction } from './functions/top-podcasts/resource'
 import { transcriptFunction } from './functions/transcript/resource'
 import { unsubscribeFunction } from './functions/unsubscribe/resource'
+import { favoriteHost, workerSettings } from './favoriteJobs/host'
+import { favoriteDispatcher } from './favoriteJobs/resources'
 import { definePreparedAudio, readEpisodeOwners } from './preparedAudio/resources'
 import { raiseNodeVersion } from './runtime/runtime'
 
@@ -84,6 +86,17 @@ if (playbackScope) {
   playback.addEnvironment('PLAYBACK_EPISODES_TABLE', episodes.tableName)
   playback.addEnvironment('PREPARED_AUDIO_TABLE', audio.table.tableName)
   playback.addEnvironment('PREPARED_AUDIO_BUCKET', audio.bucket.bucketName)
+
+  if (deploymentType(backend.stack) === 'branch' && process.env.AWS_BRANCH === 'main') {
+    const settings = workerSettings(process.env)
+    if (settings) {
+      const refresh = backend.refreshFeedsFunction
+      const config = favoriteDispatcher(refresh.resources.lambda, {
+        gate, episodes, podcasts: backend.data.resources.tables['Podcast'], recordings: audio.table,
+      }, playbackScope, favoriteHost(backend.stack, playbackScope, settings))
+      for (const [key, value] of Object.entries(config)) refresh.addEnvironment(key, value)
+    }
+  }
 }
 
 // Each new subscribe request starts the background ingest, through the request
