@@ -339,18 +339,16 @@ export function SignedInApp({
   )
 
   /**
-   * Catches up on everything: what other devices saved, and the library and
-   * episodes as the backend has them, then asks for every podcast's feed to be
-   * fetched now rather than at the next hourly refresh. New episodes arrive
-   * as each refresh finds them. Throws if any podcast couldn't be asked, or
-   * at once when offline, leaving what is shown as it is.
+   * Catch up on missed updates and request a feed check for the open podcast
+   * or the whole library. New episodes arrive through the live subscriptions.
    */
-  async function refreshAll() {
+  async function refreshScreen() {
     if (screen.name === 'library' && libraryView === 'audiobooks') return shelf.refresh()
     if (!device.isOnline()) throw new Error('Offline')
     account?.adSkipping?.refresh()
     listening.refresh()
     setRefreshed({ of: backend, data: { ...backend } })
+    if (screen.name === 'podcast') return backend.refreshPodcast(screen.podcastId)
     const podcastIds = podcasts.status === 'loaded' ? podcasts.items.map((podcast) => podcast.id) : []
     const asked = await Promise.allSettled(podcastIds.map((podcastId) => backend.refreshPodcast(podcastId)))
     if (asked.some((result) => result.status === 'rejected')) throw new Error('Some podcasts could not be refreshed')
@@ -630,7 +628,7 @@ export function SignedInApp({
           onConfirm={() => start.confirmReplacement(replacement.episode)}
         />
       )}
-      <PullToRefresh enabled={!showingNowPlaying && PULL_TO_REFRESH.has(screen.name)} onRefresh={refreshAll}>
+      <PullToRefresh enabled={!showingNowPlaying && PULL_TO_REFRESH.has(screen.name)} onRefresh={refreshScreen}>
         <div className="notices">
           {lostPlace && !startFrom && (
             <section className="now-playing-card sequence-error" role="alert">

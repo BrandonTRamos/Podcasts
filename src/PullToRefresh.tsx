@@ -55,7 +55,7 @@ export function PullToRefresh({
     let touch: { startX: number; startY: number; pulling: boolean; distance: number } | null = null
 
     const atTop = () => window.scrollY <= 0
-    const dialogOpen = () => document.querySelector('[aria-modal="true"]') !== null
+    const dialogOpen = () => document.querySelector('[aria-modal="true"], dialog[open]') !== null
     const busy = () => latest.current.phase === 'refreshing'
 
     const onStart = (event: TouchEvent) => {

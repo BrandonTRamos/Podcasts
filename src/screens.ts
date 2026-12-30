@@ -69,8 +69,8 @@ export const tabScreens: Record<Tab, Screen> = {
   search: { name: 'search' },
 }
 
-/** The screens that pulling down from the top refreshes: those a tab opens, but search, whose results are its own. */
-export const PULL_TO_REFRESH: ReadonlySet<Screen['name']> = new Set(['library', 'latest', 'queue', 'downloads'])
+/** Pull down on a podcast or a main tab except Search, which manages its own results. */
+export const PULL_TO_REFRESH: ReadonlySet<Screen['name']> = new Set(['library', 'latest', 'queue', 'downloads', 'podcast'])
 
 /** A screen a tab or another screen leads to; an episode's own screen is opened over one of these. */
 export type MainScreen =
