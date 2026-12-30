@@ -129,6 +129,32 @@ describe('pulling down to refresh', () => {
     expect(data.refreshRequests()).toHaveLength(1)
   })
 
+  it('leaves downward drags in Show details to the dialog', async () => {
+    const data = fakeDataApi()
+    data.seedPodcast(showUrl, { title: 'The Example Show' })
+    const user = await renderSignedIn(data)
+    await user.click(await screen.findByRole('button', { name: /The Example Show/ }))
+    await user.click(await screen.findByRole('button', { name: 'Show details' }))
+
+    await pull(300)
+
+    expect(screen.getByRole('dialog', { name: 'Show details' })).toBeVisible()
+    expect(data.refreshRequests()).toEqual([])
+  })
+
+  it('reports a failed refresh on the open podcast', async () => {
+    const data = fakeDataApi()
+    data.seedPodcast(showUrl, { title: 'The Example Show' })
+    const user = await renderSignedIn(data)
+    await user.click(await screen.findByRole('button', { name: /The Example Show/ }))
+    await screen.findByText('No episodes yet.')
+    data.failNextRequest()
+
+    await pull(300)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t refresh.')
+  })
+
   it('catches up on missed episodes and requests only the open podcast’s feed', async () => {
     const data = fakeDataApi()
     const showId = data.seedPodcast(showUrl, { title: 'The Example Show' })
