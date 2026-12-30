@@ -5,7 +5,7 @@ import { EpisodeMenu } from './EpisodeMenu'
 import { formatDuration, hasLength } from './format'
 import { LocalDates } from './localDates'
 import { CheckIcon, InfoIcon, PlusIcon } from './Icons'
-import { Artwork } from './ScreenHeader'
+import { PodcastArtwork } from './ScreenHeader'
 import type { ListeningStore } from './listening'
 import { useLongPress } from './longPress'
 import { panelIsOpen } from './openPanels'
@@ -160,7 +160,7 @@ const Row = memo(function Row({
   )
   return (
     <EpisodeCard className={className} onOpen={open} {...hold}>
-      {showPodcast && <Artwork url={artworkUrl} />}
+      {showPodcast && <PodcastArtwork podcastId={episode.podcastId} title={podcastTitle} url={artworkUrl} />}
       <EpisodeRowMain
         episode={episode}
         adFree={adFree}
@@ -193,7 +193,7 @@ const Row = memo(function Row({
 
 /** Whether a press here is on the row itself, or its title, which is as good as the row, and not on another control or the menu. */
 const isOffControls = (target: Element) =>
-  !target.closest('.more-actions-panel') && (target.closest('h2, h3') !== null || !target.closest('button'))
+  !target.closest('.more-actions-panel') && (target.closest('h2, h3, .podcast-link') !== null || !target.closest('button'))
 
 /**
  * An episode's entry in a list. A tap anywhere on it opens the episode, as its

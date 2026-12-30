@@ -3,7 +3,7 @@ import { DownloadControl } from './DownloadControl'
 import { EpisodeMenu } from './EpisodeMenu'
 import { type EpisodeActions, EpisodeMeta, UnavailableOffline } from './EpisodeRow'
 import { adFreeStatus } from './preparedEpisodes'
-import { Artwork, BackButton } from './ScreenHeader'
+import { PodcastArtwork, BackButton } from './ScreenHeader'
 import { PlayIcon } from './Icons'
 import type { DataApi, Episode } from './services'
 import { ShowNotes, type ShowNotesState } from './ShowNotes'
@@ -87,7 +87,7 @@ export function EpisodeScreen({
       </BackButton>
       <header className="tray">
         <div className="cover-heading">
-          <Artwork url={artworkUrl} size="large" />
+          <PodcastArtwork podcastId={episode.podcastId} title={podcastTitle} url={artworkUrl} size="large" />
           <div>
             <h1>{episode.title}</h1>
             <EpisodeMeta episode={episode} podcastTitle={podcastTitle}

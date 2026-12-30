@@ -13,7 +13,7 @@ import { pictureAddress } from './webAddresses'
 import { formatClock } from './format'
 import { HeardLine } from './HeardLine'
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, InfoIcon, NextIcon, OrderIcon, PauseIcon, PlayIcon, QueueIcon, SkipBackIcon, SkipForwardIcon } from './Icons'
-import { Artwork } from './ScreenHeader'
+import { Artwork, PodcastArtwork } from './ScreenHeader'
 import { SeekSegments } from './SeekSegments'
 import { useLongPress } from './longPress'
 import { AnimatedOverlay, Collapsible } from './MotionViews'
@@ -43,11 +43,10 @@ export function MiniPlayer({
   const author = book ? book.author : episode.podcastTitle
   return (
     <section className="mini-player" aria-label="Mini player">
+      {episode && <PodcastArtwork podcastId={episode.podcastId} title={episode.podcastTitle} url={episode.artworkUrl} size="mini" />}
       <button type="button" className="mini-player-open" onClick={onOpen} aria-description="Opens now playing">
-        {book ? (
+        {book && (
           <BookCover key={book.id} book={book} covers={shelf.covers} size="mini" />
-        ) : (
-          <Artwork url={episode.artworkUrl} size="mini" />
         )}
         <span className="mini-player-text">
           <span className="mini-player-title">{book ? shortTitle(book) : episode.title}</span>
@@ -172,7 +171,9 @@ export function NowPlayingScreen({
           {book ? (
             <BookCover key={book.id} book={book} covers={shelf.covers} size="hero" />
           ) : (
-            <Cover chapterPicture={chapterPicture} artworkUrl={episode.artworkUrl} />
+            <PodcastArtwork podcastId={episode.podcastId} title={episode.podcastTitle} url={episode.artworkUrl}>
+              <Cover chapterPicture={chapterPicture} artworkUrl={episode.artworkUrl} />
+            </PodcastArtwork>
           )}
         </div>
         <div className="now-playing-titles">

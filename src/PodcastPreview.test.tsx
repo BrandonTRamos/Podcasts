@@ -464,6 +464,30 @@ describe('read-only preview episode show notes', () => {
 })
 
 describe('subscribing from PreviewScreen', () => {
+  it('opens the preview from episode artwork and the Library after subscribing during playback', async () => {
+    const data = fakeDataApi()
+    data.listInDirectory(rome)
+    data.publishPreview(rome.feedUrl, {
+      ...rome,
+      episodes: [{ title: 'Pilot', publishedAt: null, durationSeconds: 900, enclosureUrl: 'https://media.example.com/pilot.mp3' }],
+    })
+    const { user } = await renderSignedIn(data)
+    await openSearch(user)
+    await screen.findByRole('list', { name: 'Top shows' })
+    await user.click(resultCard(rome.title))
+    await user.click(await screen.findByRole('button', { name: 'Pilot' }))
+    const cover = { name: `Open podcast ${rome.title}` }
+    await user.click(screen.getByRole('button', cover))
+    await user.click(await screen.findByRole('button', { name: /^Play Pilot/ }))
+    await user.click(screen.getByRole('button', { name: 'Subscribe' }))
+    act(() => data.finishSubscribing())
+    await screen.findByRole('button', { name: 'Show details' })
+    await user.click(screen.getByRole('button', { name: 'Back to Search' }))
+    await user.click(screen.getByRole('button', cover))
+    expect(await screen.findByRole('button', { name: 'Back to library' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: rome.title })).toBeInTheDocument()
+  })
+
   it('transitions in place to PodcastScreen once subscribed, keeps Search back navigation, and updates the Search card to Subscribed', async () => {
     const data = fakeDataApi()
     data.listInDirectory(rome)

@@ -17,9 +17,8 @@
 /* What a row shows, which slides aside from over its Remove. It lies plain at rest, for its menu to show over the rows below. */
 .queued-card {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
-  column-gap: var(--row-gap);
   padding: 0.75rem calc(var(--row-inset) - 0.125rem) 0.75rem var(--row-inset);
   transition: transform var(--dur-base) var(--ease-out);
 }
@@ -84,32 +83,8 @@ button.queued-remove:focus-visible {
   background: var(--row-bg);
 }
 
-/* The artwork is the button, with a play mark drawn on it. */
-button.queued-play {
-  position: relative;
-  min-height: 0;
-  padding: 0;
-  border-radius: 0.625rem;
-  background: none;
-}
-
-.queued-play-mark {
-  position: absolute;
-  right: -0.3125rem;
-  bottom: -0.3125rem;
-  box-sizing: border-box;
-  display: grid;
-  place-items: center;
-  width: 1.625rem;
-  height: 1.625rem;
-  /* Sets it off from the cover, as if cut out of it. */
-  border: 2px solid var(--row-bg, var(--bg));
-  border-radius: 50%;
-  background: var(--accent);
-  color: var(--on-accent);
-}
-
 .queued-episode {
+  margin-inline: var(--row-gap);
   overflow-wrap: anywhere;
 }
 

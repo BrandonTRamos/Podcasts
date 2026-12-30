@@ -8,7 +8,7 @@ import { DownloadControl } from './DownloadControl'
 import { useDownloadUpdates } from './downloads'
 import { AdFreeBadge, type EpisodeActions, ShowNotesButton } from './EpisodeRow'
 import { adFreeStatus, type AdFree } from './preparedEpisodes'
-import { Artwork } from './ScreenHeader'
+import { PodcastArtwork } from './ScreenHeader'
 import { formatSize } from './format'
 import type { Episode, StoredDownload } from './services'
 
@@ -145,7 +145,7 @@ function DownloadHeading({ episode, actions, playable, adFree }: {
   const podcast = episode && actions.podcastOf(episode.podcastId)
   return (
     <div className="cover-heading">
-      <Artwork url={podcast?.artworkUrl ?? null} />
+      <PodcastArtwork podcastId={podcast?.id} title={podcast?.title} url={podcast?.artworkUrl ?? null} />
       <div>
         <h3>
           {episode && playable ? (

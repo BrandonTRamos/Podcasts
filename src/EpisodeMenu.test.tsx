@@ -107,6 +107,17 @@ describe.each([latest, inProgress, page])('touching and holding a row in $name',
 })
 
 describe('touching and holding a row', () => {
+  it('keeps the menu open without navigating when a held cover is released', async () => {
+    await launch()
+    const cover = within(latest.row()).getByRole('button', { name: `Open podcast ${show.title}` })
+    press(cover)
+    wait(LONG_PRESS_MS)
+    expect(menu()).toBeInTheDocument()
+    letGo(cover)
+    expect(menu()).toBeInTheDocument()
+    expect(latest.row()).toBeInTheDocument()
+  })
+
   it('leaves an action chosen straight after letting go to work', async () => {
     const { data, startedId } = await launch()
     press(latest.row())

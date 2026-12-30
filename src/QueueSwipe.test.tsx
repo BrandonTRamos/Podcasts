@@ -96,7 +96,7 @@ describe('swiping a queued episode left', () => {
   it('keeps Remove out of reach until let go open', async () => {
     await atQueue()
     const buttons = () => within(row('Bravo')).getAllByRole('button').length
-    expect(buttons()).toBe(3)
+    expect(buttons()).toBe(4)
     const on = title('Bravo')
     down(on)
     move(on, -70)
@@ -104,7 +104,7 @@ describe('swiping a queued episode left', () => {
     expect(screen.getByText('Remove').closest('[inert]')).not.toBeNull()
     await up(on, -70)
     expect(remove('Bravo')).toBeInTheDocument()
-    expect(buttons()).toBe(4)
+    expect(buttons()).toBe(5)
   })
 
   it('moves the focus to the one before from the last, then to the heading', async () => {
@@ -144,11 +144,13 @@ describe('an uncovered Remove', () => {
 
   it.each([
     ['its own title', () => title('Bravo')],
-    ['its own artwork', () => screen.getByRole('button', { name: 'Play Bravo' })],
+    ['its own cover', () => within(row('Bravo')).getByRole('button', { name: /^Open podcast/ })],
+    ['its own Play button', () => screen.getByRole('button', { name: 'Play Bravo' })],
     ['its own handle', () => handle('Bravo')],
     ['another title', () => title('Alpha')],
     ['another card', () => row('Alpha')],
-    ['another artwork', () => screen.getByRole('button', { name: 'Play Alpha' })],
+    ['another cover', () => within(row('Alpha')).getByRole('button', { name: /^Open podcast/ })],
+    ['another Play button', () => screen.getByRole('button', { name: 'Play Alpha' })],
     ['another handle', () => handle('Alpha')],
     ['the gear', () => screen.getByRole('button', { name: 'Settings' })],
     ['a tab', () => screen.getByRole('button', { name: 'Latest' })],
@@ -253,7 +255,8 @@ describe('an uncovered Remove', () => {
 describe('a swipe and the other gestures', () => {
   it.each([
     ['its title', () => title('Bravo')],
-    ['its artwork', () => screen.getByRole('button', { name: 'Play Bravo' })],
+    ['its cover', () => within(row('Bravo')).getByRole('button', { name: /^Open podcast/ })],
+    ['its Play button', () => screen.getByRole('button', { name: 'Play Bravo' })],
   ])('neither opens nor plays the episode, begun on %s', async (_, target) => {
     const { native } = await atQueue()
     const on = target()

@@ -69,6 +69,7 @@ body:has(#splash, [aria-modal='true'], dialog[open]) .audio-output {
 
 /* Too little height is left for a cover worth seeing: the smallest screens, with a long title or the speed open. */
 @container (height < 2.5rem) {
+  .now-playing-cover > .podcast-link,
   .now-playing-cover > .artwork-hero {
     visibility: hidden;
   }
