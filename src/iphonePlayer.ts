@@ -87,9 +87,10 @@ export function createIphonePlayer(
   copiesKnown: () => Promise<void>,
   books: ReturnType<typeof createBookSync>,
   device: { storage: DeviceStorage },
+  skipStorage: DeviceStorage,
 ): Player & { bindAccount(owner?: string): Promise<void> } {
   let storage = device.storage
-  let podcast = storedSettings(storage)
+  let podcast = storedSettings(storage, skipStorage)
   let bookSpeed = storedSpeed(storage, 'bookSpeed')
   let state: PlayerState = { episode: null, ...podcast }
   const listeners = new Set<() => void>()
@@ -426,7 +427,7 @@ export function createIphonePlayer(
       waiting = acts
       // They may have been chosen since the player was last connected.
       storage = device.storage
-      podcast = storedSettings(storage)
+      podcast = storedSettings(storage, skipStorage)
       bookSpeed = storedSpeed(storage, 'bookSpeed')
       set({ ...state, ...podcast })
       // Before asking for the state, so that no change after that is missed.
@@ -614,7 +615,7 @@ export function createIphonePlayer(
       if (!isSkipSeconds(seconds)) return
       podcast.skip = { ...state.skip, [direction]: seconds }
       set({ ...state, skip: podcast.skip })
-      storeSetting(storage, 'skip', state.skip)
+      storeSetting(skipStorage, 'skip', state.skip)
       whenJoined(sendSkip)
     },
     setVoiceBoost(enabled) {

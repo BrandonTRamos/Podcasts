@@ -49,9 +49,9 @@ export const isSkipSeconds = (seconds: unknown): seconds is number =>
   typeof seconds === 'number' && Number.isInteger(seconds) && seconds > 0
 
 /** The skips last chosen on this device, or the defaults. */
-function storedSkip(storage: DeviceStorage): SkipSeconds {
+function parseSkip(value: string): SkipSeconds {
   try {
-    const stored: unknown = JSON.parse(read(storage, 'skip') ?? 'null')
+    const stored: unknown = JSON.parse(value)
     if (typeof stored !== 'object' || stored === null) return DEFAULT_SKIP
     const { back, forward } = stored as Record<string, unknown>
     return {
@@ -68,10 +68,22 @@ export function storedSpeed(storage: DeviceStorage, key: 'speed' | 'bookSpeed') 
   return Number.isFinite(speed) && speed > 0 ? toSpeedStep(speed) : 1
 }
 
-export function storedSettings(storage: DeviceStorage) {
+// Older versions kept skips inside the library that sign-out removes.
+// Never let a returning account override a newer choice on this phone.
+export function migrateSkip(library: DeviceStorage, device: DeviceStorage) {
+  const saved = read(device, 'skip')
+  if (saved !== null) return parseSkip(saved)
+  const previous = read(library, 'skip')
+  if (previous === null) return DEFAULT_SKIP
+  const skip = parseSkip(previous)
+  storeSetting(device, 'skip', skip)
+  return skip
+}
+
+export function storedSettings(storage: DeviceStorage, skipStorage: DeviceStorage) {
   return {
     speed: storedSpeed(storage, 'speed'),
-    skip: storedSkip(storage),
+    skip: migrateSkip(storage, skipStorage),
     voiceBoost: read(storage, 'voiceBoost') === 'true',
     smartSpeed: read(storage, 'smartSpeed') === 'true',
   }

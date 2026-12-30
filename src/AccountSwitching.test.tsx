@@ -2,7 +2,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 import { App } from './App'
-import type { DataApi } from './services'
+import type { DataApi, Player } from './services'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { download, startDownload } from './test/nativePlayback'
 import { owner, first, show, second } from './test/shows'
@@ -48,6 +48,7 @@ async function phone(beforeUnsubscribing?: Promise<void>, pilot?: () => Promise<
       return backend[key]
     },
   })
+  let player!: Player
   function launch(native: FakeNativeBridge) {
     const services = fakeIphoneServices({
       auth: {
@@ -56,6 +57,7 @@ async function phone(beforeUnsubscribing?: Promise<void>, pilot?: () => Promise<
       },
       device, native, data,
     })
+    player = services.player
     const { unmount } = render(<App services={services} />)
     return ({ pageOnly = false } = {}) => {
       const next = pageOnly ? native : native.endApp()
@@ -68,6 +70,7 @@ async function phone(beforeUnsubscribing?: Promise<void>, pilot?: () => Promise<
   const user = userEvent.setup()
   await openExampleShow(user)
   return {
+    get player() { return player },
     one, two, episode, user, native, restart, auth, device, deliverLate: () => late(),
     async login(account: typeof owner) {
       await user.type(await screen.findByLabelText('Email'), account.email)
@@ -80,6 +83,40 @@ async function phone(beforeUnsubscribing?: Promise<void>, pilot?: () => Promise<
     },
   }
 }
+
+it.each(['sign out', 'expiry'])('keeps device skip intervals through %s and a different login', async reason => {
+  const app = await phone()
+  const skips = { back: 5, forward: 15 }
+  await act(async () => {
+    app.player.setSkip('back', skips.back)
+    app.player.setSkip('forward', skips.forward)
+  })
+  if (reason === 'sign out') await app.signOut()
+  else {
+    act(() => app.device.goOffline())
+    app.auth.expireSession({ renewable: false })
+    act(() => app.device.goOnline())
+    const notice = await screen.findByRole('status', { name: 'Session expired' })
+    await app.user.click(within(notice).getByRole('button', { name: 'Sign in' }))
+  }
+  await app.login(other)
+  expect(app.player.getState().skip).toEqual(skips)
+  await waitFor(() => expect(app.native.audio.skip).toEqual(skips))
+  await app.signOut()
+  await app.login(owner)
+  expect(app.player.getState().skip).toEqual(skips)
+})
+
+it('moves existing skip choices out of the library before sign-out can erase them', async () => {
+  const app = await phone()
+  const skips = { back: 5, forward: 15 }
+  app.device.library(owner).set('tincan.skipSeconds', JSON.stringify(skips))
+  app.restart()
+  await waitFor(() => expect(app.player.getState().skip).toEqual(skips))
+  await app.signOut()
+  await app.login(owner)
+  expect(app.player.getState().skip).toEqual(skips)
+})
 
 it('never carries a delayed ad-free list into a library with the same show and episode IDs', async () => {
   let finish!: (value: ReadonlyMap<string, number>) => void
