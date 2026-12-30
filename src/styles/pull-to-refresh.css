@@ -30,9 +30,16 @@
   transition: top 0.3s ease;
 }
 
+/* Keep the cover tint at the page top as the show moves down and springs back. */
+.pull-refresh-screen .subscribed-show > .backdrop {
+  top: calc(-1 * var(--pull));
+  transition: top 0.3s ease;
+}
+
 /* While the finger is down the screen keeps up with it, unsmoothed. */
 .pull-refresh.following .pull-refresh-spinner,
-.pull-refresh.following .pull-refresh-screen {
+.pull-refresh.following .pull-refresh-screen,
+.pull-refresh.following .subscribed-show > .backdrop {
   transition: none;
 }
 
