@@ -43,6 +43,19 @@ const schema = a
       .authorization((allow) => [allow.authenticated()])
       .handler(a.handler.function(preparedPlaybackFunction)),
 
+    requestAdRemoval: a
+      .mutation()
+      .arguments({ episodeId: a.string().required() })
+      .returns(a.string())
+      .authorization((allow) => [allow.authenticated()])
+      .handler(a.handler.function(refreshFeedsFunction)),
+
+    adRemovalJobs: a
+      .query()
+      .returns(a.string())
+      .authorization((allow) => [allow.authenticated()])
+      .handler(a.handler.function(refreshFeedsFunction)),
+
     adSkippingEligible: a
       .query()
       .returns(a.boolean().required())

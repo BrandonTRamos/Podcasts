@@ -62,5 +62,17 @@ window.addEventListener('offline', () => device.goOffline())
 window.addEventListener('skippedAd', () => native.audio.skippedAd('break', 30, 60))
 const auth = fakeAuth(owner, { device })
 await auth.signIn(owner.email, owner.password)
-const services = fakeIphoneServices({ auth, data, native, device })
+const pending = new Map<string, 'queued'>()
+const services = fakeIphoneServices({
+  auth: { ...auth, refreshPreparedAccess: async () => true },
+  data: {
+    ...data, preparedEpisodes: async () => new Map(),
+    adRemovalJobs: async () => ({ active: true, jobs: new Map(pending) }),
+    async requestAdRemoval(id) {
+      pending.set(id, 'queued')
+      return 'queued'
+    },
+  },
+  native, device,
+})
 createRoot(document.getElementById('root')!).render(<StrictMode><App services={services} /></StrictMode>)

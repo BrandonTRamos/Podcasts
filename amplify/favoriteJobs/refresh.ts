@@ -142,10 +142,15 @@ export function createFavoriteRefresh(
   }
 }
 
-export function favoriteRefresh(): AfterRefresh | undefined {
+export function workerConfig(): RefreshConfig | undefined {
   const { FAVORITE_JOBS_TABLE: jobs, FAVORITE_INSTANCE_ID: instance, EPISODES_DATE_INDEX: index,
     PLAYBACK_EPISODES_TABLE: episodes, PODCASTS_TABLE: podcasts, PREPARED_AUDIO_TABLE: recordings,
     PREPARED_AUDIO_LISTENER_ID: owner } = process.env
   if (!jobs || !instance || !index || !episodes || !podcasts || !recordings || !owner) return
-  return createFavoriteRefresh({ jobs, instance, index, episodes, podcasts, recordings, owner }, new DynamoDBClient({}), machine(instance))
+  return { jobs, instance, index, episodes, podcasts, recordings, owner }
+}
+
+export function favoriteRefresh(): AfterRefresh | undefined {
+  const config = workerConfig()
+  if (config) return createFavoriteRefresh(config, new DynamoDBClient({}), machine(config.instance))
 }

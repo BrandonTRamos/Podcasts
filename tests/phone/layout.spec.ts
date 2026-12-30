@@ -327,6 +327,8 @@ for (const [width, height] of [[320, 700], [390, 844]]) {
         const menu = page.getByRole('group', { name: 'More actions for Earlier release 1', exact: true })
         await expect(menu.getByRole('button', { name: 'Download', exact: true })).toBeVisible()
         await reachable(menu.getByRole('button'))
+        await menu.getByRole('button', { name: 'Remove ads', exact: true }).tap()
+        await expect(page.getByText(/^Ad removal queued/)).toBeVisible()
       })
     }
 

@@ -64,6 +64,8 @@ For short resumes the prepared MP3 decoder can use its bounded 90-second prefix 
 
 An eligible library requests `preparedEpisodes` in pages in the background. Each page contains only episode IDs and expirations for unexpired version 2 ready records that still belong to the listener. No S3 read or playback URL is needed for a marker. Playback and downloads independently verify the chosen recording. A verified local version 2 receipt supplies its own marker, including offline and after cloud expiry. A version 1 file keeps its original playback controls and never claims an edited download.
 
+For the configured Listener with online approval and an active worker, **Remove ads** in an episode’s menu requests just that release. It can be an older release or a nonfavorite. Private and unverified feeds are excluded. The app checks pending work every 15 seconds while visible. A queued job becomes **Processing ads…** when claimed and **Ad-free ready** once the published edit appears in the index. An unsuccessful request can be retried from the menu. An existing download stays unchanged and shows **Ad-free online** when an edit is published.
+
 ### Earlier recordings (version 1)
 
 Existing downloads, interrupted transfers and live grants retain their audio and manifest. The following player-side cut and Undo behavior applies to those recordings only.

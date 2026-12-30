@@ -1,5 +1,6 @@
 import type { Ref } from 'react'
 import { OrderIcon } from './Icons'
+import type { AdFree, PreparedEpisodes } from './preparedEpisodes'
 import type { ListeningStore } from './listening'
 import { MoreActions } from './MoreActions'
 import type { Downloads, DownloadState, Episode } from './services'
@@ -8,6 +9,8 @@ import type { Downloads, DownloadState, Episode } from './services'
 export function EpisodeMenu({
   episode,
   played,
+  adFree,
+  request,
   unavailable,
   download,
   listening,
@@ -19,6 +22,8 @@ export function EpisodeMenu({
 }: {
   episode: Episode
   played: boolean
+  adFree?: AdFree
+  request?: PreparedEpisodes['request']
   /** It can't be started, as the device is offline and it isn't downloaded. */
   unavailable: boolean
   download: DownloadState
@@ -42,6 +47,7 @@ export function EpisodeMenu({
         </button>
       )}
       <PlayOriginalButton episode={episode} onPlayOriginal={onPlayOriginal} />
+      <RemovalButton episode={episode} status={adFree} request={request} />
       {onOpen && (
         <button type="button" onClick={onOpen}>
           View show notes
@@ -71,4 +77,15 @@ export function PlayOriginalButton({ episode, onPlayOriginal }: { episode: Episo
       Play Original
     </button>
   ) : null
+}
+
+export function RemovalButton({ episode, status, request }: {
+  episode: Episode; status?: AdFree; request?: PreparedEpisodes['request']
+}) {
+  if (!request || !episode.publishedAt || (status && status !== 'failed' && status !== 'unavailable')) return null
+  return (
+    <button type="button" onClick={() => request(episode.id)}>
+      {status ? 'Retry ad removal' : 'Remove ads'}
+    </button>
+  )
 }

@@ -237,7 +237,14 @@ export interface Observer<T> {
   error(): void
 }
 
+export interface AdRemovalJobs {
+  active: boolean
+  jobs: ReadonlyMap<string, 'queued' | 'processing'>
+}
+
 export interface DataApi {
+  adRemovalJobs?(stillSignedIn?: (subject: string) => boolean): Promise<AdRemovalJobs>
+  requestAdRemoval?(episodeId: string, stillSignedIn?: (subject: string) => boolean): Promise<'queued' | 'existing' | 'unavailable'>
   /** A fresh set of shared listening observations for one signed-in library. */
   openListening?(stillSignedIn: (subject: string) => boolean): Pick<DataApi, 'observeEpisodeStates' | 'observeQueue' | 'observeInProgress'>
   /** Listener-scoped expiry times (Unix seconds) for edited recordings. Never persist this index. */

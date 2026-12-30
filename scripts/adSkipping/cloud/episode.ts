@@ -60,7 +60,7 @@ export async function episode({ config, boot, job }: Work): Promise<Result> {
   if (!await authorize() || !await adSkippingEligible(owner)) return { state: 'retry' }
   if (await prepared(db, config, job.episode)) return { state: 'existing' }
   if (job.attempts > 3) return { state: 'exhausted' }
-  const favorite = await authorizedShow(db, config, job.show)
+  const favorite = await authorizedShow(db, config, job.show, !!job.requestId)
   if (!favorite || favorite.feedHash !== job.feedHash) return { state: 'excluded' }
   const source = await authorizedSource(db, config, favorite, job.episode, job.published)
   if (!source || source.enclosureHash !== job.enclosureHash) return { state: 'excluded' }
@@ -77,7 +77,7 @@ export async function episode({ config, boot, job }: Work): Promise<Result> {
   }, {
     db, s3: new S3Client({}), signal: controller.signal,
     target: {
-      episode: source.episode, show: source.show, published: source.published, enclosureHash: source.enclosureHash,
+      requestId: job.requestId, episode: source.episode, show: source.show, published: source.published, enclosureHash: source.enclosureHash,
       showTitle: source.showTitle, episodeTitle: source.episodeTitle, authorize,
       checks: () => [
         ...sourceChecks(config, source),

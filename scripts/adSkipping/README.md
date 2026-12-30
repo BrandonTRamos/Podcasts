@@ -1,6 +1,6 @@
 # TinCan episode worker
 
-Production uses the existing hourly and manual feed refresher with the [EC2 favorites worker](cloud/README.md). It starts only for the configured Listener’s verified public favorites. Leave both local timers disabled during cloud operation.
+Production uses the existing hourly and manual feed refresher with the [EC2 favorites worker](cloud/README.md). It processes the configured Listener’s new public favorites and individual requests for verified public episodes. Leave both local timers disabled during cloud operation.
 
 For local fallback the Pop!_OS user timers support hourly favorites or a fixed list every quarter hour. Use only one. A missed run catches up after sleep or at the next user session. The worker reads the Library's existing Episode date index. It never refreshes feeds, queues episodes or writes Listening state.
 

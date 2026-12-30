@@ -33,6 +33,7 @@ export interface Schedule {
 // an additional live guard and atomic publication conditions. Local schedules
 // retain their normal discovery, journal and publisher behavior.
 export interface Target {
+  requestId?: string
   episode: string
   show: string
   published: string
@@ -106,7 +107,7 @@ export async function runSchedule(config: Schedule, { db, s3, connect, resolve, 
     if (target && podcast.Item.title?.S !== target.showTitle) return null
     if (config.favoriteFeedHash) {
       const feed = podcast.Item.feedUrl?.S
-      if (podcast.Item.favoriteOrder?.N === undefined || !feed
+      if ((!target?.requestId && podcast.Item.favoriteOrder?.N === undefined) || !feed
         || createHash('sha256').update(feed).digest('hex') !== config.favoriteFeedHash) return null
     }
     return { listenerId: owner, url: Item.enclosureUrl.S, podcastId: Item.podcastId.S }
@@ -125,7 +126,7 @@ export async function runSchedule(config: Schedule, { db, s3, connect, resolve, 
       queue.reconcile(id, (await storage.read(owner, id))?.expires)
     }
     if (target) {
-      queue.enqueue(target.episode, target.show)
+      queue.enqueue(target.episode, target.show, target.requestId)
     } else {
       const through = now()
       for await (const { id, show } of releases(db, config, queue.start, new Date(through).toISOString())) {

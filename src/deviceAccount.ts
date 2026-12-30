@@ -70,10 +70,12 @@ export function openLibrary(services: Services) {
     if (!current()) throw new Error('Listening session ended')
     return result
   }
-  const preparedEpisodes = services.data.preparedEpisodes
+  const { preparedEpisodes, requestAdRemoval, adRemovalJobs } = services.data
   const data = withLocalCopy({
     ...services.data,
     ...services.data.openListening?.(sameListener),
+    requestAdRemoval: requestAdRemoval && (id => inSession(() => requestAdRemoval(id, sameListener))),
+    adRemovalJobs: adRemovalJobs && (() => inSession(() => adRemovalJobs(sameListener))),
     preparedEpisodes: preparedEpisodes && (() => inSession(() => preparedEpisodes(sameListener))),
     episodeArchive: id => inSession(() => services.data.episodeArchive(id, sameListener)),
     keepEpisode: (podcastId, episodeId, options) => inSession(() =>

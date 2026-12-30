@@ -220,6 +220,28 @@ export function amplifyServices(onLatestFailed?: LatestFailed, configurePrepared
     },
 
     data: {
+      async requestAdRemoval(episodeId, stillSignedIn) {
+        const { authToken, subject } = await listenerCredentials(stillSignedIn)
+        const { data, errors } = await client.mutations.requestAdRemoval({ episodeId }, { authToken })
+        if (stillSignedIn && !stillSignedIn(subject)) throw new Error('Listening session ended')
+        if (errors?.length || (data !== 'queued' && data !== 'existing' && data !== 'unavailable')) throw new Error('Request failed')
+        return data
+      },
+      async adRemovalJobs(stillSignedIn) {
+        const { authToken, subject } = await listenerCredentials(stillSignedIn)
+        const { data, errors } = await client.queries.adRemovalJobs({ authToken })
+        if (stillSignedIn && !stillSignedIn(subject)) throw new Error('Listening session ended')
+        if (errors?.length || typeof data !== 'string') throw new Error('Ad removal unavailable')
+        const result = JSON.parse(data)
+        if (typeof result?.active !== 'boolean' || !Array.isArray(result.jobs)) throw new Error('Invalid queue')
+        const jobs = new Map<string, 'queued' | 'processing'>()
+        for (const job of result.jobs) {
+          if (typeof job?.episodeId !== 'string' || !job.episodeId || jobs.has(job.episodeId)
+            || (job.status !== 'queued' && job.status !== 'processing')) throw new Error('Invalid job')
+          jobs.set(job.episodeId, job.status)
+        }
+        return { active: result.active, jobs }
+      },
       async preparedEpisodes(stillSignedIn) {
         const { authToken, subject } = await listenerCredentials(stillSignedIn)
         const ready = new Map<string, number>()
