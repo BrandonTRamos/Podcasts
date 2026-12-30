@@ -1,6 +1,6 @@
 import { DynamoDBClient, QueryCommand, TransactWriteItemsCommand, type AttributeValue } from '@aws-sdk/client-dynamodb'
 import { adSkippingEligible } from '../data/adSkipping.js'
-import type { AfterRefresh, RefreshedPodcast, RefreshedRelease } from '../feeds/refreshed.js'
+import { errorName, named, type AfterRefresh, type RefreshedPodcast, type RefreshedRelease } from '../feeds/refreshed.js'
 import { dispatch, machine, type Machine } from './dispatch.js'
 import { day, FavoriteQueue, validEpisode, validShow, type Calendar } from './queue.js'
 import { admissionChecks, authorizedShow, authorizedSource, prepared, releaseOf, type Catalog } from './source.js'
@@ -95,7 +95,7 @@ export function createFavoriteRefresh(
       if (!await enabled()) return
       await probe(db, config, podcasts, through)
     }
-    let errors = 0
+    const failures: string[] = []
     let queued = 0
     try {
       if (state.mode === 'active' && await enabled()) {
@@ -120,24 +120,29 @@ export function createFavoriteRefresh(
                 const source = await authorizedSource(db, config, favorite, item.episode, item.published)
                 if (source && await queue.enqueue(releaseOf(source), admissionChecks(config, source))) queued++
               }
-            } catch { errors++ }
+            } catch (error) { failures.push(errorName(error)) }
           }
         }
         await queue.change(current => {
           if (current.mode !== 'active' || current.calendar.at !== previous.at || through < previous.at) return
           // Don't skip a release if public verification or a job write failed.
-          const calendar = hourly ? { ...next, through: errors ? previous.through : through }
+          const calendar = hourly ? { ...next, through: failures.length ? previous.through : through }
             : calendarFor(current.calendar, podcasts, config.owner, false, through)
+          // A library refresh runs this once per podcast, all at the same moment.
+          // Leave the shared row alone unless this podcast's entry changed.
+          const id = podcasts[0]?.id
+          if (!hourly && calendar.since[id] === current.calendar.since[id]) return
           return { ...current, calendar, lastRefresh: through }
         })
       }
-    } catch { errors++ }
+    } catch (error) { failures.push(errorName(error)) }
     const wake = await dispatch(queue, host, enabled, now)
-    console.info('Favorite preparation', { queued, errors, wake })
+    const errors = failures.length
+    console.info('Favorite preparation', { queued, errors, ...(errors && { causes: [...new Set(failures)] }), wake })
     // The ordinary feed writes have finished. Use the existing function alarm
     // for persistent failures, without turning any podcast into a failed feed.
     if (errors || wake === 'watchdog' || state.mode === 'login' || state.mode === 'fault') {
-      throw new Error('Favorite worker needs attention')
+      throw named('WorkerNeedsAttention', 'Favorite worker needs attention')
     }
   }
 }

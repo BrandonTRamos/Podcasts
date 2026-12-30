@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
 import {
   DynamoDBClient, GetItemCommand, PutItemCommand, QueryCommand, TransactWriteItemsCommand, UpdateItemCommand,
   type AttributeValue, type ConditionCheck,
 } from '@aws-sdk/client-dynamodb'
 import { marshall, unmarshall } from '@aws-sdk/util-dynamodb'
 import { isListenerId } from '../data/listener.js'
+import { named } from '../feeds/refreshed.js'
 
 export const minute = 60_000
 export const day = 1440 * minute
@@ -58,6 +60,8 @@ export interface Claim extends Job { token: string, until: number }
 
 export type Outcome = 'published' | 'existing' | 'excluded' | 'exhausted'
 const conflict = (e: unknown) => e instanceof Error && e.name === 'ConditionalCheckFailedException'
+// Random, so writers that collided once don't collide again in step.
+const backoff = (attempt: number) => delay(Math.random() * Math.min(1000, 25 * 2 ** attempt))
 const encode = (data: object) => marshall(data, { removeUndefinedValues: true })
 const jobId = (episode: string) => 'job#' + episode
 const receipt = (episode: string) => 'seen#' + episode
@@ -90,8 +94,11 @@ export class FavoriteQueue {
 
   // The controller is installed disabled by the operator. A missing row
   // never arms the worker. Enqueue and all state changes advance revision.
-  async change(transform: (state: Control) => Control | undefined): Promise<boolean> {
+  async change(
+    transform: (state: Control) => Control | undefined, wait: (attempt: number) => Promise<void> = backoff,
+  ): Promise<boolean> {
     for (let i = 0; i < 10; i++) {
+      if (i) await wait(i)
       const row = await this.read('control')
       if (!row?.state || !Number.isSafeInteger(row.revision)) return false
       const state = transform(row.state as Control)
@@ -107,7 +114,7 @@ export class FavoriteQueue {
         return true
       } catch (error) { if (!conflict(error)) throw error }
     }
-    throw new Error('Busy worker state')
+    throw named('BusyWorkerState', 'Busy worker state')
   }
 
   async seen(episode: string) { return Boolean(await this.read(receipt(episode))) }

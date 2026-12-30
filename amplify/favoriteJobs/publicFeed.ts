@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { named } from '../feeds/refreshed.js'
 
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 const privateMarker = /(?<![a-z])(?:private|premium|members?|paid|patreon|subscribers?|supporters?|ad[-_ ]?free|token|auth|secret|exclusive)(?![a-z])/i
@@ -35,10 +36,10 @@ export async function publicFeed({ title, feedUrl }: { title: string, feedUrl: s
   const search = new URL('https://itunes.apple.com/search?media=podcast&entity=podcast&limit=25')
   search.searchParams.set('term', words.join(' '))
   const result = await fetch(search.href, { signal: AbortSignal.timeout(10_000), redirect: 'error' })
-  if (!result.ok) throw new Error('Directory unavailable')
+  if (!result.ok) throw named('DirectoryUnavailable', 'Directory unavailable')
   const data: unknown = await result.json()
   if (!data || typeof data !== 'object' || !('results' in data) || !Array.isArray(data.results)) {
-    throw new Error('Directory unavailable')
+    throw named('DirectoryUnavailable', 'Directory unavailable')
   }
   return data.results.some(item => item?.feedUrl === feedUrl) ? digest(feedUrl) : null
 }
