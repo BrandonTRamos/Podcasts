@@ -25,15 +25,24 @@ export function createRemovalHandler(config: RefreshConfig, db: DynamoDBClient, 
     return Item?.listenerId?.S === config.owner && Item.podcastId?.S === show
   }
 
+  // An AppSync request cannot wait for EC2 to finish shutting down.
+  // While the app is open, retry the wake for due requests on the next
+  // status check. A failed wake does not invalidate the queue snapshot.
+  const wake = () => dispatch(queue, host, enabled, now, undefined, 0)
+    .catch(() => console.warn('Ad removal wake deferred'))
+
   async function jobs() {
     const state = await queue.control()
     if (!state || state.instance !== config.instance) return null
     const items = []
+    let due = false
     for (const job of await queue.jobs()) {
       if (!await owned(job.episode, job.show)) continue
+      if (job.requestId && job.due <= now() && (job.until ?? 0) <= now()) due = true
       const processing = state.phase === 'running' && job.token && (job.until ?? 0) > now()
       items.push({ episodeId: job.episode, status: processing ? 'processing' : 'queued' })
     }
+    if (due && state.mode === 'active' && (state.phase === 'idle' || state.phase === 'stopping')) await wake()
     return await enabled() ? JSON.stringify({ active: state.mode === 'active', jobs: items }) : null
   }
 
@@ -43,17 +52,14 @@ export function createRemovalHandler(config: RefreshConfig, db: DynamoDBClient, 
     if (!await owned(id, show)) return null
     const state = await queue.control()
     if (state?.mode !== 'active' || state.instance !== config.instance) return null
-    if (await queue.pending(id)) return 'queued'
+    const pending = await queue.pending(id)
+    if (pending?.requestId || pending?.token) return 'queued'
     if (await prepared(db, config, id)) return 'existing'
     const podcast = await authorizedShow(db, config, show, true)
     if (!podcast) return 'unavailable'
     const source = await authorizedSource(db, config, podcast, id)
     if (!source || !(Date.parse(source.published) <= now())) return 'unavailable'
-    if (await queue.enqueue(releaseOf(source), admissionChecks(config, source), true)) {
-      // Admission is durable. Don't wait out a shutdown in an AppSync call.
-      // The hourly refresher reconciles a missed wake or cooldown.
-      await dispatch(queue, host, enabled, now, undefined, 0).catch(() => console.warn('Ad removal wake deferred'))
-    }
+    if (await queue.enqueue(releaseOf(source), admissionChecks(config, source), true)) await wake()
     return 'queued'
   }
 

@@ -6,7 +6,7 @@ const REFRESH_MS = 5 * 60_000
 const NEW_EPISODES_MS = 2_000
 const DEADLINE_MS = 20_000
 
-type Progress = 'checking' | 'requesting' | 'queued' | 'processing' | 'unavailable' | 'failed'
+type Progress = 'existing' | 'checking' | 'requesting' | 'queued' | 'processing' | 'unavailable' | 'failed'
 interface QueueState {
   active: boolean
   jobs: ReadonlyMap<string, Progress>
@@ -78,6 +78,7 @@ export function usePreparedEpisodes(
     let queued = false
     let timer: number | undefined
     let deadline: number | undefined
+    let statusDeadline: number | undefined
     const refresh = async () => {
       if (closed || document.visibilityState === 'hidden') return
       if (busy) {
@@ -88,22 +89,26 @@ export function usePreparedEpisodes(
       const before = revision.current
       // A completed job is removed after publication. Read the ready index
       // second so disappearance alone never counts as a successful edit.
-      async function snapshot(load: NonNullable<typeof read>) {
-        const work = await adRemovalJobs?.().catch(() => undefined)
+      let work: AdRemovalJobs | undefined
+      if (adRemovalJobs) {
+        const timeout = new Promise<undefined>(resolve => {
+          statusDeadline = window.setTimeout(resolve, 5_000)
+        })
+        work = await Promise.race([adRemovalJobs(), timeout]).catch(() => undefined)
         if (closed) return
-        const ready = await load().catch(() => undefined)
-        return { work, ready }
+        window.clearTimeout(statusDeadline)
       }
+      // Keep the full independent deadline for the existing ready index.
       const timeout = new Promise<undefined>(resolve => {
         deadline = window.setTimeout(resolve, DEADLINE_MS)
       })
-      const answer = await Promise.race([snapshot(read), timeout])
-      const result = answer?.ready ?? EMPTY
+      const ready = await Promise.race([read(), timeout]).catch(() => undefined)
       if (closed) return
       window.clearTimeout(deadline)
       if (adRemovalJobs && before === revision.current) {
-        setQueue(current => reconcile(current, answer?.work, answer?.ready))
+        setQueue(current => reconcile(current, work, ready))
       }
+      const result = ready ?? EMPTY
       // A poll often returns the same markers. Preserve the snapshot so
       // the library and its expiry timer can stay untouched.
       setIndex(current => {
@@ -132,6 +137,7 @@ export function usePreparedEpisodes(
       refreshNow.current = undefined
       schedule.current = undefined
       window.clearTimeout(timer)
+      window.clearTimeout(statusDeadline)
       window.clearTimeout(deadline)
       window.clearInterval(poll)
     }
@@ -167,7 +173,7 @@ function reconcile(current: QueueState, work?: AdRemovalJobs, ready?: typeof EMP
   for (const [id, status] of current.jobs) {
     if (jobs.has(id) || ready?.has(id)) continue
     if (ready && status === 'checking') {
-      jobs.set(id, 'unavailable')
+      jobs.set(id, 'existing')
       continue
     }
     const ended = ready && (status === 'queued' || status === 'processing')

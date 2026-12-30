@@ -345,3 +345,30 @@ it('does not lose a request to an older poll or a renewal, and ignores replies a
   expect(result.current.jobs?.size).toBe(0)
   expect(result.current.request).toBeUndefined()
 })
+
+it('a slow job lookup cannot erase a ready recording or replace a later answer', async () => {
+  vi.useFakeTimers()
+  const api = removalApi()
+  const read = vi.fn(async () => ready('first'))
+  const { result } = renderHook(() => usePreparedEpisodes(read, 1, api))
+  await act(() => vi.advanceTimersByTimeAsync(0))
+  let reply!: (value: AdRemovalJobs) => void
+  api.adRemovalJobs.mockReturnValueOnce(new Promise(resolve => { reply = resolve }))
+  await act(() => vi.advanceTimersByTimeAsync(305_000))
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(result.current.ready.has('first')).toBe(true)
+  await act(async () => reply({ active: true, jobs: new Map([['second', 'queued']]) }))
+  expect(result.current.jobs?.size).toBe(0)
+})
+
+it('distinguishes a retained recording from a rejected feed and never claims an unverified edit', async () => {
+  vi.useFakeTimers()
+  const api = { ...removalApi(), requestAdRemoval: async () => 'existing' as const }
+  const read = vi.fn(async () => ready('first'))
+  const { result } = renderHook(() => usePreparedEpisodes(read, 1, api))
+  await act(() => vi.advanceTimersByTimeAsync(0))
+  await act(async () => result.current.request!('second'))
+  await act(() => vi.advanceTimersByTimeAsync(2_000))
+  expect(adFreeStatus(result.current, 'second', { status: 'none' })).toBe('existing')
+  expect(result.current.ready.has('second')).toBe(false)
+})

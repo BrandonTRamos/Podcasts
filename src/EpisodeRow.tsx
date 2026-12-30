@@ -423,6 +423,7 @@ export function EpisodeMeta({
 }
 
 const labels = {
+  existing: ['Older recording on file', 'A new edit can be requested after the existing recording clears.'],
   checking: ['Checking audio…', 'Checking for a published recording.'],
   requesting: ['Requesting…', 'Checking this episode.'],
   queued: ['Ad removal queued', 'Waiting for the worker.'],

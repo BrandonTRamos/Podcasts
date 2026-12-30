@@ -4,9 +4,9 @@ The existing refresh function handles scheduled and manual refreshes. Automatic 
 
 ## One episode
 
-The [request handler](../../../amplify/favoriteJobs/requests.ts) accepts only an episode ID. It checks the authenticated Listener against the deployment and the live pilot gate. It verifies the current subscription, public feed, episode and enclosure before committing a job. The request does not change favorites or the refresh calendar. Automatic jobs still require a favorite through publication.
+The [request handler](../../../amplify/favoriteJobs/requests.ts) accepts only an episode ID. It checks the authenticated Listener against the deployment and the live pilot gate. It verifies the current subscription, public feed, episode and enclosure before committing a job. The request does not change favorites or the refresh calendar. An existing recording blocks a new edit until the storage service removes the old row, which can be later than playback expiry. Automatic jobs still require a favorite through publication.
 
-A request shares the episode’s job key with hourly work. A new request ID allows another attempt after failure or expiry once the recording row is gone. Repeated taps on pending work do not reset attempts. Daily spending limits and cooldowns apply across requests. A missed wake is recovered by the ordinary refresher.
+A request shares the episode’s job key with hourly work. A new request ID allows another attempt after failure or expiry once the recording row is gone. Repeated taps on pending work do not reset attempts. Daily spending limits and cooldowns apply across requests. If the host is shutting down, the next status check retries the wake for due requests. The ordinary refresher also recovers missed wakes.
 
 The status query returns the worker’s availability and owned pending episode IDs with queued or processing status. Only the prepared recording index can confirm online readiness.
 

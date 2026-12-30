@@ -7,7 +7,7 @@ import { marshall } from '@aws-sdk/util-dynamodb'
 import { createRemovalHandler } from '../../../amplify/favoriteJobs/requests.ts'
 import { createFavoriteRefresh } from '../../../amplify/favoriteJobs/refresh.ts'
 import { FavoriteQueue, minute, type Control } from '../../../amplify/favoriteJobs/queue.ts'
-import { authorizedShow, authorizedSource, sourceChecks } from '../../../amplify/favoriteJobs/source.ts'
+import { admissionChecks, authorizedShow, authorizedSource, releaseOf, sourceChecks } from '../../../amplify/favoriteJobs/source.ts'
 import { S3Client } from '@aws-sdk/client-s3'
 import { runSchedule } from '../worker.ts'
 import { drain } from '../cloud/controller.ts'
@@ -286,5 +286,42 @@ void test('one explicit request admits an older public nonfavorite, with private
   await queue.finish(job, now, 'published')
   assert.deepEqual(await jobs(), [])
   assert.equal(await handler(ask), 'existing')
+  assert.equal(starts, before + 1)
+})
+
+void test('an explicit request upgrades pending automatic work and retries a wake after shutdown', async () => {
+  const item = release('6')
+  const identity = { sub: owner, claims: { sub: owner } }
+  const ask = { fieldName: 'requestAdRemoval', identity, arguments: { episodeId: item.id } }
+  const status = { fieldName: 'adRemovalJobs', identity }
+  await put(config.episodes, item)
+  await put(config.podcasts, podcast)
+  await queue.change(s => ({ ...s, phase: 'stopping', stopping: now }))
+  const approved = await authorizedShow(db, config, show)
+  assert(approved)
+  const source = await authorizedSource(db, config, approved, item.id, item.publishedAt)
+  assert(source)
+  await queue.enqueue(releaseOf(source), admissionChecks(config, source))
+  const automatic = await queue.claim((await queue.pending(item.id))!, now)
+  assert(automatic)
+  await queue.defer(automatic, now, now + minute)
+  await put(config.podcasts, { ...podcast, favoriteOrder: null })
+  let state = 'stopping'
+  const before = starts
+  const handler = createRemovalHandler(config, db, { ...host, status: async () => state }, () => now)
+  assert.equal(await handler(ask), 'queued')
+  const upgraded = await queue.pending(item.id)
+  assert(upgraded?.requestId)
+  assert.equal(upgraded.attempts, 1)
+  assert.equal(upgraded.due, now + minute)
+  assert.equal(await handler(ask), 'queued')
+  assert.equal((await queue.pending(item.id))?.requestId, upgraded.requestId)
+  now += minute
+  assert(await handler(status))
+  assert.equal(starts, before)
+  state = 'stopped'
+  assert(await handler(status))
+  assert.equal(starts, before + 1)
+  assert(await handler(status))
   assert.equal(starts, before + 1)
 })
