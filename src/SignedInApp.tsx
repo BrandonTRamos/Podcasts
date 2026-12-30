@@ -132,7 +132,7 @@ export function SignedInApp({
   const [listening] = useState(() => createListeningStore(backend, device.storage))
   const online = useOnline(device)
   const { eligible, approval } = account?.adSkipping ?? {}
-  const availability = usePreparedEpisodes(online && account?.username !== undefined ? data.preparedEpisodes : undefined, approval)
+  const availability = usePreparedEpisodes(online && account?.username !== undefined ? data.preparedEpisodes : undefined, approval, data)
   const prepared = eligible ? availability : undefined
   const shelf = useBooks(books, online, player)
   // Here rather than on the library, so an import carries on while the listener goes elsewhere.

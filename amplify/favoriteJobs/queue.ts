@@ -48,6 +48,7 @@ export interface Release {
 }
 
 export interface Job extends Release {
+  requestId?: string
   attempts: number
   due: number
   token?: string
@@ -122,17 +123,21 @@ export class FavoriteQueue {
     } catch (error) { if (!conflict(error)) throw error }
   }
 
-  async enqueue(release: Release, checks: ConditionCheck[]) {
+  async pending(episode: string) { return Boolean(await this.read(jobId(episode))) }
+
+  async enqueue(release: Release, checks: ConditionCheck[], requested = false) {
     if (!validEpisode(release.show, release.episode)) throw new Error('Invalid episode')
     const TableName = this.table
-    const insert = (id: string, data: object) => ({
-      Put: { TableName, Item: { ...this.key(id), ...encode(data) }, ConditionExpression: 'attribute_not_exists(id)' },
+    const insert = (id: string, data: object, replace = false) => ({
+      Put: { TableName, Item: { ...this.key(id), ...encode(data) }, ConditionExpression: replace ? undefined : 'attribute_not_exists(id)' },
     })
+    // Only an explicit request can replace a terminal receipt. The job and
+    // absence of a recording are still checked in this same transaction.
     try {
       await this.db.send(new TransactWriteItemsCommand({ TransactItems: [
         ...checks.map(ConditionCheck => ({ ConditionCheck })),
-        insert(jobId(release.episode), { ...release, due: 0, attempts: 0 }),
-        insert(receipt(release.episode), { outcome: 'queued' }),
+        insert(jobId(release.episode), { ...release, due: 0, attempts: 0, requestId: requested ? randomUUID() : undefined }),
+        insert(receipt(release.episode), { outcome: 'queued' }, requested),
         { Update: {
           TableName, Key: this.key('control'),
           ConditionExpression: '#s.#mode = :active',
@@ -144,12 +149,12 @@ export class FavoriteQueue {
       return true
     } catch (error) {
       // Includes a lost acknowledgement and a concurrent manual/hourly winner.
-      if (await this.seen(release.episode)) return false
+      if (requested ? await this.pending(release.episode) : await this.seen(release.episode)) return false
       throw error
     }
   }
 
-  async due(now: number) {
+  async jobs() {
     const tasks: Job[] = []
     let cursor: Record<string, AttributeValue> | undefined
     do {
@@ -160,10 +165,15 @@ export class FavoriteQueue {
       }))
       for (const item of response.Items ?? []) {
         const job = unmarshall(item) as Job
-        if (job.due <= now && (job.until ?? 0) <= now) tasks.push(job)
+        tasks.push(job)
       }
       cursor = response.LastEvaluatedKey
     } while (cursor)
+    return tasks
+  }
+
+  async due(now: number) {
+    const tasks = (await this.jobs()).filter(job => job.due <= now && (job.until ?? 0) <= now)
     return tasks.sort((a, b) => a.due - b.due || a.published.localeCompare(b.published))
   }
 

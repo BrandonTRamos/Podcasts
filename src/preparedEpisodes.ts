@@ -1,22 +1,75 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { DataApi, DownloadState, Episode } from './services'
+import type { AdRemovalJobs, DataApi, DownloadState, Episode } from './services'
 
 const EMPTY: ReadonlyMap<string, number> = new Map()
 const REFRESH_MS = 5 * 60_000
 const NEW_EPISODES_MS = 2_000
 const DEADLINE_MS = 20_000
 
+type Progress = 'checking' | 'requesting' | 'queued' | 'processing' | 'unavailable' | 'failed'
+interface QueueState {
+  active: boolean
+  jobs: ReadonlyMap<string, Progress>
+}
+const IDLE: QueueState = { active: false, jobs: new Map() }
+
 export interface PreparedEpisodes {
+  jobs?: QueueState['jobs']
+  request?: (id: string) => void
   ready: ReadonlyMap<string, number>
   newEpisodes(): void
 }
 
 /** Refresh after approved access, so the returning app has finished renewing its session. */
-export function usePreparedEpisodes(read: DataApi['preparedEpisodes'], approval?: number): PreparedEpisodes {
+export function usePreparedEpisodes(
+  read: DataApi['preparedEpisodes'], approval?: number,
+  { adRemovalJobs, requestAdRemoval }: Pick<DataApi, 'adRemovalJobs' | 'requestAdRemoval'> = {},
+): PreparedEpisodes {
+  const [queue, setQueue] = useState(IDLE)
+  if ((!read || !approval) && queue !== IDLE) setQueue(IDLE)
+  const submit = useRef<(id: string) => void>(undefined)
+  const request = useCallback((id: string) => submit.current?.(id), [])
   const [index, setIndex] = useState(EMPTY)
   if ((!read || !approval) && index !== EMPTY) setIndex(EMPTY)
+  const refreshNow = useRef<() => void>(undefined)
   const schedule = useRef<() => void>(undefined)
   const newEpisodes = useCallback(() => schedule.current?.(), [])
+
+  // Renewing approval refreshes the index but must not orphan a request
+  // that is still awaiting admission for the same signed-in library.
+  const revision = useRef(0)
+  const enabled = !!read && !!approval
+  useEffect(() => {
+    if (!enabled || !requestAdRemoval) return
+    let closed = false
+    const sending = new Set<string>()
+    function mark(id: string, status: Progress) {
+      revision.current++
+      setQueue(current => ({ ...current, jobs: new Map(current.jobs).set(id, status) }))
+    }
+    submit.current = id => {
+      if (closed || sending.has(id)) return
+      sending.add(id)
+      mark(id, 'requesting')
+      let deadline: number
+      const timeout = new Promise<never>((_, reject) => {
+        deadline = window.setTimeout(() => reject(new Error('Request timed out')), 30_000)
+      })
+      void Promise.race([requestAdRemoval(id), timeout]).then(result => {
+        if (!closed) mark(id, result === 'existing' ? 'checking' : result)
+      }).catch(() => {
+        if (!closed) mark(id, 'failed')
+      }).finally(() => {
+        window.clearTimeout(deadline)
+        sending.delete(id)
+        if (!closed) newEpisodes()
+      })
+    }
+    return () => {
+      closed = true
+      submit.current = undefined
+    }
+  }, [enabled, requestAdRemoval, newEpisodes])
 
   useEffect(() => {
     if (!read || !approval) return
@@ -32,12 +85,25 @@ export function usePreparedEpisodes(read: DataApi['preparedEpisodes'], approval?
         return
       }
       busy = true
-      const timeout = new Promise<typeof EMPTY>(resolve => {
-        deadline = window.setTimeout(() => resolve(EMPTY), DEADLINE_MS)
+      const before = revision.current
+      // A completed job is removed after publication. Read the ready index
+      // second so disappearance alone never counts as a successful edit.
+      async function snapshot(load: NonNullable<typeof read>) {
+        const work = await adRemovalJobs?.().catch(() => undefined)
+        if (closed) return
+        const ready = await load().catch(() => undefined)
+        return { work, ready }
+      }
+      const timeout = new Promise<undefined>(resolve => {
+        deadline = window.setTimeout(resolve, DEADLINE_MS)
       })
-      const result = await Promise.race([read(), timeout]).catch(() => EMPTY)
+      const answer = await Promise.race([snapshot(read), timeout])
+      const result = answer?.ready ?? EMPTY
       if (closed) return
       window.clearTimeout(deadline)
+      if (adRemovalJobs && before === revision.current) {
+        setQueue(current => reconcile(current, answer?.work, answer?.ready))
+      }
       // A poll often returns the same markers. Preserve the snapshot so
       // the library and its expiry timer can stay untouched.
       setIndex(current => {
@@ -58,16 +124,25 @@ export function usePreparedEpisodes(read: DataApi['preparedEpisodes'], approval?
         void refresh()
       }, NEW_EPISODES_MS)
     }
+    refreshNow.current = () => void refresh()
     void refresh()
     const poll = window.setInterval(() => void refresh(), REFRESH_MS)
     return () => {
       closed = true
+      refreshNow.current = undefined
       schedule.current = undefined
       window.clearTimeout(timer)
       window.clearTimeout(deadline)
       window.clearInterval(poll)
     }
-  }, [read, approval])
+  }, [read, approval, adRemovalJobs])
+
+  const pending = [...queue.jobs.values()].some(status => status === 'queued' || status === 'processing' || status === 'checking')
+  useEffect(() => {
+    if (!pending) return
+    const timer = window.setInterval(() => refreshNow.current?.(), 15_000)
+    return () => window.clearInterval(timer)
+  }, [pending])
 
   // Cloud availability can expire between polls. A verified download remains playable.
   useEffect(() => {
@@ -81,7 +156,26 @@ export function usePreparedEpisodes(read: DataApi['preparedEpisodes'], approval?
     return () => window.clearTimeout(timer)
   }, [index])
 
-  return useMemo(() => ({ ready: index, newEpisodes }), [index, newEpisodes])
+  const allowed = queue.active && requestAdRemoval ? request : undefined
+  return useMemo(() => ({ ready: index, newEpisodes, jobs: queue.jobs, request: allowed }),
+    [index, newEpisodes, queue.jobs, allowed])
+}
+
+function reconcile(current: QueueState, work?: AdRemovalJobs, ready?: typeof EMPTY): QueueState {
+  if (!work) return { active: false, jobs: current.jobs }
+  const jobs = new Map<string, Progress>(work.jobs)
+  for (const [id, status] of current.jobs) {
+    if (jobs.has(id) || ready?.has(id)) continue
+    if (ready && status === 'checking') {
+      jobs.set(id, 'unavailable')
+      continue
+    }
+    const ended = ready && (status === 'queued' || status === 'processing')
+    jobs.set(id, ended ? 'failed' : status)
+  }
+  if (current.active === work.active && current.jobs.size === jobs.size &&
+    [...jobs].every(([id, status]) => current.jobs.get(id) === status)) return current
+  return { active: work.active, jobs }
 }
 
 /** Only subsequent live deliveries with new IDs need an extra refresh, including the first release of an empty feed. */
@@ -97,11 +191,11 @@ export function usePreparedReleases(episodes: Episode[] | null, prepared?: Prepa
   }, [episodes, refresh])
 }
 
-export type AdFree = 'downloaded' | 'ready' | 'online'
+export type AdFree = Progress | 'downloaded' | 'ready' | 'online'
 
 export function adFreeStatus(prepared: PreparedEpisodes | undefined, id: string, download: DownloadState): AdFree | undefined {
   if (!prepared) return
   if (download.status === 'downloaded' && download.adFree) return 'downloaded'
-  if ((prepared.ready.get(id) ?? 0) * 1000 <= Date.now()) return
+  if ((prepared.ready.get(id) ?? 0) * 1000 <= Date.now()) return prepared.jobs?.get(id)
   return download.status === 'downloaded' ? 'online' : 'ready'
 }

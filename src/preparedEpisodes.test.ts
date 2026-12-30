@@ -1,7 +1,8 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { amplifyServices } from './amplifyServices'
 
-const api = vi.hoisted(() => ({ session: vi.fn(), queries: { preparedEpisodes: vi.fn() } }))
+const api = vi.hoisted(() => ({ session: vi.fn(), queries: { preparedEpisodes: vi.fn(), adRemovalJobs: vi.fn() },
+  mutations: { requestAdRemoval: vi.fn() } }))
 vi.mock('aws-amplify/data', () => ({ generateClient: () => api }))
 vi.mock('aws-amplify/auth', () => ({ fetchAuthSession: api.session }))
 
@@ -47,4 +48,18 @@ it.each([
   api.queries.preparedEpisodes.mockResolvedValueOnce(more).mockResolvedValueOnce(result)
   await expect(read()).rejects.toThrow()
   expect(api.queries.preparedEpisodes).toHaveBeenCalledTimes(2)
+})
+
+it('pins removal and progress to the current session and sends only an episode ID', async () => {
+  const { data } = amplifyServices()
+  api.mutations.requestAdRemoval.mockResolvedValue({ data: 'queued' })
+  api.queries.adRemovalJobs.mockResolvedValue({ data: JSON.stringify({ active: true, jobs: [{ episodeId: 'a', status: 'processing' }] }) })
+  await expect(data.requestAdRemoval!('a', () => false)).rejects.toThrow()
+  expect(api.mutations.requestAdRemoval).not.toHaveBeenCalled()
+  await expect(data.requestAdRemoval!('a', () => true)).resolves.toBe('queued')
+  expect(api.mutations.requestAdRemoval).toHaveBeenCalledWith({ episodeId: 'a' }, { authToken: 'one-token' })
+  await expect(data.adRemovalJobs!()).resolves.toEqual({ active: true, jobs: new Map([['a', 'processing']]) })
+  expect(api.queries.adRemovalJobs).toHaveBeenCalledWith({ authToken: 'one-token' })
+  api.queries.adRemovalJobs.mockResolvedValue({ data: JSON.stringify({ active: true, jobs: [{ episodeId: 'a', status: 'ready' }] }) })
+  await expect(data.adRemovalJobs!()).rejects.toThrow()
 })

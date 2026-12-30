@@ -41,6 +41,7 @@ export function openQueue(config: Schedule, now: () => number) {
       id TEXT PRIMARY KEY, show TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', expires INTEGER,
       token TEXT UNIQUE, until INTEGER, attempts INTEGER DEFAULT 0, due INTEGER DEFAULT 0
     );
+    CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, requestId TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS usage(day INTEGER PRIMARY KEY, jobs INTEGER DEFAULT 0, turns INTEGER DEFAULT 0, resume INTEGER DEFAULT 0);
     CREATE TABLE IF NOT EXISTS slots(token TEXT PRIMARY KEY, workers INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS provider(id INTEGER PRIMARY KEY, capacity INTEGER NOT NULL);
@@ -188,8 +189,19 @@ export function openQueue(config: Schedule, now: () => number) {
       }
     },
     start: new Date(start).toISOString(),
-    enqueue(id: string, show: string) {
-      db.prepare('INSERT OR IGNORE INTO jobs(id, show) VALUES (?, ?)').run(id, show)
+    enqueue(id: string, show: string, requestId?: string) {
+      if (!requestId) {
+        db.prepare('INSERT OR IGNORE INTO jobs(id, show) VALUES (?, ?)').run(id, show)
+        return
+      }
+      // A new explicit request may follow expiry or exhaustion. Retried
+      // claims for that same request keep their journal and daily charges.
+      transaction(() => {
+        if (db.prepare('SELECT requestId FROM requests WHERE id=?').get(id)?.requestId === requestId) return
+        if (db.prepare("SELECT id FROM jobs WHERE id=? AND status='processing'").get(id)) return
+        db.prepare('INSERT OR REPLACE INTO jobs(id, show) VALUES (?, ?)').run(id, show)
+        db.prepare('INSERT OR REPLACE INTO requests VALUES (?, ?)').run(id, requestId)
+      })
     },
     checkpoint(through: number) {
       db.prepare(`INSERT INTO polls VALUES (?, ?) ON CONFLICT(scope)

@@ -37,6 +37,7 @@ export function EpisodeScreen({
   const { listening, downloads, online, onPlay, onPlayFromHere, onPlayOriginal } = actions
   const isPreview = preview !== undefined
   const download = useSyncExternalStore(downloads.subscribe, () => (isPreview ? undefined : downloads.get(episode.id)))
+  const adFree = download && adFreeStatus(actions.prepared, episode.id, download)
   const unavailable = !online && download?.status !== 'downloaded'
   const [notes, setNotes] = useState<ShowNotesState>({ status: 'loading' })
   // Wait for the listening state on library episodes, so playing from here still resumes.
@@ -73,6 +74,8 @@ export function EpisodeScreen({
           <EpisodeMenu
             episode={episode}
             played={played}
+            adFree={adFree}
+            request={actions.prepared?.request}
             unavailable={unavailable}
             download={download}
             listening={listening}
@@ -88,7 +91,7 @@ export function EpisodeScreen({
           <div>
             <h1>{episode.title}</h1>
             <EpisodeMeta episode={episode} podcastTitle={podcastTitle}
-              adFree={download && adFreeStatus(actions.prepared, episode.id, download)} />
+              adFree={adFree} />
           </div>
         </div>
         <div className="episode-actions">

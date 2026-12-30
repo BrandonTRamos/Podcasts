@@ -1,3 +1,4 @@
+import { removalHandler, type RemovalEvent } from '../../favoriteJobs/requests'
 import { favoriteRefresh } from '../../favoriteJobs/refresh'
 import { amplifyFeedStore } from '../../feeds/amplifyFeedStore'
 import { createRefreshFeedsHandler, type RefreshFeedsEvent } from '../../feeds/refreshFeeds'
@@ -9,5 +10,12 @@ if (!Number.isInteger(episodeLimit) || episodeLimit < 1) {
 
 const refresh = createRefreshFeedsHandler({ store: await amplifyFeedStore(), episodeLimit, afterRefresh: favoriteRefresh() })
 
-/** Invoked by the hourly schedule, and asynchronously by the `refreshPodcast` mutation. */
-export const handler = (event: RefreshFeedsEvent | null) => refresh(event)
+const removal = removalHandler()
+
+type Event = RefreshFeedsEvent & RemovalEvent
+
+export const handler = (event: Event | null) => {
+  const field = event?.fieldName ?? event?.info?.fieldName
+  if (event && (field === 'requestAdRemoval' || field === 'adRemovalJobs')) return removal?.(event) ?? null
+  return refresh(event)
+}

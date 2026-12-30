@@ -1,6 +1,14 @@
 # Automatic preparation on EC2
 
-The existing refresh function handles scheduled and manual refreshes. Only the configured Listener’s verified public favorites can create work. The separate, server-only pilot gate still governs analysis, publication and playback. No app setting can opt another Listener in.
+The existing refresh function handles scheduled and manual refreshes. Automatic work is limited to the configured Listener’s verified public favorites. The same Listener can also request one dated Library episode from a verified public show, including an older release or a nonfavorite. The separate, server-only pilot gate still governs analysis, publication and playback. No app setting can opt another Listener in.
+
+## One episode
+
+The [request handler](../../../amplify/favoriteJobs/requests.ts) accepts only an episode ID. It checks the authenticated Listener against the deployment and the live pilot gate. It verifies the current subscription, public feed, episode and enclosure before committing a job. The request does not change favorites or the refresh calendar. Automatic jobs still require a favorite through publication.
+
+A request shares the episode’s job key with hourly work. A new request ID allows another attempt after failure or expiry once the recording row is gone. Repeated taps on pending work do not reset attempts. Daily spending limits and cooldowns apply across requests. A missed wake is recovered by the ordinary refresher.
+
+The status query returns the worker’s availability and owned pending episode IDs with queued or processing status. Only the prepared recording index can confirm online readiness.
 
 ## Delivery
 

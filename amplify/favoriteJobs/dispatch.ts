@@ -49,7 +49,7 @@ export async function beginStop(queue: Queue, boot: string, generation: number, 
  * A missed start, busy lease or delayed stop is retried at the next refresh. */
 export async function dispatch(
   queue: Queue, host: Machine, enabled: () => Promise<boolean>,
-  now = Date.now, wait: () => Promise<void> = () => delay(2000),
+  now = Date.now, wait: () => Promise<void> = () => delay(2000), waitMs = 100_000,
 ) {
   const initial = await queue.control()
   if (!initial || initial.instance !== host.id) return 'off'
@@ -77,7 +77,7 @@ export async function dispatch(
     ? { ...s, wake: { token, until: now() + 150_000 } } : undefined)
   if (!locked) return 'busy'
   try {
-    const deadline = now() + 100_000
+    const deadline = now() + waitMs
     for (;;) {
       const status = await host.status()
       const s = await queue.control()

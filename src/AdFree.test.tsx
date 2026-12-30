@@ -1,12 +1,13 @@
 import { act, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
+import type { DataApi, AdRemovalJobs } from './services'
 import { App } from './App'
 import { adFreeStatus, usePreparedEpisodes } from './preparedEpisodes'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { download } from './test/nativePlayback'
 import { first, second, show, owner } from './test/shows'
-import { chooseAction, episodeRow, openExampleShow, openShowNotes, pull, setIphoneVisibility } from './test/ui'
+import { chooseAction, episodeRow, openActions, openExampleShow, openShowNotes, pull, setIphoneVisibility } from './test/ui'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -15,7 +16,8 @@ afterEach(() => {
 
 const ready = (id: string) => new Map([[id, Math.floor(Date.now() / 1000) + 3600]])
 
-async function phone(allowed = true, read = vi.fn(async () => ready('first'))) {
+async function phone(allowed = true, read = vi.fn(async () => ready('first')),
+  removal: Pick<DataApi, 'requestAdRemoval' | 'adRemovalJobs'> = {}) {
   const device = new FakeDevice()
   const native = new FakeNativeBridge()
   const data = fakeDataApi()
@@ -26,7 +28,7 @@ async function phone(allowed = true, read = vi.fn(async () => ready('first'))) {
   const eligible = vi.fn(async () => allowed)
   const launch = () => render(<App services={fakeIphoneServices({
     auth: { ...auth, refreshPreparedAccess: eligible },
-    data: { ...data, preparedEpisodes: read },
+    data: { ...data, preparedEpisodes: read, ...removal },
     native, device,
   })} />)
   const { unmount } = launch()
@@ -226,4 +228,90 @@ it('clears a stale cloud result after a timeout and ignores a reply arriving aft
   expect(result.current.ready.has('new')).toBe(true)
   await act(async () => late(ready('old')))
   expect([...result.current.ready.keys()]).toEqual(['new'])
+})
+
+function removalApi() {
+  const jobs = new Map<string, 'queued' | 'processing'>()
+  const adRemovalJobs = vi.fn(async (): Promise<AdRemovalJobs> => ({ active: true, jobs: new Map(jobs) }))
+  const requestAdRemoval = vi.fn(async (id: string) => {
+    jobs.set(id, 'queued')
+    return 'queued' as const
+  })
+  return { jobs, adRemovalJobs, requestAdRemoval }
+}
+
+it('requests one episode and updates its marker through the queue, active processing and verified publication', async () => {
+  const api = removalApi()
+  const read = vi.fn(async () => ready('first'))
+  const { user, device } = await phone(true, read, api)
+  await openExampleShow(user)
+  await openActions(user, episodeRow(first.title))
+  expect(screen.queryByRole('button', { name: 'Remove ads' })).toBeNull()
+  await user.keyboard('{Escape}')
+  await chooseAction(user, episodeRow(second.title), 'Remove ads')
+  expect(api.requestAdRemoval).toHaveBeenCalledTimes(1)
+  expect(api.requestAdRemoval.mock.calls[0][0]).toBe('second')
+  expect(await within(episodeRow(second.title)).findByText('Ad removal queued')).toBeVisible()
+  await openShowNotes(user, episodeRow(second.title))
+  expect(await screen.findByText('Ad removal queued')).toBeVisible()
+  await openActions(user, screen.getByRole('main'))
+  expect(screen.queryByRole('button', { name: 'Remove ads' })).toBeNull()
+  await user.keyboard('{Escape}')
+  api.jobs.set('second', 'processing')
+  await act(async () => device.goOnline())
+  expect(screen.getByText('Processing ads…')).toBeVisible()
+  api.jobs.clear()
+  read.mockResolvedValue(ready('second'))
+  await act(async () => device.goOnline())
+  expect(screen.getByText('Ad-free ready')).toBeVisible()
+  expect(screen.queryByText('Processing ads…')).toBeNull()
+})
+
+it.each([false, true])('requires fresh online approval to offer ad removal (eligible %s)', async allowed => {
+  const api = removalApi()
+  const { user, device } = await phone(allowed, undefined, api)
+  await openExampleShow(user)
+  if (allowed) act(() => device.goOffline())
+  await openActions(user, episodeRow(second.title))
+  expect(screen.queryByRole('button', { name: 'Remove ads' })).toBeNull()
+  expect(api.adRemovalJobs).toHaveBeenCalledTimes(Number(allowed))
+  expect(api.requestAdRemoval).not.toHaveBeenCalled()
+})
+
+it('recovers live work on launch and never marks a failed job ready', async () => {
+  const api = removalApi()
+  api.jobs.set('second', 'processing')
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const { user } = await phone(true, undefined, api)
+  await openExampleShow(user)
+  expect(await within(episodeRow(second.title)).findByText('Processing ads…')).toBeVisible()
+  api.jobs.clear()
+  await act(() => vi.advanceTimersByTimeAsync(15_000))
+  expect(await within(episodeRow(second.title)).findByText('Ad removal failed')).toBeVisible()
+  await chooseAction(user, episodeRow(second.title), 'Retry ad removal')
+  expect(await within(episodeRow(second.title)).findByText('Ad removal queued')).toBeVisible()
+})
+
+it('polls active work while visible, then returns to the normal refresh interval', async () => {
+  vi.useFakeTimers()
+  const api = removalApi()
+  api.jobs.set('second', 'queued')
+  const read = vi.fn(async () => ready('first'))
+  const { result } = renderHook(() => usePreparedEpisodes(read, 1, api))
+  await act(() => vi.advanceTimersByTimeAsync(0))
+  expect(result.current.jobs?.get('second')).toBe('queued')
+  api.jobs.set('second', 'processing')
+  await act(() => vi.advanceTimersByTimeAsync(15_000))
+  expect(result.current.jobs?.get('second')).toBe('processing')
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+  await act(() => vi.advanceTimersByTimeAsync(15_000))
+  expect(read).toHaveBeenCalledTimes(2)
+  Reflect.deleteProperty(document, 'visibilityState')
+  api.jobs.clear()
+  read.mockResolvedValue(ready('second'))
+  await act(() => vi.advanceTimersByTimeAsync(15_000))
+  expect(result.current.ready.has('second')).toBe(true)
+  expect(result.current.jobs?.size).toBe(0)
+  await act(() => vi.advanceTimersByTimeAsync(30_000))
+  expect(read).toHaveBeenCalledTimes(3)
 })

@@ -49,6 +49,7 @@ export function EpisodeRow({ episode, actions, isNew = false, showPodcast = fals
       episode={episode}
       state={actions.listening.get(episode.id)}
       download={download}
+      request={actions.prepared?.request}
       adFree={adFreeStatus(actions.prepared, episode.id, download)}
       playing={actions.playingId === episode.id}
       online={actions.online}
@@ -85,6 +86,7 @@ const Row = memo(function Row({
   state,
   download,
   adFree,
+  request,
   playing,
   online,
   podcastTitle,
@@ -107,6 +109,7 @@ const Row = memo(function Row({
   state: EpisodeState | undefined
   download: DownloadState
   adFree?: AdFree
+  request?: PreparedEpisodes['request']
   playing: boolean
   online: boolean
   podcastTitle: string | undefined
@@ -143,6 +146,8 @@ const Row = memo(function Row({
     <EpisodeMenu
       episode={episode}
       played={played}
+      adFree={adFree}
+      request={request}
       unavailable={unavailable}
       download={download}
       listening={listening}
@@ -418,6 +423,12 @@ export function EpisodeMeta({
 }
 
 const labels = {
+  checking: ['Checking audio…', 'Checking for a published recording.'],
+  requesting: ['Requesting…', 'Checking this episode.'],
+  queued: ['Ad removal queued', 'Waiting for the worker.'],
+  processing: ['Processing ads…', 'Preparing the ad-free recording.'],
+  failed: ['Ad removal failed', 'Retry from the episode menu.'],
+  unavailable: ['Ad removal unavailable', 'Only verified public episodes can be processed.'],
   downloaded: ['Ad-free', 'Saved on this device.'],
   ready: ['Ad-free ready', 'Available online with automatic ad skipping enabled.'],
   online: ['Ad-free online', 'The current download is unchanged.'],
@@ -426,7 +437,7 @@ const labels = {
 export function AdFreeBadge({ status }: { status: AdFree }) {
   const [label, hint] = labels[status]
   return (
-    <span className="episode-ad-free">
+    <span className="episode-ad-free" aria-live="polite">
       {label}<span className="visually-hidden">. {hint}</span>
     </span>
   )

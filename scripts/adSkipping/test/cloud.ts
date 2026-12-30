@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { after, test } from 'node:test'
 import { CreateTableCommand, DeleteItemCommand, DynamoDBClient, PutItemCommand, ScanCommand } from '@aws-sdk/client-dynamodb'
 import { marshall } from '@aws-sdk/util-dynamodb'
+import { createRemovalHandler } from '../../../amplify/favoriteJobs/requests.ts'
 import { createFavoriteRefresh } from '../../../amplify/favoriteJobs/refresh.ts'
 import { FavoriteQueue, minute, type Control } from '../../../amplify/favoriteJobs/queue.ts'
 import { authorizedShow, authorizedSource, sourceChecks } from '../../../amplify/favoriteJobs/source.ts'
@@ -222,4 +223,68 @@ void test('a pre-existing publication is remembered across recording expiry', as
   await refresh([podcast], [done], false)
   assert(!(await queue.due(now)).some(j => j.episode === done.id))
   assert.equal(downloads, 2)
+})
+
+void test('one explicit request admits an older public nonfavorite, with private live status through publication', async () => {
+  const other = '22222222-2222-2222-2222-222222222222'
+  const item = { ...release('5'), publishedAt: '2025-01-01T00:00:00.000Z' }
+  const listener = (sub: string) => ({ sub, claims: { sub } })
+  const identity = listener(owner)
+  const handler = createRemovalHandler(config, db, host, () => now)
+  const ask = { fieldName: 'requestAdRemoval', identity, arguments: { episodeId: item.id } }
+  const status = { info: { fieldName: 'adRemovalJobs' }, identity }
+  const jobs = async () => JSON.parse((await handler(status))!).jobs.filter((j: { episodeId: string }) => j.episodeId === item.id)
+  const before = starts
+  await put(config.podcasts, { ...podcast, favoriteOrder: null })
+  await put(config.episodes, item)
+  assert.equal(await handler({ ...ask, identity: listener(other) }), null)
+  assert.equal(await handler({ ...status, identity: listener(other) }), null)
+  assert.equal(await handler({ ...ask, identity: { sub: owner, claims: { sub: other } } }), null)
+  assert.equal(await handler({ ...ask, arguments: { episodeId: 'invalid' } }), null)
+  await put(gate, { id: 'pilot', owner, enabled: false })
+  assert.equal(await handler(ask), null)
+  assert.equal(await handler(status), null)
+  await put(gate, { id: 'pilot', owner, enabled: true })
+  await put(config.episodes, { ...item, listenerId: other })
+  assert.equal(await handler(ask), null)
+  await put(config.episodes, { ...item, enclosureUrl: item.enclosureUrl + '?token=secret' })
+  assert.equal(await handler(ask), 'unavailable')
+  await put(config.episodes, item)
+  await put(config.podcasts, { ...podcast, feedUrl: feedUrl + '/private' })
+  assert.equal(await handler(ask), 'unavailable')
+  await put(config.podcasts, { ...podcast, favoriteOrder: null })
+  assert.equal(await authorizedShow(db, config, show), undefined)
+  assert.equal(starts, before)
+  const calendar = (await queue.control())?.calendar
+  assert.equal(await handler(ask), 'queued')
+  assert.equal(await handler(ask), 'queued')
+  assert.equal(starts, before + 1)
+  assert.deepEqual((await queue.control())?.calendar, calendar)
+  assert.deepEqual(await jobs(), [{ episodeId: item.id, status: 'queued' }])
+  const entry = (await queue.due(now)).find(j => j.episode === item.id)!
+  const job = await queue.claim(entry, now)
+  assert(job?.requestId)
+  await queue.change(s => ({ ...s, phase: 'running', beat: now }))
+  assert.deepEqual(await jobs(), [{ episodeId: item.id, status: 'processing' }])
+  await put(config.episodes, { ...item, listenerId: other })
+  assert.deepEqual(await jobs(), [])
+  await put(config.episodes, item)
+  const approved = await authorizedShow(db, config, show, true)
+  assert(approved)
+  const source = await authorizedSource(db, config, approved, item.id, job.published)
+  assert(source)
+  const report = await runSchedule({
+    owner, episodes: config.episodes, podcasts: config.podcasts, TableName: config.recordings, Bucket: config.bucket,
+    index: 'unused', activatedAt: job.published, approvedShows: { [show]: 'ordinary' }, favoriteFeedHash: job.feedHash,
+  }, {
+    db, s3, now: () => now, resolve: async () => '127.0.0.1',
+    connect: () => ({ request: method => request(method), readTurn: async () => '{"complete":true,"candidates":[]}', close() {} }),
+    target: { ...source, requestId: job.requestId, authorize: () => queue.owns(job, now),
+      checks: () => [...sourceChecks(config, source), queue.fence(job, now)] },
+  })
+  assert.equal(report.published, 1)
+  await queue.finish(job, now, 'published')
+  assert.deepEqual(await jobs(), [])
+  assert.equal(await handler(ask), 'existing')
+  assert.equal(starts, before + 1)
 })

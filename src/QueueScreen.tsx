@@ -1,6 +1,6 @@
 import { type CSSProperties, type ReactElement, type ReactNode, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { DownloadedBadge } from './DownloadControl'
-import { PlayOriginalButton } from './EpisodeMenu'
+import { PlayOriginalButton, RemovalButton } from './EpisodeMenu'
 import { AdFreeBadge, type EpisodeActions, EpisodeCard, UnavailableOffline } from './EpisodeRow'
 import { adFreeStatus } from './preparedEpisodes'
 import { formatDuration, hasLength } from './format'
@@ -207,6 +207,8 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
         }}
       >
         <PlayOriginalButton episode={episode} onPlayOriginal={actions.onPlayOriginal} />
+        <RemovalButton episode={episode} request={actions.prepared?.request}
+          status={adFreeStatus(actions.prepared, episode.id, actions.downloads.get(episode.id))} />
         <button type="button" onClick={() => onOpen(episode)}>
           View show notes
         </button>
