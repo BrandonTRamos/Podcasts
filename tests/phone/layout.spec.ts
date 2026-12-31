@@ -551,6 +551,26 @@ test.describe('returning with animations enabled', () => {
     await expect.poll(() => outputPlacement(page)).toEqual({ visible: false })
   })
 
+  test('an interrupted pull on Latest leaves Now Playing at the top without a refresh arrow', async ({ page }) => {
+    await open(page)
+    await button(page, /^Play Episode 18\b/).tap()
+    const mini = page.getByRole('region', { name: 'Mini player' })
+    await expect(mini).toBeVisible()
+    const latest = page.getByRole('main')
+    const finger = (clientY: number) => ({ identifier: 1, clientX: 150, clientY })
+    await latest.dispatchEvent('touchstart', { touches: [finger(200)] })
+    await latest.dispatchEvent('touchmove', { touches: [finger(580)] })
+    const spinner = page.locator('.pull-refresh-spinner')
+    expect((await spinner.boundingBox())!.height).toBeGreaterThan(100)
+
+    // The original touch never ended. The next tap opens the full player.
+    await mini.getByRole('button', { name: /^Episode 18/ }).tap()
+    await expectOutputBesideClose(page)
+    await expect(spinner).toBeHidden()
+    expect((await page.getByRole('main').boundingBox())!.y).toBeCloseTo(0, 0)
+    await reachable(page.locator('.now-playing-foot-row button'))
+  })
+
   test('closing Now Playing leaves Latest at its previous scroll position', async ({ page }) => {
     await open(page)
     await button(page, /^Play Episode 18\b/).tap()

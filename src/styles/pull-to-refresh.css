@@ -26,6 +26,10 @@
 
 .pull-refresh-screen {
   position: relative;
+}
+
+/* A refresh can still be running when Now Playing opens. Leave its layout alone. */
+.pull-refresh-screen[data-enabled] {
   top: var(--pull);
   transition: top 0.3s ease;
 }

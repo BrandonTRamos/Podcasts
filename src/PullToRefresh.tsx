@@ -46,12 +46,13 @@ export function PullToRefresh({
 }) {
   const [phase, setPhase] = useState<Phase>('idle')
   const container = useRef<HTMLDivElement>(null)
-  const latest = useRef({ enabled, onRefresh, phase })
-  useEffect(() => {
-    latest.current = { enabled, onRefresh, phase }
+  const latest = useRef({ onRefresh, phase })
+  useLayoutEffect(() => {
+    latest.current = { onRefresh, phase }
   })
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (!enabled) return
     let touch: { startX: number; startY: number; pulling: boolean; distance: number } | null = null
 
     const atTop = () => window.scrollY <= 0
@@ -59,8 +60,9 @@ export function PullToRefresh({
     const busy = () => latest.current.phase === 'refreshing'
 
     const onStart = (event: TouchEvent) => {
-      touch = null
-      if (!latest.current.enabled || event.touches.length !== 1 || !atTop() || busy() || fingerClaimed() || dialogOpen()) {
+      // A second finger or a new touch after a missed touchend abandons the old pull.
+      cancel()
+      if (event.touches.length !== 1 || !atTop() || busy() || fingerClaimed() || dialogOpen()) {
         return
       }
       const { clientX, clientY } = event.touches[0]
@@ -92,14 +94,9 @@ export function PullToRefresh({
     }
 
     const onEnd = () => {
-      const pulled = touch?.pulling ? touch.distance : 0
+      if (!touch || touch.distance < PULL_THRESHOLD_PX) return cancel()
       touch = null
-      if (pulled >= PULL_THRESHOLD_PX) void refresh()
-      else if (pulled > 0) {
-        container.current?.classList.remove('following')
-        setPullVars(container.current, 0)
-        setPhase('idle')
-      }
+      void refresh()
     }
 
     function cancel() {
@@ -132,13 +129,18 @@ export function PullToRefresh({
     window.addEventListener('touchmove', onMove, { passive: false })
     window.addEventListener('touchend', onEnd)
     window.addEventListener('touchcancel', cancel)
+    window.addEventListener('blur', cancel)
+    document.addEventListener('visibilitychange', cancel)
     return () => {
+      cancel()
       window.removeEventListener('touchstart', onStart)
       window.removeEventListener('touchmove', onMove)
       window.removeEventListener('touchend', onEnd)
       window.removeEventListener('touchcancel', cancel)
+      window.removeEventListener('blur', cancel)
+      document.removeEventListener('visibilitychange', cancel)
     }
-  }, [])
+  }, [enabled])
 
   useEffect(() => {
     if (phase !== 'failed') return
@@ -155,10 +157,12 @@ export function PullToRefresh({
 
   return (
     <div ref={container} className={classes.filter(Boolean).join(' ')}>
-      <div className="pull-refresh-spinner" aria-hidden="true">
-        <RefreshIcon size={22} />
-      </div>
-      {phase === 'refreshing' && (
+      {enabled && (
+        <div className="pull-refresh-spinner" aria-hidden="true">
+          <RefreshIcon size={22} />
+        </div>
+      )}
+      {enabled && phase === 'refreshing' && (
         <span className="visually-hidden" role="status">
           Refreshing…
         </span>
@@ -169,7 +173,7 @@ export function PullToRefresh({
         </p>
       )}
       {/* Moved by `top`, not a transform, which would pin the screen's fixed dialogs and sheets to it. */}
-      <div className="pull-refresh-screen">{children}</div>
+      <div className="pull-refresh-screen" data-enabled={enabled || undefined}>{children}</div>
     </div>
   )
 }
