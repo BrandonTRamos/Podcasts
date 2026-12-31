@@ -2,8 +2,9 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
+import { PullToRefresh } from './PullToRefresh'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices } from './test/fakes'
-import { openLibrary, pull } from './test/ui'
+import { finger, lifted, openLibrary, pull } from './test/ui'
 
 const owner = { email: 'owner@example.com', password: 'correct horse battery' }
 const showUrl = 'https://feeds.example.com/show.xml'
@@ -23,6 +24,56 @@ afterEach(() => {
 })
 
 describe('pulling down to refresh', () => {
+  function renderRefresh() {
+    const onRefresh = vi.fn(async () => {})
+    const view = (enabled: boolean) => (
+      <PullToRefresh enabled={enabled} onRefresh={onRefresh}>{enabled ? 'Latest' : 'Now Playing'}</PullToRefresh>
+    )
+    const { rerender, container } = render(view(true))
+    return { onRefresh, wrapper: container.firstElementChild!, setEnabled: (enabled: boolean) => rerender(view(enabled)) }
+  }
+
+  it('clears a lost pull on the next touch and lets a new pull refresh', () => {
+    const { onRefresh, wrapper } = renderRefresh()
+    fireEvent.touchStart(window, finger(100))
+    fireEvent.touchMove(window, finger(400))
+    expect(wrapper).toHaveClass('following')
+
+    fireEvent.touchStart(window, finger(120))
+    expect(wrapper).not.toHaveClass('following')
+    expect(getComputedStyle(wrapper).getPropertyValue('--pull')).toBe('0px')
+    expect(onRefresh).not.toHaveBeenCalled()
+    fireEvent.touchMove(window, finger(420))
+    fireEvent.touchEnd(window, lifted(420))
+    expect(onRefresh).toHaveBeenCalledOnce()
+  })
+
+  it('discards an unfinished gesture when the player opens, even if the release comes later', () => {
+    const { onRefresh, wrapper, setEnabled } = renderRefresh()
+    fireEvent.touchStart(window, finger(100))
+    fireEvent.touchMove(window, finger(400))
+    setEnabled(false)
+    fireEvent.touchEnd(window, lifted(400))
+    setEnabled(true)
+    expect(onRefresh).not.toHaveBeenCalled()
+    expect(getComputedStyle(wrapper).getPropertyValue('--pull')).toBe('0px')
+  })
+
+  it('keeps an active refresh off the player and finishes it without starting another', async () => {
+    vi.useFakeTimers()
+    const { onRefresh, wrapper, setEnabled } = renderRefresh()
+    await pull(300)
+    expect(screen.getByText('Refreshing…')).toBeInTheDocument()
+    setEnabled(false)
+    expect(screen.queryByText('Refreshing…')).not.toBeInTheDocument()
+    expect(wrapper.querySelector('.pull-refresh-spinner')).toBeNull()
+    setEnabled(true)
+    await pull(300)
+    expect(onRefresh).toHaveBeenCalledOnce()
+    await act(() => vi.runAllTimersAsync())
+    expect(screen.queryByText('Refreshing…')).not.toBeInTheDocument()
+  })
+
   it('asks for every podcast’s feed to be refreshed, showing it refreshing meanwhile', async () => {
     const data = fakeDataApi()
     const showId = data.seedPodcast(showUrl, { title: 'The Example Show' })
