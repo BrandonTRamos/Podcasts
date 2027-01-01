@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { git as runGit } from '../testGit.ts'
-import { lastUpload, newerCheck, plan, sameBundle } from './releaseInputs.ts'
+import { lastUpload, newerCheck, plan, renewalDue, sameBundle } from './releaseInputs.ts'
 
 let repo: string
 beforeEach(() => {
@@ -30,6 +30,30 @@ function commit(files: Record<string, string>) {
 }
 
 const run = { id: 42, run_attempt: 1, head_branch: 'main', head_sha: 'a'.repeat(40), status: 'completed', conclusion: 'success' }
+
+it.each(['Xcode Cloud archive and TestFlight', 'Sign and upload'])('renews 45 days after %s', name => {
+  const completed_at = '2027-01-01T17:43:00Z'
+  const deadline = Date.parse(completed_at) + 45 * 86_400_000
+  const history = (path: string) => {
+    if (path === 'workflows/iphone-release.yml/runs?branch=main&status=success&per_page=100')
+      return { workflow_runs: [{ ...run, id: 43 }, run] }
+    if (path === 'runs/43/jobs?filter=all&per_page=100') return { jobs: [{ name, conclusion: 'skipped' }] }
+    if (path === 'runs/42/jobs?filter=all&per_page=100') return { jobs: [
+      { name, conclusion: 'success', completed_at },
+      { name: 'Verify and distribute to listeners', conclusion: 'success', completed_at: '2027-01-02T20:00:00Z' },
+    ] }
+    throw new Error(path)
+  }
+  expect(renewalDue(history, deadline - 1)).toBe(false)
+  expect(renewalDue(history, deadline)).toBe(true)
+  expect(renewalDue(history, deadline + 1)).toBe(true)
+})
+
+it('renews without a prior release but fails closed on incomplete history', () => {
+  expect(renewalDue(() => ({ workflow_runs: [] }), 0)).toBe(true)
+  expect(() => renewalDue(() => ({ workflow_runs: [run], jobs: [] }), 0)).toThrow('Incomplete')
+  expect(() => renewalDue(() => ({ workflow_runs: [{ ...run, head_branch: 'ticket/test' }] }), 0)).toThrow('Unexpected')
+})
 
 function api(overrides = {}, result = 'success', expired = false, job = 'Xcode Cloud archive and TestFlight') {
   const responses: Record<string, unknown> = {

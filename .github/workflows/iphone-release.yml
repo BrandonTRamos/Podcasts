@@ -10,11 +10,7 @@
 name: iPhone release
 
 on:
-  # iphone-push.yml dispatches this workflow only for a changed app.
-  schedule:
-    # TestFlight builds expire after 90 days. Twice a month, so a few can fail.
-    - cron: '23 9 1,15 * *'
-  # From main or a ticket/* branch (each job's `if`, and the environment's own limit).
+  # iphone-push.yml requests changed apps and renewals.
   workflow_dispatch:
     inputs:
       cloud_pilot:

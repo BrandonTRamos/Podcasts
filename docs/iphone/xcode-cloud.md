@@ -1,6 +1,6 @@
 # TinCan on Xcode Cloud
 
-GitHub Linux runs CI, the disposable audio worker tests and the web build and sync for every PR. On main, [the push check](signed-builds.md) compares the iPhone app with the last successful upload before requesting an archive. Qualifying pushes, the 1st and 15th of each month at 09:23 UTC, and authorized manual runs use the same release workflow.
+GitHub Linux runs CI, the disposable audio worker tests and the web build and sync for every PR. On main, [the push check](signed-builds.md) compares the iPhone app with the last successful upload before requesting an archive. Qualifying pushes, renewals after 45 days without a successful main release, and authorized manual runs use the same release workflow.
 
 ## Activation on December 25, 2026
 
