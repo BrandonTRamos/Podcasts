@@ -3,8 +3,8 @@
 | Workflow | Runs on | Does |
 | --- | --- | --- |
 | `iphone.yml` | every pull request | Builds and syncs the web code on Linux. When needed, Macs run the Swift tests and compile the unsigned app to check its name, bundle ID, device, minimum iOS, icon, background audio and contents. Uses no secrets or environment. |
-| `iphone-push.yml` | push to `main` | Checks whether the app would change before requesting a release. |
-| `iphone-release.yml` | request from the push check, the 1st and 15th of each month, or by hand from `main` or a `ticket/*` branch | Signs and uploads to TestFlight. Manual and scheduled releases always build when enabled. |
+| `iphone-push.yml` | push to `main` or daily | Checks for app changes on pushes and for TestFlight renewals daily. |
+| `iphone-release.yml` | request from the push or renewal check, or by hand from `main` or a `ticket/*` branch | Signs and uploads to TestFlight. Manual releases bypass the age check. |
 | `iphone-web.yml` | called by `iphone.yml` and `iphone-release.yml` | Builds and syncs the web code on Linux and hands the result to Xcode. |
 
 ## Providers and release controls
@@ -38,7 +38,8 @@
   Only then is the file written, as it was fetched. A missing or malformed `deployed-commit.txt` never passes, even if the retirement page is served in its place. A change to `amplify.yml` is a change to the backend's inputs, so a build of the commit that changed what the deploy publishes waited for that deploy, and found its marker.
 - **When the wait fails**, its message says which of these is not true. If the Amplify deploy fails, so does the iPhone build. So does a `[skip-cd]` push that changes anything in `BACKEND_INPUTS`, as it is never deployed, and so do later builds until a deploy includes it: redeploy `main`, then run the build again. A push that changes none of them, such as one to the screens or to documents only, needs no deploy of its own, so it and the scheduled builds still work.
 - **Rollbacks**: don't start a signed build while Amplify is rolling production back. The marker changes only at the end of a deploy, so until then it still names the newer commit, though the backend may already be older. After a rollback, the check relies on Amplify clearing its CDN at each deploy, which has not been measured. An old copy of the marker could otherwise hide the rollback. Adding something to the address doesn't get past the CDN's copy.
-- **Expiry**: a TestFlight build lasts 90 days, and the schedule makes a new one twice a month. **GitHub turns the schedule off after 60 days with no activity in a public repository**. The last build from before then still lasts up to 90 days. If that happens, re-enable it: Actions → iPhone release → Enable workflow, or `gh workflow enable iphone-release.yml`, then run it by hand.
+- **Expiry**: TestFlight builds last 90 days. At 09:23 UTC daily, Check iPhone release requests a build if the last successful main release is at least 45 days old or none exists. It uses the upload job’s completion time, so a later listener retry cannot extend the window. Manual main builds, push releases and renewals reset the clock. Ticket builds and failed releases do not. If GitHub cannot return the history, check the failed job before the next daily attempt.
+- **Inactivity**: GitHub disables schedules after 60 days without activity in a public repository. Re-enable Check iPhone release with `gh workflow enable iphone-push.yml`. Run iPhone release manually on main if a new build is needed immediately.
 
 ## Setting up signed builds
 

@@ -3,6 +3,8 @@
 name: Check iPhone release
 
 on:
+  schedule:
+    - cron: '23 9 * * *'
   push:
     branches: [main]
 
@@ -23,7 +25,7 @@ jobs:
       actions: read
       contents: read
     outputs:
-      decision: ${{ steps.result.outputs.decision }}
+      decision: ${{ steps.renewal.outputs.decision || steps.result.outputs.decision }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -33,7 +35,20 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
-      - name: Check native inputs and find the last signed bundle
+      - name: Check the age of the last successful TestFlight release
+        if: github.event_name == 'schedule'
+        id: renewal
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/iphone/releaseInputs.ts renewal >> "$GITHUB_OUTPUT"
+          if grep -qx 'decision=skip' "$GITHUB_OUTPUT"; then
+            echo "A successful main build is less than 45 days old. Skipping TestFlight."
+          else
+            echo "No successful main build in the last 45 days. Requesting a renewal."
+          fi >> "$GITHUB_STEP_SUMMARY"
+      - name: Check native inputs
+        if: github.event_name == 'push'
         id: previous
         env:
           GH_TOKEN: ${{ github.token }}
@@ -63,6 +78,7 @@ jobs:
           path: ${{ runner.temp }}/previous-iphone
           key: ${{ steps.saved.outputs.cache-primary-key }}
       - name: Request a release if neither copy is available
+        if: github.event_name == 'push'
         id: baseline
         env:
           DECISION: ${{ steps.previous.outputs.decision }}
@@ -95,6 +111,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/iphone/releaseInputs.ts confirm >> "$GITHUB_OUTPUT"
       - name: Record the decision
+        if: github.event_name == 'push'
         id: result
         env:
           DECISION: ${{ steps.confirm.outputs.decision || steps.bundle.outputs.decision || steps.production.outputs.decision || steps.baseline.outputs.decision }}

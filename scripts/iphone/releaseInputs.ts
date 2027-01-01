@@ -20,6 +20,31 @@ interface Run {
   conclusion: string | null
 }
 
+const providers = ['Xcode Cloud archive and TestFlight', 'Sign and upload']
+
+// A downstream retry can finish days after the upload. Use the signing job's clock.
+export function renewalDue(get: Get, now: number) {
+  const { workflow_runs } = get('workflows/iphone-release.yml/runs?branch=main&status=success&per_page=100') as {
+    workflow_runs: Run[]
+  }
+  for (const run of workflow_runs) {
+    if (run.head_branch !== 'main' || run.conclusion !== 'success' || !Number.isSafeInteger(run.id))
+      throw new Error('Unexpected release history')
+    const { jobs } = get('runs/' + run.id + '/jobs?filter=all&per_page=100') as {
+      jobs: { name: string; conclusion: string; completed_at: string }[]
+    }
+    if (jobs.length >= 100 || !jobs.some(job => providers.includes(job.name)))
+      throw new Error('Incomplete release job history')
+    const uploads = jobs.filter(job => providers.includes(job.name) && job.conclusion === 'success')
+    if (!uploads.length) continue
+    const latest = Math.max(...uploads.map(job => Date.parse(job.completed_at)))
+    if (!Number.isFinite(latest) || latest > now) throw new Error('Unexpected upload time')
+    return now - latest >= 45 * 86_400_000
+  }
+  if (workflow_runs.length >= 100) throw new Error('Incomplete release history')
+  return true
+}
+
 // A newer commit might have skipped Actions entirely. Defer only to a real push check,
 // including one queued between this check and a later notes-only merge.
 export function newerCheck(get: Get, current: number) {
@@ -34,7 +59,6 @@ export function newerCheck(get: Get, current: number) {
 /** Look past checks that never reached signing. An upload can precede a failure or cancellation. */
 export function lastUpload(get: Get): Upload | undefined {
   const { workflow_runs } = get('workflows/iphone-release.yml/runs?branch=main&per_page=10') as { workflow_runs: Run[] }
-  const providers = ['Xcode Cloud archive and TestFlight', 'Sign and upload']
   for (const run of workflow_runs) {
     if (run.head_branch !== 'main' || !Number.isSafeInteger(run.id) || run.id <= 0 || !/^[0-9a-f]{40}$/.test(run.head_sha))
       return undefined
@@ -107,7 +131,9 @@ export function newerPushWaiting() {
 }
 
 if (import.meta.main) {
-  if (process.argv[2] === 'compare') {
+  if (process.argv[2] === 'renewal') {
+    console.log('decision=' + (renewalDue(api, Date.now()) ? 'release' : 'skip'))
+  } else if (process.argv[2] === 'compare') {
     const equal = sameBundle(join(process.env.RUNNER_TEMP!, 'previous-iphone'), 'ios/App/App')
     console.log('decision=' + (equal ? 'skip' : 'release'))
   } else if (newerPushWaiting()) {
