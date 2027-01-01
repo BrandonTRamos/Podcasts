@@ -1,6 +1,6 @@
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { download } from './test/nativePlayback'
@@ -19,10 +19,14 @@ const wordings: { label: string; hint: string; stored: { adFree?: true } | null 
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
+afterEach(() => { vi.useRealTimers() })
+
 it.each([
   ...wordings.map((wording) => ({ ...wording, title: show.title, named: 'a short show name' })),
   ...wordings.map((wording) => ({ ...wording, title: longName, named: 'a very long show name' })),
 ])('ends the line it is on with “$label”, whole and explained, on every screen, with $named', async ({ label, hint, stored, title }) => {
+  // List dates omit the year only when it matches the episode's publication year.
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-10T12:00:00Z') })
   const native = new FakeNativeBridge()
   const device = new FakeDevice()
   const data = fakeDataApi()
