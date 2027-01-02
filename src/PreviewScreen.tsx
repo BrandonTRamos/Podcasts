@@ -32,6 +32,7 @@ export function PreviewScreen({
   data,
   podcast,
   online,
+  backLabel,
   onBack,
   onSubscribed,
   onOpenEpisode,
@@ -42,6 +43,8 @@ export function PreviewScreen({
   data: Pick<DataApi, 'previewPodcast' | 'subscribeToFeed' | 'observeSubscribeRequest'>
   podcast: DirectoryPodcast
   online: boolean
+  /** Where going back leads, as the back button shows it. */
+  backLabel: string
   onBack: () => void
   onSubscribed: (feedUrl: string, podcastId: string) => void
   onOpenEpisode: (episode: PreviewEpisode, context: PreviewEpisodeContext) => void
@@ -113,7 +116,7 @@ export function PreviewScreen({
 
   return (
     <main className="podcast preview">
-      <BackButton label="Search" onBack={onBack} />
+      <BackButton label={backLabel} onBack={onBack} />
       <div className="tray">
         <header>
           <PodcastHeading artworkUrl={artworkUrl} title={title} author={author}>
