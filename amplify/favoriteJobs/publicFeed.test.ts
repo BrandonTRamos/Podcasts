@@ -7,11 +7,11 @@ const show = { title: 'Ordinary Show 103', feedUrl }
 test('a paid or tokenized subscription is excluded before directory requests', async () => {
   const fetch = vi.fn()
   vi.stubGlobal('fetch', fetch)
-  for (const suffix of ['?key=one', '#paid', '/%74oken/a', '/member', '/patreon', '/AD-FREE', '/exclusive', '/%2570rivate']) {
+  for (const suffix of ['?key=one', '#paid', '/%74oken/a', '/secret', '/member', '/patreon', '/AD-FREE', '/exclusive', '/%2570rivate']) {
     expect(await publicFeed({ ...show, feedUrl: feedUrl + suffix })).toBeNull()
   }
   expect(await publicFeed({ ...show, feedUrl: 'https://user:pass@example.org/path' })).toBeNull()
-  for (const title of ['Subscriber Edition', 'A.Paid', 'Title https://private.test/', 'code 123456', '⭐️', 'a'.repeat(25)]) {
+  for (const title of ['Secret Show', 'Subscriber Edition', 'A.Paid', 'Title https://private.test/', 'code 123456', '⭐️', 'a'.repeat(25)]) {
     expect(await publicFeed({ ...show, title })).toBeNull()
   }
   expect(fetch).not.toHaveBeenCalled()
@@ -40,4 +40,14 @@ test('do not transfer paid or private media even on a public feed', () => {
   }
   expect(safeEnclosure('https://user:pass@media.example/ep')).toBe(false)
   expect(safeEnclosure('https://media.example/ep.mp3?source=rss')).toBe(true)
+})
+
+test('secret can be an episode topic without authorizing private editions or URLs', () => {
+  const url = 'https://media.example/episode.mp3'
+  const title = 'The Secret to Marriage [Re-Run]'
+  expect(safeEnclosure(url, title)).toBe(true)
+  expect(safeEnclosure(url, title + ' (Subscribers Only)')).toBe(false)
+  expect(safeEnclosure(url, 'Secret Feed')).toBe(false)
+  expect(safeEnclosure(url + '/%73ecret', title)).toBe(false)
+  expect(safeEnclosure(url + '?secret=value', title)).toBe(false)
 })
