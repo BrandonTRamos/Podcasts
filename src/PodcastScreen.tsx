@@ -13,7 +13,7 @@ import { recentlyAdded } from './episodes'
 import { Loading } from './Loading'
 import { useNewEpisodeIds } from './newEpisodes'
 import { LocalDates } from './localDates'
-import { ChevronRightIcon, CloseIcon, RefreshIcon, SettingsIcon, StarIcon } from './Icons'
+import { ChevronRightIcon, CloseIcon, RefreshIcon, StarIcon } from './Icons'
 import { Artwork, BackButton, PodcastHeading } from './ScreenHeader'
 import { useEpisodeStates } from './listening'
 import { useFeedSearch } from './feedSearch'
@@ -45,9 +45,10 @@ export function PodcastScreen({
   onSelectView,
   searchTerm,
   onSearchTermChange,
-  backLabel = 'Library',
+  unplayedOnly,
+  onUnplayedOnlyChange,
+  backLabel,
   onBack,
-  onSettings,
   onUnsubscribe,
   sequence,
   onContinue,
@@ -67,10 +68,12 @@ export function PodcastScreen({
   /** What the listener is searching its episodes for; empty for nothing. Kept by the app, so it outlasts a visit to an episode. */
   searchTerm: string
   onSearchTermChange: (term: string) => void
+  /** Kept by the app for the same reason. */
+  unplayedOnly: boolean
+  onUnplayedOnlyChange: (unplayedOnly: boolean) => void
   /** Where going back leads, as the back button shows it. */
-  backLabel?: 'Library' | 'Search'
+  backLabel: string
   onBack: () => void
-  onSettings: () => void
   /** Removes the podcast from the library. Rejects if that failed. */
   onUnsubscribe: () => Promise<void>
   /** Undefined when the podcast has no sequential playback position. */
@@ -85,7 +88,6 @@ export function PodcastScreen({
   usePreparedReleases(episodes.status === 'loaded' ? episodes.items : null, actions.prepared)
   const [clearing, setClearing] = useState(false)
   const heading = useRef<HTMLHeadingElement>(null)
-  const [unplayedOnly, setUnplayedOnly] = useState(false)
   // Episodes added from the feed while this screen is open, listed at once rather than when the library next says so.
   const [kept, setKept] = useState<Episode[]>([])
   const statesStatus = useEpisodeStates(actions.listening, podcastId)
@@ -103,9 +105,6 @@ export function PodcastScreen({
             </button>
           </MoreActions>
         )}
-        <button type="button" className="icon-button" aria-label="Settings" onClick={onSettings}>
-          <SettingsIcon size={22} />
-        </button>
       </BackButton>
       {podcast ? (
         <header>
@@ -168,7 +167,7 @@ export function PodcastScreen({
             view={view}
             onSelectView={onSelectView}
             unplayedOnly={unplayedOnly}
-            onUnplayedOnlyChange={setUnplayedOnly}
+            onUnplayedOnlyChange={onUnplayedOnlyChange}
             searchTerm={searchTerm}
             onSearchTermChange={onSearchTermChange}
             actions={actions}
@@ -473,7 +472,7 @@ function Unsubscribe({ podcastTitle, onUnsubscribe }: { podcastTitle: string; on
   async function handleConfirm() {
     setStep('sending')
     try {
-      // Once done, this screen is gone: the app returns to the library.
+      // Once done, this screen is gone: the app returns to the nearest one left.
       await onUnsubscribe()
     } catch {
       confirmation.current?.close()

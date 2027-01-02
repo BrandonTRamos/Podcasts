@@ -1,4 +1,4 @@
-/** How many `MoreActions` panels are open. */
+/** How many `MoreActions` panels and sheets are open. */
 let open = 0
 
 /** Whether one is open anywhere on the page, for a tap to close. Still true while that tap's `pointerdown` is on its way down. */

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { DownloadControl } from './DownloadControl'
 import { EpisodeMenu } from './EpisodeMenu'
 import { type EpisodeActions, EpisodeMeta, UnavailableOffline } from './EpisodeRow'
+import { heardOf } from './episodes'
 import { adFreeStatus } from './preparedEpisodes'
 import { PodcastArtwork, BackButton } from './ScreenHeader'
 import { PlayIcon } from './Icons'
@@ -47,6 +48,7 @@ export function EpisodeScreen({
     watchedPodcastId === null ? 'loaded' : listening.status(watchedPodcastId),
   )
   const played = useSyncExternalStore(listening.subscribe, () => listening.get(episode.id)?.played ?? false)
+  const amount = useSyncExternalStore(listening.subscribe, () => heardOf(episode, listening.get(episode.id)).amount)
   const transcript = useTranscript(data, episode.id)
   // Kept here, not in the transcript's card, which goes when another section is chosen.
   const [transcriptSearch, setTranscriptSearch] = useState('')
@@ -73,6 +75,9 @@ export function EpisodeScreen({
         {download && (
           <EpisodeMenu
             episode={episode}
+            podcastTitle={podcastTitle}
+            artworkUrl={artworkUrl}
+            amount={amount}
             played={played}
             adFree={adFree}
             request={actions.prepared?.request}

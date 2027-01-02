@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { download, playback, playTo, startDownload } from './test/nativePlayback'
-import { chooseAction, heardShare, openActions, openExampleShow, openLibrary, openPreview, pauses, plays } from './test/ui'
+import { chooseAction, closeSheet, findSheet, heardShare, openActions, openShowNotes, tapOutside, openExampleShow, openLibrary, openPreview, pauses, plays } from './test/ui'
 import { owner, rome, show } from './test/shows'
 
 // The row that Latest, In Progress, a podcast's page and a podcast's preview share.
@@ -232,7 +232,8 @@ describe.each(libraryLists)('a library row in $name', ({ open }) => {
 
     for (const title of [started.title, startedUnmeasured.title]) {
       await user.click(within(row(title)).getByRole('button', { name: `More actions for ${title}` }))
-      expect(screen.getByRole('group', { name: `More actions for ${title}` })).toBeInTheDocument()
+      expect(findSheet(title)).toBeInTheDocument()
+      await closeSheet(user)
     }
   })
 
@@ -240,20 +241,21 @@ describe.each(libraryLists)('a library row in $name', ({ open }) => {
     const { user } = await launch()
     await open(user)
 
-    await openActions(user, row(started.title))
-    await user.click(within(row(started.title)).getByRole('group', { name: `More actions for ${started.title}` }))
+    const menu = await openActions(user, row(started.title))
+    await user.click(within(menu).getByRole('heading', { name: started.title }))
     expect(screen.queryByRole('heading', { level: 1, name: started.title })).not.toBeInTheDocument()
 
-    await user.click(within(row(started.title)).getByRole('button', { name: 'View show notes' }))
+    await closeSheet(user)
+    await openShowNotes(user, row(started.title))
     await notesOf(started.title)
   })
 
-  it('only closes an open menu on a tap elsewhere on a card', async () => {
+  it('only closes an open menu on a tap outside it', async () => {
     const { user } = await launch()
     await open(user)
-    await openActions(user, row(started.title))
+    const menu = await openActions(user, row(started.title))
 
-    await user.click(row(startedUnmeasured.title))
+    await tapOutside(user, menu)
 
     expect(screen.queryByRole('heading', { level: 1, name: startedUnmeasured.title })).not.toBeInTheDocument()
     expect(within(row(started.title)).getByRole('button', { name: `More actions for ${started.title}` })).toHaveAttribute('aria-expanded', 'false')
@@ -294,8 +296,8 @@ describe.each(libraryLists)('a library row in $name', ({ open }) => {
     await waitFor(() => expect(within(row(started.title)).queryByRole('progressbar', { name: 'Download progress' })).not.toBeInTheDocument())
     expect(within(row(started.title)).queryByRole('button', { name: 'Cancel download' })).not.toBeInTheDocument()
     expect(playback(app.native).playing).toBe(true)
-    await openActions(app.user, row(started.title))
-    expect(within(row(started.title)).getByRole('button', { name: 'Download' })).toBeInTheDocument()
+    const menu = await openActions(app.user, row(started.title))
+    expect(within(menu).getByRole('button', { name: 'Download' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { level: 1, name: started.title })).not.toBeInTheDocument()
   })
 

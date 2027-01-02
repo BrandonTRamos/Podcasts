@@ -2,7 +2,8 @@ import { type ComponentProps, Fragment, memo, type MouseEvent, type ReactNode, u
 import { useEpisodeDownload } from './downloads'
 import { DownloadControl } from './DownloadControl'
 import { EpisodeMenu } from './EpisodeMenu'
-import { formatDuration, hasLength } from './format'
+import { heardOf, isInProgress } from './episodes'
+import { formatDuration } from './format'
 import { LocalDates } from './localDates'
 import { CheckIcon, InfoIcon, PlusIcon } from './Icons'
 import { PodcastArtwork } from './ScreenHeader'
@@ -42,7 +43,7 @@ export interface EpisodeActions {
 }
 
 export function EpisodeRow({ episode, actions, isNew = false, showPodcast = false, canAdd = false, underHeading = false, hideDate = false }: RowProps) {
-  const podcast = showPodcast ? actions.podcastOf(episode.podcastId) : undefined
+  const podcast = actions.podcastOf(episode.podcastId)
   const download = useEpisodeDownload(actions.downloads, episode.id)
   return (
     <Row
@@ -77,7 +78,7 @@ export function EpisodeRow({ episode, actions, isNew = false, showPodcast = fals
  * plays it. Touching and holding it anywhere but on a control opens its menu,
  * which has playback, queue and download actions. The menu's own button is out
  * of sight until it has the focus, for VoiceOver and the keyboard.
- * Shows its podcast's title and artwork too when the list mixes podcasts.
+ * Shows its podcast's title and artwork too when the list mixes podcasts; its menu always does.
  * On its podcast's own screen it has an Add button as well, a plus which puts
  * it in the podcast's Recently Added, or, once a check, takes it back out.
  */
@@ -145,6 +146,9 @@ const Row = memo(function Row({
   const more = (
     <EpisodeMenu
       episode={episode}
+      podcastTitle={podcastTitle}
+      artworkUrl={artworkUrl}
+      amount={heardOf(episode, state).amount}
       played={played}
       adFree={adFree}
       request={request}
@@ -154,7 +158,6 @@ const Row = memo(function Row({
       downloads={downloads}
       onPlayFromHere={onPlayFromHere}
       onPlayOriginal={onPlayOriginal}
-      onOpen={open}
       openRef={openMenu}
     />
   )
@@ -164,14 +167,14 @@ const Row = memo(function Row({
       <EpisodeRowMain
         episode={episode}
         adFree={adFree}
-        podcastTitle={podcastTitle}
+        podcastTitle={showPodcast ? podcastTitle : undefined}
         state={state}
         playing={playing}
         unavailable={unavailable}
         onPlay={() => onPlay(episode)}
         onPause={player.pause}
         onOpen={open}
-        isNew={isNew && !played && !hasStarted(state)}
+        isNew={isNew && !played && !isInProgress(state)}
         underHeading={underHeading}
         hideDate={hideDate}
         downloaded={download.status === 'downloaded'}
@@ -191,9 +194,8 @@ const Row = memo(function Row({
   )
 })
 
-/** Whether a press here is on the row itself, or its title, which is as good as the row, and not on another control or the menu. */
-const isOffControls = (target: Element) =>
-  !target.closest('.more-actions-panel') && (target.closest('h2, h3, .podcast-link') !== null || !target.closest('button'))
+/** Whether a press here is on the row itself, or its title, which is as good as the row, and not on another control. */
+const isOffControls = (target: Element) => target.closest('h2, h3, .podcast-link') !== null || !target.closest('button')
 
 /**
  * An episode's entry in a list. A tap anywhere on it opens the episode, as its
@@ -334,24 +336,6 @@ export function EpisodeRowMain({
       />
     </>
   )
-}
-
-/** Whether an episode has a place to carry on from. */
-const hasStarted = (state: EpisodeState | undefined): state is EpisodeState =>
-  state !== undefined && !state.played && state.positionSeconds > 0
-
-/**
- * How much there is to hear of an episode, in words: its length, or what is
- * left once started. With no known length, how far in it is, or null if it
- * isn't started. And the share heard, from 0 to 1, which is 0 unless both its
- * place and its length are known.
- */
-function heardOf(episode: Episode, state: EpisodeState | undefined): { amount: string | null; share: number } {
-  const duration = hasLength(episode) ? episode.durationSeconds : null
-  const position = hasStarted(state) ? Math.min(state.positionSeconds, duration ?? Infinity) : null
-  if (duration === null) return { amount: position === null ? null : `${formatDuration(position)} in`, share: 0 }
-  if (position === null) return { amount: formatDuration(duration), share: 0 }
-  return { amount: `${formatDuration(duration - position)} left`, share: position / duration }
 }
 
 /**

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { LOG_LINES } from './playbackLog'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
-import { setIphoneVisibility } from './test/ui'
+import { setIphoneVisibility, openSettings } from './test/ui'
 
 // The iPhone app's playback log, over a fake of its native code.
 
@@ -23,7 +23,7 @@ async function launch(data: FakeDataApi, native = new FakeNativeBridge(), device
   const services = fakeIphoneServices({ auth: fakeAuth(owner), data, native, device })
   const { unmount } = render(<App services={services} />)
   const user = userEvent.setup()
-  await user.click(await screen.findByRole('button', { name: 'Settings' }))
+  await openSettings(user)
   return { data, native, device, log: services.device.playbackLog, user, unmount }
 }
 

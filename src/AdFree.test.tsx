@@ -7,7 +7,7 @@ import { adFreeStatus, usePreparedEpisodes } from './preparedEpisodes'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { download } from './test/nativePlayback'
 import { first, second, show, owner } from './test/shows'
-import { chooseAction, episodeRow, openActions, openExampleShow, openShowNotes, pull, setIphoneVisibility } from './test/ui'
+import { chooseAction, episodeRow, openActions, openExampleShow, openShowNotes, pull, setIphoneVisibility, openSettings } from './test/ui'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -96,7 +96,7 @@ it('refreshes on pull and foreground, and keeps local verification independent o
   expect(within(episodeRow(second.title)).getByText('Ad-free ready')).toBeVisible()
   await download(app, first.title, episodeRow(first.title))
   act(() => native.downloads.finish(first.title, 1000, true))
-  await user.click(screen.getByRole('button', { name: 'Settings' }))
+  await openSettings(user)
   await user.click(screen.getByRole('switch', { name: 'Automatically skip ads' }))
   await openExampleShow(user)
   expect(within(episodeRow(second.title)).getByText('Ad-free ready')).toBeVisible()
