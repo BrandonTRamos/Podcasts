@@ -5,7 +5,7 @@ import { App } from './App'
 import { fakeAuth, type FakeDataApi, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { storedAt } from './test/fakeNativeDownloads'
 import { download as downloadWhole, startDownload as startDownloadOf } from './test/nativePlayback'
-import { chooseAction, openActions, plays, setIphoneVisibility, signOutFromSettings } from './test/ui'
+import { chooseAction, downloadsTab, openActions, plays, setIphoneVisibility, signOutFromSettings } from './test/ui'
 import { owner, first, second, elsewhere } from './test/shows'
 
 // Managing downloads in the iPhone app, over a fake of its native code and of
@@ -56,7 +56,7 @@ async function openShow(user: User, title = show.title) {
 
 async function openDownloads(user: User) {
   const sections = within(screen.getByRole('navigation', { name: 'Sections' }))
-  await user.click(sections.getByRole('button', { name: 'Downloads' }))
+  await user.click(sections.getByRole('button', { name: downloadsTab }))
   await screen.findByRole('heading', { level: 1, name: 'Downloads' })
 }
 

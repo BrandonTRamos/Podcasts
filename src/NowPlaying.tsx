@@ -12,6 +12,8 @@ import { chapterIndexAt, nextChapterStart, previousChapterStart } from './chapte
 import { pictureAddress } from './webAddresses'
 import { formatClock } from './format'
 import { HeardLine } from './HeardLine'
+import { MiniLine } from './MiniLine'
+import { TimeLeft } from './TimeLeft'
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, InfoIcon, NextIcon, OrderIcon, PauseIcon, PlayIcon, QueueIcon, SkipBackIcon, SkipForwardIcon } from './Icons'
 import { Artwork, PodcastArtwork } from './ScreenHeader'
 import { SeekSegments } from './SeekSegments'
@@ -41,6 +43,7 @@ export function MiniPlayer({
     book ? state.embeddedChapters[chapterIndexAt(state.embeddedChapters, position())]?.title : undefined,
   )
   const author = book ? book.author : episode.podcastTitle
+  const mode = state.mode.kind === 'sequence' ? (state.mode.caughtUp ? 'Caught up' : 'Playing in order') : null
   return (
     <section className="mini-player" aria-label="Mini player">
       {episode && <PodcastArtwork podcastId={episode.podcastId} title={episode.podcastTitle} url={episode.artworkUrl} size="mini" />}
@@ -50,10 +53,14 @@ export function MiniPlayer({
         )}
         <span className="mini-player-text">
           <span className="mini-player-title">{book ? shortTitle(book) : episode.title}</span>
-          {state.mode.kind === 'sequence' ? (
+          {state.duration ? (
+            <MiniLine source={chapter ? `${chapter} · ${author}` : author} mode={mode}>
+              <TimeLeft player={player} position={position} duration={state.duration} />
+            </MiniLine>
+          ) : mode ? (
             <span className="mini-player-podcast mini-sequence">
               {author && <><span>{author}</span><span> · </span></>}
-              <span className="mini-mode">{state.mode.caughtUp ? 'Caught up' : 'Playing in order'}</span>
+              <span className="mini-mode">{mode}</span>
             </span>
           ) : (chapter || author) && (
             <span className="mini-player-podcast">{chapter && `${chapter} · `}{author}</span>
@@ -69,7 +76,12 @@ export function MiniPlayer({
           <FailedMessage />
         )
       ) : (
-        <PlayPauseButton state={state} player={player} iconSize={24} />
+        <>
+          <PlayPauseButton state={state} player={player} iconSize={24} />
+          <button type="button" className="mini-skip" onClick={player.skipForward} aria-label={`Skip forward ${state.skip.forward} seconds`}>
+            <SkipForwardIcon size={28} seconds={state.skip.forward} />
+          </button>
+        </>
       )}
       {!!state.duration && <HeardLine player={player} position={position} duration={state.duration} />}
     </section>
