@@ -6,7 +6,7 @@ import { fakeAuth, fakeDataApi, fakeIphoneServices } from './test/fakes'
 import { episode, owner, show } from './test/shows'
 import { miniPlayer, plays } from './test/ui'
 
-it.each(['Latest', 'show notes', 'mini player', 'Now Playing'])('opens the podcast in Library from %s', async (source) => {
+it.each([['Latest', 'Latest'], ['show notes', 'Episode'], ['mini player', 'Latest'], ['Now Playing', 'Now Playing']])('opens the podcast over %s, with Back leading to %s', async (source, back) => {
   const data = fakeDataApi()
   data.ingest(data.seedPodcast('https://feeds.example.com/show.xml', show), [episode])
   const auth = fakeAuth(owner)
@@ -24,7 +24,7 @@ it.each(['Latest', 'show notes', 'mini player', 'Now Playing'])('opens the podca
   const area = source === 'mini player' ? within(miniPlayer()) : screen
   await user.click(area.getByRole('button', { name: `Open podcast ${show.title}` }))
   expect(await screen.findByRole('heading', { level: 1, name: show.title })).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Back to library' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: `Back to ${back}` })).toBeInTheDocument()
   if (source === 'mini player' || source === 'Now Playing') {
     expect(within(miniPlayer()).getByRole('button', { name: 'Pause' })).toBeEnabled()
   }

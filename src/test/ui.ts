@@ -69,9 +69,9 @@ export async function disconnectBooks(user: User) {
   await user.click(within(question).getByRole('button', { name: 'Disconnect' }))
 }
 
-/** Signs out from Settings, opened from wherever its button shows: every screen but now playing. */
+/** Signs out from Settings, opened from wherever the app is but now playing. */
 export async function signOutFromSettings(user: User) {
-  await user.click(await screen.findByRole('button', { name: 'Settings' }))
+  await openSettings(user)
   await user.click(await screen.findByRole('button', { name: 'Sign out' }))
 }
 
@@ -170,3 +170,12 @@ export const seekFill = () => Number(seekSegments().style.getPropertyValue('--at
 /** Where the seek bar has a gap for a chapter's start, as shares of it. */
 export const seekGaps = () =>
   Array.from(seekSegments().children).slice(1).map((segment) => Number((segment as HTMLElement).style.getPropertyValue('--from')))
+
+/** Opens Settings, unless it shows already. Its gear is on a tab's own screen, so a deeper screen is left for that first. */
+export async function openSettings(user: User) {
+  const tabs = await screen.findByRole('navigation', { name: 'Sections' })
+  if (screen.queryByRole('heading', { name: 'Settings', level: 1 })) return
+  if (!screen.queryByRole('button', { name: 'Settings' })) await user.click(within(tabs).getByRole('button', { current: 'page' }))
+  await user.click(await screen.findByRole('button', { name: 'Settings' }))
+  await screen.findByRole('heading', { name: 'Settings', level: 1 })
+}

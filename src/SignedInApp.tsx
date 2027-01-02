@@ -12,7 +12,7 @@ import { type LatestFilter, LatestScreen } from './LatestScreen'
 import type { Book } from './books'
 import type { BookFilter } from './Audiobooks'
 import { useBooks } from './useBooks'
-import { FAVORITES_SECTION, LibraryScreen, type LibraryView, type OpenSections } from './LibraryScreen'
+import { FAVORITES_SECTION, LibraryScreen, type OpenSections } from './LibraryScreen'
 import { createListeningStore, resumePosition } from './listening'
 import { useList } from './lists'
 import { forgetLastEpisode, storedLastEpisode, useLastEpisode } from './lastEpisode'
@@ -21,7 +21,7 @@ import { useOnline } from './online'
 import { useOpmlImport } from './opmlImport'
 import { usePlayer } from './player'
 import { usePreparedEpisodes } from './preparedEpisodes'
-import { PodcastScreen, type PodcastView } from './PodcastScreen'
+import { PodcastScreen } from './PodcastScreen'
 import { usePodcastSearch } from './podcastSearch'
 import { PreviewScreen } from './PreviewScreen'
 import {
@@ -32,13 +32,13 @@ import {
 } from './previewSession'
 import { PullToRefresh } from './PullToRefresh'
 import { QueueScreen } from './QueueScreen'
-import { BACK_LABELS, type EpisodePreview, PULL_TO_REFRESH, type Screen, screenUnder, storedView, tabOf, tabScreens, useKeptView } from './screens'
+import { PULL_TO_REFRESH } from './screens'
 import { ScreenStage } from './ScreenStage'
 import { SearchScreen } from './SearchScreen'
 import { usePlaceInOrder, usePlayFromHere } from './sequentialPlayback'
 import { withSessionMemory } from './sessionMemory'
 import { type AccountSettings, SettingsGear, SettingsScreen } from './SettingsScreen'
-import { type Tab, TabBar } from './TabBar'
+import { TabBar } from './TabBar'
 import {
   isPreviewEpisode,
   isPreviewPodcast,
@@ -56,7 +56,7 @@ import {
 import type { Theme } from './theme'
 import { tellUpcoming } from './upcoming'
 import { useCurrentListening } from './useCurrentListening'
-import { useScreenChange } from './useScreenChange'
+import { useNavigation } from './useNavigation'
 
 export function SignedInApp({
   books,
@@ -97,25 +97,9 @@ export function SignedInApp({
   // they missed (as while iOS had the app suspended).
   const [refreshed, setRefreshed] = useState<{ of: DataApi; data: DataApi } | null>(null)
   const data = refreshed?.of === backend ? refreshed.data : backend
-  // iOS closes an app left in the background whenever it likes, and loads it
-  // afresh when the listener comes back: it then opens where they were.
-  const [restored] = useState(() => storedView(device.storage))
-  // Once, though React may run effects twice while developing.
-  const toldLog = useRef(false)
-  useEffect(() => {
-    if (toldLog.current) return
-    toldLog.current = true
-    // The screens only know that they were left hidden, whoever ended the app. Native code says what iOS tells of that.
-    device.playbackLog.record(restored ? 'screens restored as they were left' : 'screens not restored')
-  }, [device.playbackLog, restored])
-  const [screen, setScreen] = useState<Screen>(restored?.screen ?? tabScreens.latest)
   // In memory only: a launch starts afresh, and signing out forgets it.
   const [latestFilter, setLatestFilter] = useState<LatestFilter>('all')
   const [bookFilter, setBookFilter] = useState<BookFilter>('all')
-  /** Now playing takes the place of the current screen; closing it goes back there. */
-  const [nowPlayingOpen, setNowPlayingOpen] = useState<boolean | 'book'>(
-    restored?.nowPlayingOpen && restored.bookLoaded ? 'book' : restored?.nowPlayingOpen ?? false,
-  )
   // While suspended the live subscription may miss a replacement or clear.
   const [foreground, setForeground] = useState(0)
   const countForeground = useCallback(() => setForeground(count => count + 1), [])
@@ -129,8 +113,6 @@ export function SignedInApp({
   // Here rather than on the library, so a category opened stays open while the listener visits a podcast.
   // Favorites start open; the rest closed.
   const [openSections, setOpenSections] = useState<OpenSections>(() => new Set([FAVORITES_SECTION]))
-  // Here too, so the library opens on the same view on coming back to it.
-  const [libraryView, setLibraryView] = useState<LibraryView>(restored?.libraryView ?? 'podcasts')
   const [listening] = useState(() => createListeningStore(backend, device.storage))
   const online = useOnline(device)
   const { eligible, approval } = account?.adSkipping ?? {}
@@ -141,6 +123,7 @@ export function SignedInApp({
   const opmlImport = useOpmlImport(backend)
   // Here rather than on Search, so navigating to a show or preview and coming back preserves results.
   const podcastSearch = usePodcastSearch(data)
+  const { subscribedByFeedUrl } = podcastSearch
   // In-memory metadata for preview episodes played or opened during this session (cleared on sign-out).
   const [previews] = useState(() => new Map<string, PreviewEpisodeEntry>())
   const podcastByIdRef = useRef(podcastById)
@@ -208,6 +191,19 @@ export function SignedInApp({
     whenQueueKnown: listening.whenQueueKnown,
     resumeFrom: (episodeId) => resumePosition(listening.get(episodeId)),
   })
+  const nav = useNavigation({
+    storage: device.storage, player, playerState, podcastTitle: (id) => podcastById(id)?.title,
+  })
+  const { restored, screen, showingNowPlaying, libraryView, openPodcast, openEpisode, openNowPlaying, closeNowPlaying } = nav
+  // Once, though React may run effects twice while developing.
+  const toldLog = useRef(false)
+  useEffect(() => {
+    if (toldLog.current) return
+    toldLog.current = true
+    // The screens only know that they were left hidden, whoever ended the app. Native code says what iOS tells of that.
+    device.playbackLog.record(restored ? 'screens restored as they were left' : 'screens not restored')
+  }, [device.playbackLog, restored])
+  const showingSequenceError = showingNowPlaying && playerState.episode && playerState.failed && playerState.mode.kind === 'sequence'
   useEffect(() => {
     if (podcasts.status === 'loaded') player.syncSequences(podcasts.items)
   }, [player, podcasts])
@@ -262,7 +258,7 @@ export function SignedInApp({
     listening.forgetPodcast(podcastId)
     void downloads.removePodcast(podcastId)
     podcastSearch.forgetSubscribedPodcast(podcastId)
-    setScreen({ name: 'library' })
+    nav.forgetPodcast(podcastId, Object.keys(subscribedByFeedUrl).filter((feedUrl) => subscribedByFeedUrl[feedUrl] === podcastId))
   }
 
   function loadBook(book: Book, play: boolean) {
@@ -272,14 +268,14 @@ export function SignedInApp({
 
   function openBook(book: Book, play = false) {
     loadBook(book, play)
-    setNowPlayingOpen('book')
+    nav.openBookNowPlaying()
   }
 
   /** Plays it from its place, leaving the listener on the list. */
   function playBook(book: Book) {
     loadBook(book, true)
     // Now Playing may still be waiting for the book that was open when iOS ended the app.
-    setNowPlayingOpen(false)
+    closeNowPlaying()
   }
 
   /** Deletes the episode's download, first stopping it if it is playing, as it may be playing the copy. */
@@ -294,48 +290,25 @@ export function SignedInApp({
     forgetLastEpisode(device.storage)
   }
 
-  /** What the open podcast's episodes are searched for. Here, so it is still there on coming back from one of its episodes. */
-  const [episodeSearch, setEpisodeSearch] = useState('')
-  /** Which of the open podcast's tabs shows. Here for the same reason. */
-  const [podcastView, setPodcastView] = useState<PodcastView>(restored?.podcastView ?? 'episodes')
-
-  // Only native audio can restore a book. Keep no book metadata in the screen snapshot.
-  const showingNowPlaying = nowPlayingOpen === 'book'
-    ? !!playerState.book
-    : nowPlayingOpen && !!(playerState.episode || playerState.book)
-  const showingSequenceError = showingNowPlaying && playerState.episode && playerState.failed && playerState.mode.kind === 'sequence'
-  useKeptView({ screen, nowPlayingOpen: showingNowPlaying, libraryView, podcastView }, device.storage, player)
-  const openPodcast = useCallback((podcastId: string, from: 'library' | 'search' = 'library') => {
-    setEpisodeSearch('')
-    setPodcastView('episodes')
-    setScreen({ name: 'podcast', podcastId, from })
-  }, [])
-
-  const { subscribedByFeedUrl, markSubscribed } = podcastSearch
+  const { markSubscribed } = podcastSearch
+  const { openPreview, subscribed } = nav
   const openCover = useCallback((podcastId: string, title: string, artworkUrl: string | null) => {
     const feedUrl = isPreviewPodcast(podcastId) ? podcastId.slice(PREVIEW_ID_PREFIX.length) : undefined
     const id = feedUrl ? subscribedByFeedUrl[feedUrl] : podcastId
     if (id && podcastById(id)) {
-      return () => {
-        setNowPlayingOpen(false)
-        if (showId === id && window.scrollY !== 0) window.scrollTo(0, 0)
-        openPodcast(id)
-      }
+      return () => openPodcast(id)
     }
     // A loaded episode can outlive its subscription on another device.
     if (!feedUrl) return undefined
-    return () => {
-      setNowPlayingOpen(false)
-      setScreen({ name: 'preview', podcast: { feedUrl, title, artworkUrl, author: null, podcastId: null } })
-    }
-  }, [openPodcast, podcastById, showId, subscribedByFeedUrl])
+    return () => openPreview({ feedUrl, title, artworkUrl, author: null, podcastId: null })
+  }, [openPodcast, openPreview, podcastById, subscribedByFeedUrl])
 
   const handleSubscribedFromPreview = useCallback(
     (feedUrl: string, podcastId: string) => {
       markSubscribed(feedUrl, podcastId)
-      openPodcast(podcastId, 'search')
+      subscribed(feedUrl, podcastId)
     },
-    [markSubscribed, openPodcast],
+    [markSubscribed, subscribed],
   )
 
   /**
@@ -387,16 +360,6 @@ export function SignedInApp({
     if (!isPreviewPodcast(episode.podcastId)) listening.dequeue(episode.id)
   }, [listening, player, toPlayable, cancelStart])
 
-  const under = screenUnder(screen)
-  const underRef = useRef(under)
-  useLayoutEffect(() => {
-    underRef.current = under
-  }, [under])
-  const openEpisode = useCallback((episode: Episode, fromNowPlaying = false, preview?: EpisodePreview) => {
-    setScreen({ name: 'episode', episode, from: underRef.current, fromNowPlaying, preview })
-    setNowPlayingOpen(false)
-  }, [])
-
   const setAdded = useCallback(
     ({ id, podcastId }: Episode, added: boolean) =>
       listening.update(id, podcastId, { addedAt: added ? new Date().toISOString() : null }),
@@ -420,30 +383,13 @@ export function SignedInApp({
   }), [listening, podcastById, downloads, playingId, online, prepared, playEpisode, onPlayOriginal, playFromHere, player, openEpisode, setAdded])
 
   /** Opens a preview episode's show notes over the preview screen or now playing. */
-  function openPreviewEpisode(episode: PreviewEpisode, context: PreviewEpisodeContext, fromNowPlaying = false) {
+  function openPreviewEpisode(episode: PreviewEpisode, context: PreviewEpisodeContext) {
     rememberPreview(episode, context)
     const { showNotes, ...rest } = episode
-    openEpisode(rest, fromNowPlaying, { showNotes, ...context })
+    openEpisode(rest, { showNotes, ...context })
   }
 
-  /** Goes back to a screen under this one, where the listener left it. `setScreen` alone opens one at its top. */
-  function goBackTo(screen: Screen) {
-    goingBack()
-    setScreen(screen)
-  }
-
-  function openTab(name: Tab) {
-    // Already showing, it is no new screen, to start at its top by itself.
-    if (screen.name === name && window.scrollY !== 0) window.scrollTo(0, 0)
-    setScreen(tabScreens[name])
-  }
-
-  function openQueue() {
-    setNowPlayingOpen(false)
-    setScreen({ name: 'queue' })
-  }
-
-  const { screenKey, transition, returning, leftAt, goingBack } = useScreenChange(screen, showingNowPlaying)
+  const { screenKey, transition, returning, leftAt } = nav.stage
   const returningFromNowPlaying = transition === 'sheet-down'
 
   let content
@@ -460,26 +406,26 @@ export function SignedInApp({
         position={position}
         player={player}
         online={online}
-        onClose={() => setNowPlayingOpen(false)}
+        onClose={closeNowPlaying}
         // The player doesn't keep when an episode came out, so its screen goes without the date.
         onOpenShowNotes={() => {
           if (!loadedEpisode) return
           if (preview) {
             const { episode, podcastTitle, artworkUrl } = preview
-            openPreviewEpisode(episode, { podcastTitle, artworkUrl }, true)
+            openPreviewEpisode(episode, { podcastTitle, artworkUrl })
           } else {
             const { id, podcastId, title, durationSeconds, enclosureUrl, hasTranscript } = loadedEpisode
-            openEpisode({ id, podcastId, title, durationSeconds, enclosureUrl, hasTranscript, publishedAt: null }, true)
+            openEpisode({ id, podcastId, title, durationSeconds, enclosureUrl, hasTranscript, publishedAt: null })
           }
         }}
-        onOpenQueue={openQueue}
+        onOpenQueue={() => nav.openTab('queue')}
         preview={preview?.episode}
       />
     )
   } else if (screen.name === 'queue') {
     content = <QueueScreen actions={episodeActions} />
   } else if (screen.name === 'episode') {
-    const { episode, from, fromNowPlaying, preview } = screen
+    const { episode, preview } = screen
     content = (
       <EpisodeScreen
         key={episode.id}
@@ -488,19 +434,7 @@ export function SignedInApp({
         artworkUrl={preview?.artworkUrl ?? podcastById(episode.podcastId)?.artworkUrl ?? null}
         podcastTitle={preview?.podcastTitle ?? podcastById(episode.podcastId)?.title}
         actions={episodeActions}
-        backLabel={
-          fromNowPlaying
-            ? 'Now Playing'
-            : from.name === 'podcast'
-              ? (podcastById(from.podcastId)?.title ?? 'Podcast')
-              : from.name === 'preview'
-                ? (preview?.podcastTitle ?? from.podcast.title)
-                : BACK_LABELS[from.name]
-        }
-        onBack={() => {
-          goBackTo(from)
-          if (fromNowPlaying) setNowPlayingOpen(true)
-        }}
+        {...nav.back}
         onSeek={seekEpisode}
         preview={preview ? { showNotes: preview.showNotes } : undefined}
       />
@@ -512,6 +446,7 @@ export function SignedInApp({
   } else if (screen.name === 'settings') {
     content = (
       <SettingsScreen
+        {...nav.back}
         shelf={shelf}
         theme={theme}
         onChooseTheme={onChooseTheme}
@@ -526,8 +461,8 @@ export function SignedInApp({
         data={data}
         inLibrary={(id) => podcasts.status !== 'loaded' || podcastById(id) !== undefined}
         search={podcastSearch}
-        onOpenPodcast={(podcastId) => openPodcast(podcastId, 'search')}
-        onOpenPreview={(podcast) => setScreen({ name: 'preview', podcast })}
+        onOpenPodcast={openPodcast}
+        onOpenPreview={openPreview}
       />
     )
   } else if (screen.name === 'preview') {
@@ -537,7 +472,7 @@ export function SignedInApp({
         data={data}
         podcast={screen.podcast}
         online={online}
-        onBack={() => goBackTo({ name: 'search' })}
+        {...nav.back}
         onSubscribed={handleSubscribedFromPreview}
         onOpenEpisode={openPreviewEpisode}
         onPlayEpisode={playPreviewEpisode}
@@ -552,13 +487,13 @@ export function SignedInApp({
         podcastId={screen.podcastId}
         podcast={podcastById(screen.podcastId)}
         categories={categories.status === 'loaded' ? categories.items : undefined}
-        view={podcastView}
-        onSelectView={setPodcastView}
-        searchTerm={episodeSearch}
-        onSearchTermChange={setEpisodeSearch}
-        backLabel={screen.from === 'search' ? 'Search' : 'Library'}
-        onBack={() => goBackTo(screen.from === 'search' ? { name: 'search' } : { name: 'library' })}
-        onSettings={() => setScreen({ name: 'settings' })}
+        view={screen.view}
+        onSelectView={(view) => nav.choose({ view })}
+        searchTerm={screen.search}
+        onSearchTermChange={(search) => nav.choose({ search })}
+        unplayedOnly={screen.unplayedOnly}
+        onUnplayedOnlyChange={(unplayedOnly) => nav.choose({ unplayedOnly })}
+        {...nav.back}
         onUnsubscribe={() => unsubscribe(screen.podcastId)}
         sequence={sequence ?? unavailablePlace}
         sequenceActive={playerState.episode !== null && playerState.episode.podcastId === screen.podcastId &&
@@ -572,7 +507,7 @@ export function SignedInApp({
           cancelStart()
           if (sequence.newRelease) player.playInOrder(sequence.episode, sequence.following)
           else player.continueInOrder(sequence.episode, sequence.following)
-          setNowPlayingOpen(true)
+          openNowPlaying()
         }}
         actions={episodeActions}
       />
@@ -590,7 +525,7 @@ export function SignedInApp({
         bookFilter={bookFilter}
         onSelectBookFilter={setBookFilter}
         view={libraryView}
-        onSelectView={setLibraryView}
+        onSelectView={nav.setLibraryView}
         podcasts={podcasts}
         categories={categories}
         openSections={openSections}
@@ -662,20 +597,13 @@ export function SignedInApp({
           {content}
         </ScreenStage>
       </PullToRefresh>
-      {/* Subscribed shows have their own Settings button in the navigation row. */}
-      {!showingNowPlaying && screen.name !== 'podcast' && (
-        <SettingsGear
-          current={screen.name === 'settings'}
-          returning={returningFromNowPlaying}
-          onOpen={() => setScreen({ name: 'settings' })}
-        />
-      )}
+      {!showingNowPlaying && nav.atRoot && <SettingsGear returning={returningFromNowPlaying} onOpen={nav.openSettings} />}
       {!showingNowPlaying && (
         <div className="bottom-bars" data-returning={returningFromNowPlaying || undefined}>
           {(playerState.episode || playerState.book) && (
-            <MiniPlayer shelf={shelf} position={position} state={playerState} player={player} onOpen={() => setNowPlayingOpen(true)} />
+            <MiniPlayer shelf={shelf} position={position} state={playerState} player={player} onOpen={openNowPlaying} />
           )}
-          <TabBar current={tabOf(screen)} onSelect={openTab} sources={{ downloads, shelf }} />
+          <TabBar current={nav.tab} onSelect={nav.openTab} sources={{ downloads, shelf }} />
         </div>
       )}
       {!showingNowPlaying && <GlassRim />}

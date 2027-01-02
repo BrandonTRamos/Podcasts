@@ -268,7 +268,7 @@ describe('ephemeral guarantees (no persistence, no listening state, no relaunch 
     await setIphoneVisibility({ native }, 'hidden')
     const storedView = JSON.parse(device.library(owner).get('view')!)
     expect(storedView.nowPlayingOpen).toBe(false)
-    expect(storedView.screen).toEqual({ name: 'search' })
+    expect(storedView.history).toEqual([{ name: 'search' }])
     expect(device.library(owner).get('lastEpisode')).toBeNull()
 
     // Relaunching restores no preview episode in MiniPlayer.
