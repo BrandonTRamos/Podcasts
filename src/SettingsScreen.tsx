@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { NewPasswordFields } from './NewPasswordFields'
 import { readNewPassword } from './newPassword'
 import { SettingsIcon } from './Icons'
+import { BackButton } from './ScreenHeader'
 import { BookConnection } from './BookConnection'
 import type { AdSkipping } from './useAdSkipping'
 import type { Books } from './useBooks'
@@ -11,19 +12,17 @@ import { type Theme, THEMES } from './theme'
 
 const themeLabels: Record<Theme, string> = { system: 'System', light: 'Light', dark: 'Dark' }
 
-/** The shortcut at the top right of screens without their own Settings button. */
+/** The shortcut at the top right of each tab's screen. */
 export function SettingsGear({
-  current,
   returning = false,
   onOpen,
 }: {
-  current: boolean
   returning?: boolean
   onOpen: () => void
 }) {
   return (
     <div className="top-bars" data-returning={returning || undefined}>
-      <button type="button" className="icon-button" aria-label="Settings" aria-current={current ? 'page' : undefined} onClick={onOpen}>
+      <button type="button" className="icon-button" aria-label="Settings" onClick={onOpen}>
         <SettingsIcon size={22} />
       </button>
     </div>
@@ -39,6 +38,8 @@ export interface AccountSettings {
 
 /** How the app behaves on this device. Each setting is a section of its own. */
 export function SettingsScreen({
+  backLabel,
+  onBack,
   shelf,
   theme,
   onChooseTheme,
@@ -46,6 +47,9 @@ export function SettingsScreen({
   account,
   onSignOut,
 }: {
+  /** Where going back leads, as the back button shows it. */
+  backLabel: string
+  onBack: () => void
   shelf: Books
   theme: Theme
   onChooseTheme: (theme: Theme) => void
@@ -58,6 +62,7 @@ export function SettingsScreen({
   const segmented = useSlidingPill<HTMLFieldSetElement>('label:has(:checked)', theme)
   return (
     <main className="settings">
+      <BackButton label={backLabel} onBack={onBack} />
       <div className="tray">
         <h1>Settings</h1>
       </div>

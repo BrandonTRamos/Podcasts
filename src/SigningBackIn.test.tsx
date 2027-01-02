@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { App } from './App'
 import { fakeAuth, fakeDataApi, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { download, startDownload } from './test/nativePlayback'
-import { openLibrary, plays, signOutFromSettings } from './test/ui'
+import { closeSheet, openActions, openLibrary, plays, signOutFromSettings } from './test/ui'
 import { owner, first, second } from './test/shows'
 
 // Signing out clears downloads and playback even when the page stays open.
@@ -75,9 +75,9 @@ async function expectNotDownloaded(user: User) {
   expect(within(row()).queryByRole('alert')).not.toBeInTheDocument()
   expect(within(row()).queryByRole('progressbar')).not.toBeInTheDocument()
   expect(within(row()).queryByText(/Download/)).not.toBeInTheDocument()
-  await user.click(within(row()).getByRole('button', { name: /^More actions/ }))
-  expect(within(row()).getByRole('button', { name: 'Download' })).toBeInTheDocument()
-  await user.click(within(row()).getByRole('button', { name: /^More actions/ }))
+  const menu = await openActions(user, row())
+  expect(within(menu).getByRole('button', { name: 'Download' })).toBeInTheDocument()
+  await closeSheet(user)
 }
 
 afterEach(() => {

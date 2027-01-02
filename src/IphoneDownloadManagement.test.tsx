@@ -194,8 +194,8 @@ describe('cancelling a download', () => {
     expect(app.downloads.running()).toEqual([])
     await openShow(app.user)
     expect(within(row(first.title)).queryByRole('progressbar')).not.toBeInTheDocument()
-    await openActions(app.user, row(first.title))
-    expect(within(row(first.title)).getByRole('button', { name: 'Download' })).toBeInTheDocument()
+    const menu = await openActions(app.user, row(first.title))
+    expect(within(menu).getByRole('button', { name: 'Download' })).toBeInTheDocument()
   })
 
   it('works on one that was interrupted, which is then not resumed', async () => {

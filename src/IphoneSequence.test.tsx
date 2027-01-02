@@ -33,15 +33,14 @@ afterEach(() => {
   Reflect.deleteProperty(document, 'visibilityState')
 })
 
-it('offers Play from here first and restarts even the loaded episode without dequeuing it', async () => {
+it('offers Play from here below the queue actions and restarts even the loaded episode without dequeuing it', async () => {
   const { user, audio, other, podcast, id42 } = await launch()
   const row = episodeRow(start.title)
   await user.click(within(row).getByRole('button', { name: plays(start.title) }))
   expect(audio.loaded?.position).toBe(930)
   await saveOn(other, id42, podcast, { queueOrder: 3 })
-  await openActions(user, row)
-  const actions = within(row).getByRole('group', { name: `More actions for ${start.title}` })
-  const action = within(actions).getAllByRole('button')[0]
+  const actions = await openActions(user, row)
+  const action = within(within(actions).getAllByRole('group')[1]).getAllByRole('button')[1]
   expect(action).toHaveAccessibleName('Play from here')
   await user.click(action)
   await waitFor(() => expect(audio.loaded).toMatchObject({ episode: { id: id42 }, position: 0, status: 'waiting' }))

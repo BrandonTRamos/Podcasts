@@ -157,3 +157,41 @@ export const SettingsIcon = memo(icon(
     <circle cx="12" cy="12" r="3" />
   </>,
 ))
+
+export const PlayNextIcon = memo(icon(
+  <>
+    <path d="M4 6l5 3-5 3z" fill="currentColor" />
+    <path d="M13 9h7M4 16h16M4 20.5h10" />
+  </>,
+))
+
+export const AddToQueueIcon = memo(icon(
+  <>
+    <path d="M4 5h16M4 10h16M13 18h7" />
+    <path d="M4 15l5 3-5 3z" fill="currentColor" />
+  </>,
+))
+
+export const CheckCircleIcon = memo(icon(
+  <>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M8 12.5l2.8 2.8L16 9.5" />
+  </>,
+))
+
+export const UndoIcon = memo(icon(<path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3" />))
+
+export const ScissorsIcon = memo(icon(
+  <>
+    <circle cx="6" cy="6" r="3" />
+    <circle cx="6" cy="18" r="3" />
+    <path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12" />
+  </>,
+))
+
+export const BroadcastIcon = memo(icon(
+  <>
+    <circle cx="12" cy="12" r="2" />
+    <path d="M16.2 7.8a6 6 0 0 1 0 8.4M7.8 16.2a6 6 0 0 1 0-8.4M19 5a10 10 0 0 1 0 14M5 19A10 10 0 0 1 5 5" />
+  </>,
+))

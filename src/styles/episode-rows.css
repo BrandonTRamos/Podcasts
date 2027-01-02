@@ -49,7 +49,7 @@
 
 /* Touched where that opens it, and not on another control, or an episode's with its menu open. */
 :is(.episode-row, .list-row):active:has(:is(h2, h3) > button):not(:has(button:not(:is(h2, h3) > button):active, .more-actions-panel:active)),
-.episode-row:has(.more-actions-panel[data-phase='open']) {
+.episode-row:has(.more-actions > [aria-expanded='true']) {
   --row-bg: var(--card);
   background: var(--row-bg);
 
@@ -198,12 +198,6 @@ button.add-button[aria-pressed='true'] {
   clip-path: inset(50%);
 }
 
-/* Its panel goes by the row, as its button can be too far from the side to fit it. */
-.episode-row .more-actions-panel {
-  top: calc(100% - 0.5rem);
-  right: var(--row-inset);
-}
-
 .episode-download {
   display: flex;
   flex-wrap: wrap;
@@ -334,13 +328,6 @@ button.show-notes-button::after {
   white-space: normal;
   overflow-wrap: anywhere;
   text-align: left;
-}
-
-.more-actions-panel .play-from-here {
-  gap: 0.625rem;
-  background: var(--accent);
-  color: var(--on-accent);
-  font-weight: 600;
 }
 
 .episode-download button {
