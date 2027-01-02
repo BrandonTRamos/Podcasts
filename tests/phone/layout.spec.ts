@@ -329,9 +329,10 @@ for (const [width, height] of [[320, 700], [390, 844]]) {
         const last = page.getByRole('heading', { name: 'Earlier release 1', exact: true })
         await last.scrollIntoViewIfNeeded()
         await last.click({ button: 'right' })
-        const menu = page.getByRole('group', { name: 'More actions for Earlier release 1', exact: true })
+        const menu = page.getByRole('dialog', { name: 'Earlier release 1', exact: true })
         await expect(menu.getByRole('button', { name: 'Download', exact: true })).toBeVisible()
-        await reachable(menu.getByRole('button'))
+        await expect(menu.getByRole('button', { name: 'Remove ads', exact: true })).toBeAttached()
+        await reachableInSheet(menu)
         await menu.getByRole('button', { name: 'Remove ads', exact: true }).tap()
         await expect(page.getByText(/^Ad removal queued/)).toBeVisible()
       })
@@ -606,4 +607,119 @@ test('pulling a show down keeps its cover tint behind the status bar', async ({ 
   await show.dispatchEvent('touchcancel', { touches: [] })
   await expect.poll(async () => (await back.boundingBox())!.y).toBeCloseTo(resting, 0)
   expect((await backdrop.boundingBox())!.y).toBeCloseTo(0, 0)
+})
+
+/** Each control of a sheet can be hit once the sheet, which may be taller than the screen, has scrolled to it. */
+async function reachableInSheet(sheet: Locator) {
+  for (const control of await sheet.getByRole('button').all()) {
+    await control.evaluate(el => el.scrollIntoView({ block: 'nearest' }))
+    await reachable(control)
+  }
+}
+
+test.describe('the bottom sheet on the smallest phone', () => {
+  test.use({ viewport: { width: 320, height: 568 } })
+
+  test('holds a long title and every action, scrolls, and pulls down only from its top', async ({ page }) => {
+    await open(page)
+    await button(page, /^Play Episode 18\b/).tap()
+    await expect(page.getByRole('region', { name: 'Mini player' })).toBeVisible()
+    const heading = page.getByRole('heading', { name: /^Episode 6 / })
+    await heading.scrollIntoViewIfNeeded()
+    const scrolled = await page.evaluate(() => scrollY)
+    await heading.click({ button: 'right' })
+    const sheet = page.getByRole('dialog', { name: /^Episode 6 from the mountains/ })
+    await expect(sheet.getByRole('button', { name: 'Remove ads', exact: true })).toBeAttached()
+    await expect(sheet).toHaveAccessibleDescription('Show 6 · 59 min left')
+
+    const box = (await sheet.boundingBox())!
+    expect(box.y).toBeGreaterThanOrEqual(47)
+    expect(box.y + box.height).toBeGreaterThan(568 - 16)
+    expect(box.y + box.height).toBeLessThanOrEqual(568)
+    expect(box.x).toBeGreaterThanOrEqual(0)
+    expect(box.x + box.width).toBeLessThanOrEqual(320)
+    // Nothing runs out of its control or past the sheet's sides, and every target is big enough.
+    expect(await sheet.evaluate(el => {
+      const outer = el.getBoundingClientRect()
+      const problems: string[] = []
+      for (const part of Array.from(el.querySelectorAll<HTMLElement>('h2, p, button, button span, small'))) {
+        if (part.matches('[aria-label="Close"]')) continue
+        const r = part.getBoundingClientRect()
+        const around = part.closest('button')?.getBoundingClientRect() ?? outer
+        if (r.left < around.left - 1 || r.right > around.right + 1 || r.top < around.top - 1 ||
+          (part.closest('button') && r.bottom > around.bottom + 1) || part.scrollWidth > part.clientWidth + 1) problems.push(`cut off: ${part.textContent}`)
+        if (part.matches('button') && (r.height < 44 || r.width < 44)) problems.push(`small: ${part.textContent}`)
+      }
+      if (document.documentElement.scrollWidth > innerWidth) problems.push('the page scrolls sideways')
+      return problems
+    })).toEqual([])
+    const tiles = await Promise.all(['Play next', 'Add to queue', 'Download'].map(async name =>
+      (await sheet.getByRole('button', { name, exact: true }).boundingBox())!))
+    expect(new Set(tiles.map(tile => tile.y)).size).toBe(1)
+    // Close is drawn smaller than its 44 point target.
+    expect(await sheet.getByRole('button', { name: 'Close' }).evaluate(el => {
+      const { left, top, width, height } = el.getBoundingClientRect()
+      return [[-21, 0], [21, 0], [0, -21], [0, 21]].every(([x, y]) =>
+        el.contains(document.elementFromPoint(left + width / 2 + x, top + height / 2 + y)))
+    })).toBe(true)
+
+    await reachableInSheet(sheet)
+    const last = sheet.getByRole('button', { name: 'Play Original', exact: true })
+    const scroller = sheet.locator('.sheet-scroll')
+    expect(await scroller.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0)
+    await scroller.evaluate(el => { el.scrollTop = el.scrollHeight })
+    const end = (await last.boundingBox())!
+    expect(end.y + end.height).toBeLessThanOrEqual(568 - 34)
+    expect(await page.evaluate(() => scrollY)).toBe(scrolled)
+
+    const pullDown = async () => {
+      const finger = (clientY: number) => ({ identifier: 1, clientX: 160, clientY })
+      const on = sheet.getByRole('button', { name: 'Mark played' })
+      await on.dispatchEvent('touchstart', { touches: [finger(250)], changedTouches: [finger(250)] })
+      await on.dispatchEvent('touchmove', { touches: [finger(300)], changedTouches: [finger(300)] })
+      await on.dispatchEvent('touchmove', { touches: [finger(420)], changedTouches: [finger(420)] })
+      await on.dispatchEvent('touchend', { touches: [], changedTouches: [finger(420)] })
+    }
+    await pullDown()
+    await expect(sheet).toBeVisible()
+    await scroller.evaluate(el => { el.scrollTop = 0 })
+    await pullDown()
+    await expect(sheet).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /^More actions for Episode 6 / })).toBeFocused()
+  })
+
+  test('holding a row opens the sheet, and letting go over an action chooses nothing', async ({ page }) => {
+    await open(page)
+    const heading = page.getByRole('heading', { name: 'Episode 14', exact: true })
+    await heading.evaluate(el => window.scrollBy(0, el.getBoundingClientRect().top - 330))
+    const { x, y } = (await heading.boundingBox())!
+    await page.mouse.move(x + 20, y + 8)
+    await page.mouse.down()
+    const sheet = page.getByRole('dialog', { name: 'Episode 14', exact: true })
+    await expect(sheet).toBeVisible()
+    expect(await page.evaluate(([px, py]) => !!document.elementFromPoint(px, py)?.closest('[role="dialog"] button'), [x + 20, y + 8])).toBe(true)
+    await page.mouse.up()
+    await expect(sheet).toBeVisible()
+    await page.touchscreen.tap(160, 20)
+    await expect(sheet).toHaveCount(0)
+    // Opened and closed by touch, the row's hidden menu button stays out of sight.
+    expect((await page.getByRole('button', { name: 'More actions for Episode 14' }).boundingBox())!.width).toBeLessThan(2)
+  })
+})
+
+test('the sheet slides up, keeps the focus inside and slides away', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await open(page)
+  await page.getByRole('heading', { name: 'Episode 18', exact: true }).click({ button: 'right' })
+  const sheet = page.getByRole('dialog', { name: 'Episode 18', exact: true })
+  await expect(sheet).toBeFocused()
+  await reachable(sheet.getByRole('button'))
+  for (let i = 0; i < 10; i++) {
+    await page.keyboard.press('Tab')
+    expect(await sheet.evaluate(el => el.contains(document.activeElement))).toBe(true)
+  }
+  await sheet.getByRole('button', { name: 'Add to queue' }).tap()
+  await expect(page.locator('.sheet-layer')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'More actions for Episode 18' })).toBeFocused()
 })

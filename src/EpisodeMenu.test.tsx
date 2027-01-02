@@ -5,7 +5,7 @@ import { App } from './App'
 import { LONG_PRESS_MS } from './longPress'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { playback, playTo } from './test/nativePlayback'
-import { episodeRow, miniPlayer, openActions, openExampleShow, openLibrary, openPreview, openShowNotes, plays } from './test/ui'
+import { actionNames, episodeRow, findSheet, miniPlayer, openActions, openExampleShow, openLibrary, openPreview, openShowNotes, plays } from './test/ui'
 import { owner, rome, show } from './test/shows'
 
 // An episode's menu: by touching and holding its row, by the row's own button, and on the episode's page.
@@ -63,8 +63,8 @@ const inProgress = {
 }
 const page = { name: 'a podcast’s page', open: openExampleShow, row: () => episodeRow(started.title) }
 
-const menu = () => screen.queryByRole('group', { name: menuName })
-const actionsIn = (group: HTMLElement) => within(group).getAllByRole('button').map((button) => button.textContent)
+const menu = () => findSheet(started.title)
+const actionsIn = actionNames
 const notesShown = () => screen.queryByRole('heading', { level: 1, name: started.title })
 
 const at = (clientX: number, clientY: number) => ({ button: 0, clientX, clientY })
@@ -98,9 +98,7 @@ describe.each([latest, inProgress, page])('touching and holding a row in $name',
     expect(menu()).toBeInTheDocument()
     letGo(part())
 
-    expect(actionsIn(menu()!)).toEqual([
-      'Play from here', 'View show notes', 'Mark played', 'Play next', 'Add to queue', 'Download',
-    ])
+    expect(actionsIn(menu()!)).toEqual(['Play next', 'Add to queue', 'Download', 'Mark played', 'Play from here'])
     expect(notesShown()).not.toBeInTheDocument()
     expect(playback(native).loads).toBe(0)
   })
@@ -216,7 +214,7 @@ describe('touching and holding a row', () => {
     press(episodeRow(started.title))
     wait(LONG_PRESS_MS)
 
-    expect(screen.queryByRole('group', { name: /^More actions/ })).not.toBeInTheDocument()
+    expect(findSheet()).not.toBeInTheDocument()
     expect(within(episodeRow(started.title)).queryByRole('button', { name: /^More actions/ })).not.toBeInTheDocument()
   })
 })
@@ -230,15 +228,16 @@ describe('a row’s menu button', () => {
     await user.keyboard('{Enter}')
     expect(menu()).toBeInTheDocument()
     await user.tab()
-    expect(within(menu()!).getByRole('button', { name: 'Play from here' })).toHaveFocus()
+    expect(within(menu()!).getByRole('button', { name: 'Close' })).toHaveFocus()
+    await user.tab()
+    expect(within(menu()!).getByRole('button', { name: 'Play next' })).toHaveFocus()
     await user.keyboard('{Escape}')
     expect(button).toHaveAttribute('aria-expanded', 'false')
     expect(button).toHaveFocus()
 
     await user.keyboard('{Enter}')
-    await user.tab()
-    await user.tab()
-    await user.tab()
+    for (let i = 0; i < 5; i++) await user.tab()
+    expect(within(menu()!).getByRole('button', { name: 'Mark played' })).toHaveFocus()
     await user.keyboard('{Enter}')
     await waitFor(() => expect(data.savedState(startedId)).toMatchObject({ played: true }))
     expect(button).toHaveFocus()
@@ -257,10 +256,10 @@ describe('the menu on an episode’s page', () => {
     return { ...app, main, choose }
   }
 
-  it('has a row’s actions but View show notes', async () => {
+  it('has a row’s actions', async () => {
     await openPageMenu()
 
-    expect(actionsIn(menu()!)).toEqual(['Play from here', 'Mark played', 'Play next', 'Add to queue', 'Download'])
+    expect(actionsIn(menu()!)).toEqual(['Play next', 'Add to queue', 'Download', 'Mark played', 'Play from here'])
   })
 
   it('plays from here', async () => {
@@ -276,7 +275,7 @@ describe('the menu on an episode’s page', () => {
 
   it('plays the original where that is offered', async () => {
     const { native, choose } = await openPageMenu({ eligible: true })
-    await waitFor(() => expect(actionsIn(menu()!).slice(0, 2)).toEqual(['Play from here', 'Play Original']))
+    await waitFor(() => expect(actionsIn(menu()!).slice(-2)).toEqual(['Play from here', 'Play Original']))
 
     await choose('Play Original')
 
@@ -323,7 +322,7 @@ describe('the menu on an episode’s page', () => {
 
     act(() => device.goOffline())
 
-    expect(actionsIn(menu()!)).toEqual(['Mark played', 'Play next', 'Add to queue', 'Download'])
+    expect(actionsIn(menu()!)).toEqual(['Play next', 'Add to queue', 'Download', 'Mark played'])
   })
 
   it('isn’t there for a preview’s episode', async () => {

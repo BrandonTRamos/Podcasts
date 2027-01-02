@@ -55,9 +55,9 @@ async function showNotes() {
 }
 
 describe('an episode’s screen', () => {
-  it('opens show notes from More actions without starting playback', async () => {
+  it('opens show notes from the title without starting playback', async () => {
     const { user, native } = await renderShow('Episode highlights')
-    await chooseAction(user, screen.getByRole('list', { name: 'Episodes' }), 'View show notes')
+    await openShowNotes(user, screen.getByRole('list', { name: 'Episodes' }))
 
     expect(await screen.findByText('Episode highlights')).toBeInTheDocument()
     expect(playback(native).address).toBeNull()

@@ -22,15 +22,16 @@ export async function openExampleShow(user: User) {
   await screen.findByRole('list', { name: 'Episodes' })
 }
 
-/** Opens the "More actions" of the one episode in `row` (an episode's list item, or a list of one). */
+/** Opens the "More actions" of the one episode in `row` (an episode's list item, or a list of one). Gives the menu. */
 export async function openActions(user: User, row: HTMLElement) {
   await user.click(within(row).getByRole('button', { name: /^More actions/ }))
+  return actionsMenu(row)
 }
 
 /** Chooses an action from the episode’s More actions menu. */
 export async function chooseAction(user: User, row: HTMLElement, name: string) {
-  await openActions(user, row)
-  await user.click(within(row).getByRole('button', { name }))
+  const menu = await openActions(user, row)
+  await user.click(within(menu).getByRole('button', { name }))
 }
 
 /** Opens the show notes of the one episode in `row`: by the "i" beside it where there is one, or else by its title. */
@@ -161,3 +162,41 @@ export const seekFill = () => Number(seekSegments().style.getPropertyValue('--at
 /** Where the seek bar has a gap for a chapter's start, as shares of it. */
 export const seekGaps = () =>
   Array.from(seekSegments().children).slice(1).map((segment) => Number((segment as HTMLElement).style.getPropertyValue('--from')))
+
+/** The app that `element` is in, as a test may have several open. */
+function appOf(element?: HTMLElement) {
+  let root = element
+  while (root?.parentElement && root.parentElement !== document.body) root = root.parentElement
+  return root?.isConnected ? within(root) : screen
+}
+
+/** The open sheet, named `title` if given, in the app that `near` is in. Null if none is open. */
+export const findSheet = (title?: string | RegExp, near?: HTMLElement) =>
+  appOf(near).queryByRole('dialog', title === undefined ? {} : { name: title })
+
+/** The open menu of the episode in `row`: its sheet, or the panel beside the button in the Queue. */
+export function actionsMenu(row: HTMLElement) {
+  const label = within(row).getByRole('button', { name: /^More actions/ }).getAttribute('aria-label')!
+  return within(row).queryByRole('group', { name: label }) ??
+    appOf(row).getByRole('dialog', { name: label.replace(/^More actions for /, '').replace(/\s+/g, ' ').trim() })
+}
+
+/** The names of the actions in an open menu, in order, without their explanations or the sheet's Close. */
+export function actionNames(menu: HTMLElement) {
+  return within(menu).getAllByRole('button')
+    .map((button) => {
+      const labelledBy = button.getAttribute('aria-labelledby')
+      return button.getAttribute('aria-label') ?? (labelledBy ? document.getElementById(labelledBy)?.textContent : button.textContent)
+    })
+    .filter((name) => name !== 'Close')
+}
+
+/** Closes the open sheet with its Close button. */
+export async function closeSheet(user: User, near?: HTMLElement) {
+  await user.click(within(appOf(near).getByRole('dialog')).getByRole('button', { name: 'Close' }))
+}
+
+/** Taps outside the open `sheet`, on the dimmed screen around it. */
+export async function tapOutside(user: User, sheet: HTMLElement) {
+  await user.click(sheet.parentElement!)
+}
