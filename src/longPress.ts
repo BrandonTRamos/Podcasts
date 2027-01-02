@@ -1,5 +1,5 @@
 import { type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, useEffect, useRef } from 'react'
-import { type Point, SLOP_PX } from './finger'
+import { fingerClaimed, type Point, SLOP_PX } from './finger'
 
 /** How long a press must last to count as held. */
 export const LONG_PRESS_MS = 500
@@ -46,6 +46,8 @@ export function useLongPress(onHold: () => void, canHold: (target: Element) => b
       if (event.button > 0 || !canHold(event.target as Element)) return
       from.current = { x: event.clientX, y: event.clientY }
       timer.current = window.setTimeout(() => {
+        // Another gesture, such as a swipe, has the finger.
+        if (fingerClaimed()) return
         held.current = true
         swallowReleaseClick()
         navigator.vibrate?.(10)
@@ -62,6 +64,7 @@ export function useLongPress(onHold: () => void, canHold: (target: Element) => b
       if (!canHold(event.target as Element)) return
       event.preventDefault()
       cancel()
+      if (fingerClaimed()) return
       // A browser that opens its menu on a long touch may do so after the timer has held it.
       if (held.current) return
       if (down.current) {

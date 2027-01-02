@@ -17,3 +17,23 @@ export function claimFinger(): () => void {
   claims++
   return () => void claims--
 }
+
+let ahead: ((event: TouchEvent) => void) | null = null
+
+/**
+ * Gives one gesture, swiping back from the left edge, first say over where a
+ * finger goes, whichever hears of it first. `decide` may hear a movement twice.
+ * Call what this returns to end that.
+ */
+export function decideAhead(decide: (event: TouchEvent) => void): () => void {
+  ahead = decide
+  return () => {
+    if (ahead === decide) ahead = null
+  }
+}
+
+/** Whether another gesture has the finger for this movement, once the one with first say has decided. */
+export function fingerClaimedAhead(event: TouchEvent): boolean {
+  ahead?.(event)
+  return fingerClaimed()
+}

@@ -125,8 +125,8 @@ export function followScreen(bar: HTMLElement, map: SVGFEImageElement): () => vo
     const stage = shell.querySelector('.screen-stage')
     const screen = stage?.querySelector('main')
     const { over, x, y } = measure(bar)
-    // A screen sliding in is off its place, and a drag moves rows by itself.
-    const moving = stage?.getAnimations?.().length || screen?.classList.contains('dragging')
+    // A screen sliding in, or swiped from the edge, is off its place, and a drag moves rows by itself.
+    const moving = stage?.getAnimations?.().length || stage?.hasAttribute('data-edge-swipe') || screen?.classList.contains('dragging')
     if (!screen || moving || over.width === 0) return bend(new Set())
     const movedX = map.getAttribute('x') !== String(x)
     const movedY = map.getAttribute('y') !== String(y)
@@ -151,7 +151,7 @@ export function followScreen(bar: HTMLElement, map: SVGFEImageElement): () => vo
   const changes = new MutationObserver(schedule)
   for (const part of Array.from(shell.children)) {
     if (!part.contains(bar)) {
-      changes.observe(part, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'hidden', 'open'] })
+      changes.observe(part, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'hidden', 'open', 'data-edge-swipe'] })
     }
   }
   const listeners = new AbortController()

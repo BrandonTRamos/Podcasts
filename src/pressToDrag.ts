@@ -1,5 +1,5 @@
 import { type MouseEvent as ReactMouseEvent, type TouchEvent as ReactTouchEvent, useEffect, useRef } from 'react'
-import { claimFinger, type Point, SLOP_PX } from './finger'
+import { claimFinger, fingerClaimed, type Point, SLOP_PX } from './finger'
 
 /** What a drag tells its owner, as it goes. */
 export interface DragHandlers {
@@ -94,7 +94,7 @@ export function usePressToDrag(handlers: DragHandlers, { hold = true } = {}) {
       latest.current.start(id, element, point)
     }
 
-    const timer = hold ? window.setTimeout(() => begin(at), HOLD_MS) : undefined
+    const timer = hold ? window.setTimeout(() => (fingerClaimed() ? stop() : begin(at)), HOLD_MS) : undefined
 
     function stop() {
       window.clearTimeout(timer)

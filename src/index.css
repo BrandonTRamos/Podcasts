@@ -47,6 +47,7 @@
 @import './styles/speed.css';
 @import './styles/connection-notice.css';
 @import './styles/pull-to-refresh.css';
+@import './styles/edge-swipe.css';
 
 /*
  * `books.css` stays after `artwork.css`: a cover that has no picture is an `.artwork` with its own

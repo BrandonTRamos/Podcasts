@@ -9,3 +9,12 @@ export function countOpenPanel(): () => void {
   open++
   return () => void open--
 }
+
+const OVERLAYS = 'dialog[open], [aria-modal="true"], [role="dialog"], [role="alertdialog"], [role="menu"]'
+/** Out of sight, or on its way out. */
+const GONE = 'dialog:not([open]), [hidden], [inert], [aria-hidden="true"]'
+
+/** Whether a menu, dialog or sheet of any kind is open over the screen. */
+export function overlayIsOpen(): boolean {
+  return panelIsOpen() || Array.from(document.querySelectorAll(OVERLAYS)).some((overlay) => !overlay.closest(GONE))
+}

@@ -1,5 +1,5 @@
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { claimFinger, type Point, SLOP_PX } from './finger'
+import { claimFinger, fingerClaimedAhead, type Point, SLOP_PX } from './finger'
 
 /** A row swiped aside: following the finger, or let go and left open. */
 export interface SwipedRow {
@@ -104,8 +104,8 @@ export function useSwipeRow(
       const down = event.touches[0].clientY - from.y
       if (!now.release) {
         if (Math.hypot(across, down) <= SLOP_PX) return
-        if (Math.abs(across) <= Math.abs(down) || (across > 0 && base === 0)) {
-          // Something else, such as a scroll.
+        if (Math.abs(across) <= Math.abs(down) || (across > 0 && base === 0) || fingerClaimedAhead(event)) {
+          // Something else, such as a scroll or another gesture.
           now.row = null
           if (base > 0) now.quiet = true
           return set(null)
