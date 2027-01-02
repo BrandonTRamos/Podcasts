@@ -43,7 +43,7 @@ describe('a podcast’s show description', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Unsubscribe' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Favorite' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Settings' })).toBeVisible()
+    expect(screen.getByRole('button', { name: /^Back to/ })).toBeVisible()
   })
 
   it('shows sanitised HTML with safe external links and no timestamp seek buttons', async () => {
