@@ -1,4 +1,5 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
+import { useEdgeSwipe } from './edgeSwipe'
 import type { ScreenTransition } from './motion'
 
 /** How far down each screen was when the listener left it, by the screen's key. */
@@ -16,6 +17,7 @@ export function ScreenStage({
   returning,
   leftAt,
   transition,
+  onBack,
   children,
 }: {
   /** The screen's key. */
@@ -23,9 +25,12 @@ export function ScreenStage({
   returning: boolean
   leftAt: LeftOffsets
   transition: ScreenTransition
+  /** What the screen's Back button does, for a swipe from the left edge. None where it has no such button. */
+  onBack?: () => void
   children: ReactNode
 }) {
   const stage = useRef<HTMLDivElement>(null)
+  useEdgeSwipe(stage, onBack)
   const [offset] = useState(() => (returning && leftAt.get(name)) || 0)
   useLayoutEffect(() => {
     const stop = scrollPage(offset, stage.current!)

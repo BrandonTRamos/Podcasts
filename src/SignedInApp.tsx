@@ -593,7 +593,8 @@ export function SignedInApp({
             </section>
           )}
         </div>
-        <ScreenStage key={screenKey} name={screenKey} returning={returning} leftAt={leftAt} transition={transition}>
+        <ScreenStage key={screenKey} name={screenKey} returning={returning} leftAt={leftAt} transition={transition}
+          onBack={nav.atRoot || showingNowPlaying ? undefined : nav.goBack}>
           {content}
         </ScreenStage>
       </PullToRefresh>

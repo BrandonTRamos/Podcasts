@@ -1,0 +1,10 @@
+/* A screen swiped from the left edge (`edgeSwipe.ts`), settling back after being let go early. */
+.screen-stage[data-edge-swipe='settling'] {
+  transition: transform var(--dur-base) var(--ease-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .screen-stage[data-edge-swipe='settling'] {
+    transition: none;
+  }
+}
