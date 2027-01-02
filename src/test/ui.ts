@@ -208,3 +208,4 @@ export async function openSettings(user: User) {
   if (!screen.queryByRole('button', { name: 'Settings' })) await user.click(within(tabs).getByRole('button', { current: 'page' }))
   await user.click(await screen.findByRole('button', { name: 'Settings' }))
   await screen.findByRole('heading', { name: 'Settings', level: 1 })
+}
