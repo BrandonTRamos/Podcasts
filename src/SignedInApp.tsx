@@ -603,7 +603,7 @@ export function SignedInApp({
           {(playerState.episode || playerState.book) && (
             <MiniPlayer shelf={shelf} position={position} state={playerState} player={player} onOpen={openNowPlaying} />
           )}
-          <TabBar current={nav.tab} onSelect={nav.openTab} />
+          <TabBar current={nav.tab} onSelect={nav.openTab} sources={{ downloads, shelf }} />
         </div>
       )}
       {!showingNowPlaying && <GlassRim />}

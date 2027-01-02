@@ -142,6 +142,15 @@ export function miniPlayer() {
   return screen.getByRole('region', { name: 'Mini player' })
 }
 
+/** In Now Playing, chooses how many seconds skip forward moves. */
+export async function chooseSkipForward(user: User, seconds: number) {
+  fireEvent.contextMenu(screen.getByRole('button', { name: /^Skip forward/ }))
+  await user.click(within(screen.getByRole('dialog', { name: 'Skip forward by' })).getByRole('button', { name: `${seconds} seconds` }))
+}
+
+/** Names the Downloads tab, which also says when something is downloading. */
+export const downloadsTab = /^Downloads(, downloading)?$/
+
 /** The list item in the Episodes list whose heading is `title`. */
 export function episodeRow(title: string) {
   const list = screen.getByRole('list', { name: 'Episodes' })

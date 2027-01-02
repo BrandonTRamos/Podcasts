@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Spec stories:** 43–46
 
@@ -18,9 +18,16 @@
 
 The tab bar's glass, rim, lens, icons, size and order stay as they are. The prototype's blur is not adopted.
 
-- [ ] A skip-forward button after Play uses the chosen length and is left out when playback has failed.
-- [ ] The second line shows the show and the time left. Playing in order and Caught up keep their place. An audiobook keeps its chapter and author. With no known length nothing is added.
-- [ ] The time left updates without redrawing the rest of the app.
-- [ ] A small dot marks the Downloads tab while any episode or book is downloading and that tab isn't selected. Its accessible name says so.
-- [ ] Whole-app tests cover skipping, each form of the second line, and the dot. Existing tests may change how they reach a control, and what they prove isn't weakened.
-- [ ] Compared side by side with the mockups in WebKit at 390 × 844 and 320 × 568, in light and dark, with long titles. Nothing is cut off and the page doesn't scroll sideways.
+- [x] A skip-forward button after Play uses the chosen length and is left out when playback has failed.
+- [x] The second line shows the show and the time left. Playing in order and Caught up keep their place. An audiobook keeps its chapter and author. With no known length nothing is added.
+- [x] The time left updates without redrawing the rest of the app.
+- [x] A small dot marks the Downloads tab while any episode or book is downloading and that tab isn't selected. Its accessible name says so.
+- [x] Whole-app tests cover skipping, each form of the second line, and the dot. Existing tests may change how they reach a control, and what they prove isn't weakened.
+- [x] Compared side by side with the mockups in WebKit at 390 × 844 and 320 × 568, in light and dark, with long titles. Nothing is cut off and the page doesn't scroll sideways.
+
+## Comments
+
+- The time left follows whatever the line held before, in every form: `Show · 30 min left`, `Show · Playing in order · 30 min left`, `Chapter · Author · 6 hr left`. The prototype leaves it out during Sequential playback; the spec names only an unknown length as the case where nothing is added.
+- It is recorded time, as in episode rows, and for an audiobook it covers the whole book.
+- Where the show would be left only a few letters, the time left moves to a line below. The mini player then grows by about 12 points and still fits the space kept clear for it.
+- The Downloads tab's accessible name becomes "Downloads, downloading". Interrupted and failed downloads don't mark it.
