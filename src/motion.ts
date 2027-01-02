@@ -29,59 +29,41 @@ export type ScreenTransition =
 /** Enough of a screen's position in the app to choose how moving to the next one should animate. */
 export interface ScreenSnapshot {
   nowPlayingOpen: boolean
-  screenName: Tab | 'podcast' | 'preview' | 'episode' | 'settings'
+  screenName: string
   tab: Tab | null
-  /** True when the episode screen was opened directly over Now Playing. */
+  /** True when the screen was opened directly over Now Playing. */
   fromNowPlaying?: boolean
+  /** How the listener moved through the history to this screen. */
+  move?: 'open' | 'back' | 'tab'
 }
 
 /** Chooses the spatial transition between two screens so every move reflects where it leads. */
 export function screenTransition(prev: ScreenSnapshot | null, next: ScreenSnapshot): ScreenTransition {
   if (!prev) return 'none'
   if (prev.nowPlayingOpen && next.nowPlayingOpen) return 'none'
+  const move = next.move ?? guessedMove(prev, next)
 
-  // Opening Now Playing: slides up like a sheet, or pops back when returning from its show notes.
-  if (!prev.nowPlayingOpen && next.nowPlayingOpen) {
-    return prev.screenName === 'episode' && prev.fromNowPlaying ? 'pop' : 'sheet-up'
-  }
-
-  // Leaving Now Playing: pushes into show notes, or settles back down to the screen underneath.
-  if (prev.nowPlayingOpen && !next.nowPlayingOpen) {
-    return next.screenName === 'episode' && next.fromNowPlaying ? 'push' : 'sheet-down'
-  }
-
-  // Leaving an episode screen: back pops left, another tab wipes directionally, settings drops in.
-  if (prev.screenName === 'episode' && next.screenName !== 'episode') {
-    if (next.screenName === 'settings') return 'drop-in'
-    if (next.tab !== null && prev.tab !== null && next.tab !== prev.tab) return tabWipe(prev.tab, next.tab)
-    return 'pop'
-  }
-
-  // Opening an episode screen from anywhere drills forward.
-  if (next.screenName === 'episode') return 'push'
+  // Opening Now Playing: slides up like a sheet, or pops back when returning from a screen opened there.
+  if (next.nowPlayingOpen) return move === 'back' && prev.fromNowPlaying ? 'pop' : 'sheet-up'
+  // Leaving Now Playing: pushes into a screen opened there, or settles back down to the screen underneath.
+  if (prev.nowPlayingOpen) return move === 'open' && next.fromNowPlaying ? 'push' : 'sheet-down'
 
   // Settings floats from the gear at the top right.
-  if (next.screenName === 'settings') return prev.screenName === 'settings' ? 'none' : 'drop-in'
+  if (move === 'open') return next.screenName === 'settings' ? 'drop-in' : 'push'
   if (prev.screenName === 'settings') return 'fade'
+  if (move === 'tab' && next.tab !== null && prev.tab !== null && next.tab !== prev.tab) return tabWipe(prev.tab, next.tab)
+  return 'pop'
+}
 
-  // Opening a podcast or preview drills forward (or wipes if jumping across tabs).
-  if (next.screenName === 'podcast' || next.screenName === 'preview') {
-    if (prev.screenName === 'library' || prev.screenName === 'search' || prev.screenName === 'preview') return 'push'
-    return 'fade'
+/** The move that the two screens alone suggest. */
+function guessedMove(prev: ScreenSnapshot, next: ScreenSnapshot): 'open' | 'back' | 'tab' {
+  if (next.nowPlayingOpen) return 'back'
+  if (prev.nowPlayingOpen) return next.fromNowPlaying ? 'open' : 'back'
+  if (next.tab !== null && prev.tab !== null && next.tab !== prev.tab) return 'tab'
+  if (next.screenName === next.tab || (prev.screenName === 'episode' && next.screenName !== 'episode' && next.screenName !== 'settings')) {
+    return 'back'
   }
-
-  // Leaving a podcast or preview: back to its own tab pops left, jumping to another tab wipes directionally.
-  if (prev.screenName === 'podcast' || prev.screenName === 'preview') {
-    if (next.tab !== null && prev.tab !== null && next.tab !== prev.tab) return tabWipe(prev.tab, next.tab)
-    return 'pop'
-  }
-
-  // Switching between top-level tabs wipes along the tab bar's left-to-right order.
-  if (prev.tab !== null && next.tab !== null && prev.tab !== next.tab) {
-    return tabWipe(prev.tab, next.tab)
-  }
-
-  return 'none'
+  return 'open'
 }
 
 function tabWipe(from: Tab, to: Tab): 'wipe-from-right' | 'wipe-from-left' {

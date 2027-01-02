@@ -464,7 +464,7 @@ describe('read-only preview episode show notes', () => {
 })
 
 describe('subscribing from PreviewScreen', () => {
-  it('opens the preview from episode artwork and the Library after subscribing during playback', async () => {
+  it('opens the preview from episode artwork and the podcast after subscribing during playback', async () => {
     const data = fakeDataApi()
     data.listInDirectory(rome)
     data.publishPreview(rome.feedUrl, {
@@ -484,7 +484,7 @@ describe('subscribing from PreviewScreen', () => {
     await screen.findByRole('button', { name: 'Show details' })
     await user.click(screen.getByRole('button', { name: 'Back to Search' }))
     await user.click(screen.getByRole('button', cover))
-    expect(await screen.findByRole('button', { name: 'Back to library' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Back to Search' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 1, name: rome.title })).toBeInTheDocument()
   })
 
@@ -634,7 +634,7 @@ describe('PullToRefresh and background view persistence on preview screens', () 
     await setIphoneVisibility({ native }, 'hidden')
     const rawView = device.library(owner).get('view')
     expect(rawView).not.toBeNull()
-    expect(JSON.parse(rawView!).screen).toEqual({ name: 'search' })
+    expect(JSON.parse(rawView!).history).toEqual([{ name: 'search' }])
     expect(rawView).not.toContain('history-of-rome')
     expect(rawView).not.toContain('Ephemeral show notes')
     expect(rawView).not.toContain('Secret preview description')
@@ -678,7 +678,7 @@ describe('PullToRefresh and background view persistence on preview screens', () 
     await setIphoneVisibility({ native }, 'hidden')
     const rawView = device.library(owner).get('view')
     expect(rawView).not.toBeNull()
-    expect(JSON.parse(rawView!).screen).toEqual({ name: 'search' })
+    expect(JSON.parse(rawView!).history).toEqual([{ name: 'search' }])
     expect(rawView).not.toContain('Preview Ep 1')
     expect(rawView).not.toContain('Ephemeral episode notes')
     expect(rawView).not.toContain('preview:')

@@ -6,7 +6,7 @@ import type { DataApi, Player } from './services'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { download, startDownload } from './test/nativePlayback'
 import { owner, first, show, second } from './test/shows'
-import { chooseAction, closeSheet, episodeRow, openActions, openExampleShow, openLibrary, pauses, plays, pull, signOutFromSettings } from './test/ui'
+import { chooseAction, closeSheet, episodeRow, openActions, openExampleShow, openLibrary, pauses, plays, pull, signOutFromSettings, openSettings } from './test/ui'
 
 const other = { email: 'other@example.com', password: 'different password' }
 const skipping = { name: 'Automatically skip ads' }
@@ -163,7 +163,7 @@ it('preserves the saved position if the publisher fails to open, even with autom
   await user.click(within(episodeRow(first.title)).getByRole('button', { name: plays(first.title) }))
   await act(async () => native.audio.pauseByItself(285))
   await waitFor(() => expect(one.savedState(episode)?.positionSeconds).toBe(285))
-  await user.click(screen.getByRole('button', { name: 'Settings' }))
+  await openSettings(user)
   await user.click(await screen.findByRole('switch', skipping))
   expect(native.audio.automaticAdSkipping).toBe(false)
   await openExampleShow(user)
@@ -261,19 +261,19 @@ it('hides a stale native Undo report for an ineligible listener', async () => {
 it('offers automatic ad skipping only to the pilot, on by default, even with identical subscriptions', async () => {
   const app = await phone(undefined, async () => true)
   app.two.ingest(app.two.seedPodcast('https://example.com/feed', show), [first])
-  await app.user.click(screen.getByRole('button', { name: 'Settings' }))
+  await openSettings(app.user)
   expect(await screen.findByRole('switch', skipping)).toBeChecked()
   await app.signOut()
   await app.login(other)
   await openExampleShow(app.user)
-  await app.user.click(screen.getByRole('button', { name: 'Settings' }))
+  await openSettings(app.user)
   expect(screen.queryByRole('switch', skipping)).toBeNull()
 })
 
 it('applies the current Listener’s pilot access and choice to native playback', async () => {
   let allowed = true
   const { user, native, device } = await phone(undefined, async () => allowed)
-  await user.click(screen.getByRole('button', { name: 'Settings' }))
+  await openSettings(user)
   const toggle = await screen.findByRole('switch', skipping)
   expect(native.audio.automaticAdSkipping).toBe(true)
   await user.click(toggle)
@@ -292,7 +292,7 @@ it.each([true, false])('restores skipping=%s after native playback rejects the c
   const pilot = vi.fn(async () => true)
   const app = await phone(undefined, pilot)
   const { user, native } = app
-  await user.click(screen.getByRole('button', { name: 'Settings' }))
+  await openSettings(user)
   const toggle = await screen.findByRole('switch', skipping)
   if (!enabled) await user.click(toggle)
 
@@ -302,7 +302,7 @@ it.each([true, false])('restores skipping=%s after native playback rejects the c
   let resolve!: (allowed: boolean) => void
   pilot.mockReturnValueOnce(new Promise<boolean>(done => { resolve = done }))
   app.restart({ pageOnly: true })
-  await user.click(await screen.findByRole('button', { name: 'Settings' }))
+  await openSettings(user)
   expect(await screen.findByRole('switch', { ...skipping, checked: enabled })).toBeVisible()
   expect(native.audio.automaticAdSkipping).toBe(!enabled)
 
@@ -313,7 +313,7 @@ it.each([true, false])('restores skipping=%s after native playback rejects the c
 it('retries the choice made while the eligibility check was in flight', async () => {
   const pilot = vi.fn(async () => true)
   const { user, device, native } = await phone(undefined, pilot)
-  await user.click(screen.getByRole('button', { name: 'Settings' }))
+  await openSettings(user)
   const toggle = await screen.findByRole('switch', skipping)
   let resolve!: (allowed: boolean) => void
   pilot.mockReturnValueOnce(new Promise<boolean>(done => { resolve = done }))
@@ -332,7 +332,7 @@ it('keeps the pilot’s choice offline without changing downloads, queue or list
   await download(app, first.title, episodeRow(first.title))
   await chooseAction(user, episodeRow(first.title), 'Add to queue')
   const writes = [...one.stateWrites()]
-  await user.click(screen.getByRole('button', { name: 'Settings' }))
+  await openSettings(user)
   await user.click(await screen.findByRole('switch', skipping))
   expect(screen.getByRole('switch', skipping)).not.toBeChecked()
   act(() => {
@@ -340,7 +340,7 @@ it('keeps the pilot’s choice offline without changing downloads, queue or list
     device.goOffline()
   })
   app.restart()
-  await user.click(await screen.findByRole('button', { name: 'Settings' }))
+  await openSettings(user)
   expect(await screen.findByRole('switch', skipping)).not.toBeChecked()
   await openExampleShow(user)
   expect(await within(episodeRow(first.title)).findByText('Downloaded')).toBeVisible()
@@ -351,7 +351,7 @@ it('keeps the pilot’s choice offline without changing downloads, queue or list
 it('hides skipping on revocation after reconnect and restores the choice only after reactivation', async () => {
   let allowed = true
   const app = await phone(undefined, async () => allowed)
-  await app.user.click(screen.getByRole('button', { name: 'Settings' }))
+  await openSettings(app.user)
   await app.user.click(await screen.findByRole('switch', skipping))
   function reconnect(enabled: boolean) {
     allowed = enabled
@@ -370,7 +370,7 @@ it('ignores an older eligibility reply after a pull to refresh revokes the pilot
   let resolve!: (allowed: boolean) => void
   const pilot = vi.fn(async () => true)
   const app = await phone(undefined, pilot)
-  await app.user.click(screen.getByRole('button', { name: 'Settings' }))
+  await openSettings(app.user)
   expect(await screen.findByRole('switch', skipping)).toBeChecked()
   pilot.mockClear().mockReturnValueOnce(new Promise<boolean>((done) => { resolve = done }))
   await act(async () => app.device.goOnline())
@@ -378,7 +378,7 @@ it('ignores an older eligibility reply after a pull to refresh revokes the pilot
   pilot.mockResolvedValue(false)
   await openLibrary(app.user)
   await pull(300)
-  await app.user.click(screen.getByRole('button', { name: 'Settings' }))
+  await openSettings(app.user)
   await waitFor(() => expect(screen.queryByRole('switch', skipping)).toBeNull())
   await act(async () => resolve(true))
   expect(screen.queryByRole('switch', skipping)).toBeNull()
@@ -387,11 +387,11 @@ it('ignores an older eligibility reply after a pull to refresh revokes the pilot
 
 it('preserves opting out when the keychain reveals the pilot only after launch', async () => {
   const app = await phone(undefined, async () => true)
-  await app.user.click(screen.getByRole('button', { name: 'Settings' }))
+  await openSettings(app.user)
   await app.user.click(await screen.findByRole('switch', skipping))
   app.native.tokens.unreadable = true
   app.restart()
-  await app.user.click(await screen.findByRole('button', { name: 'Settings' }))
+  await openSettings(app.user)
   expect(screen.queryByRole('switch', skipping)).toBeNull()
   app.native.tokens.unreadable = false
   await act(async () => app.device.goOnline())
@@ -403,7 +403,7 @@ it('discards the pilot’s choice and an in-flight grant when switching accounts
   const late = new Promise<boolean>((done) => { resolve = done })
   const pilot = vi.fn(async () => true)
   const app = await phone(undefined, pilot)
-  await app.user.click(screen.getByRole('button', { name: 'Settings' }))
+  await openSettings(app.user)
   await app.user.click(await screen.findByRole('switch', skipping))
   pilot.mockClear().mockReturnValueOnce(late)
   await act(async () => app.device.goOnline())
@@ -414,12 +414,12 @@ it('discards the pilot’s choice and an in-flight grant when switching accounts
   expect(app.native.audio.automaticAdSkipping).toBe(false)
   act(() => app.device.goOffline())
   app.restart()
-  await app.user.click(await screen.findByRole('button', { name: 'Settings' }))
+  await openSettings(app.user)
   expect(screen.queryByRole('switch', skipping)).toBeNull()
   await act(async () => app.device.goOnline())
   await app.signOut()
   await app.login(owner)
-  await app.user.click(screen.getByRole('button', { name: 'Settings' }))
+  await openSettings(app.user)
   expect(await screen.findByRole('switch', skipping)).toBeChecked()
 })
 
@@ -500,7 +500,7 @@ it('leaves no episode history in the playback log for the next listener', async 
   app.native.log.write('player paused', new Date().toISOString(), 'previous-episode')
   await app.signOut()
   await app.login(other)
-  await app.user.click(screen.getByRole('button', { name: 'Settings' }))
+  await openSettings(app.user)
   await app.user.click(screen.getByRole('button', { name: 'Copy playback log' }))
   expect(await navigator.clipboard.readText()).not.toContain('previous-episode')
 })

@@ -9,7 +9,7 @@ import { FakeCognito, fakeOutputs } from './test/fakeCognito'
 import { type FakeDataApi, fakeDataApi, FakeNativeBridge } from './test/fakes'
 import { download, playback, playTo } from './test/nativePlayback'
 import { first, second } from './test/shows'
-import { chooseAction, episodeRow, openExampleShow, openLibrary, plays, setIphoneVisibility, signOutFromSettings } from './test/ui'
+import { chooseAction, episodeRow, openExampleShow, openLibrary, plays, setIphoneVisibility, signOutFromSettings, openSettings } from './test/ui'
 
 // Staying signed in on the iPhone. The services are the iPhone app's own, with
 // Amplify's own sign-in, as it is Amplify that reads, renews and clears the
@@ -447,7 +447,7 @@ describe('signing out', () => {
     const item = native.tokens.item!
     native.tokens.unreadable = true
     const app = launch(native)
-    await app.user.click(await screen.findByRole('button', { name: 'Settings' }))
+    await openSettings(app.user)
     native.tokens.unreadable = false
     let answer!: () => void
     // Signing out reads it first, and can't. Coming back meanwhile reads it again, and the answer is slow.
@@ -810,7 +810,7 @@ describe('first sign-in', () => {
     data.ingest(id, [first])
     const native = await signedIn()
     const original = launch(native)
-    await original.user.click(await screen.findByRole('button', { name: 'Settings' }))
+    await openSettings(original.user)
     await original.user.click(await screen.findByRole('button', { name: 'Connect Audiobookshelf' }))
     await screen.findByText('Fiction')
     await openExampleShow(original.user)
@@ -848,7 +848,7 @@ describe('first sign-in', () => {
     expect(next.downloads.of(first.title)).toBeUndefined()
     expect(next.changes.stored).toEqual([])
     expect(data.stateWrites()).toEqual([])
-    await user.click(screen.getByRole('button', { name: 'Settings' }))
+    await openSettings(user)
     expect(await screen.findByRole('button', { name: 'Connect Audiobookshelf' })).toBeVisible()
     expect(screen.queryByText('Fiction')).toBeNull()
   }, 15000)
@@ -1170,7 +1170,7 @@ describe('recovering a password', () => {
     await openExampleShow(user)
     await download({ user, native }, first.title, episodeRow(first.title))
     await within(episodeRow(first.title)).findByText('Downloaded')
-    await user.click(button('Settings'))
+    await openSettings(user)
     await user.click(screen.getByRole('radio', { name: 'Dark' }))
     await user.click(await screen.findByRole('button', { name: 'Connect Audiobookshelf' }))
     await screen.findByText('Fiction')
@@ -1205,7 +1205,7 @@ describe('recovering a password', () => {
     await openExampleShow(next.user)
     expect(await within(episodeRow(first.title)).findByText('Downloaded')).toBeVisible()
     expect(await within(episodeRow(second.title)).findByText('Queued')).toBeVisible()
-    await next.user.click(button('Settings'))
+    await openSettings(next.user)
     expect(screen.getByRole('radio', { name: 'Dark' })).toBeChecked()
   }, 15_000)
 
@@ -1232,7 +1232,7 @@ describe('recovering a password', () => {
     expect(screen.queryByText('Downloaded')).not.toBeInTheDocument()
     expect(screen.queryByText('Queued')).not.toBeInTheDocument()
     expect(data.stateWrites()).toEqual([])
-    await user.click(button('Settings'))
+    await openSettings(user)
     expect(screen.getByRole('radio', { name: 'Dark' })).not.toBeChecked()
     expect(await screen.findByRole('button', { name: 'Connect Audiobookshelf' })).toBeVisible()
     expect(screen.queryByText(/password reset/i)).not.toBeInTheDocument()
@@ -1264,7 +1264,7 @@ describe('changing a password', () => {
   afterEach(() => expectSecretsAbsent(current, replacement))
 
   async function openChange(user: User) {
-    await user.click(await screen.findByRole('button', { name: 'Settings' }))
+    await openSettings(user)
     const account = screen.getByRole('region', { name: 'TinCan account' })
     await user.click(within(account).getByRole('button', { name: 'Change password' }))
     return within(account)

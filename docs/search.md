@@ -12,7 +12,7 @@
 
 ## Episode search
 
-[Episode controls](../src/EpisodeTools.tsx) replace All and Unplayed with “Search episodes”. Closing clears the query. [The podcast screen](../src/PodcastScreen.tsx) immediately filters stored titles, including previously kept episodes, even offline. Search stays open with its words when visiting an episode. [Word matching](../amplify/feeds/matchWords.ts) requires every search word at a word start in any order, ignoring case, accents and apostrophes.
+[Episode controls](../src/EpisodeTools.tsx) replace All and Unplayed with “Search episodes”. Closing clears the query. [The podcast screen](../src/PodcastScreen.tsx) immediately filters stored titles, including previously kept episodes, even offline. Each visit to a podcast keeps its search, tab and Unplayed filter while it stays in the [history of screens](../src/screenHistory.ts). [Word matching](../amplify/feeds/matchWords.ts) requires every search word at a word start in any order, ignoring case, accents and apostrophes.
 
 ## Transcript search
 
