@@ -2,7 +2,11 @@ import { createHash } from 'node:crypto'
 import { named } from '../feeds/refreshed.js'
 
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex')
-const privateMarker = /(?<![a-z])(?:private|premium|members?|paid|patreon|subscribers?|supporters?|ad[-_ ]?free|token|auth|secret|exclusive)(?![a-z])/i
+const privateMarker = /(?<![a-z])(?:private|premium|members?|paid|patreon|subscribers?|supporters?|ad[-_ ]?free|token|auth|exclusive)(?![a-z])/i
+// A title can discuss a secret. Keep the standalone marker for subscription
+// checks and URLs, and reject explicit secret editions on public feeds too.
+const secretMarker = /(?<![a-z])secret(?![a-z])/i
+const secretEdition = /(?<![a-z])secret[\s_-]+(?:feed|edition|rss|link|access)(?![a-z])/i
 const credential = /(?:key|signature|credential|password|policy|auth|token|session|secret)/i
 
 function publicAddress(raw: string, enclosure: boolean) {
@@ -13,7 +17,7 @@ function publicAddress(raw: string, enclosure: boolean) {
     if (enclosure && [...url.searchParams.keys()].some(key => credential.test(key))) return false
     let value = raw
     for (let i = 0; i < 3; i++) {
-      if (privateMarker.test(value)) return false
+      if (privateMarker.test(value) || secretMarker.test(value)) return false
       if (!value.includes('%')) return true
       value = decodeURIComponent(value)
     }
@@ -22,13 +26,13 @@ function publicAddress(raw: string, enclosure: boolean) {
 }
 
 export function safeEnclosure(raw: string, title = '') {
-  return !privateMarker.test(title) && publicAddress(raw, true)
+  return !privateMarker.test(title) && !secretEdition.test(title) && publicAddress(raw, true)
 }
 
 // Keep the title-only directory query in sync with oneEpisode/public_feed.py.
 // No subscription address, identifier, enclosure or free-form search term ever leaves here.
 export async function publicFeed({ title, feedUrl }: { title: string, feedUrl: string }) {
-  if (!publicAddress(feedUrl, false) || privateMarker.test(title)
+  if (!publicAddress(feedUrl, false) || privateMarker.test(title) || secretMarker.test(title)
     || !/^[\p{L}\p{N}_ ’'&.,:!?()–—-]{1,120}$/u.test(title)
     || /[\p{L}\p{N}_]{25,}|\d{6,}|[\p{L}\p{N}_]\.[\p{L}\p{N}_]{2,}/u.test(title)) return null
   const words = title.match(/(?<![\p{L}\p{N}_])\p{L}{1,24}(?![\p{L}\p{N}_])/gu)?.slice(0, 8)
