@@ -157,6 +157,24 @@ button.add-button[aria-pressed='true'] {
   vertical-align: -0.125rem;
 }
 
+.row-mark-downloaded {
+  display: inline-block;
+  color: var(--accent);
+  vertical-align: -0.125rem;
+}
+
+.row-mark-downloaded .icon {
+  display: block;
+}
+
+.row-mark-queued {
+  white-space: nowrap;
+}
+
+.row-mark-queued .icon {
+  margin-right: 0.25rem;
+}
+
 /* The menu's target is much taller than the words it is level with. */
 .episode-line > .more-actions {
   position: static;
@@ -220,7 +238,7 @@ button.show-notes-button::after {
   height: 0.4375rem;
   margin-right: 0.125rem;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--warm);
   vertical-align: 1px;
 }
 

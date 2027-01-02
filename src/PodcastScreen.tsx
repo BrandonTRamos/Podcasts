@@ -10,6 +10,7 @@ import { type EpisodeActions, EpisodeRow } from './EpisodeRow'
 import { EpisodeTools } from './EpisodeTools'
 import { isStored } from './downloads'
 import { recentlyAdded } from './episodes'
+import { EmptyState } from './EmptyState'
 import { Loading } from './Loading'
 import { useNewEpisodeIds } from './newEpisodes'
 import { LocalDates } from './localDates'
@@ -126,7 +127,7 @@ export function PodcastScreen({
           </PodcastHeading>
         </header>
       ) : (
-        <Loading />
+        <Loading shape="rows" />
       )}
       {podcast && sequence && <ContinueListening place={sequence} onContinue={onContinue} />}
       {podcast && sequence && clearing && (
@@ -148,13 +149,13 @@ export function PodcastScreen({
         />
       )}
       {/* Wait for the listening state too, so an episode tapped at once still resumes. */}
-      {(episodes.status === 'loading' || statesStatus === 'loading') && podcast && <Loading>Loading episodes…</Loading>}
+      {(episodes.status === 'loading' || statesStatus === 'loading') && podcast && <Loading shape="rows">Loading episodes…</Loading>}
       {episodes.status === 'failed' && <p role="alert">Couldn’t load the episodes.</p>}
       {statesStatus === 'failed' && <p role="alert">Couldn’t load what you’ve played.</p>}
       {episodes.status === 'loaded' &&
         statesStatus !== 'loading' &&
         (episodes.items.length === 0 ? (
-          podcast && <p>No episodes yet.</p>
+          podcast && <EmptyState>No episodes yet.</EmptyState>
         ) : (
           <EpisodeList
             data={data}
@@ -323,18 +324,16 @@ function EpisodeList({
             ))}
           </ol>
         ) : recent ? (
-          <p className="recently-added-empty">
+          <EmptyState>
             {unplayedOnly
               ? 'No unplayed episodes recently added.'
               : 'Nothing recently added. Episodes you add or download show here, as do new ones.'}
-          </p>
+          </EmptyState>
+        ) : !matches ? (
+          <EmptyState>No unplayed episodes.</EmptyState>
         ) : (
           <p>
-            {!matches
-              ? 'No unplayed episodes.'
-              : unplayedOnly
-                ? `No unplayed episode titles match “${term}”.`
-                : `No episode titles match “${term}”.`}
+            {unplayedOnly ? `No unplayed episode titles match “${term}”.` : `No episode titles match “${term}”.`}
           </p>
         )}
         {!recent && matches && (

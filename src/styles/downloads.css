@@ -1,5 +1,5 @@
 /* Downloads */
-/* Under the screen's title: how much room the downloads take, or that there are none. */
+/* Under the screen's title: how much room the downloads take. */
 .downloads .tray > h1 {
   margin-bottom: 0.125rem;
 }

@@ -80,10 +80,6 @@ button.plain.book-open {
   gap: 0.3125rem;
 }
 
-.book-status .icon {
-  color: var(--accent);
-}
-
 .book-card > .play-ring {
   grid-area: 1 / 2;
 }

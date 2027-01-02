@@ -2,7 +2,7 @@ import { PauseIcon, PlayIcon } from './Icons'
 
 /**
  * Plays what its row is for, or pauses it while it plays, inside a ring that
- * shows the share heard. Every list of episodes or books uses it. Its name is
+ * shows the share heard, filled while it plays. Every list of episodes or books uses it. Its name is
  * "Play" or "Pause", the title, then the length or time left, if known.
  */
 export function PlayRing({ title, amount, share, playing, disabled, onClick }: {
@@ -19,6 +19,7 @@ export function PlayRing({ title, amount, share, playing, disabled, onClick }: {
     <button
       type="button"
       className="plain play-ring"
+      data-playing={playing || undefined}
       aria-label={amount === null ? action : `${action}, ${amount}`}
       disabled={disabled}
       onClick={onClick}

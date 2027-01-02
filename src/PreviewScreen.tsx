@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { EpisodeCard, EpisodeRowMain } from './EpisodeRow'
+import { EmptyState } from './EmptyState'
 import { Loading } from './Loading'
 import { BackButton, PodcastHeading } from './ScreenHeader'
 import { directorySubscribeErrors } from './podcastSearch'
@@ -132,7 +133,7 @@ export function PreviewScreen({
         </header>
         {loaded && <ShowDescription description={loaded.description} />}
       </div>
-      {load.status === 'loading' && <Loading role="status">Loading episodes…</Loading>}
+      {load.status === 'loading' && <Loading role="status" shape="rows">Loading episodes…</Loading>}
       {load.status === 'failed' && (
         <div className="preview-error">
           <p role="alert">{previewFailureMessages[load.reason]}</p>
@@ -143,7 +144,7 @@ export function PreviewScreen({
       )}
       {episodes &&
         (episodes.length === 0 ? (
-          <p>No episodes yet.</p>
+          <EmptyState>No episodes yet.</EmptyState>
         ) : (
           <div className="tray">
             <ol className="episodes" aria-label="Episodes">

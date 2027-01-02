@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { OpenCover } from './openCover'
+import { OpenTab } from './openTab'
 import { useDownloads } from './downloads'
 import { DownloadsScreen } from './DownloadsScreen'
 import type { EpisodeActions } from './EpisodeRow'
@@ -681,5 +682,5 @@ export function SignedInApp({
       {!showingNowPlaying && <GlassRim />}
     </div>
   )
-  return <OpenCover.Provider value={openCover}>{shell}</OpenCover.Provider>
+  return <OpenCover.Provider value={openCover}><OpenTab.Provider value={openTab}>{shell}</OpenTab.Provider></OpenCover.Provider>
 }

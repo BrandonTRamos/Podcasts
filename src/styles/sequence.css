@@ -139,5 +139,5 @@
 
 .more-actions-panel .clear-sequence,
 .sequence-confirmation .clear-sequence {
-  color: light-dark(#b42525, #ff948d);
+  color: var(--remove-text);
 }

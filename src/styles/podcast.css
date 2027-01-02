@@ -267,6 +267,6 @@ dialog.confirm-sheet {
 .unsubscribe > button {
   min-height: 3rem;
   background: none;
-  color: light-dark(#af2632, #ffaaa3);
+  color: var(--remove-text);
   padding: 0;
 }

@@ -79,8 +79,12 @@
 }
 
 /* The gear is on the notices' row then, so the screen's own top row has its full width. */
-.with-tab-bar .notices:not(:empty) + .screen-stage :is(main > .tray:first-child > h1, .library header, main > nav) {
-  margin-right: calc(var(--inset) - var(--icon-overhang));
+.with-tab-bar .notices:not(:empty) + .screen-stage main > .tray:first-child > h1 {
+  margin-right: var(--inset);
+}
+
+.with-tab-bar .notices:not(:empty) + .screen-stage :is(.library header, main > nav) {
+  margin-right: calc(var(--inset) - var(--header-outset));
 }
 
 .mini-player {

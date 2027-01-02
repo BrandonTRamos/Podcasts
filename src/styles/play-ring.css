@@ -1,4 +1,7 @@
-/* The ring that plays an episode or a book from its row, and shows the share heard. */
+/*
+ * The ring that plays an episode or a book from its row: a soft disc, with the share heard drawn round it,
+ * and filled with the accent while it plays.
+ */
 .play-ring,
 button.plain.play-ring {
   position: relative;
@@ -9,16 +12,49 @@ button.plain.play-ring {
   color: var(--accent);
 }
 
+/* In a ring's place, a mark alone. */
+span.play-ring {
+  color: var(--muted);
+}
+
+button.plain.play-ring::before {
+  content: '';
+  position: absolute;
+  inset: 0.125rem;
+  border-radius: 50%;
+  background: var(--control-fill, var(--card));
+}
+
+button.plain.play-ring > .icon {
+  position: relative;
+}
+
+button.plain.play-ring[data-playing] {
+  color: var(--on-accent);
+}
+
+button.plain.play-ring[data-playing]::before {
+  background: var(--accent);
+}
+
 .play-ring-arc {
   position: absolute;
   inset: 0.125rem;
   fill: none;
-  stroke: var(--line);
-  stroke-width: 3;
+  stroke: var(--track);
+  stroke-width: 2.25;
   stroke-linecap: round;
-  transform: rotate(-90deg);
+  /* Enlarged to run round the disc's edge. */
+  transform: rotate(-90deg) scale(1.09);
 }
 
 .play-ring-arc circle + circle {
   stroke: var(--accent);
+  stroke-width: 2.75;
+}
+
+/* The disc stands for the ring until there is a share to draw, and again while it plays. */
+.play-ring-arc:not(:has(circle + circle)),
+.play-ring[data-playing] .play-ring-arc {
+  visibility: hidden;
 }

@@ -10,6 +10,7 @@ import type { ListeningStore } from './listening'
 import { useLongPress } from './longPress'
 import { panelIsOpen } from './openPanels'
 import { PlayRing } from './PlayRing'
+import { DownloadedMark, QueuedMark } from './RowMarks'
 import { adFreeStatus, type AdFree, type PreparedEpisodes } from './preparedEpisodes'
 import type { Downloads, DownloadState, Episode, EpisodeState, Player, Podcast } from './services'
 
@@ -290,7 +291,7 @@ export function EpisodeRowMain({
     state?.played && <span key="played">Played</span>,
     // The ring's name has it.
     amount !== null && <span key="amount" aria-hidden="true">{amount}</span>,
-    state?.queueOrder != null && <span key="queued">Queued</span>,
+    state?.queueOrder != null && <QueuedMark key="queued" />,
   ].filter(Boolean)
   return (
     <>
@@ -304,12 +305,7 @@ export function EpisodeRowMain({
         {(downloaded || words.length > 0 || more) && (
           <div className="episode-line">
             <p>
-              {downloaded && (
-                <>
-                  <CheckIcon size={13} />
-                  <span className="visually-hidden">Downloaded</span>{' '}
-                </>
-              )}
+              {downloaded && <DownloadedMark />}
               {words.map((word, i) => (
                 <Fragment key={i}>
                   {i > 0 && <span aria-hidden="true"> · </span>}

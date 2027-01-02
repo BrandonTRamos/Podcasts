@@ -66,3 +66,16 @@
     display: none;
   }
 }
+
+/* Controls over the backdrop let it through, and their quieter words take more ink. */
+main:has(> .backdrop[data-loaded]) {
+  --control-fill: var(--soft);
+  --control-muted: var(--over-backdrop);
+}
+
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  main:has(> .backdrop[data-loaded]) {
+    --control-fill: initial;
+    --control-muted: initial;
+  }
+}

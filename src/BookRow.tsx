@@ -5,7 +5,8 @@ import { percentOf } from './downloads'
 import { formatDuration, formatSize } from './format'
 import { CheckIcon } from './Icons'
 import { usePresence } from './motion'
-import { PlayRing, RingArc } from './PlayRing'
+import { PlayRing } from './PlayRing'
+import { DownloadedMark } from './RowMarks'
 import type { SwipedRow } from './swipeRow'
 import { useBookDownload } from './useBookDownloads'
 import type { Books } from './useBooks'
@@ -30,7 +31,6 @@ function amountOf(book: Book, place: BookState | undefined): string | null {
 
 /** The share of the recording heard, from 0 to 1. */
 function shareHeard(book: Book, place: BookState | undefined): number {
-  if (place?.finished) return 1
   if (!place || !(book.duration > 0)) return 0
   return Math.min(1, Math.max(0, place.position / book.duration))
 }
@@ -56,7 +56,7 @@ function downloadStatus(file: BookDownload | undefined): string | null {
 
 /**
  * One book in a list. Its ring plays or pauses it there, and the rest of the
- * row opens it. A finished book's ring is only a mark, part of what opens it.
+ * row opens it. A finished book has only a check in its ring's place, part of what opens it.
  * Swiped left, it uncovers what can be done about its download, if anything.
  */
 export function BookRow({ book, shelf, actions, swiped, onSwipeDone }: {
@@ -93,19 +93,13 @@ export function BookRow({ book, shelf, actions, swiped, onSwipeDone }: {
             <strong>{title}</strong>
             <span>{book.author}</span>
             <span className="book-status">
-              {downloaded && (
-                <>
-                  <CheckIcon size={13} />
-                  <span className="visually-hidden">Downloaded</span>{' '}
-                </>
-              )}
+              {downloaded && <DownloadedMark />}
               <span>{status}</span>
             </span>
           </span>
           {finished && (
             <span className="play-ring">
-              <RingArc share={1} />
-              <CheckIcon size={18} />
+              <CheckIcon size={20} />
             </span>
           )}
         </button>

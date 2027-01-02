@@ -6,6 +6,7 @@ import { useBookDownloadState } from './useBookDownloads'
 import type { Books } from './useBooks'
 import { DownloadControl } from './DownloadControl'
 import { useDownloadUpdates } from './downloads'
+import { EmptyState } from './EmptyState'
 import { AdFreeBadge, type EpisodeActions, ShowNotesButton } from './EpisodeRow'
 import { adFreeStatus, type AdFree } from './preparedEpisodes'
 import { PodcastArtwork } from './ScreenHeader'
@@ -67,7 +68,7 @@ export function DownloadsScreen({ actions, onRemove, shelf, onOpenBook }: {
       <div className="tray">
         <h1>Downloads</h1>
         {downloads.length === 0 && !books.length ? (
-          <p>Nothing is downloaded to this device.</p>
+          <EmptyState action={{ label: 'Go to Latest', to: 'latest' }}>Nothing is downloaded to this device.</EmptyState>
         ) : (
           <p className="downloads-used">{formatSize(used)} used on this device</p>
         )}

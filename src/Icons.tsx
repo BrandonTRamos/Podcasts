@@ -74,6 +74,16 @@ export const QueueIcon = memo(icon(
 
 export const DownloadIcon = memo(icon(<path d="M12 4v11M7 11l5 5 5-5M5 20h14" />))
 
+/** A down arrow cut out of a solid disc, so that whatever is behind shows through it. */
+export const DownloadedIcon = memo(icon(
+  <path
+    fill="currentColor"
+    fillRule="evenodd"
+    stroke="none"
+    d="M12 1a11 11 0 1 0 0 22a11 11 0 1 0 0-22zm-1.3 5.5v6.6l-2.3-2.3-1.8 1.8 5.4 5.4 5.4-5.4-1.8-1.8-2.3 2.3V6.5z"
+  />,
+))
+
 export const ChevronLeftIcon = memo(icon(<path d="M15 6l-6 6 6 6" />))
 
 export const ChevronRightIcon = memo(icon(<path d="M9 6l6 6-6 6" />))

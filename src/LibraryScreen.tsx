@@ -2,6 +2,7 @@ import { type ChangeEvent, type FormEvent, Fragment, type RefObject, useEffect, 
 import { Audiobooks, type BookFilter, BooksInProgress } from './Audiobooks'
 import { BookConnectionMenu, BookCount } from './BookConnection'
 import type { BookActions } from './BookRow'
+import { EmptyState } from './EmptyState'
 import { Loading } from './Loading'
 import type { Books } from './useBooks'
 import { Dialog, DialogActions } from './Dialog'
@@ -206,11 +207,11 @@ export function LibraryScreen({
         ) : (
           <>
             {moveFailed && <p role="alert">Couldn’t move the podcast. Check your connection and try again.</p>}
-            {(podcasts.status === 'loading' || categories.status === 'loading') && <Loading />}
+            {(podcasts.status === 'loading' || categories.status === 'loading') && <Loading shape="grid" />}
             {podcasts.status === 'failed' && <p role="alert">Couldn’t load your library.</p>}
             {podcasts.status === 'loaded' && categories.status !== 'loading' && (
               <>
-                {podcasts.items.length === 0 && <p>No podcasts yet.</p>}
+                {podcasts.items.length === 0 && <EmptyState action={{ label: 'Find a podcast', to: 'search' }}>No podcasts yet.</EmptyState>}
                 {(categoryList.length > 0 || podcasts.items.length > 0) &&
                   sections.map((section) =>
                     // With no categories, every podcast shows as one list, under no heading.
