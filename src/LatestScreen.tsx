@@ -1,3 +1,6 @@
+import { useRef } from 'react'
+import { flushSync } from 'react-dom'
+import { EmptyState } from './EmptyState'
 import { type EpisodeActions, EpisodeRow } from './EpisodeRow'
 import { FilterChips } from './FilterChips'
 import { Loading } from './Loading'
@@ -41,11 +44,20 @@ export function LatestScreen({
   const fresh = useNewEpisodeIds(episodes.status === 'loaded' ? episodes.items : [], actions)
 
   const today = useStartOfToday()
+  const filters = useRef<HTMLDivElement>(null)
+
+  /** The button that asked for this goes, so the focus goes to the filter it chose. */
+  function showAll() {
+    flushSync(() => onSelectFilter('all'))
+    filters.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus()
+  }
 
   let content
   if (episodes.status === 'failed') content = <p role="alert">Couldn’t load the latest episodes.</p>
-  else if (episodes.status === 'loading' || !ready) content = <Loading>Loading episodes…</Loading>
-  else if (episodes.items.length === 0) content = <p>No episodes yet.</p>
+  else if (episodes.status === 'loading' || !ready) content = <Loading shape="covers">Loading episodes…</Loading>
+  else if (episodes.items.length === 0) {
+    content = <EmptyState action={{ label: 'Find a podcast', to: 'search' }}>No episodes yet.</EmptyState>
+  }
   else {
     const shown = episodes.items.filter(({ id, podcastId, durationSeconds }) => {
       if (filter === 'unplayed') return !listening.get(id)?.played
@@ -61,10 +73,10 @@ export function LatestScreen({
     ] as const
     content = (
       <>
-        <FilterChips label="Quick filters" chips={chips} value={filter} onSelect={onSelectFilter} />
+        <FilterChips ref={filters} label="Quick filters" chips={chips} value={filter} onSelect={onSelectFilter} />
         <DirectionalView value={filter} order={LATEST_FILTER_ORDER}>
           {shown.length === 0 && filter !== 'all' ? (
-            <p>{emptyMessages[filter]}</p>
+            <EmptyState action={{ label: 'Show all', onClick: showAll }}>{emptyMessages[filter]}</EmptyState>
           ) : (
             <ol className="latest-days" aria-label="Latest episodes">
               {groupByDay(shown, today).map((day) => {

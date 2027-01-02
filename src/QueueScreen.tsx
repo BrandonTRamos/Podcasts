@@ -4,8 +4,9 @@ import { PlayOriginalButton, RemovalButton } from './EpisodeMenu'
 import { AdFreeBadge, type EpisodeActions, EpisodeCard, UnavailableOffline } from './EpisodeRow'
 import { adFreeStatus } from './preparedEpisodes'
 import { formatDuration, hasLength } from './format'
-import { CheckIcon, HandleIcon, PlayIcon } from './Icons'
+import { DownloadedIcon, HandleIcon, PlayIcon } from './Icons'
 import { useListDrag, type Zone } from './listDrag'
+import { EmptyState } from './EmptyState'
 import { Loading } from './Loading'
 import { MoreActions } from './MoreActions'
 import { PodcastArtwork } from './ScreenHeader'
@@ -233,9 +234,9 @@ export function QueueScreen({ actions }: { actions: EpisodeActions }) {
         {status === 'failed' && <p role="alert">Couldn’t load the queue.</p>}
         {queue.length === 0 &&
           (status === 'loading' ? (
-            <Loading />
+            <Loading shape="covers" />
           ) : (
-            <p>Nothing queued. Add episodes from their menu with Play next or Add to queue.</p>
+            <EmptyState>Nothing queued. Add episodes from their menu with Play next or Add to queue.</EmptyState>
           ))}
         {rows.length > 0 && (
           <ol
@@ -319,7 +320,7 @@ function QueuedEpisode({ episode, actions, children }: { episode: Episode; actio
         </p>
         {downloaded && (
           <div className="queued-downloaded">
-            <CheckIcon size={13} />
+            <DownloadedIcon size={14} />
             <DownloadedBadge />
           </div>
         )}

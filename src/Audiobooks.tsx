@@ -5,6 +5,7 @@ import { BookDownloadControl } from './BookDownloadControl'
 import { BookList } from './BookList'
 import type { BookActions } from './BookRow'
 import { Dialog, DialogActions } from './Dialog'
+import { EmptyState } from './EmptyState'
 import { FilterChips } from './FilterChips'
 import { formatDuration } from './format'
 import { type Book, isStored } from './books'
@@ -76,7 +77,7 @@ function FilteredBooks({ shelf, actions, filter }: { shelf: Books; actions: Book
     return isStored(files.get(book.id))
   })
   // With no books at all, the connection's notice says so.
-  if (filter !== 'all' && shown.length === 0 && shelf.ordered.length > 0) return <p>{emptyMessages[filter]}</p>
+  if (filter !== 'all' && shown.length === 0 && shelf.ordered.length > 0) return <EmptyState>{emptyMessages[filter]}</EmptyState>
   return <BookList label="Audiobooks" books={shown} shelf={shelf} actions={actions} />
 }
 

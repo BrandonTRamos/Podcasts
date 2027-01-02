@@ -102,6 +102,10 @@ button.queued-remove:focus-visible {
   gap: 0.25rem;
 }
 
+.queued-downloaded .icon {
+  color: var(--accent);
+}
+
 .queued-episode p,
 .queued-downloaded {
   margin: 0;

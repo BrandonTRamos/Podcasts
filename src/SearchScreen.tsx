@@ -1,5 +1,6 @@
 import { type FormEvent, type MouseEvent, useEffect } from 'react'
 import { FilterChips } from './FilterChips'
+import { EmptyState } from './EmptyState'
 import { Loading } from './Loading'
 import { Artwork } from './ScreenHeader'
 import {
@@ -98,12 +99,12 @@ export function SearchScreen({
         </form>
         <FilterChips label="Top shows by genre" chips={charts} value={listing.kind === 'chart' ? listing.genre : undefined} onSelect={browse} />
       </div>
-      {load.status === 'loading' && <Loading role="status">{words.loading}</Loading>}
+      {load.status === 'loading' && <Loading role="status" shape="results">{words.loading}</Loading>}
       {load.status === 'offline' && <p role="alert">{words.offline}</p>}
       {load.status === 'done' && load.result.outcome === 'directoryUnavailable' && (
         <p role="alert">Couldn’t reach the podcast directory. Try again later.</p>
       )}
-      {found?.length === 0 && <p role="status">{words.empty}</p>}
+      {found?.length === 0 && <EmptyState role="status">{words.empty}</EmptyState>}
       {found && found.length > 0 && (
         <ul key={shown.number} className="search-results tray results-enter" aria-label={words.results}>
           {found.map((result) => (

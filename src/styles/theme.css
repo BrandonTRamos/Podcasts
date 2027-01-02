@@ -20,8 +20,17 @@
   --on-count: #14263d;
   /* A favorite's star. */
   --star: light-dark(#d4900f, #f2c14e);
+  /* The warm color marks what is new or under way. For marks only: in light it is too faint for text. */
+  --warm: var(--star);
   /* Behind what takes something away, in white. */
   --remove: #b3261e;
+  /* The same in words, readable on the page, a card or a fill. */
+  --remove-text: light-dark(#b3261e, #ff948d);
+  /* The parts of a bar after the accent's. */
+  --chart-blue: light-dark(#6f93c2, #7fa6d9);
+  --chart-grey: light-dark(#b9bfc7, #56657a);
+  /* A control's fill over a backdrop or a card, letting some of it through. */
+  --soft: color-mix(in srgb, var(--ink) 9%, transparent);
   --shadow: 0 8px 28px rgb(20 38 61 / 0.18);
   /* Under Now Playing's cover. */
   --cover-shadow: 0 22px 50px rgb(6 24 37 / 0.35), 0 2px 8px rgb(0 0 0 / 0.2);
@@ -54,8 +63,15 @@
   --pill-top: calc(env(safe-area-inset-top) + 0.5rem);
   /* How far a 44 point target reaches past the 22px icon in its middle. */
   --icon-overhang: 0.6875rem;
+  /* How far a header button's target reaches past the circle or pill drawn in it. */
+  --header-overhang: 0.1875rem;
+  /* How far that target reaches past the page's text, so that what is drawn stands a little out from it. */
+  --header-outset: 0.4375rem;
   /* From the page's right side to the far side of the settings gear's target. */
-  --gear-room: calc(var(--gutter) + var(--inset) - var(--icon-overhang) + var(--pill-h));
+  --gear-room: calc(var(--gutter) + var(--inset) - var(--header-outset) + var(--pill-h));
+  /* A filter chip as drawn, and the underline of a chosen tab. */
+  --chip-h: 2.125rem;
+  --tab-line: 2.5px;
   --tabbar-gap: max(0.75rem, calc(env(safe-area-inset-bottom) - 0.375rem));
   /* The page's side gutter, and how wide a screen gets on a big display. */
   --gutter: 0.75rem;

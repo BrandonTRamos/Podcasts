@@ -38,9 +38,9 @@ export function BackButton({ label, onBack, destination = label, children }: {
   destination?: string
 }) {
   return (
-    <nav>
+    <nav className="back-row">
       <button type="button" className="back" onClick={onBack} aria-label={`Back to ${destination}`}>
-        <ChevronLeftIcon size={22} />
+        <ChevronLeftIcon size={20} />
         <span>{label}</span>
       </button>
       {children}

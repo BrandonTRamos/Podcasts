@@ -265,7 +265,7 @@
   .bottom-bars[data-returning],
   .top-bars[data-returning],
   .pull-refresh-failed,
-  .favorite-toggle .icon-button.starred,
+  main .favorite-toggle .icon-button.starred,
   .now-playing-header .artwork-hero {
     animation: none;
   }

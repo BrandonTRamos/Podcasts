@@ -131,11 +131,8 @@ progress::-moz-progress-bar {
   font-size: 0.875rem;
 }
 
-/* The icons in a screen's top row are bare, whatever is behind them. */
-.top-bars .icon-button,
-.library header .more-actions > .icon-button,
-.library header > .icon-button,
-main > nav .icon-button {
+/* Now Playing's top row keeps a bare icon. Other screens' rows are in `header-buttons.css`. */
+main > nav:not(.back-row) .icon-button {
   color: var(--header-ink);
 }
 
@@ -147,29 +144,4 @@ main > nav {
   gap: 0.1875rem;
   min-height: var(--pill-h);
   margin: 0 calc(var(--inset) - var(--icon-overhang)) 0.5rem var(--inset);
-}
-
-/* A chevron, and the name of where it leads. */
-button.back {
-  min-width: 0;
-  min-height: 2.75rem;
-  margin-right: auto;
-  padding: 0;
-  gap: 0.125rem;
-  background: none;
-  color: var(--header-ink);
-  font-size: 1rem;
-  font-weight: 500;
-}
-
-/* The chevron's own margin, taken off so that it starts where the page's text does. */
-button.back .icon {
-  margin-left: -0.375rem;
-}
-
-/* A long podcast title is cut short rather than pushing the icons off the screen. */
-button.back > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }

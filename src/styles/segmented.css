@@ -1,6 +1,6 @@
 /*
- * The one tab control: a quiet track with the chosen tab raised. The sliding pill supplies the raised
- * fill once its position is measured.
+ * A choice on a quiet track, the chosen one raised: the theme in Settings. The sliding pill supplies the
+ * raised fill once its position is measured. Tabs within a screen are in `view-tabs.css`.
  */
 .segmented {
   position: relative;

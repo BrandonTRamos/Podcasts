@@ -1,5 +1,4 @@
-.in-progress-empty,
-.recently-added-empty {
+.in-progress-empty {
   color: var(--muted);
 }
 
@@ -72,10 +71,6 @@
 
 .tray > p:last-child {
   margin-bottom: 0.25rem;
-}
-
-.tray > .segmented:last-child {
-  margin-bottom: 0;
 }
 
 .show-notes-card,

@@ -1,5 +1,5 @@
 import { type ReactNode, useState } from 'react'
-import { type PresencePhase, usePresence, useSlidingPill } from './motion'
+import { type PresencePhase, usePresence } from './motion'
 
 /**
  * Unfolds its contents smoothly downwards when opened and folds them back up
@@ -100,17 +100,15 @@ export function DirectionalView<T extends string>({
   )
 }
 
-/** The selector and slide animation share the same view order. */
+/** The tabs within a screen, as underlined words. They and `DirectionalView` share the same view order. */
 export function ViewTabs<T extends string>({ label, views, value, onSelect }: {
   label: string
   views: readonly { view: T; label: string }[]
   value: T
   onSelect: (view: T) => void
 }) {
-  const bar = useSlidingPill<HTMLDivElement>('button[aria-selected="true"]', value)
   return (
-    <div ref={bar} className="segmented" role="tablist" aria-label={label}>
-      <span className="segmented-pill" aria-hidden="true" />
+    <div className="view-tabs" role="tablist" aria-label={label}>
       {views.map(({ view, label }) => (
         <button key={view} type="button" role="tab" aria-selected={view === value} onClick={() => onSelect(view)}>
           {label}

@@ -1,0 +1,161 @@
+/* In place of a list: places held while it loads (`Loading`), and what is said when it is empty (`EmptyState`). */
+.loading-list {
+  padding-inline: var(--inset);
+}
+
+.loading-place {
+  display: grid;
+  grid-template: 'cover short end' 'cover long end' / auto minmax(0, 1fr) auto;
+  align-content: center;
+  align-items: center;
+  gap: 0.625rem 0.875rem;
+  min-height: var(--row-cover);
+  padding-block: 0.75rem;
+}
+
+.loading-place > span {
+  border-radius: 0.375rem;
+  background: var(--control-fill, var(--fill));
+}
+
+.loading-place > :nth-child(1) {
+  grid-area: cover;
+  width: var(--row-cover);
+  height: var(--row-cover);
+  border-radius: 0.6875rem;
+}
+
+.loading-place > :nth-child(2) {
+  grid-area: short;
+  width: 45%;
+  height: 0.625rem;
+}
+
+.loading-place > :nth-child(3) {
+  grid-area: long;
+  width: 85%;
+  height: 0.875rem;
+}
+
+.loading-place:nth-child(odd) > :nth-child(3) {
+  width: 65%;
+}
+
+.loading-place::after {
+  content: '';
+  grid-area: end;
+  width: calc(var(--ring) - 0.25rem);
+  height: calc(var(--ring) - 0.25rem);
+  margin-inline: 0.125rem;
+  border-radius: 50%;
+  background: var(--control-fill, var(--fill));
+}
+
+.loading-list[data-shape='rows'] .loading-place {
+  grid-template: 'short end' 'long end' / minmax(0, 1fr) auto;
+  min-height: 3rem;
+}
+
+.loading-list:is([data-shape='rows'], [data-shape='text']) .loading-place > :nth-child(1),
+.loading-list:is([data-shape='results'], [data-shape='grid'], [data-shape='text']) .loading-place::after {
+  display: none;
+}
+
+.loading-list[data-shape='results'] .loading-place {
+  grid-template: 'cover long' 'cover short' / auto minmax(0, 1fr);
+}
+
+/* As the lists that hold these. */
+.loading-list:is([data-shape='results'], [data-shape='grid']) {
+  margin-block: 0.625rem;
+}
+
+.loading-list[data-shape='text'] .loading-place {
+  grid-template: 'short' 'long' / minmax(0, 1fr);
+  min-height: 0;
+  padding-block: 0.625rem;
+}
+
+.loading-list[data-shape='text'] {
+  padding-inline: 0;
+}
+
+.loading-list[data-shape='text'] .loading-place:first-of-type + .loading-place {
+  padding-top: 0;
+}
+
+/* As Library's grid of covers, each over its name. */
+.loading-list[data-shape='grid'] {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.25rem 0.875rem;
+  padding-block: 0.5rem;
+}
+
+.loading-list[data-shape='grid'] .loading-place {
+  grid-template: 'cover' 'long' / minmax(0, 1fr);
+  gap: 0.625rem;
+  padding: 0;
+}
+
+.loading-list[data-shape='grid'] .loading-place > :nth-child(1) {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: 0.75rem;
+}
+
+.loading-list[data-shape='grid'] .loading-place > :nth-child(2) {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .loading-list {
+    animation: loading-pulse 1.2s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes loading-pulse {
+  to {
+    opacity: 0.5;
+  }
+}
+
+.empty-state {
+  display: grid;
+  justify-items: center;
+  gap: 0.625rem;
+  padding: 2.25rem 1.25rem;
+  color: var(--control-muted, var(--muted));
+  font-size: 0.9375rem;
+  line-height: 1.45;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.empty-state > p {
+  max-width: 24rem;
+  margin: 0;
+  text-wrap: balance;
+}
+
+/* Drawn 36 points tall in a target of 44. */
+.empty-state > button {
+  position: relative;
+  isolation: isolate;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  padding: 0.5rem 1rem;
+  background: none;
+  color: var(--ink);
+  white-space: normal;
+}
+
+.empty-state > button::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0.25rem 0;
+  border-radius: 1.125rem;
+  background: var(--fill);
+}

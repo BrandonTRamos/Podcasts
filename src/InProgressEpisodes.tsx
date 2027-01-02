@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { EmptyState } from './EmptyState'
 import { type EpisodeActions, EpisodeRow } from './EpisodeRow'
 import { isInProgress } from './episodes'
 import { useEpisodeList } from './lists'
@@ -30,7 +31,7 @@ export function InProgressEpisodes({
   )
 
   if (started.status === 'failed') return <p role="alert">Couldn’t load the episodes in progress.</p>
-  if (started.status === 'loading' || !ready) return <Loading>Loading episodes…</Loading>
+  if (started.status === 'loading' || !ready) return <Loading shape="covers">Loading episodes…</Loading>
 
   const shown = sorted.filter(({ episode }) => isInProgress(listening.get(episode.id)))
 
@@ -38,9 +39,13 @@ export function InProgressEpisodes({
     <>
       {statesStatus === 'failed' && <p role="alert">Couldn’t load what you’ve played.</p>}
       {shown.length === 0 ? (
-        <p className="in-progress-empty">
-          {hasBooks ? 'No episodes in progress.' : 'Nothing in progress. Episodes you start and don’t finish show here.'}
-        </p>
+        hasBooks ? (
+          <p className="in-progress-empty">No episodes in progress.</p>
+        ) : (
+          <EmptyState action={{ label: 'Browse Latest', to: 'latest' }}>
+            Nothing in progress. Episodes you start and don’t finish show here.
+          </EmptyState>
+        )
       ) : (
         <ol className="episodes tray" aria-label="In progress">
           {shown.map(({ episode }) => (
