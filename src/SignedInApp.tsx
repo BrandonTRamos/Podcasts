@@ -610,5 +610,5 @@ export function SignedInApp({
       {!showingNowPlaying && <GlassRim />}
     </div>
   )
-  return <OpenCover.Provider value={openCover}><OpenTab.Provider value={openTab}>{shell}</OpenTab.Provider></OpenCover.Provider>
+  return <OpenCover.Provider value={openCover}><OpenTab.Provider value={nav.openTab}>{shell}</OpenTab.Provider></OpenCover.Provider>
 }

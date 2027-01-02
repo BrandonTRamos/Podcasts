@@ -1,11 +1,13 @@
 /*
- * The tabs within a screen (`ViewTabs`): words over a thin line, the chosen one underlined. Tabs that
- * don't fit go on to another line.
+ * The tabs within a screen (`ViewTabs`): words over a thin line, the chosen one underlined. On the
+ * smallest phones they stand closer and a little smaller, so that Library's three keep to one line in
+ * wide system fonts too. Tabs that still don't fit go on to another line.
  */
 .view-tabs {
   display: flex;
   flex-wrap: wrap;
-  column-gap: clamp(0.875rem, 5vw, 1.375rem);
+  /* 10px on a 320px screen, 19.5px on a 390px one. */
+  column-gap: clamp(0.625rem, 13.6vw - 2.1rem, 1.375rem);
   margin: 0 var(--inset) 0.5rem;
   box-shadow: inset 0 -1px var(--line);
 }
@@ -22,8 +24,15 @@
   border-radius: 0;
   background: none;
   color: var(--control-muted, var(--muted));
-  font-size: 0.9375rem;
+  /* 13.5px on a 320px screen, 15px from 375px up. */
+  font-size: clamp(0.84375rem, 2.75vw + 0.295rem, 0.9375rem);
   font-weight: 600;
+}
+
+@media (max-width: 22rem) {
+  .view-tabs button {
+    letter-spacing: -0.015em;
+  }
 }
 
 .view-tabs button[aria-selected='true'] {
