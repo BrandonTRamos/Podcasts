@@ -1,4 +1,5 @@
 import { newestFirst, timestamp } from '../amplify/data/latestEpisodes'
+import { formatDuration, hasLength } from './format'
 import type { Episode, EpisodeState } from './services'
 
 /** How long after it is published a podcast's most recent episode, not yet started, still counts as new. */
@@ -85,4 +86,18 @@ export function recentlyAdded(
 /** Whether the listener has started the episode but not finished it: a place past the start, and not played. */
 export function isInProgress(state: Pick<EpisodeState, 'positionSeconds' | 'played'> | undefined): boolean {
   return state !== undefined && !state.played && state.positionSeconds > 0
+}
+
+/**
+ * How much there is to hear of an episode, in words: its length, or what is
+ * left once started. With no known length, how far in it is, or null if it
+ * isn't started. And the share heard, from 0 to 1, which is 0 unless both its
+ * place and its length are known.
+ */
+export function heardOf(episode: Episode, state: EpisodeState | undefined): { amount: string | null; share: number } {
+  const duration = hasLength(episode) ? episode.durationSeconds : null
+  const position = state && isInProgress(state) ? Math.min(state.positionSeconds, duration ?? Infinity) : null
+  if (duration === null) return { amount: position === null ? null : `${formatDuration(position)} in`, share: 0 }
+  if (position === null) return { amount: formatDuration(duration), share: 0 }
+  return { amount: `${formatDuration(duration - position)} left`, share: position / duration }
 }

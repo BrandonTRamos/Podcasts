@@ -188,21 +188,22 @@ describe('an episode’s other actions', () => {
     await user.click(await screen.findByRole('button', { name: /The Example Show/ }))
     const [row] = await episodeItems()
     const more = within(row).getByRole('button', { name: 'More actions for Episode 1' })
-    expect(within(row).queryByRole('button', { name: 'Add to queue' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Add to queue' })).not.toBeInTheDocument()
 
     await user.click(more)
 
+    const menu = () => within(screen.getByRole('dialog', { name: 'Episode 1' }))
     for (const name of ['Mark played', 'Play next', 'Add to queue', 'Download']) {
-      expect(within(row).getByRole('button', { name })).toBeInTheDocument()
+      expect(menu().getByRole('button', { name })).toBeInTheDocument()
     }
     await user.keyboard('{Escape}')
-    expect(within(row).queryByRole('button', { name: 'Add to queue' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Add to queue' })).not.toBeInTheDocument()
 
     await user.click(more)
-    await user.click(within(row).getByRole('button', { name: 'Add to queue' }))
+    await user.click(menu().getByRole('button', { name: 'Add to queue' }))
 
     expect(row).toHaveTextContent('Queued')
-    expect(within(row).queryByRole('button', { name: 'Add to queue' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Add to queue' })).not.toBeInTheDocument()
   })
 })
 

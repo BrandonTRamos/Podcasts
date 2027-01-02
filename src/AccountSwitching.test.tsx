@@ -6,7 +6,7 @@ import type { DataApi, Player } from './services'
 import { fakeAuth, fakeDataApi, FakeDevice, fakeIphoneServices, FakeNativeBridge } from './test/fakes'
 import { download, startDownload } from './test/nativePlayback'
 import { owner, first, show, second } from './test/shows'
-import { chooseAction, episodeRow, openActions, openExampleShow, openLibrary, pauses, plays, pull, signOutFromSettings, openSettings } from './test/ui'
+import { chooseAction, closeSheet, episodeRow, openActions, openExampleShow, openLibrary, pauses, plays, pull, signOutFromSettings, openSettings } from './test/ui'
 
 const other = { email: 'other@example.com', password: 'different password' }
 const skipping = { name: 'Automatically skip ads' }
@@ -202,6 +202,7 @@ it('only offers Play Original to the eligible online listener, even when the epi
   expect(original()).toBeNull()
   act(() => device.goOnline())
   expect(original()).toBeVisible()
+  await closeSheet(user)
   await app.signOut()
   await app.login(other)
   await openExampleShow(user)
